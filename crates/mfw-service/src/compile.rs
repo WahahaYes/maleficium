@@ -18,15 +18,16 @@ use std::time::{Duration, Instant, SystemTime};
 
 use mfw_structure::{
     CompileLine, CompilePhase, CompileStream, Diagnostic, FetchOutcome, Finding, LineSignal,
-    MissingDependency, MissingReason,
+    MissingDependency,
 };
 
 use maleficium_events::{Actor, CompileFailure};
 
-use super::engine;
 use crate::bundle::{BundleExported, Export};
-use crate::proc::CancelToken;
 use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
+use mfw_project::engine::{self, Ending, failure_text};
+use mfw_project::outputs::{self, MainOutputs, OutputStamp};
+use mfw_project::proc::CancelToken;
 
 /// One compile timeout for every caller: a job and the CLI export both
 /// give the engine this long before killing it.
@@ -233,10 +234,7 @@ impl SlotKey {
 /// What a job runs.
 #[derive(Clone, PartialEq)]
 enum Task {
-    Compile {
-        out: super::MainOutputs,
-        timeout_secs: u64,
-    },
+    Compile { out: MainOutputs, timeout_secs: u64 },
     Export(Export),
 }
 
@@ -424,61 +422,6 @@ impl Jobs {
     }
 }
 
-/// The one sentence for a package or class the pinned bundle does not carry:
-/// the project folder is the only place it can come from.
-pub(crate) fn missing_package_text(file: &str) -> String {
-    format!(
-        "{file} is not in the TeX bundle: add it to your project folder next to your main file."
-    )
-}
-
-/// The failure message: the first 500 bytes of the last run's stderr, or
-/// the flow's own account when it stopped before spawning. A missing
-/// external tool is named instead: the engine's own "No such file or
-/// directory" reads as if the engine itself were missing.
-pub fn failure_text(c: &engine::Compiled) -> String {
-    if let Some(MissingDependency {
-        file: Some(tool),
-        reason: MissingReason::ExternalTool,
-    }) = &c.missing
-    {
-        return if tool == "biber" {
-            String::from(
-                "biber is not installed: this document's biblatex uses the biber backend. \
-                 Install biber, or load biblatex with \\usepackage[backend=bibtex]{biblatex}, \
-                 which compiles from the bundle alone",
-            )
-        } else {
-            format!(
-                "{tool} is not installed: the engine runs it to finish this document. Install {tool} and compile again"
-            )
-        };
-    }
-    if let Some(MissingDependency {
-        file: Some(file),
-        reason: MissingReason::NotInBundle,
-    }) = &c.missing
-        && (file.ends_with(".sty") || file.ends_with(".cls"))
-    {
-        return missing_package_text(file);
-    }
-    if c.lines.is_empty() {
-        return String::from("no TeX support files are cached yet and there is no network");
-    }
-    let tail = c
-        .lines
-        .iter()
-        .filter(|l| l.stream == CompileStream::Stderr)
-        .map(|l| l.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut end = 500.min(tail.len());
-    while !tail.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("bundled tectonic failed: {}", &tail[..end])
-}
-
 /// A status line of the compile's own (not the engine's).
 fn status(text: String) -> CompileLine {
     CompileLine {
@@ -491,21 +434,21 @@ fn status(text: String) -> CompileLine {
 /// A cancelled compile: it keeps none of its lines.
 fn cancelled_compile() -> engine::Compiled {
     engine::Compiled {
-        status: JobStatus::Cancelled,
+        status: Ending::Cancelled,
         lines: Vec::new(),
         missing: None,
     }
 }
 
 /// Keep the engine log one compile wrote.
-fn settle(out: &super::MainOutputs, c: &engine::Compiled) {
-    super::write_engine_log(&super::log_file(&out.outdir, &out.main_file), &c.texts());
+fn settle(out: &MainOutputs, c: &engine::Compiled) {
+    outputs::write_engine_log(&outputs::log_file(&out.outdir, &out.main_file), &c.texts());
 }
 
 /// The outcome of the engine's run, before diagnostics: the pdf on success,
 /// otherwise why there is none.
 fn outcome_of(
-    out: &super::MainOutputs,
+    out: &MainOutputs,
     compiled: Result<&engine::Compiled, String>,
     timeout_secs: u64,
 ) -> CompileOutcome {
@@ -514,30 +457,32 @@ fn outcome_of(
         Err(message) => return CompileOutcome::failed(CompileFailure::SpawnFailed, message),
     };
     let (failure, message) = match c.status {
-        JobStatus::Success => (None, String::new()),
-        JobStatus::Failed if c.missing.is_some() => {
+        Ending::Success => (None, String::new()),
+        Ending::Failed if c.missing.is_some() => {
             (Some(CompileFailure::MissingDependency), failure_text(c))
         }
-        JobStatus::Failed => (Some(CompileFailure::EngineError), failure_text(c)),
-        JobStatus::TimedOut => (
+        Ending::Failed => (Some(CompileFailure::EngineError), failure_text(c)),
+        Ending::TimedOut => (
             Some(CompileFailure::EngineError),
             format!("compile timed out after {timeout_secs}s (engine produced no exit — killed)"),
         ),
-        JobStatus::Cancelled | JobStatus::Running => (
+        Ending::Cancelled => (
             Some(CompileFailure::Cancelled),
             String::from("compile cancelled"),
         ),
     };
     CompileOutcome {
         status: match c.status {
-            JobStatus::Running => JobStatus::Cancelled,
-            s => s,
+            Ending::Success => JobStatus::Success,
+            Ending::Failed => JobStatus::Failed,
+            Ending::TimedOut => JobStatus::TimedOut,
+            Ending::Cancelled => JobStatus::Cancelled,
         },
         failure,
         message,
         missing: c.missing.clone(),
         diagnostics: Vec::new(),
-        pdf_path: (c.status == JobStatus::Success).then(|| {
+        pdf_path: (c.status == Ending::Success).then(|| {
             out.outdir
                 .join(&out.pdf_name)
                 .to_string_lossy()
@@ -546,18 +491,55 @@ fn outcome_of(
     }
 }
 
+/// Dates `file` far in the past and returns the date the disk keeps: any
+/// later write changes it, however coarse the disk's clock is. `None`
+/// without the file.
+fn backdate(file: &std::path::Path) -> Option<SystemTime> {
+    let f = std::fs::File::options().write(true).open(file).ok()?;
+    if let Err(e) = f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000)) {
+        eprintln!("cannot backdate {}: {e}", file.display());
+    }
+    f.metadata().ok()?.modified().ok()
+}
+
+/// The engine's run, with the paper's sidecar as it leaves it. A sidecar that
+/// reads outlives a failed run; one that does not read is cleared first, so
+/// its error ends with this run.
+fn run_engine(
+    cx: &Core,
+    out: &MainOutputs,
+    cancel: &CancelToken,
+    timeout_secs: u64,
+    on_line: &mut dyn FnMut(&CompileLine),
+) -> Result<engine::Compiled, String> {
+    cx.engine().require_exe()?;
+    let sidecar = crate::widgets::sidecar_file(out);
+    if crate::widgets::recorded(out).is_err() {
+        outputs::clear(&sidecar);
+    }
+    let backdated = backdate(&sidecar);
+    let compiled = engine::compile(out, cx.dirs(), cx.engine(), cancel, timeout_secs, on_line)?;
+    // A good run that wrote no sidecar: the document does not load the
+    // package, so the paper has no widgets.
+    let untouched = std::fs::metadata(&sidecar).and_then(|m| m.modified()).ok() == backdated;
+    if compiled.status == Ending::Success && untouched {
+        outputs::clear(&sidecar);
+    }
+    Ok(compiled)
+}
+
 /// The one compile sequence: the engine, its log kept, and diagnostics after
 /// every compile.
 fn sequence(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    out: &super::MainOutputs,
+    out: &MainOutputs,
     cancel: &CancelToken,
     timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> CompileOutcome {
-    let mut compiled = engine::compile(out, cx.dirs(), cx.engine(), cancel, timeout_secs, on_line);
+    let mut compiled = run_engine(cx, out, cancel, timeout_secs, on_line);
     if cancel.is_cancelled() {
         compiled = Ok(cancelled_compile());
     }
@@ -613,10 +595,10 @@ pub fn shutdown(cx: &Core) {
 /// of the main's graph was written within 2 s before it (mtime
 /// granularity and event latency). Without a watcher, never.
 fn joinable(cx: &Core, root_id: &str, main: &Utf8UnixPath, started_at: SystemTime) -> bool {
-    let Some(last_change) = crate::watch::flush(cx, root_id) else {
+    let Some(last_change) = mfw_project::watch::flush(cx.watchers(), root_id) else {
         return false;
     };
-    let Ok(root) = crate::fs::session_root(cx, root_id) else {
+    let Ok(root) = cx.roots().get(root_id) else {
         return false;
     };
     let floor = started_at - Duration::from_secs(2);
@@ -641,12 +623,13 @@ pub fn start(
     timeout_secs: u64,
     actor: Actor,
 ) -> Result<JobStarted, String> {
-    let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
+    let p = &cx.project(root_id)?;
+    let abs = mfw_project::fs::resolve_in(p, rel.as_str())?;
     if !abs.is_file() {
         return Err(format!("not a file: {rel}"));
     }
-    let main = super::fs::rel_to(&super::fs::session_root(cx, root_id)?, &abs)?;
-    let out = super::main_outputs(cx.dirs().cache(), &abs)?;
+    let main = mfw_project::fs::rel_to(&p.root, &abs)?;
+    let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
     let key = SlotKey::Compile(root_id.to_string(), main.clone());
     let running = {
         let reg = cx.jobs().reg();
@@ -810,60 +793,13 @@ fn work(cx: &Core, key: &SlotKey, first: Run) {
     }
 }
 
-/// Where the outputs flock of one main lives: beside its outdir, so
-/// cleaning the outputs never removes it.
-pub(crate) fn lock_path(out: &super::MainOutputs) -> std::path::PathBuf {
-    out.outdir.with_extension(format!("{}.lock", out.main_file))
-}
-
-/// Takes the outputs flock of `out`, which serialises writes and reads of
-/// one main's outputs across processes; held until the file drops.
-/// `on_wait` runs once if another holder makes it wait; a fired `cancel`
-/// ends the wait with `Ok(None)`.
-pub(crate) fn lock_outputs(
-    out: &super::MainOutputs,
-    cancel: &CancelToken,
-    on_wait: &mut dyn FnMut(),
-) -> Result<Option<std::fs::File>, String> {
-    let path = lock_path(out);
-    let failed = |e: std::io::Error| format!("outputs lock {}: {e}", path.display());
-    let file = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(&path)
-        })
-        .map_err(failed)?;
-    let mut told = false;
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(Some(file)),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                if cancel.is_cancelled() {
-                    return Ok(None);
-                }
-                if !told {
-                    on_wait();
-                    told = true;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(std::fs::TryLockError::Error(e)) => return Err(failed(e)),
-        }
-    }
-}
-
 /// The compile sequence under the outputs flock of `(root, main)`. Waiting
 /// for it is cancellable.
 fn locked(
     cx: &Core,
     root_id: &str,
     main: &Utf8UnixPath,
-    out: &super::MainOutputs,
+    out: &MainOutputs,
     cancel: &CancelToken,
     timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
@@ -874,7 +810,7 @@ fn locked(
         )));
     };
     // The lock goes with `_lock` when this returns.
-    let _lock = match lock_outputs(out, cancel, wait) {
+    let _lock = match outputs::lock(out, cancel, wait) {
         Ok(Some(f)) => f,
         Ok(None) => return CompileOutcome::cancelled(),
         Err(e) => return CompileOutcome::failed(CompileFailure::SpawnFailed, e),
@@ -932,6 +868,74 @@ pub fn cancel(cx: &Core, job: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Diagnostics [`output_info`] reports; the rest are counted.
+const MAX_DIAGNOSTICS: usize = 100;
+
+/// How a compile ended.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LastCompile {
+    /// Never [`JobStatus::Running`].
+    pub status: JobStatus,
+    /// Why it left no pdf; `None` on success.
+    pub failure: Option<CompileFailure>,
+    /// The failure (or cancel) in a sentence; empty on success.
+    pub message: String,
+}
+
+/// What the last compile of one main file left.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputInfo {
+    /// `None` when no compile has left a pdf.
+    pub stamp: Option<OutputStamp>,
+    /// Whether a previous compile left a pdf.
+    pub fresh: bool,
+    /// The pdf's absolute path, when there is one.
+    pub pdf_path: Option<String>,
+    pub diagnostics: crate::structure::Diagnostics,
+    /// How this session's last compile ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last: Option<LastCompile>,
+    /// The end of the engine log, when asked for and there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub log: Option<String>,
+}
+
+/// The outputs of `main_rel`, with the last `log_lines` lines of its engine
+/// log. Before any compile there is nothing but `diagnostics` that say so.
+pub fn output_info(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    log_lines: Option<usize>,
+) -> Result<OutputInfo, String> {
+    let p = &cx.project(root_id)?;
+    let o = outputs::outputs_of(p, main_rel)?;
+    let stamp = outputs::output_stamp(p, main_rel)?;
+    let pdf = o.outdir.join(&o.pdf_name);
+    Ok(OutputInfo {
+        fresh: stamp.is_some(),
+        pdf_path: stamp
+            .is_some()
+            .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
+            .transpose()?,
+        stamp,
+        diagnostics: crate::structure::diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
+        last: last_outcome(cx, root_id, main_rel)?.map(|o| LastCompile {
+            status: o.status,
+            failure: o.failure,
+            message: o.message,
+        }),
+        log: log_lines
+            .filter(|_| outputs::log_file(&o.outdir, &o.main_file).is_file())
+            .map(|n| outputs::log_tail(p, main_rel, n))
+            .transpose()?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -953,57 +957,6 @@ mod tests {
         }
     }
 
-    fn failed(missing: Option<MissingDependency>) -> engine::Compiled {
-        engine::Compiled {
-            status: JobStatus::Failed,
-            lines: vec![CompileLine {
-                stream: CompileStream::Stderr,
-                text: String::from("error: No such file or directory (os error 2)"),
-                signal: None,
-            }],
-            missing,
-        }
-    }
-
-    fn tool(name: &str) -> Option<MissingDependency> {
-        Some(MissingDependency {
-            file: Some(name.into()),
-            reason: MissingReason::ExternalTool,
-        })
-    }
-
-    fn not_in_bundle(file: &str) -> Option<MissingDependency> {
-        Some(MissingDependency {
-            file: Some(file.into()),
-            reason: MissingReason::NotInBundle,
-        })
-    }
-
-    #[test]
-    fn a_failure_names_what_is_missing_or_keeps_the_engine_stderr() {
-        let biber = failure_text(&failed(tool("biber")));
-        assert!(biber.starts_with("biber is not installed"), "{biber}");
-        assert!(biber.contains("\\usepackage[backend=bibtex]{biblatex}"));
-        assert!(!biber.contains("bundled tectonic failed"), "{biber}");
-        let xindy = failure_text(&failed(tool("xindy")));
-        assert!(xindy.starts_with("xindy is not installed"), "{xindy}");
-        assert_eq!(
-            failure_text(&failed(None)),
-            "bundled tectonic failed: error: No such file or directory (os error 2)"
-        );
-        for file in ["maleficium-interactive.sty", "myclass.cls"] {
-            assert_eq!(
-                failure_text(&failed(not_in_bundle(file))),
-                format!(
-                    "{file} is not in the TeX bundle: add it to your project folder next to your main file."
-                )
-            );
-        }
-        // Other support files the bundle lacks keep the engine's own text.
-        let text = failure_text(&failed(not_in_bundle("nofont.tfm")));
-        assert!(text.starts_with("bundled tectonic failed"), "{text}");
-    }
-
     #[test]
     fn progress_follows_the_phase_and_counts_downloads() {
         let mut p = Progress::default();
@@ -1023,13 +976,15 @@ mod tests {
     #[test]
     fn start_rejects_outside_root() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("job");
+        let dir = mfw_project::test_scratch::dir("job");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
-        super::super::fs::grant_root(cx, "job-escape", &canon.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root("job-escape", &canon.to_string_lossy())
+            .unwrap();
         assert!(start(cx, "nope", Utf8UnixPath::new("main.tex"), 5, Actor::User).is_err());
-        for bad in crate::test_scratch::escapes() {
+        for bad in mfw_project::test_scratch::escapes() {
             assert!(
                 start(cx, "job-escape", Utf8UnixPath::new(bad), 5, Actor::User).is_err(),
                 "{bad}"
@@ -1037,8 +992,8 @@ mod tests {
         }
     }
 
-    fn outputs_at(dir: &std::path::Path) -> super::super::MainOutputs {
-        super::super::MainOutputs {
+    fn outputs_at(dir: &std::path::Path) -> MainOutputs {
+        MainOutputs {
             dir: dir.to_path_buf(),
             main_file: String::from("main.tex"),
             outdir: dir.join("out"),
@@ -1046,7 +1001,7 @@ mod tests {
         }
     }
 
-    fn compiled(status: JobStatus) -> engine::Compiled {
+    fn compiled(status: Ending) -> engine::Compiled {
         engine::Compiled {
             status,
             lines: Vec::new(),
@@ -1057,17 +1012,17 @@ mod tests {
     #[test]
     fn an_outcome_carries_the_pdf_path_or_says_why_there_is_none() {
         let o = outputs_at(std::path::Path::new("/tmp/paper"));
-        let r = outcome_of(&o, Ok(&compiled(JobStatus::Success)), 120);
+        let r = outcome_of(&o, Ok(&compiled(Ending::Success)), 120);
         let pdf = std::path::Path::new("/tmp/paper")
             .join("out")
             .join("main.pdf");
         assert_eq!(r.pdf_path, Some(pdf.to_string_lossy().into_owned()));
         assert!(r.failure.is_none() && r.message.is_empty());
-        let r = outcome_of(&o, Ok(&compiled(JobStatus::TimedOut)), 120);
+        let r = outcome_of(&o, Ok(&compiled(Ending::TimedOut)), 120);
         assert!(r.pdf_path.is_none());
         assert_eq!(r.failure, Some(CompileFailure::EngineError));
         assert!(r.message.contains("120s"));
-        let r = outcome_of(&o, Ok(&compiled(JobStatus::Cancelled)), 120);
+        let r = outcome_of(&o, Ok(&compiled(Ending::Cancelled)), 120);
         assert_eq!(
             (r.status, r.failure),
             (JobStatus::Cancelled, Some(CompileFailure::Cancelled))
@@ -1127,34 +1082,16 @@ mod tests {
         poll(cx, &run(cx, id, 60).job, 30_000, 50).unwrap()
     }
 
-    /// A core whose engine is the fake: each project's `fake-engine.jsonl`
-    /// scripts it.
-    fn fake_core() -> Core {
-        fake_core_on(crate::Dirs::scratch())
-    }
-
-    /// [`fake_core`] on `dirs`.
-    fn fake_core_on(dirs: crate::Dirs) -> Core {
-        Core::new(crate::CoreConfig {
-            dirs,
-            engine: crate::EngineCfg {
-                exe: Some(crate::testing::fake_engine()),
-                ..Default::default()
-            },
-            mode: crate::session::SessionMode::Private,
-        })
-    }
-
     /// A project of one main file whose engine runs play `script`.
     fn scripted(cx: &Core, name: &str, script: &str) -> String {
-        let dir = crate::test_scratch::dir(&format!("scripted-{name}"));
+        let dir = mfw_project::test_scratch::dir(&format!("scripted-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
         let root = dunce::canonicalize(&dir).unwrap();
         let id = format!("scripted-{name}");
-        crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
+        cx.roots().grant_root(&id, &root.to_string_lossy()).unwrap();
         id
     }
 
@@ -1164,7 +1101,7 @@ mod tests {
     /// outlives a failed run, and a good run without the package empties it.
     #[test]
     fn a_paper_that_does_not_read_is_one_error_until_the_next_run() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let leaves = |record: &str| {
             serde_json::json!({"compile": [
                 {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}},
@@ -1209,11 +1146,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn output_info_tells_what_the_last_compile_left() {
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
+        let main = Utf8UnixPath::new("main.tex");
+        let id = scripted(
+            cx,
+            "info",
+            r#"{"compile": [{"out": "a"}, {"out": "b"}, {"out": "c"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF-1"}}]}"#,
+        );
+        let none = output_info(cx, &id, main, Some(5)).unwrap();
+        assert!(!none.fresh && !none.diagnostics.compiled && none.last.is_none());
+        assert_eq!((none.stamp, none.pdf_path, none.log), (None, None, None));
+        let compiled = compile(cx, &id).compiled();
+        let info = output_info(cx, &id, main, Some(2)).unwrap();
+        assert!(info.fresh && info.diagnostics.compiled);
+        assert_eq!(info.last.unwrap().status, JobStatus::Success);
+        assert_eq!(info.stamp.unwrap().bytes, 6);
+        assert_eq!(info.log.as_deref(), Some("b\nc"));
+        assert_eq!(info.pdf_path, compiled.pdf_path);
+        assert!(output_info(cx, &id, Utf8UnixPath::new("../escape.tex"), None).is_err());
+    }
+
     const HANG: &str = r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#;
 
     #[test]
     fn engine_lines_reach_the_job_and_subscribers_while_it_runs() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let events = cx.subscribe("test");
         let id = scripted(
             cx,
@@ -1265,7 +1224,7 @@ mod tests {
 
     #[test]
     fn a_failed_engine_reports_its_stderr_or_its_silence() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let id = scripted(
             cx,
             "failed",
@@ -1289,7 +1248,7 @@ mod tests {
     /// output open still times out.
     #[test]
     fn an_engine_hanging_with_its_output_open_times_out() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let id = scripted(cx, "hang", HANG);
         let t0 = std::time::Instant::now();
         let job = run(cx, &id, 1).job;
@@ -1304,7 +1263,7 @@ mod tests {
 
     #[test]
     fn a_cancel_mid_run_kills_the_engine() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let id = scripted(cx, "cancel", HANG);
         let t0 = std::time::Instant::now();
         let job = run(cx, &id, 60).job;
@@ -1325,12 +1284,11 @@ mod tests {
     /// Holds the outputs flock of `main.tex` of `id`, as a compile in
     /// another process would, until the file drops.
     fn hold_lock(cx: &Core, id: &str) -> std::fs::File {
-        let o = crate::outputs::outputs_of(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
-        let path = lock_path(&o);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let f = std::fs::File::create(path).unwrap();
-        f.lock().unwrap();
-        f
+        let p = &cx.project(id).unwrap();
+        let o = outputs::outputs_of(p, Utf8UnixPath::new("main.tex")).unwrap();
+        outputs::lock(&o, &CancelToken::new(), &mut || {})
+            .unwrap()
+            .unwrap()
     }
 
     /// A watched project of one main file written long before any job, so
@@ -1338,15 +1296,25 @@ mod tests {
     /// flushes, so its start time precedes any job; its engine runs exit 0.
     fn watched(cx: &Core, name: &str) -> (String, std::path::PathBuf) {
         let id = scripted(cx, name, r#"{"compile": [{"exit": 0}]}"#);
-        let root = crate::fs::session_root(cx, &id).unwrap();
+        let root = cx.roots().get(&id).unwrap();
         std::fs::File::options()
             .write(true)
             .open(root.join("main.tex"))
             .unwrap()
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .unwrap();
-        crate::watch::start(cx, &id).unwrap();
-        assert!(crate::watch::flush(cx, &id).is_some(), "watcher answers");
+        mfw_project::watch::start(
+            &cx.project(&id).unwrap(),
+            cx.watchers(),
+            cx.queues(),
+            cx.owns(),
+            cx.indexes(),
+        )
+        .unwrap();
+        assert!(
+            mfw_project::watch::flush(cx.watchers(), &id).is_some(),
+            "watcher answers"
+        );
         (id, root)
     }
 
@@ -1356,7 +1324,7 @@ mod tests {
     /// always queues. Two cores on one root take turns on the outputs flock.
     #[test]
     fn starts_join_or_queue_and_cores_take_turns() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let (id, root) = watched(cx, "join");
         let lock = hold_lock(cx, &id);
         let a = run(cx, &id, 60);
@@ -1384,7 +1352,7 @@ mod tests {
         drop(lock);
         assert_eq!(compile_status(cx, &h.job), JobStatus::Success);
 
-        crate::watch::stop(cx, &id).unwrap();
+        mfw_project::watch::stop(cx.watchers(), cx.indexes(), &id).unwrap();
         let lock = hold_lock(cx, &id);
         let e = run(cx, &id, 60);
         let f = run(cx, &id, 60);
@@ -1392,7 +1360,7 @@ mod tests {
         drop(lock);
         assert_eq!(compile_status(cx, &f.job), JobStatus::Success);
 
-        let other = &fake_core_on(cx.dirs().clone());
+        let other = &Core::on_fake_engine(cx.dirs().clone());
         let id = scripted(
             cx,
             "turns",
@@ -1402,8 +1370,11 @@ mod tests {
                 r#"{"compile": [{"exit": 0}]}"#
             ),
         );
-        let root = crate::fs::session_root(cx, &id).unwrap();
-        crate::fs::grant_root(other, &id, &root.to_string_lossy()).unwrap();
+        let root = cx.roots().get(&id).unwrap();
+        other
+            .roots()
+            .grant_root(&id, &root.to_string_lossy())
+            .unwrap();
         let first = run(cx, &id, 60).job;
         poll_until(cx, &first, |r| r.lines.iter().any(|l| l == "started"));
         let second = run(other, &id, 60).job;

@@ -303,7 +303,7 @@ const proofsOf = (page) =>
     'fig-youtube': () => document.querySelector('img').naturalWidth > 0,
   };
   for (const colorScheme of ['light', 'dark']) {
-    const { ctx, page } = await open('', { colorScheme });
+    const { ctx, page } = await open('', { colorScheme, reducedMotion: 'reduce' });
     const errors = [];
     const requests = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -334,6 +334,12 @@ const proofsOf = (page) =>
       JSON.stringify([requests, errors]),
     );
     const figure = page.locator('[id="fig-youtube"]');
+    let box = '';
+    await until(async () => {
+      const last = box;
+      box = JSON.stringify(await figure.boundingBox());
+      return box === last && (await figure.evaluate((f) => f.classList.contains('live')));
+    });
     await figure.locator('iframe').first().contentFrame().locator('#player').click();
     check(
       'a click on the thumbnail opens the player',

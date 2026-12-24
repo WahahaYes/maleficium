@@ -6,34 +6,121 @@
 //! One store serves the app and the MCP server; an advisory lock on the
 //! project's history dir serializes writers across processes.
 
-use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::replace::{ReplaceSkipped, ReplaceUndone};
-use maleficium_events::{BatchFile, RecordOutcome, RetentionInfo, Revision, RevisionSkipReason};
+use crate::dirs::hash_root;
+use crate::fs::Project;
+use crate::watch::OwnWrites;
 use mfw_structure::replace::BufferEdit;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 /// Hard cap per file. Oldest revisions are evicted first.
-pub const MAX_REVISIONS_PER_FILE: usize = 50;
+const MAX_REVISIONS_PER_FILE: usize = 50;
 /// Soft cap on summed distinct blob bytes for one project.
-pub const MAX_HISTORY_BYTES_PER_PROJECT: u64 = 256 * 1024 * 1024;
+const MAX_HISTORY_BYTES_PER_PROJECT: u64 = 256 * 1024 * 1024;
 /// Byte-cap eviction never takes a file below this many revisions.
-pub const MIN_REVISIONS_KEPT_PER_FILE: usize = 5;
+const MIN_REVISIONS_KEPT_PER_FILE: usize = 5;
 /// Files larger than this are not snapshotted.
 pub const SNAPSHOT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Replace batches remembered per project, newest kept.
-pub const MAX_BATCHES: usize = 20;
+const MAX_BATCHES: usize = 20;
 
 const FORMAT: u32 = 2;
 
 const UNAVAILABLE: &str = "the revision is not in history";
+
+/// Why a save produced no revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum RevisionSkipReason {
+    NotText,
+    TooLarge,
+    Unchanged,
+    /// The save made the file: there was nothing to keep.
+    NewFile,
+    Unavailable,
+    /// The project's history index exists but cannot be read; it is left
+    /// untouched rather than replaced.
+    IndexUnreadable,
+}
+
+/// One stored revision as it crosses the seam: opaque id, no hash, no path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Revision {
+    pub rev: String,
+    /// Milliseconds since the Unix epoch.
+    pub at: u64,
+    pub bytes: u64,
+    /// The replace batch this revision was taken for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub batch: Option<String>,
+}
+
+/// History caps and what one project currently holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RetentionInfo {
+    pub max_revisions_per_file: u32,
+    pub max_history_bytes_per_project: u64,
+    pub min_revisions_kept_per_file: u32,
+    pub snapshot_max_file_bytes: u64,
+    /// Revisions currently held across the project.
+    pub revisions: u32,
+    /// Summed distinct blob bytes currently held.
+    pub bytes: u64,
+}
+
+/// What recording one revision did: stored (possibly reusing a blob), or
+/// why nothing was stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RecordOutcome {
+    pub stored: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deduped: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<RevisionSkipReason>,
+}
+
+/// One file of a replace batch and the revision holding its prior content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BatchFile {
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
+    pub rev: String,
+}
+
+/// A file a replace undo did not put back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceSkipped {
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
+    pub reason: String,
+}
+
+/// What undoing a replace did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceUndone {
+    /// The files put back on disk.
+    pub restored: Vec<BatchFile>,
+    /// The prior text of the files the caller keeps open.
+    pub edits: Vec<BufferEdit>,
+    /// The files left as they are.
+    pub skipped: Vec<ReplaceSkipped>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Entry {
@@ -167,7 +254,7 @@ fn in_words(reason: RevisionSkipReason) -> String {
 }
 
 /// Refuses content of `len` bytes that history could not keep for `rel`.
-pub(crate) fn check_keepable(rel: &str, len: usize) -> Result<(), String> {
+pub fn check_keepable(rel: &str, len: usize) -> Result<(), String> {
     match ineligible(rel, len as u64) {
         Some(r) => Err(format!("{rel} cannot be kept in history: {}", in_words(r))),
         None => Ok(()),
@@ -206,7 +293,7 @@ fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// One project's history home.
-pub struct Store {
+pub(crate) struct Store {
     dir: PathBuf,
 }
 
@@ -216,16 +303,17 @@ struct Locked {
 }
 
 impl Store {
-    /// The store for a project root: `<data>/maleficium-history/<id>`.
-    pub fn for_root(dirs: &crate::Dirs, root: &Path) -> Store {
+    /// The project's store: `<data>/maleficium-history/<id>`.
+    pub(crate) fn of(p: &Project) -> Store {
         Store::at(
-            dirs.data()
+            p.dirs
+                .data()
                 .join("maleficium-history")
-                .join(super::hash_root(&root.to_string_lossy())),
+                .join(hash_root(&p.root.to_string_lossy())),
         )
     }
 
-    pub fn at(dir: PathBuf) -> Store {
+    fn at(dir: PathBuf) -> Store {
         Store { dir }
     }
 
@@ -300,7 +388,7 @@ impl Store {
         list.push(Entry {
             rev: rev.clone(),
             hash,
-            at: crate::eventlog::now_ms(),
+            at: crate::now_ms(),
             bytes: bytes.len() as u64,
             batch: batch.map(str::to_string),
         });
@@ -377,7 +465,7 @@ impl Store {
         index.batches.insert(
             id.clone(),
             Batch {
-                at: crate::eventlog::now_ms(),
+                at: crate::now_ms(),
                 files: members,
             },
         );
@@ -415,7 +503,7 @@ impl Store {
     }
 
     /// The files of one replace batch; empty for an unknown or evicted batch.
-    pub fn batch_files(&self, batch: &str) -> Vec<BatchFile> {
+    fn batch_files(&self, batch: &str) -> Vec<BatchFile> {
         self.read_index()
             .ok()
             .and_then(|i| i.batches.get(batch).map(|b| b.files.clone()))
@@ -444,22 +532,8 @@ impl Store {
     }
 }
 
-// Session-root adapters: the project is named by its session root id, paths
-// are root-relative.
-
-pub(crate) fn store_of(cx: &Core, root_id: &str) -> Result<Store, String> {
-    Ok(Store::for_root(
-        cx.dirs(),
-        &super::session_root(cx, root_id)?,
-    ))
-}
-
-pub fn record_batch(
-    cx: &Core,
-    root_id: &str,
-    files: &[(String, Vec<u8>)],
-) -> Result<String, String> {
-    store_of(cx, root_id)?.record_batch(files)
+pub fn record_batch(p: &Project, files: &[(String, Vec<u8>)]) -> Result<String, String> {
+    Store::of(p).record_batch(files)
 }
 
 /// One file's revisions, newest first, and what the project's history keeps.
@@ -470,30 +544,33 @@ pub struct FileRevisions {
     pub retention: RetentionInfo,
 }
 
-pub fn list(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Vec<Revision> {
-    store_of(cx, root_id)
-        .map(|s| s.list(rel.as_str()))
-        .unwrap_or_default()
+pub fn list(p: &Project, rel: &Utf8UnixPath) -> Vec<Revision> {
+    Store::of(p).list(rel.as_str())
 }
 
-pub fn get(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String> {
-    let bytes = store_of(cx, root_id)?.get(rel.as_str(), rev);
+pub fn get(p: &Project, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String> {
+    let bytes = Store::of(p).get(rel.as_str(), rev);
     bytes.ok_or_else(|| UNAVAILABLE.to_string())
 }
 
 /// Write a revision back to its file, snapshotting what is on disk first so the
 /// restore is itself undoable: refused when history cannot keep that. Returns
 /// the restored bytes.
-pub fn restore(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String> {
-    let store = store_of(cx, root_id)?;
-    let abs = super::resolve_write(cx, root_id, rel.as_str())?;
+pub fn restore(
+    p: &Project,
+    own: &OwnWrites,
+    rel: &Utf8UnixPath,
+    rev: &str,
+) -> Result<Vec<u8>, String> {
+    let store = Store::of(p);
+    let abs = crate::fs::resolve_write(p, rel.as_str())?;
     let bytes = store.get(rel.as_str(), rev).ok_or(UNAVAILABLE)?;
     let current = crate::fs::read_there(&abs)
         .map_err(|e| format!("cannot read what the restore would replace: {e}"))?;
     if let Some(current) = &current {
         store.keep(rel.as_str(), current).map_err(not_kept)?;
     }
-    crate::fs::write_over(cx, root_id, rel.as_str(), current.as_deref(), &bytes, true)?;
+    crate::fs::write_over(p, own, rel.as_str(), current.as_deref(), &bytes, true)?;
     Ok(bytes)
 }
 
@@ -501,12 +578,12 @@ pub fn restore(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Resul
 /// `keep_open`, whose text comes back in `edits` for the caller's buffers. A
 /// file that cannot be put back is left as it is and named in `skipped`.
 pub fn restore_batch(
-    cx: &Core,
-    root_id: &str,
+    p: &Project,
+    own: &OwnWrites,
     batch: &str,
     keep_open: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceUndone, String> {
-    let files = store_of(cx, root_id)?.batch_files(batch);
+    let files = Store::of(p).batch_files(batch);
     if files.is_empty() {
         return Err(format!("unknown replace batch: {}", batch));
     }
@@ -518,9 +595,9 @@ pub fn restore_batch(
     for f in files {
         let open = keep_open.contains(&f.rel);
         let prior = if open {
-            get(cx, root_id, &f.rel, &f.rev)
+            get(p, &f.rel, &f.rev)
         } else {
-            restore(cx, root_id, &f.rel, &f.rev)
+            restore(p, own, &f.rel, &f.rev)
         };
         match prior {
             Err(reason) => done.skipped.push(ReplaceSkipped { rel: f.rel, reason }),
@@ -534,11 +611,8 @@ pub fn restore_batch(
     Ok(done)
 }
 
-pub fn retention(cx: &Core, root_id: &str) -> RetentionInfo {
-    match store_of(cx, root_id) {
-        Ok(s) => s.retention(),
-        Err(_) => Store::at(PathBuf::new()).retention(),
-    }
+pub fn retention(p: &Project) -> RetentionInfo {
+    Store::of(p).retention()
 }
 
 #[cfg(test)]
@@ -689,13 +763,11 @@ mod tests {
 
     #[test]
     fn restore_snapshots_current_content_first() {
-        let cx = &Core::default();
-        let dir = crate::test_scratch::dir("restore");
-        std::fs::create_dir_all(&dir).unwrap();
-        let (_, id) = crate::grant_project(cx, &dir.to_string_lossy()).unwrap();
-        let s = store_of(cx, &id).unwrap();
+        let own = &OwnWrites::default();
+        let (p, dir) = &crate::test_scratch::project("restore", &[]);
+        let s = Store::of(p);
         let abs = dir.join("main.tex");
-        let restore = |rev: &str| restore(cx, &id, Utf8UnixPath::new("main.tex"), rev);
+        let restore = |rev: &str| restore(p, own, Utf8UnixPath::new("main.tex"), rev);
         s.record("main.tex", b"old");
         std::fs::write(&abs, b"new unsaved-to-history").unwrap();
         assert_eq!(restore("1").unwrap(), b"old");

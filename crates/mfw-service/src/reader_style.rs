@@ -12,9 +12,9 @@
 //! A refusal is a plain message for the export's warnings; the page then
 //! keeps the theme alone.
 
-use crate::guard;
 use crate::widgets::joined;
 use base64::Engine as _;
+use mfw_project::guard;
 use std::path::{Path, PathBuf};
 
 /// What the stylesheet may not contain, with the reason a refusal gives.
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn a_stylesheet_loads_and_refusals_name_the_reason() {
-        let dir = crate::test_scratch::dir("reader-style");
+        let dir = mfw_project::test_scratch::dir("reader-style");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("proj/paper")).unwrap();
         std::fs::create_dir_all(dir.join("shared")).unwrap();

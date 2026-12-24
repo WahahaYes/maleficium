@@ -1,0 +1,40 @@
+[package]
+name = "mfw-project"
+version = "0.1.0"
+license = "AGPL-3.0-only"
+edition = "2024"
+rust-version.workspace = true
+description = "A LaTeX project on disk: its files, history, watcher and index, the engine and its outputs (no Tauri)"
+
+[features]
+# Scratch dirs and the fake engine for tests in dependent crates.
+test-support = ["dep:libc"]
+
+[dependencies]
+dunce = "1.0.5"
+mfw-structure = { path = "../mfw-structure" }
+# The file watcher (one notify thread per project).
+notify = "9"
+schemars = "1.2.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.1"
+ts-rs = "12.0.1"
+# Project-relative paths: `/`-separated on every OS.
+typed-path = { version = "0.13.0", features = ["serde"] }
+libc = { version = "0.2.189", optional = true }
+
+# Tree kill: the child's process group.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.189"
+
+# Tree kill: a kill-on-close job object; CREATE_NO_WINDOW.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+libc = "0.2.189"

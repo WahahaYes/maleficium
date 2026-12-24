@@ -108,7 +108,7 @@ fn valid_folder(name: &str) -> Result<(), String> {
         || name.len() > 120
         || name.starts_with('.')
         || name.contains(['/', '\\', '\0'])
-        || crate::fs::check_spelling(name, cfg!(windows)).is_err();
+        || mfw_project::fs::check_spelling(name, cfg!(windows)).is_err();
     (!bad)
         .then_some(())
         .ok_or_else(|| format!("not a usable folder name: {name:?}"))
@@ -214,8 +214,8 @@ pub fn add_interactive_package(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<String, String> {
-    let rel = crate::fs::main_dir(main_rel).join(INTERACTIVE_PACKAGE);
-    let abs = crate::fs::resolve_write(cx, root_id, rel.as_str())?;
+    let rel = mfw_project::fs::main_dir(main_rel).join(INTERACTIVE_PACKAGE);
+    let abs = mfw_project::fs::resolve_write(&cx.project(root_id)?, rel.as_str())?;
     let bytes = interactive_package()?;
     let mut f = match std::fs::OpenOptions::new()
         .write(true)
@@ -229,7 +229,7 @@ pub fn add_interactive_package(
         Err(e) => return Err(format!("could not add {rel}: {e}")),
     };
     std::io::Write::write_all(&mut f, bytes).map_err(|e| format!("could not add {rel}: {e}"))?;
-    crate::watch::mark_written(cx, &abs, bytes);
+    cx.owns().mark_written(&abs, bytes);
     Ok(rel.into_string())
 }
 
@@ -238,7 +238,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = crate::test_scratch::dir(&format!("tpl-{name}"));
+        let d = mfw_project::test_scratch::dir(&format!("tpl-{name}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         dunce::canonicalize(&d).unwrap()
@@ -372,7 +372,7 @@ mod tests {
         let cx = &Core::default();
         let dir = tmp("add-package");
         std::fs::create_dir_all(dir.join("paper")).unwrap();
-        let (canon, id) = crate::grant_project(cx, &dir.to_string_lossy()).unwrap();
+        let (canon, id) = cx.roots().grant_project(&dir.to_string_lossy()).unwrap();
 
         assert_eq!(
             add_interactive_package(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap(),

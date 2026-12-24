@@ -25,8 +25,8 @@
 //! output uses are made here from a content hash, never from the author's text.
 //! The format is decided by the file's magic bytes, not its name.
 
-use crate::guard;
 use base64::Engine;
+use mfw_project::guard;
 use mfw_structure::patterns;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;

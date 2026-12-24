@@ -1,9 +1,10 @@
-//! SyncTeX queries against explicit session roots. The one implementation:
-//! the Tauri command and the MCP tool are thin adapters over it. Callers name
-//! a main file and a source file by root-relative path; the pdf and outdir
-//! are derived here, and results cross back as root-relative paths.
+//! SyncTeX queries on a project's compiled pdf. Callers name a main file and
+//! a source file by root-relative path; the pdf and outdir are derived here,
+//! and results are root-relative paths too.
 
-use crate::Core;
+use crate::Project;
+use crate::engine::EngineCfg;
+use crate::outputs::outputs_of;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
@@ -39,14 +40,13 @@ struct Query {
 }
 
 /// Resolve the main file inside the root and require its compiled output.
-fn query_for(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Query, String> {
-    let root = super::fs::session_root(cx, root_id)?;
-    let out = super::outputs_of(cx, root_id, main_rel)?;
+fn query_for(p: &Project, main_rel: &Utf8UnixPath) -> Result<Query, String> {
+    let out = outputs_of(p, main_rel)?;
     if !out.outdir.join(&out.pdf_name).is_file() {
         return Err(format!("no compiled output for {}", main_rel));
     }
     Ok(Query {
-        root,
+        root: p.root.clone(),
         main_dir: out.dir,
         outdir: out.outdir,
         pdf_name: out.pdf_name,
@@ -58,8 +58,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The engine's `synctex` subcommand run in `dir`: its last 500 stdout
 /// lines, newest first.
-fn run_sidecar(cx: &Core, dir: &Path, args: &[String]) -> Result<String, String> {
-    let engine = cx.engine();
+fn run_sidecar(engine: &EngineCfg, dir: &Path, args: &[String]) -> Result<String, String> {
     let mut spec = ChildSpec::new(engine.require_exe()?, dir);
     spec.args = std::iter::once("synctex".into())
         .chain(args.iter().map(Into::into))
@@ -130,18 +129,18 @@ fn parse_inverse(text: &str, root: &Path, main_dir: &Path) -> InverseHit {
 
 /// Forward (editor → PDF): the page showing `line` of `tex_rel`.
 pub fn forward(
-    cx: &Core,
-    root_id: &str,
+    p: &Project,
+    engine: &EngineCfg,
     main_rel: &Utf8UnixPath,
     tex_rel: &Utf8UnixPath,
     line: u32,
 ) -> Result<ForwardHit, String> {
-    let q = query_for(cx, root_id, main_rel)?;
-    let tex = super::fs::resolve_in(cx, root_id, tex_rel.as_str())?;
+    let q = query_for(p, main_rel)?;
+    let tex = crate::fs::resolve_in(p, tex_rel.as_str())?;
     // CWD=outdir with the bare pdf name: an absolute `-o` resolves the `-i`
     // tag against the wrong file table. The gz stores absolute Input paths.
     let text = run_sidecar(
-        cx,
+        engine,
         &q.outdir,
         &[
             "view".to_string(),
@@ -156,17 +155,17 @@ pub fn forward(
 
 /// Inverse (PDF → editor): the source line at a position on `page`.
 pub fn inverse(
-    cx: &Core,
-    root_id: &str,
+    p: &Project,
+    engine: &EngineCfg,
     main_rel: &Utf8UnixPath,
     page: u32,
     x: f32,
     y: f32,
 ) -> Result<InverseHit, String> {
-    let q = query_for(cx, root_id, main_rel)?;
+    let q = query_for(p, main_rel)?;
     // The tool resolves `<pdf>.synctex.gz` relative to CWD.
     let text = run_sidecar(
-        cx,
+        engine,
         &q.outdir,
         &[
             "edit".to_string(),
@@ -180,33 +179,20 @@ pub fn inverse(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn grant_tmp(cx: &Core, name: &str) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("sync-{}", name));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let canon = dunce::canonicalize(&dir).unwrap();
-        let id = format!("sync-{}", name);
-        crate::fs::grant_root(cx, &id, &canon.to_string_lossy()).unwrap();
-        (id, canon)
-    }
+    use crate::test_scratch::project;
 
     #[test]
     fn query_requires_a_compiled_main_inside_the_root() {
-        let cx = &Core::default();
-        let (id, root) = grant_tmp(cx, "query");
+        let (p, root) = &project("sync-query", &[]);
         std::fs::write(root.join("main.tex"), "x").unwrap();
         for bad in crate::test_scratch::escapes() {
-            assert!(query_for(cx, &id, Utf8UnixPath::new(bad)).is_err(), "{bad}");
+            assert!(query_for(p, Utf8UnixPath::new(bad)).is_err(), "{bad}");
         }
-        assert!(query_for(cx, &id, Utf8UnixPath::new("missing.tex")).is_err());
-        assert!(query_for(cx, "unknown-root", Utf8UnixPath::new("main.tex")).is_err());
-        let err = query_for(cx, &id, Utf8UnixPath::new("main.tex"))
-            .err()
-            .unwrap();
+        assert!(query_for(p, Utf8UnixPath::new("missing.tex")).is_err());
+        let err = query_for(p, Utf8UnixPath::new("main.tex")).err().unwrap();
         assert!(err.contains("no compiled output"), "{}", err);
 
-        let out = crate::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        let out = outputs_of(p, Utf8UnixPath::new("main.tex")).unwrap();
         std::fs::create_dir_all(&out.outdir).unwrap();
         std::fs::write(out.outdir.join(&out.pdf_name), "%PDF").unwrap();
         let mut bads = crate::test_scratch::escapes();
@@ -220,8 +206,8 @@ mod tests {
         }
         let ask = |rel| {
             forward(
-                cx,
-                &id,
+                p,
+                &EngineCfg::default(),
                 Utf8UnixPath::new("main.tex"),
                 Utf8UnixPath::new(rel),
                 1,
@@ -249,22 +235,21 @@ mod tests {
 
     #[test]
     fn inverse_parse_returns_root_relative_paths() {
-        let cx = &Core::default();
-        let (_, root) = grant_tmp(cx, "inv");
+        let (_, root) = &project("sync-inv", &[]);
         std::fs::create_dir_all(root.join("ch")).unwrap();
         std::fs::write(root.join("ch/a.tex"), "x").unwrap();
         let abs = root.join("ch/a.tex");
         let text = format!("Line:7\nInput:{}\n", abs.display());
         assert_eq!(
-            parse_inverse(&text, &root, &root),
+            parse_inverse(&text, root, root),
             InverseHit {
                 rel_path: Some("ch/a.tex".into()),
                 line: Some(7)
             }
         );
-        let rel = parse_inverse("Input:./ch/a.tex\nLine:2", &root, &root);
+        let rel = parse_inverse("Input:./ch/a.tex\nLine:2", root, root);
         assert_eq!(rel.rel_path.as_deref(), Some(Utf8UnixPath::new("ch/a.tex")));
-        let outside = parse_inverse("Input:/etc/hostname\nLine:1", &root, &root);
+        let outside = parse_inverse("Input:/etc/hostname\nLine:1", root, root);
         assert_eq!(
             outside,
             InverseHit {
@@ -273,7 +258,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_inverse("", &root, &root),
+            parse_inverse("", root, root),
             InverseHit {
                 rel_path: None,
                 line: None

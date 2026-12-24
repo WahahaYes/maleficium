@@ -6,13 +6,15 @@
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
 use maleficium_core::bundle::{self, BundleDest, BundleExported, BundleProfile, BundleWarningKind};
-use maleficium_core::proc::CancelToken;
 use maleficium_core::widgets::{
     self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
 };
-use maleficium_core::{
-    CompileOutcome, Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of,
-};
+use maleficium_core::{CompileOutcome, Core, CoreConfig, compile};
+use mfw_project::Dirs;
+use mfw_project::dirs::env_path;
+use mfw_project::engine::EngineCfg;
+use mfw_project::outputs::{out_dir_for, outputs_of};
+use mfw_project::proc::CancelToken;
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict};
@@ -112,7 +114,7 @@ fn path(rel: &str) -> &Utf8UnixPath {
 
 /// `rel`'s compile outputs, extension left off: `<outdir>/<stem>`.
 fn out(cx: &Core, id: &str, rel: &str) -> PathBuf {
-    let o = outputs_of(cx, id, path(rel)).unwrap();
+    let o = outputs_of(&cx.project(id).unwrap(), path(rel)).unwrap();
     o.outdir.join(o.main_file.trim_end_matches(".tex"))
 }
 
@@ -235,8 +237,10 @@ fn fixture_papers() {
         std::fs::create_dir_all(&d).unwrap();
         dunce::canonicalize(d).unwrap()
     });
+    let data = scratch.join("data");
+    let cache = env_path("MFW_CACHE_DIR").unwrap_or_else(|| data.join("cache"));
     let cx = Core::new(CoreConfig {
-        dirs: os_dirs(Some(&scratch.join("data"))),
+        dirs: Dirs::new(&data, &cache),
         engine: EngineCfg::from_env(),
         mode: maleficium_core::session::SessionMode::Private,
     });
@@ -264,7 +268,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     std::fs::create_dir_all(&shared).unwrap();
     std::fs::copy(root.join("figures/demo.png"), shared.join("still.png")).unwrap();
     let before = walk(root, None);
-    let granted = maleficium_core::grant_root(cx, IP, &root.to_string_lossy());
+    let granted = cx.roots().grant_root(IP, &root.to_string_lossy());
     check! {c, "grant project root", granted.as_deref() == Ok(root), granted}
     let same = std::fs::read(root.join("maleficium-interactive.sty")).unwrap()
         == std::fs::read(sty()).unwrap();
@@ -555,7 +559,9 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     );
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
     let before = walk(root, None);
-    maleficium_core::grant_root(cx, "pg", &root.to_string_lossy()).unwrap();
+    cx.roots()
+        .grant_root("pg", &root.to_string_lossy())
+        .unwrap();
     let (r, text) = compile(cx, "pg", "main.tex");
     check! {c, "playground compiles", r.failure.is_none() && r.pdf_path.is_some(), text}
     let out = out(cx, "pg", "main.tex");

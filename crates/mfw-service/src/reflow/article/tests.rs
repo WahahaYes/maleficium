@@ -245,7 +245,7 @@ fn macro_names_come_from_the_first_macro_or_the_raw_text() {
 
 #[test]
 fn folder_figures_are_files_beside_the_page() {
-    let dir = crate::test_scratch::dir("article-folder");
+    let dir = mfw_project::test_scratch::dir("article-folder");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let a = build_with(FIXTURE, SIDECAR, figures::Mode::Folder { dir: dir.clone() });

@@ -64,14 +64,14 @@ fn run_in(cx: &Core, tool: &str, value: Value) -> Result<Value, String> {
 /// engine runs play `script`.
 fn project(name: &str, script: &str) -> (Core, String, std::path::PathBuf) {
     let cx = Core::new(maleficium_core::CoreConfig {
-        dirs: maleficium_core::Dirs::scratch(),
-        engine: maleficium_core::EngineCfg {
-            exe: Some(maleficium_core::testing::fake_engine()),
+        dirs: mfw_project::Dirs::scratch(),
+        engine: mfw_project::engine::EngineCfg {
+            exe: Some(mfw_project::testing::fake_engine()),
             ..Default::default()
         },
         mode: maleficium_core::session::SessionMode::Private,
     });
-    let dir = maleficium_core::test_scratch::dir(name);
+    let dir = mfw_project::test_scratch::dir(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.tex"), "\\section{Hi}\n").unwrap();
     std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
@@ -246,7 +246,7 @@ fn every_action_answers() {
     .map(|line| line.to_string())
     .join("\n");
     let (cx, id, dir) = project("mcp-every", &script);
-    let out = maleficium_core::test_scratch::dir("mcp-every-out");
+    let out = mfw_project::test_scratch::dir("mcp-every-out");
     std::fs::create_dir_all(&out).unwrap();
     let mut answered = Vec::new();
     // A call with `rootId` and, where the action takes one, `mainRel`.

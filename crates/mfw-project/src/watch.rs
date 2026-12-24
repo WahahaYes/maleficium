@@ -1,16 +1,13 @@
-//! Core-owned file watcher: one `notify` thread per session root feeding
-//! the index and queuing external-change events for attached adapters.
+//! The file watcher: one `notify` thread per project, which feeds the index
+//! and queues external changes for whoever polls.
 //!
-//! The thread resolves every batch against the session root, re-reads the
-//! index entries (`index::touch`), then drops echoes of core's own writes —
-//! every core mutating op marks what it left on disk — and queues the rest.
-//! Adapters drain the queue: the desktop frontend polls `watch_poll` on a
-//! timer, the future HTTP adapter the same way. Each thread also records
-//! when it last saw a shown path change, and `flush` processes its pending
-//! batch on demand, so a compile start can tell whether a running job is
-//! still current (`compile::start`). Processes without a watcher
-//! (MCP calls) never go stale either: index reads stat-walk the root unless
-//! a watcher keeps it current, so the MCP index stays fresh without the app.
+//! The thread resolves every batch against the project's root, re-reads the
+//! index entries (`live::touch`), then drops the echoes of our own
+//! writes ([`OwnWrites`]: every change made here marks what it left on disk)
+//! and queues the rest for [`poll`]. Each thread also records when it last saw
+//! a shown path change, and [`flush`] processes its pending batch on demand,
+//! so a caller can tell whether anything changed since a given time. Without a
+//! watcher the index does not go stale either: its reads stat-walk the root.
 //!
 //! Docker bind mounts (xp.2 risk): inotify does not cross Docker Desktop's
 //! file-sharing boundary, so a watcher inside the container misses host
@@ -26,14 +23,22 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, SystemTime};
 use typed_path::Utf8UnixPathBuf;
 
-use maleficium_events::WatchChange;
 use notify::event::{ModifyKind, RenameMode};
 use notify::{Config, Event, EventKind, PollWatcher, RecommendedWatcher, Watcher};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
-use crate::Core;
+use crate::fs::Project;
+use crate::live::{self, Indexes};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum WatchChange {
+    Create,
+    Modify,
+    Delete,
+}
 
 /// One queued change: the root-relative path and what happened to it.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -55,13 +60,13 @@ enum Sig {
     Absent,
 }
 
-/// Expected disk state by normalized absolute path.
-#[derive(Default)]
-pub(crate) struct OwnWrites(Mutex<HashMap<String, Sig>>);
+/// Expected disk state by normalized absolute path. Clones share it.
+#[derive(Clone, Default)]
+pub struct OwnWrites(Arc<Mutex<HashMap<String, Sig>>>);
 
-/// The live watcher threads, by session root id.
+/// The live watcher threads, by project id.
 #[derive(Default)]
-pub(crate) struct Watchers(Mutex<HashMap<String, Live>>);
+pub struct Watchers(Mutex<HashMap<String, Live>>);
 
 /// One root's watcher thread: its stop flag and its inbox.
 struct Live {
@@ -77,9 +82,10 @@ enum Msg {
     Flush(mpsc::Sender<SystemTime>),
 }
 
-/// Queued external changes by session root id, drained by `poll`.
-#[derive(Default)]
-pub(crate) struct Queues(Mutex<HashMap<String, VecDeque<WatchEvent>>>);
+/// Queued external changes by project id, drained by `poll`. Clones share
+/// them.
+#[derive(Clone, Default)]
+pub struct Queues(Arc<Mutex<HashMap<String, VecDeque<WatchEvent>>>>);
 
 /// Batches settle this long after the last raw event before processing.
 const DEBOUNCE_MS: u64 = 250;
@@ -124,52 +130,50 @@ fn sig_of(path: &Path) -> Sig {
     }
 }
 
-/// We wrote `bytes` to `abs`.
-pub fn mark_written(cx: &Core, abs: &Path, bytes: &[u8]) {
-    own_of(cx)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key_of(abs), Sig::File(hex(bytes)));
-}
-
-/// We removed `abs`.
-pub fn mark_removed(cx: &Core, abs: &Path) {
-    own_of(cx)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key_of(abs), Sig::Absent);
-}
-
-/// An own change we did not write byte by byte: record what `abs` holds now.
-pub fn mark_settled(cx: &Core, abs: &Path) {
-    let sig = sig_of(abs);
-    own_of(cx)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key_of(abs), sig);
-}
-
-fn own_of(cx: &Core) -> &Mutex<HashMap<String, Sig>> {
-    &cx.owns().0
-}
-
-/// True while `abs` on disk is still exactly what we left there.
-pub fn is_echo(cx: &Core, abs: &Path) -> bool {
-    let key = key_of(abs);
-    let want = match own_of(cx).lock().map(|o| o.get(&key).cloned()) {
-        Ok(Some(w)) => w,
-        _ => return false,
-    };
-    if sig_of(abs) == want {
-        return true;
+impl OwnWrites {
+    /// We wrote `bytes` to `abs`.
+    pub fn mark_written(&self, abs: &Path, bytes: &[u8]) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key_of(abs), Sig::File(hex(bytes)));
     }
-    // A newer own write may have replaced the record meanwhile: keep that one.
-    if let Ok(mut o) = own_of(cx).lock()
-        && o.get(&key) == Some(&want)
-    {
-        o.remove(&key);
+
+    /// We removed `abs`.
+    pub(crate) fn mark_removed(&self, abs: &Path) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key_of(abs), Sig::Absent);
     }
-    false
+
+    /// An own change we did not write byte by byte: record what `abs` holds now.
+    pub(crate) fn mark_settled(&self, abs: &Path) {
+        let sig = sig_of(abs);
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key_of(abs), sig);
+    }
+
+    /// True while `abs` on disk is still exactly what we left there.
+    fn is_echo(&self, abs: &Path) -> bool {
+        let key = key_of(abs);
+        let want = match self.0.lock().map(|o| o.get(&key).cloned()) {
+            Ok(Some(w)) => w,
+            _ => return false,
+        };
+        if sig_of(abs) == want {
+            return true;
+        }
+        // A newer own write may have replaced the record meanwhile: keep that one.
+        if let Ok(mut o) = self.0.lock()
+            && o.get(&key) == Some(&want)
+        {
+            o.remove(&key);
+        }
+        false
+    }
 }
 
 /// Which watcher implementation a root gets.
@@ -192,20 +196,32 @@ fn mode_from_env() -> Mode {
 
 /// Start tracking `root_id`: a watcher thread feeds the index and queues
 /// external changes. Idempotent: a live root reports success.
-pub fn start(cx: &Core, root_id: &str) -> Result<(), String> {
-    start_with_mode(cx, root_id, mode_from_env())
+pub fn start(
+    p: &Project,
+    watchers: &Watchers,
+    queues: &Queues,
+    own: &OwnWrites,
+    indexes: &Indexes,
+) -> Result<(), String> {
+    start_with_mode(p, watchers, queues, own, indexes, mode_from_env())
 }
 
-fn start_with_mode(cx: &Core, root_id: &str, mode: Mode) -> Result<(), String> {
-    let root = super::fs::session_root(cx, root_id)?;
+fn start_with_mode(
+    p: &Project,
+    watchers: &Watchers,
+    queues: &Queues,
+    own: &OwnWrites,
+    indexes: &Indexes,
+    mode: Mode,
+) -> Result<(), String> {
+    let (root_id, root) = (p.id, &p.root);
     if !root.is_dir() {
         return Err(format!("project root not a directory: {}", root.display()));
     }
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<Msg>();
     {
-        let mut live = cx
-            .watchers()
+        let mut live = watchers
             .0
             .lock()
             .map_err(|_| "watcher registry poisoned".to_string())?;
@@ -238,37 +254,41 @@ fn start_with_mode(cx: &Core, root_id: &str, mode: Mode) -> Result<(), String> {
                 .map_err(|e| format!("watch failed for {}: {}", root.display(), e))?,
         ),
     };
-    if let Err(e) = watcher.watch(&root, notify::RecursiveMode::Recursive) {
-        cx.watchers().0.lock().ok().map(|mut l| l.remove(root_id));
+    if let Err(e) = watcher.watch(root, notify::RecursiveMode::Recursive) {
+        watchers.0.lock().ok().map(|mut l| l.remove(root_id));
         return Err(format!("watch failed for {}: {}", root.display(), e));
     }
-    let cx2 = cx.clone();
-    let id = root_id.to_string();
-    let thread_root = root.clone();
+    let (id, thread_root, dirs) = (root_id.to_string(), root.clone(), p.dirs.clone());
+    let (queues, own, thread_indexes) = (queues.clone(), own.clone(), indexes.clone());
     std::thread::Builder::new()
         .name(format!("maleficium-watch-{root_id}"))
-        .spawn(move || run_loop(&cx2, &id, &thread_root, &stop, rx, watcher))
+        .spawn(move || {
+            let p = Project {
+                id: &id,
+                root: thread_root,
+                dirs: &dirs,
+            };
+            run_loop(&p, &queues, &own, &thread_indexes, &stop, rx, watcher)
+        })
         .map_err(|e| {
-            cx.watchers().0.lock().ok().map(|mut l| l.remove(root_id));
+            watchers.0.lock().ok().map(|mut l| l.remove(root_id));
             format!("watch failed for {}: {}", root.display(), e)
         })?;
     // The watcher keeps the index current from here on, so reads skip the
     // stat walk until it stops.
-    if let Err(e) = super::index::set_watched(cx, root_id, true) {
+    if let Err(e) = live::set_watched(indexes, root_id, true) {
         eprintln!("index for {root_id} not marked watched, reads keep walking: {e}");
     }
     Ok(())
 }
 
-/// Drain the queued external changes for `root_id`.
-pub fn poll(cx: &Core, root_id: &str) -> Result<Vec<WatchEvent>, String> {
-    super::fs::session_root(cx, root_id)?;
-    Ok(cx
-        .queues()
+/// Drain the queued external changes of the project.
+pub fn poll(p: &Project, queues: &Queues) -> Result<Vec<WatchEvent>, String> {
+    Ok(queues
         .0
         .lock()
         .map_err(|_| "watch queue poisoned".to_string())?
-        .remove(root_id)
+        .remove(p.id)
         .unwrap_or_default()
         .into())
 }
@@ -276,29 +296,30 @@ pub fn poll(cx: &Core, root_id: &str) -> Result<Vec<WatchEvent>, String> {
 /// Process `root_id`'s pending batch now and return when its watcher last
 /// saw a shown path change; `None` when no watcher runs for it (or it did
 /// not answer).
-pub(crate) fn flush(cx: &Core, root_id: &str) -> Option<SystemTime> {
-    let inbox = cx.watchers().0.lock().ok()?.get(root_id)?.inbox.clone();
+pub fn flush(watchers: &Watchers, root_id: &str) -> Option<SystemTime> {
+    let inbox = watchers.0.lock().ok()?.get(root_id)?.inbox.clone();
     let (ack, acked) = mpsc::channel();
     inbox.send(Msg::Flush(ack)).ok()?;
     acked.recv_timeout(Duration::from_secs(2)).ok()
 }
 
 /// Stop tracking `root_id`. Idempotent: an untracked root reports success.
-pub fn stop(cx: &Core, root_id: &str) -> Result<(), String> {
-    if let Ok(mut live) = cx.watchers().0.lock() {
+pub fn stop(watchers: &Watchers, indexes: &Indexes, root_id: &str) -> Result<(), String> {
+    if let Ok(mut live) = watchers.0.lock() {
         // The flag outlives the registry entry: the thread exits on its
         // next tick even though no new batch will ever queue for this root.
         if let Some(w) = live.remove(root_id) {
             w.stop.store(true, Ordering::Relaxed);
         }
     }
-    super::index::set_watched(cx, root_id, false)
+    live::set_watched(indexes, root_id, false)
 }
 
 fn run_loop(
-    cx: &Core,
-    root_id: &str,
-    root: &Path,
+    p: &Project,
+    queues: &Queues,
+    own: &OwnWrites,
+    indexes: &Indexes,
     stop: &AtomicBool,
     rx: mpsc::Receiver<Msg>,
     _watcher: Box<dyn notify::Watcher + Send>,
@@ -307,7 +328,7 @@ fn run_loop(
     let mut last = std::time::Instant::now();
     let mut last_change = SystemTime::now();
     let mut process = |pending: &mut Vec<Event>| {
-        if process_batch(cx, root_id, root, std::mem::take(pending)) {
+        if process_batch(p, queues, own, indexes, std::mem::take(pending)) {
             last_change = SystemTime::now();
         }
         last_change
@@ -345,7 +366,14 @@ fn change_of(kind: &EventKind) -> Option<WatchChange> {
 }
 
 /// Apply one batch; true when it changed a shown path.
-fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) -> bool {
+fn process_batch(
+    p: &Project,
+    queues: &Queues,
+    own: &OwnWrites,
+    indexes: &Indexes,
+    events: Vec<Event>,
+) -> bool {
+    let (root_id, root) = (p.id, &p.root);
     // Collapse the burst to the latest change per path (order: first seen).
     let mut order: Vec<String> = Vec::new();
     let mut kinds: HashMap<String, WatchChange> = HashMap::new();
@@ -362,10 +390,7 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) -> b
             ev.kind,
             EventKind::Modify(ModifyKind::Name(RenameMode::Both))
         ) {
-            let mut rels = ev
-                .paths
-                .iter()
-                .filter_map(|p| crate::index::rel_of(root, p));
+            let mut rels = ev.paths.iter().filter_map(|p| live::rel_of(root, p));
             match (rels.next(), rels.next()) {
                 (Some(from), Some(to)) => {
                     note(from, WatchChange::Delete);
@@ -381,11 +406,7 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) -> b
         let Some(change) = change_of(&ev.kind) else {
             continue;
         };
-        for rel in ev
-            .paths
-            .iter()
-            .filter_map(|p| crate::index::rel_of(root, p))
-        {
+        for rel in ev.paths.iter().filter_map(|p| live::rel_of(root, p)) {
             // A lone rename side still reads as what it is: a source that
             // no longer resolves, or a target that just appeared.
             let change = match (&ev.kind, &change) {
@@ -401,16 +422,16 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) -> b
     }
     let shown = order
         .iter()
-        .any(|rel| !rel.split('/').any(crate::is_hidden_name));
+        .any(|rel| !rel.split('/').any(crate::fs::is_hidden_name));
     // Every change, own writes included, is what the disk now holds.
     let abs: Vec<String> = order
         .iter()
         .map(|rel| root.join(rel).to_string_lossy().into_owned())
         .collect();
-    if let Err(e) = super::index::touch(cx, root_id, &abs) {
+    if let Err(e) = live::touch(p, indexes, &abs) {
         eprintln!("index for {root_id} missed {} changes: {e}", abs.len());
     }
-    let Ok(mut queued) = cx.queues().0.lock() else {
+    let Ok(mut queued) = queues.0.lock() else {
         return shown;
     };
     let queue = queued.entry(root_id.to_string()).or_default();
@@ -419,12 +440,12 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) -> b
             continue;
         };
         // Echoes of our own writes: the disk still holds what we wrote.
-        if is_echo(cx, &root.join(&rel)) {
+        if own.is_echo(&root.join(&rel)) {
             continue;
         }
         // Hidden paths (build outputs, version control) are never shown, so a
         // change there is nothing to react to.
-        if rel.split('/').any(crate::is_hidden_name) {
+        if rel.split('/').any(crate::fs::is_hidden_name) {
             continue;
         }
         queue.push_back(WatchEvent {
@@ -441,105 +462,126 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use crate::test_scratch::project;
     use typed_path::Utf8UnixPath;
 
-    fn grant_tmp(cx: &Core, name: &str) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("watch-{}", name));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let canon = dunce::canonicalize(&dir).unwrap();
-        let id = format!("w-{}", name);
-        super::super::grant_root(cx, &id, &canon.to_string_lossy()).unwrap();
-        (id, canon)
+    /// The registries of one session.
+    #[derive(Default)]
+    struct Session {
+        watchers: Watchers,
+        queues: Queues,
+        own: OwnWrites,
+        indexes: Indexes,
+    }
+
+    impl Session {
+        fn start(&self, p: &Project, mode: Mode) {
+            let (watchers, queues) = (&self.watchers, &self.queues);
+            start_with_mode(p, watchers, queues, &self.own, &self.indexes, mode).unwrap();
+        }
+
+        fn poll(&self, p: &Project) -> Vec<WatchEvent> {
+            poll(p, &self.queues).unwrap()
+        }
+
+        fn save(&self, p: &Project, rel: &str, text: &[u8], base: Option<&[u8]>) {
+            crate::fs::save(p, &self.own, Utf8UnixPath::new(rel), text, base).unwrap();
+        }
+
+        fn stop(&self, p: &Project) {
+            stop(&self.watchers, &self.indexes, p.id).unwrap();
+        }
+
+        fn assert_indexed(&self, p: &Project, rel: &str, text: &str) {
+            live::with(p, &self.indexes, |l| {
+                assert_eq!(l.index.get(rel).unwrap().text, Some(text));
+            })
+            .unwrap();
+        }
     }
 
     /// Drain `poll` until `want` appears or the budget runs out (watcher
     /// threads and OS event delivery are timing, not logic).
-    fn poll_until(cx: &Core, id: &str, want: &str, tries: u32) -> Vec<WatchEvent> {
+    fn poll_until(s: &Session, p: &Project, want: &str, tries: u32) -> Vec<WatchEvent> {
         for _ in 0..tries {
-            let got = poll(cx, id).unwrap();
+            let got = s.poll(p);
             if got.iter().any(|e| e.rel == want) {
                 return got;
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-        poll(cx, id).unwrap()
+        s.poll(p)
     }
 
     #[test]
     fn an_echo_is_a_recorded_write_removal_or_settle_and_nothing_else() {
-        let cx = &Core::default();
-        let (_id, dir) = grant_tmp(cx, "echo");
+        let s = &Session::default();
+        let (_, dir) = &project("watch-echo", &[]);
         let abs = dir.join("a.tex");
         // A save's echoes are suppressed however many arrive.
         std::fs::write(&abs, "mine").unwrap();
-        mark_written(cx, &abs, b"mine");
-        assert!(is_echo(cx, &abs));
-        assert!(is_echo(cx, &abs));
+        s.own.mark_written(&abs, b"mine");
+        assert!(s.own.is_echo(&abs));
+        assert!(s.own.is_echo(&abs));
         // An external edit right after it is reported, and the record is
         // gone: later events on this path are external too.
         std::fs::write(&abs, "theirs").unwrap();
-        assert!(!is_echo(cx, &abs));
+        assert!(!s.own.is_echo(&abs));
         std::fs::write(&abs, "mine").unwrap();
-        assert!(!is_echo(cx, &abs));
+        assert!(!s.own.is_echo(&abs));
         // An unrecorded path is never an echo.
         std::fs::write(dir.join("b.tex"), "x").unwrap();
-        assert!(!is_echo(cx, &dir.join("b.tex")));
+        assert!(!s.own.is_echo(&dir.join("b.tex")));
         // A removal matches an absent path only.
         let old = dir.join("old.tex");
-        mark_removed(cx, &old);
-        assert!(is_echo(cx, &old));
+        s.own.mark_removed(&old);
+        assert!(s.own.is_echo(&old));
         std::fs::write(&old, "recreated elsewhere").unwrap();
-        assert!(!is_echo(cx, &old));
+        assert!(!s.own.is_echo(&old));
         // A settled path is recorded from what the disk holds.
         std::fs::write(dir.join("new.tex"), "moved content").unwrap();
-        mark_settled(cx, &dir.join("new.tex"));
-        assert!(is_echo(cx, &dir.join("new.tex")));
+        s.own.mark_settled(&dir.join("new.tex"));
+        assert!(s.own.is_echo(&dir.join("new.tex")));
     }
 
     #[test]
     fn save_marks_its_own_write() {
-        let cx = &Core::default();
-        let (id, _dir) = grant_tmp(cx, "save-marks");
-        super::super::save(cx, &id, Utf8UnixPath::new("a.tex"), b"hello", None).unwrap();
-        let root = super::super::session_root(cx, &id).unwrap();
-        assert!(is_echo(cx, &root.join("a.tex")));
-        std::fs::write(root.join("a.tex"), "theirs").unwrap();
-        assert!(!is_echo(cx, &root.join("a.tex")));
+        let s = &Session::default();
+        let (p, dir) = &project("watch-save-marks", &[]);
+        s.save(p, "a.tex", b"hello", None);
+        assert!(s.own.is_echo(&dir.join("a.tex")));
+        std::fs::write(dir.join("a.tex"), "theirs").unwrap();
+        assert!(!s.own.is_echo(&dir.join("a.tex")));
     }
 
     #[test]
     fn watcher_queues_external_writes_and_feeds_the_index() {
-        let cx = &Core::default();
-        let (id, dir) = grant_tmp(cx, "live");
-        start_with_mode(cx, &id, Mode::Recommended).unwrap();
+        let s = &Session::default();
+        let (p, dir) = &project("watch-live", &[]);
+        s.start(p, Mode::Recommended);
         // Idempotent: a second start neither errors nor duplicates.
-        start_with_mode(cx, &id, Mode::Recommended).unwrap();
+        s.start(p, Mode::Recommended);
         std::fs::write(dir.join("a.tex"), "one").unwrap();
-        let got = poll_until(cx, &id, "a.tex", 25);
+        let got = poll_until(s, p, "a.tex", 25);
         assert!(
             got.iter().any(|e| e.rel == "a.tex"),
             "no event for a.tex in {got:?}"
         );
-        super::super::index::with(cx, &id, |l| {
-            assert_eq!(l.index.get("a.tex").unwrap().text, Some("one"));
-        })
-        .unwrap();
-        stop(cx, &id).unwrap();
+        s.assert_indexed(p, "a.tex", "one");
+        s.stop(p);
         // Idempotent stop.
-        stop(cx, &id).unwrap();
+        s.stop(p);
     }
 
     #[test]
     fn watcher_never_queues_hidden_or_outside_paths() {
-        let cx = &Core::default();
-        let (id, dir) = grant_tmp(cx, "hidden");
+        let s = &Session::default();
+        let (p, dir) = &project("watch-hidden", &[]);
         #[cfg(unix)]
-        let (_, outside) = grant_tmp(cx, "hidden-outside");
+        let (_, outside) = &project("watch-hidden-outside", &[]);
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
-        start_with_mode(cx, &id, Mode::Recommended).unwrap();
+        std::os::unix::fs::symlink(outside, dir.join("link")).unwrap();
+        s.start(p, Mode::Recommended);
         std::thread::sleep(Duration::from_millis(500));
         std::fs::create_dir_all(dir.join(".cache/sub")).unwrap();
         std::fs::write(dir.join(".cache/sub/a.png"), "png").unwrap();
@@ -549,7 +591,7 @@ mod tests {
         std::fs::write(dir.join("seen.tex"), "x").unwrap();
         let mut got = Vec::new();
         for _ in 0..25 {
-            got.extend(poll(cx, &id).unwrap());
+            got.extend(s.poll(p));
             if got.iter().any(|e| e.rel == "seen.tex") {
                 break;
             }
@@ -561,61 +603,43 @@ mod tests {
             got.iter().all(|e| e.rel == "seen.tex" || e.rel == "link"),
             "hidden or outside path queued in {got:?}"
         );
-        stop(cx, &id).unwrap();
+        s.stop(p);
     }
 
     #[test]
     fn watcher_hides_own_saves_but_keeps_the_index_current() {
-        let cx = &Core::default();
-        let (id, dir) = grant_tmp(cx, "own");
-        start_with_mode(cx, &id, Mode::Recommended).unwrap();
+        let s = &Session::default();
+        let (p, _) = &project("watch-own", &[]);
+        s.start(p, Mode::Recommended);
         // Let the watcher thread build its watch before the save lands.
         std::thread::sleep(Duration::from_millis(500));
-        super::super::save(cx, &id, Utf8UnixPath::new("b.tex"), b"mine", None).unwrap();
-        super::super::save(
-            cx,
-            &id,
-            Utf8UnixPath::new("b.tex"),
-            b"mine 2",
-            Some(b"mine"),
-        )
-        .unwrap();
+        s.save(p, "b.tex", b"mine", None);
+        s.save(p, "b.tex", b"mine 2", Some(b"mine"));
         // Drain for longer than the batch window: an echo would arrive here.
         std::thread::sleep(Duration::from_millis(1200));
-        let got = poll(cx, &id).unwrap();
+        let got = s.poll(p);
         assert!(got.is_empty(), "own save queued in {got:?}");
         // ... while the index still learned what the disk now holds.
-        super::super::index::with(cx, &id, |l| {
-            assert_eq!(l.index.get("b.tex").unwrap().text, Some("mine 2"));
-        })
-        .unwrap();
-        stop(cx, &id).unwrap();
-        let _ = dir;
+        s.assert_indexed(p, "b.tex", "mine 2");
+        s.stop(p);
     }
 
     #[test]
     fn poll_mode_watches_without_the_os_backend() {
-        let cx = &Core::default();
-        let (id, dir) = grant_tmp(cx, "pollmode");
-        start_with_mode(cx, &id, Mode::Poll(Duration::from_millis(100))).unwrap();
+        let s = &Session::default();
+        let (p, dir) = &project("watch-pollmode", &[]);
+        s.start(p, Mode::Poll(Duration::from_millis(100)));
         std::fs::write(dir.join("p.tex"), "polled").unwrap();
-        let got = poll_until(cx, &id, "p.tex", 30);
+        let got = poll_until(s, p, "p.tex", 30);
         assert!(
             got.iter().any(|e| e.rel == "p.tex"),
             "no event for p.tex in {got:?}"
         );
-        stop(cx, &id).unwrap();
+        s.stop(p);
     }
 
     #[test]
     fn poll_interval_comes_from_the_environment() {
         assert!(matches!(mode_from_env(), Mode::Recommended));
-    }
-
-    #[test]
-    fn start_rejects_unknown_roots() {
-        let cx = &Core::default();
-        assert!(start(cx, "no-such-root").is_err());
-        assert!(poll(cx, "no-such-root").is_err());
     }
 }

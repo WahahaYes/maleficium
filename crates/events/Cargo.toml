@@ -4,9 +4,10 @@ version = "0.1.0"
 license = "AGPL-3.0-only"
 edition = "2024"
 rust-version.workspace = true
-description = "App event catalog: the one definition of every bus payload (pure, wasm32-ready); TypeScript is generated from it"
+description = "App event catalog: the one definition of every bus payload; TypeScript is generated from it"
 
 [dependencies]
+mfw-project = { path = "../mfw-project" }
 mfw-structure = { path = "../mfw-structure" }
 serde = { version = "1.0.229", features = ["derive"] }
 schemars = "1.2.2"

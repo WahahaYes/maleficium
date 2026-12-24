@@ -1,7 +1,7 @@
 //! The child runner against the fake engine: deadlines with the pipes held
 //! open, tree kill, cancel, and the stale-install precheck.
 
-use maleficium_core::proc::{self, CancelToken, ChildSpec, Ended, Identity, Stream};
+use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Identity, Stream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

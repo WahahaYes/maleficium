@@ -7,8 +7,8 @@ rust-version.workspace = true
 description = "Application core shared by the desktop app and the MCP server: no Tauri"
 
 [features]
-# Scratch dirs for tests in dependent crates.
-test-support = ["dep:libc"]
+# A core on scratch dirs for tests in dependent crates.
+test-support = ["mfw-project/test-support"]
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
@@ -16,39 +16,25 @@ serde_json = "1.0.151"
 regex = "1.13.1"
 schemars = "1.2.2"
 ts-rs = "12.0.1"
-dirs = "7.0.0"
 dunce = "1.0.5"
 # Project-relative paths: `/`-separated on every OS.
 typed-path = { version = "0.13.0", features = ["serde"] }
 sha2 = "0.11.1"
-libc = { version = "0.2.189", optional = true }
+mfw-project = { path = "../mfw-project" }
 mfw-structure = { path = "../mfw-structure" }
 maleficium-events = { path = "../events" }
 # What an exported page holds inline.
 base64 = "0.23.1"
 # Rasterizes figure pdfs' first pages (src/raster.rs). No embedded fonts: Tectonic embeds every font.
 hayro = { version = "0.9", default-features = false }
-# The core-owned file watcher (notify thread per session root). No Tauri.
-notify = "9"
 # The article's HTML is parsed and rewritten through this DOM.
 dom_query = { version = "0.30", default-features = false }
 # A browser preview opens in the OS default handler.
 open = "5.4.4"
 
-# Tree kill: the child's process group.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2.189"
-
-# Tree kill: a kill-on-close job object; CREATE_NO_WINDOW.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = [
-    "Win32_Foundation",
-    "Win32_System_JobObjects",
-    "Win32_System_Threading",
-] }
-
 [build-dependencies]
 typed-path = "0.13.0"
 
 [dev-dependencies]
+mfw-project = { path = "../mfw-project", features = ["test-support"] }
 libc = "0.2.189"

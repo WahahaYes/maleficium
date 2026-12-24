@@ -19,6 +19,6 @@ pub fn fake_engine() -> PathBuf {
                 .find(|p| p.is_file())
         });
     found.unwrap_or_else(|| {
-        panic!("no fake engine: run `cargo build -p maleficium-core --bin fake-engine` first")
+        panic!("no fake engine: run `cargo build -p mfw-project --bin fake-engine` first")
     })
 }

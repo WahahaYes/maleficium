@@ -3,6 +3,7 @@
 //! the project.
 
 use crate::Core;
+use mfw_project::outputs;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -73,7 +74,7 @@ pub(crate) fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<
 
 /// Refuses to write over what is at `out` unless the caller said `overwrite`.
 pub(crate) fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), String> {
-    if !overwrite && crate::fs::occupied(out) {
+    if !overwrite && mfw_project::fs::occupied(out) {
         return Err(format!(
             "{} already exists: choose another destination, or {PASS_OVERWRITE}",
             out.display()
@@ -103,13 +104,13 @@ pub fn export_pdf(
     dest: &str,
     overwrite: bool,
 ) -> Result<Exported, String> {
-    let root = super::fs::session_root(cx, root_id)?;
-    let o = super::outputs_of(cx, root_id, main_rel)?;
+    let p = &cx.project(root_id)?;
+    let o = outputs::outputs_of(p, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
     if !pdf.is_file() {
-        return Err(super::outputs::no_pdf(main_rel));
+        return Err(outputs::no_pdf(main_rel));
     }
-    let out = destination(&root, dest, Some(".pdf"))?;
+    let out = destination(&p.root, dest, Some(".pdf"))?;
     let pdf = dunce::canonicalize(&pdf).map_err(|e| format!("export failed: {e}"))?;
     if dunce::canonicalize(&out).is_ok_and(|there| there == pdf) {
         return Err(format!(
@@ -138,10 +139,10 @@ pub(crate) fn walk_sources(root: &Path) -> Result<Vec<String>, String> {
             std::fs::read_dir(&dir).map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let name = crate::fs::path_text(Path::new(&name))?;
+            let name = mfw_project::fs::path_text(Path::new(&name))?;
             let Ok(ft) = entry.file_type() else { continue };
             let child = rel.join(name);
-            if super::is_hidden_name(name) {
+            if mfw_project::fs::is_hidden_name(name) {
                 continue;
             }
             if ft.is_dir() {
@@ -163,7 +164,7 @@ pub fn export_zip(
     dest: &str,
     overwrite: bool,
 ) -> Result<Exported, String> {
-    let root = super::fs::session_root(cx, root_id)?;
+    let root = cx.roots().get(root_id)?;
     let out = destination(&root, dest, Some(".zip"))?;
     check_overwrite(&out, overwrite)?;
     let files = walk_sources(&root)?;
@@ -279,7 +280,7 @@ mod tests {
     }
 
     fn project(cx: &Core, name: &str) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("export-{name}"));
+        let dir = mfw_project::test_scratch::dir(&format!("export-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("ch")).unwrap();
         std::fs::create_dir_all(dir.join(".git")).unwrap();
@@ -289,7 +290,9 @@ mod tests {
         std::fs::write(dir.join(".git/HEAD"), "ref").unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         let id = format!("exp-{name}");
-        super::super::fs::grant_root(cx, &id, &canon.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root(&id, &canon.to_string_lossy())
+            .unwrap();
         (id, canon)
     }
 
@@ -297,7 +300,7 @@ mod tests {
     fn zip_packs_sources_only_and_refuses_a_destination_inside() {
         let cx = &Core::default();
         let (id, root) = project(cx, "zip");
-        let out = crate::test_scratch::dir("export.zip");
+        let out = mfw_project::test_scratch::dir("export.zip");
         let zip = |overwrite| export_zip(cx, &id, &out.to_string_lossy(), overwrite);
         let e = zip(false).unwrap();
         assert_eq!(
@@ -324,7 +327,7 @@ mod tests {
         // A link there is not written through, into the project or elsewhere.
         #[cfg(unix)]
         {
-            let link = crate::test_scratch::dir("export-link.zip");
+            let link = mfw_project::test_scratch::dir("export-link.zip");
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink(root.join("main.tex"), &link).unwrap();
             let e = export_zip(cx, &id, &link.to_string_lossy(), true).unwrap_err();
@@ -338,11 +341,11 @@ mod tests {
     fn pdf_export_needs_a_compile_and_copies_bytes() {
         let cx = &Core::default();
         let (id, _root) = project(cx, "pdf");
-        let out = crate::test_scratch::dir("export.pdf");
+        let out = mfw_project::test_scratch::dir("export.pdf");
         let main = Utf8UnixPath::new("main.tex");
         let pdf = |overwrite| export_pdf(cx, &id, main, &out.to_string_lossy(), overwrite);
         assert!(pdf(false).unwrap_err().contains("no compiled pdf"));
-        let o = super::super::outputs_of(cx, &id, main).unwrap();
+        let o = outputs::outputs_of(&cx.project(&id).unwrap(), main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 test").unwrap();
         assert_eq!(pdf(false).unwrap().bytes, 13);

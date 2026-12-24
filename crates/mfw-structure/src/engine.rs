@@ -298,6 +298,14 @@ pub fn missing_dependency<S: AsRef<str>>(
     })
 }
 
+/// The one sentence for a package or class the pinned bundle does not carry:
+/// the project folder is the only place it can come from.
+pub fn missing_package_text(file: &str) -> String {
+    format!(
+        "{file} is not in the TeX bundle: add it to your project folder next to your main file."
+    )
+}
+
 /// The offline reading of a failed online attempt: a bundle the engine
 /// could not reach means nothing was cached; a file it could not fetch
 /// means that file is not cached. Anything else passes through unchanged.

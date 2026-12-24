@@ -20,10 +20,11 @@ pub(crate) mod fold;
 mod reader;
 
 use crate::Core;
-use crate::guard;
-use crate::proc::CancelToken;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
+use mfw_project::guard;
+use mfw_project::outputs;
+use mfw_project::proc::CancelToken;
 
 pub use maleficium_events::BundleProfile;
 
@@ -65,7 +66,7 @@ impl Export {
     /// Where the export writes in `root_id`'s session (checked): its jobs
     /// share this destination's slot.
     pub(crate) fn dest(&self, cx: &Core, root_id: &str) -> Result<PathBuf, String> {
-        let root = crate::fs::session_root(cx, root_id)?;
+        let root = cx.roots().get(root_id)?;
         match self {
             Export::Bundle(dest) => check_destination(&root, dest),
             Export::Preview { .. } => Ok(scratch_dir(cx, &root, PREVIEWS).join("index.html")),
@@ -287,7 +288,7 @@ pub fn check_compiled(
     root_id: &str,
     paper: &crate::widgets::Paper,
 ) -> Vec<(String, String)> {
-    let root = crate::fs::session_root(cx, root_id);
+    let root = cx.roots().get(root_id);
     paper
         .widgets
         .iter()
@@ -570,7 +571,7 @@ fn article_warnings(
         } else {
             out.push(BundleWarning {
                 kind: BundleWarningKind::Conversion,
-                message: super::compile::missing_package_text(&file),
+                message: mfw_structure::missing_package_text(&file),
             });
         }
     }
@@ -856,7 +857,7 @@ fn scratch_export(
     kind: &str,
     cancel: &CancelToken,
 ) -> Result<BundleExported, String> {
-    let root = crate::fs::session_root(cx, root_id)?;
+    let root = cx.roots().get(root_id)?;
     let dir = scratch_dir(cx, &root, kind);
     if dir.starts_with(&root) || root.starts_with(&dir) {
         return Err(format!(
@@ -926,20 +927,20 @@ fn export_with(
     cancel: &CancelToken,
     offers_pdf: bool,
 ) -> Result<BundleExported, String> {
-    let root = crate::fs::session_root(cx, root_id)?;
-    let out = check_destination(&root, dest)?;
+    let p = &cx.project(root_id)?;
+    let out = check_destination(&p.root, dest)?;
     let profile = dest.profile;
 
     // The compiled paper and its pdf; reading them fails when the main file
     // was never compiled. Both are read under the outputs flock, so a compile
     // of the same main cannot write them mid-read.
-    let o = crate::outputs::outputs_of(cx, root_id, main_rel)?;
+    let o = outputs::outputs_of(p, main_rel)?;
     let (compiled, pdf_bytes) = {
-        let _lock = crate::compile::lock_outputs(&o, cancel, &mut || {})?
+        let _lock = outputs::lock(&o, cancel, &mut || {})?
             .ok_or_else(|| String::from("export cancelled"))?;
         let compiled = crate::widgets::read(cx, root_id, main_rel)?;
-        let pdf_bytes = std::fs::read(o.outdir.join(&o.pdf_name))
-            .map_err(|_| crate::outputs::no_pdf(main_rel))?;
+        let pdf_bytes =
+            std::fs::read(o.outdir.join(&o.pdf_name)).map_err(|_| outputs::no_pdf(main_rel))?;
         (compiled, pdf_bytes)
     };
     let (mut list, theme) = (compiled.list(), &compiled.theme);
@@ -947,7 +948,7 @@ fn export_with(
     let theme_css = theme.css()?;
 
     let mut plan = Plan {
-        root: root.clone(),
+        root: p.root.clone(),
         warnings: Vec::new(),
         folders: BTreeMap::new(),
         pages: BTreeMap::new(),
@@ -958,8 +959,8 @@ fn export_with(
     // the theme alone.
     let mut author_css = String::new();
     if let Some(style) = &theme.style {
-        let main_dir = crate::fs::main_dir(main_rel).as_str();
-        match crate::reader_style::load(&root, main_dir, style, &mut plan.files) {
+        let main_dir = mfw_project::fs::main_dir(main_rel).as_str();
+        match crate::reader_style::load(&p.root, main_dir, style, &mut plan.files) {
             Ok(css) => author_css = css,
             Err(e) => plan.warn(BundleWarningKind::ReaderStyle, e),
         }
@@ -981,13 +982,12 @@ fn export_with(
     // (figures, widget mounts, contents). Its problems are
     // reported; only a conversion that produced no HTML at all refuses.
     let scratch = Scratch::new(&o.outdir, "reader-export")?;
-    let main_canon = crate::fs::resolve_in(cx, root_id, main_rel.as_str())?;
+    let main_canon = mfw_project::fs::resolve_in(p, main_rel.as_str())?;
     let main_dir = main_canon
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| format!("{main_rel} has no folder"))?;
-    let conversion =
-        reflow::convert::converter(cx).convert(cx, &main_canon, &scratch.0.join("convert"), cancel);
+    let conversion = reflow::convert::article(cx, &main_canon, &scratch.0.join("convert"), cancel);
     let converted = conversion.html.map_err(|e| {
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;
@@ -1024,7 +1024,7 @@ fn export_with(
     })?;
     plan.warnings.extend(article_warnings(
         &conversion.log,
-        &conversion.errors,
+        &reflow::convert::log_errors(&conversion.log),
         &article.issues,
     ));
 
@@ -1142,7 +1142,7 @@ pub fn event(
         ),
     };
     BusEvent {
-        at: crate::eventlog::now_ms(),
+        at: mfw_project::now_ms(),
         scope: EventScope::App,
         kind,
         actor,

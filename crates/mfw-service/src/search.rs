@@ -5,7 +5,7 @@
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use crate::index::indexed_text;
+use mfw_project::live::{self, indexed_text};
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::{self, Lookup};
 use mfw_structure::search::{self, FileMatch, Query, SearchResult};
@@ -26,7 +26,7 @@ pub fn search(
     main_rel: Option<&Utf8UnixPath>,
     max: usize,
 ) -> Result<SearchResult, String> {
-    super::index::with(cx, root_id, |l| {
+    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
         search::search(&l.index, q, main_rel.map(Utf8UnixPath::as_str), max)
     })?
 }
@@ -38,12 +38,16 @@ pub fn find_files(
     query: &str,
     max: usize,
 ) -> Result<Vec<FileMatch>, String> {
-    super::index::with(cx, root_id, |l| search::find_files(&l.index, query, max))
+    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
+        search::find_files(&l.index, query, max)
+    })
 }
 
 /// Every macro the project defines, for rendering its math.
 pub fn macros(cx: &Core, root_id: &str) -> Result<Vec<ProjectMacro>, String> {
-    super::index::with(cx, root_id, |l| l.index.macro_list())
+    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
+        l.index.macro_list()
+    })
 }
 
 /// Where the reference at a position is defined, `None` when it holds none. Inputs
@@ -54,7 +58,7 @@ pub fn definition(
     at: &Position,
     main_rel: Option<&Utf8UnixPath>,
 ) -> Result<Option<Lookup>, String> {
-    super::index::with(cx, root_id, |l| {
+    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
         let text = match &at.text {
             Some(t) => t,
             None => indexed_text(l, &at.rel)?.0,
@@ -85,13 +89,15 @@ mod tests {
     #[test]
     fn searches_a_granted_root_and_rejects_others() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("search");
+        let dir = mfw_project::test_scratch::dir("search");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("ch")).unwrap();
         std::fs::write(dir.join("main.tex"), "\\input{ch/a}\nneedle\n").unwrap();
         std::fs::write(dir.join("ch/a.tex"), "a needle here\n").unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
-        super::super::grant_root(cx, "search-t", &canon.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root("search-t", &canon.to_string_lossy())
+            .unwrap();
         let q = Query {
             pattern: "needle".into(),
             ..Default::default()
@@ -131,7 +137,7 @@ mod tests {
     #[test]
     fn budget_regex_search() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("search-budget");
+        let dir = mfw_project::test_scratch::dir("search-budget");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for n in 0..3000 {
@@ -143,9 +149,11 @@ mod tests {
             std::fs::write(dir.join(format!("f{n:04}.tex")), body).unwrap();
         }
         let canon = dunce::canonicalize(&dir).unwrap();
-        super::super::grant_root(cx, "search-budget", &canon.to_string_lossy()).unwrap();
-        super::super::index::open(cx, "search-budget").unwrap();
-        super::super::index::set_watched(cx, "search-budget", true).unwrap();
+        cx.roots()
+            .grant_root("search-budget", &canon.to_string_lossy())
+            .unwrap();
+        live::open(&cx.project("search-budget").unwrap(), cx.indexes()).unwrap();
+        live::set_watched(cx.indexes(), "search-budget", true).unwrap();
         let q = Query {
             pattern: r"\\ref\{sec:\d+\}".into(),
             regex: true,

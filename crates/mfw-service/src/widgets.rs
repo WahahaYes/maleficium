@@ -3,6 +3,7 @@
 //! theme, the reader flags and head), parsed once.
 
 use crate::Core;
+use mfw_project::outputs;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -473,7 +474,7 @@ impl Paper {
 }
 
 /// Where the package leaves the sidecar: `<jobname>.mfw` in the outdir.
-pub(crate) fn sidecar_file(o: &crate::MainOutputs) -> std::path::PathBuf {
+pub(crate) fn sidecar_file(o: &outputs::MainOutputs) -> std::path::PathBuf {
     o.outdir.join(format!(
         "{}.mfw",
         o.main_file.strip_suffix(".tex").unwrap_or(&o.main_file)
@@ -482,7 +483,7 @@ pub(crate) fn sidecar_file(o: &crate::MainOutputs) -> std::path::PathBuf {
 
 /// The paper as the sidecar in `o` records it; an empty one without a
 /// sidecar.
-pub(crate) fn recorded(o: &crate::MainOutputs) -> Result<Paper, String> {
+pub(crate) fn recorded(o: &outputs::MainOutputs) -> Result<Paper, String> {
     match std::fs::read_to_string(sidecar_file(o)) {
         Ok(text) => Paper::parse(&text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Paper::parse(SIDECAR_HEADER),
@@ -500,12 +501,12 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widg
 /// sidecar is unreadable or malformed. A compile of a document without the
 /// package leaves no sidecar: an empty paper.
 pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
-    let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
+    let o = outputs::outputs_of(&cx.project(root_id)?, main_rel)?;
     if !o.outdir.join(&o.pdf_name).is_file() {
-        return Err(super::outputs::no_pdf(main_rel));
+        return Err(outputs::no_pdf(main_rel));
     }
     let mut paper = recorded(&o)?;
-    let main_dir_rel = crate::fs::main_dir(main_rel);
+    let main_dir_rel = mfw_project::fs::main_dir(main_rel);
     for w in &mut paper.widgets {
         w.folder = joined(main_dir_rel.as_str(), &w.folder);
     }

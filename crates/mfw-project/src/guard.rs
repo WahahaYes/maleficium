@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// Reject empty strings and anything containing a NUL byte. Every check
 /// below starts here — NUL would truncate at C boundaries downstream.
-pub fn reject_empty_nul(raw: &str) -> Result<&str, String> {
+pub(crate) fn reject_empty_nul(raw: &str) -> Result<&str, String> {
     if raw.is_empty() {
         return Err("forbidden path: empty".to_string());
     }
@@ -17,7 +17,7 @@ pub fn reject_empty_nul(raw: &str) -> Result<&str, String> {
 
 /// Require an absolute path (pure — no fs access). Relative strings
 /// would resolve against an attacker-influenced CWD, so they never validate.
-pub fn require_absolute(path: &Path, raw: &str) -> Result<(), String> {
+fn require_absolute(path: &Path, raw: &str) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("forbidden path (not absolute): {}", raw));
     }

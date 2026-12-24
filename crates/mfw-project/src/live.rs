@@ -1,9 +1,9 @@
-//! The live project index of each session root: built by walking the root,
+//! The live project index of each project: built by walking the root,
 //! kept current by change batches (the app's watcher) or by a stat walk
 //! before each read (processes without a watcher), with unsaved buffers
 //! laid over it by the app. Lives in memory; nothing is written anywhere.
 
-use crate::Core;
+use crate::fs::{Project, is_hidden_name};
 use typed_path::Utf8UnixPath;
 
 use std::collections::{HashMap, HashSet};
@@ -14,11 +14,11 @@ use std::time::SystemTime;
 use mfw_structure::{Disk, FileView, ProjectIndex, Unindexed};
 
 /// Files larger than this are listed without text.
-pub const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Total text one project may hold; later files are listed without text.
-pub const MAX_PROJECT_TEXT_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_PROJECT_TEXT_BYTES: u64 = 256 * 1024 * 1024;
 /// Files one project lists; the walk stops there.
-pub const MAX_FILES: usize = 20_000;
+const MAX_FILES: usize = 20_000;
 
 /// Size and mtime of a file as last read.
 type Stamp = (u64, Option<SystemTime>);
@@ -36,16 +36,12 @@ pub struct Live {
     pub truncated: usize,
 }
 
-/// Each session root's live index.
-#[derive(Default)]
-pub(crate) struct Indexes(Mutex<HashMap<String, Arc<Mutex<Live>>>>);
+/// Each project's live index, by its id. Clones share them.
+#[derive(Clone, Default)]
+pub struct Indexes(Arc<Mutex<HashMap<String, Arc<Mutex<Live>>>>>);
 
-fn live_of(cx: &Core, root_id: &str) -> Arc<Mutex<Live>> {
-    let mut reg = cx
-        .indexes()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+fn live_of(indexes: &Indexes, root_id: &str) -> Arc<Mutex<Live>> {
+    let mut reg = indexes.0.lock().unwrap_or_else(PoisonError::into_inner);
     reg.entry(root_id.to_string())
         .or_insert_with(|| {
             Arc::new(Mutex::new(Live {
@@ -68,7 +64,7 @@ pub(crate) fn rel_of(root: &Path, abs: &Path) -> Option<String> {
 
 /// True when any segment of `rel` is a name listings hide.
 fn hidden(rel: &str) -> bool {
-    rel.split('/').any(super::is_hidden_name)
+    rel.split('/').any(is_hidden_name)
 }
 
 fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
@@ -140,7 +136,7 @@ impl Live {
             entries.sort_by_key(|e| e.file_name());
             for e in entries {
                 let name = e.file_name();
-                if super::is_hidden_name(&name.to_string_lossy()) {
+                if is_hidden_name(&name.to_string_lossy()) {
                     continue;
                 }
                 // Symlinks are skipped: nothing outside the root is indexed.
@@ -230,18 +226,17 @@ impl Live {
 
 /// Run `f` on the root's index, current as of now: built on first use, and
 /// stat-walked first unless a watcher keeps it current.
-pub fn with<T>(cx: &Core, root_id: &str, f: impl FnOnce(&Live) -> T) -> Result<T, String> {
-    let root = super::fs::session_root(cx, root_id)?;
-    let live = live_of(cx, root_id);
+pub fn with<T>(p: &Project, indexes: &Indexes, f: impl FnOnce(&Live) -> T) -> Result<T, String> {
+    let live = live_of(indexes, p.id);
     let mut l = live.lock().map_err(|_| "index lock poisoned".to_string())?;
     if !l.built || !l.watched {
-        l.walk(&root);
+        l.walk(&p.root);
     }
     Ok(f(&l))
 }
 
 /// The text of `rel` as indexed, and the file's view.
-pub(crate) fn indexed_text<'a>(
+pub fn indexed_text<'a>(
     l: &'a Live,
     rel: &Utf8UnixPath,
 ) -> Result<(&'a str, FileView<'a>), String> {
@@ -255,21 +250,20 @@ pub(crate) fn indexed_text<'a>(
 
 /// Build (or rebuild) the root's index now, with no overlays: the opener
 /// lays its buffers over it afresh. Returns the files listed.
-pub fn open(cx: &Core, root_id: &str) -> Result<usize, String> {
-    let root = super::fs::session_root(cx, root_id)?;
-    let live = live_of(cx, root_id);
+pub fn open(p: &Project, indexes: &Indexes) -> Result<usize, String> {
+    let live = live_of(indexes, p.id);
     let mut l = live.lock().map_err(|_| "index lock poisoned".to_string())?;
     let overlays: Vec<String> = l.index.overlays().map(str::to_string).collect();
     for rel in overlays {
         l.index.set_overlay(&rel, None);
     }
-    l.walk(&root);
+    l.walk(&p.root);
     Ok(l.index.len())
 }
 
 /// A watcher now reports this root's changes (`true`), or stopped (`false`).
-pub fn set_watched(cx: &Core, root_id: &str, watched: bool) -> Result<(), String> {
-    let live = live_of(cx, root_id);
+pub fn set_watched(indexes: &Indexes, root_id: &str, watched: bool) -> Result<(), String> {
+    let live = live_of(indexes, root_id);
     live.lock()
         .map_err(|_| "index lock poisoned".to_string())?
         .watched = watched;
@@ -277,32 +271,31 @@ pub fn set_watched(cx: &Core, root_id: &str, watched: bool) -> Result<(), String
 }
 
 /// Apply a batch of changed paths (absolute or root-relative).
-pub fn touch<S: AsRef<str>>(cx: &Core, root_id: &str, paths: &[S]) -> Result<(), String> {
-    let root = super::fs::session_root(cx, root_id)?;
+pub fn touch<S: AsRef<str>>(p: &Project, indexes: &Indexes, paths: &[S]) -> Result<(), String> {
     let rels: Vec<String> = paths
         .iter()
-        .filter_map(|p| {
-            let p = Path::new(p.as_ref());
-            if p.is_absolute() {
-                rel_of(&root, p)
+        .filter_map(|path| {
+            let path = Path::new(path.as_ref());
+            if path.is_absolute() {
+                rel_of(&p.root, path)
             } else {
-                Some(p.to_string_lossy().into_owned())
+                Some(path.to_string_lossy().into_owned())
             }
         })
         .collect();
-    let live = live_of(cx, root_id);
+    let live = live_of(indexes, p.id);
     let mut l = live.lock().map_err(|_| "index lock poisoned".to_string())?;
     if !l.built {
-        l.walk(&root);
+        l.walk(&p.root);
     } else {
-        l.touch(&root, &rels);
+        l.touch(&p.root, &rels);
     }
     Ok(())
 }
 
 /// Lay an unsaved buffer over `rel`, or lift it (`None`).
 pub fn overlay(
-    cx: &Core,
+    indexes: &Indexes,
     root_id: &str,
     rel: &Utf8UnixPath,
     text: Option<String>,
@@ -315,7 +308,7 @@ pub fn overlay(
     if escapes {
         return Err(format!("forbidden path (outside project): {}", rel));
     }
-    let live = live_of(cx, root_id);
+    let live = live_of(indexes, root_id);
     live.lock()
         .map_err(|_| "index lock poisoned".to_string())?
         .index
@@ -326,26 +319,11 @@ pub fn overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use crate::test_scratch::project;
     use std::time::Instant;
 
-    fn project(cx: &Core, name: &str, files: &[(&str, &str)]) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("ix-{}", name));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for (rel, text) in files {
-            let p = dir.join(rel);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, text).unwrap();
-        }
-        let canon = dunce::canonicalize(&dir).unwrap();
-        let id = format!("ix-{}", name);
-        super::super::grant_root(cx, &id, &canon.to_string_lossy()).unwrap();
-        (id, canon)
-    }
-
-    fn rels(cx: &Core, id: &str) -> Vec<String> {
-        with(cx, id, |l| {
+    fn rels(p: &Project, indexes: &Indexes) -> Vec<String> {
+        with(p, indexes, |l| {
             l.index.iter().map(|f| f.rel.to_string()).collect()
         })
         .unwrap()
@@ -353,10 +331,9 @@ mod tests {
 
     #[test]
     fn walk_lists_files_and_skips_hidden_ones() {
-        let cx = &Core::default();
-        let (id, _) = project(
-            cx,
-            "walk",
+        let indexes = &Indexes::default();
+        let (p, _) = &project(
+            "ix-walk",
             &[
                 ("main.tex", "x"),
                 ("ch/a.tex", "y"),
@@ -366,8 +343,8 @@ mod tests {
                 ("out/main.pdf", "pdf"),
             ],
         );
-        assert_eq!(rels(cx, &id), ["ch/a.tex", "fig.png", "main.tex"]);
-        with(cx, &id, |l| {
+        assert_eq!(rels(p, indexes), ["ch/a.tex", "fig.png", "main.tex"]);
+        with(p, indexes, |l| {
             assert_eq!(
                 l.index.get("fig.png").unwrap().unindexed,
                 Some(Unindexed::NotText)
@@ -379,43 +356,48 @@ mod tests {
 
     #[test]
     fn unwatched_reads_see_disk_changes() {
-        let cx = &Core::default();
-        let (id, dir) = project(cx, "stat", &[("a.tex", "one")]);
-        assert_eq!(rels(cx, &id), ["a.tex"]);
+        let indexes = &Indexes::default();
+        let (p, dir) = &project("ix-stat", &[("a.tex", "one")]);
+        assert_eq!(rels(p, indexes), ["a.tex"]);
         std::fs::write(dir.join("a.tex"), "two, longer").unwrap();
         std::fs::write(dir.join("b.tex"), "new").unwrap();
-        with(cx, &id, |l| {
+        with(p, indexes, |l| {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("two, longer"))
         })
         .unwrap();
         std::fs::remove_file(dir.join("b.tex")).unwrap();
-        assert_eq!(rels(cx, &id), ["a.tex"]);
+        assert_eq!(rels(p, indexes), ["a.tex"]);
     }
 
     #[test]
     fn watched_roots_apply_change_batches() {
-        let cx = &Core::default();
-        let (id, dir) = project(cx, "watch", &[("a.tex", "one"), ("d/x.tex", "x")]);
-        open(cx, &id).unwrap();
-        set_watched(cx, &id, true).unwrap();
+        let indexes = &Indexes::default();
+        let (p, dir) = &project("ix-watch", &[("a.tex", "one"), ("d/x.tex", "x")]);
+        open(p, indexes).unwrap();
+        set_watched(indexes, p.id, true).unwrap();
         std::fs::write(dir.join("a.tex"), "changed!").unwrap();
         // No batch yet: a watched index is not re-walked.
-        with(cx, &id, |l| {
+        with(p, indexes, |l| {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("one"))
         })
         .unwrap();
-        touch(cx, &id, &[dir.join("a.tex").to_string_lossy().into_owned()]).unwrap();
-        with(cx, &id, |l| {
+        touch(
+            p,
+            indexes,
+            &[dir.join("a.tex").to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        with(p, indexes, |l| {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("changed!"))
         })
         .unwrap();
         std::fs::remove_dir_all(dir.join("d")).unwrap();
-        touch(cx, &id, &["d".to_string()]).unwrap();
-        assert_eq!(rels(cx, &id), ["a.tex"]);
+        touch(p, indexes, &["d".to_string()]).unwrap();
+        assert_eq!(rels(p, indexes), ["a.tex"]);
         std::fs::create_dir_all(dir.join("e/f")).unwrap();
         std::fs::write(dir.join("e/f/g.tex"), "g").unwrap();
-        touch(cx, &id, &["e".to_string()]).unwrap();
-        assert_eq!(rels(cx, &id), ["a.tex", "e/f/g.tex"]);
+        touch(p, indexes, &["e".to_string()]).unwrap();
+        assert_eq!(rels(p, indexes), ["a.tex", "e/f/g.tex"]);
 
         // A link that leaves the project is never read, whether it was there
         // from the start or took the place of a folder. One that stays inside
@@ -432,9 +414,9 @@ mod tests {
             std::fs::remove_dir_all(dir.join("e/f")).unwrap();
             symlink(&outside, dir.join("e/f")).unwrap();
             std::fs::write(dir.join("a.tex"), "changed again").unwrap();
-            touch(cx, &id, &["link/g.tex", "e/f/g.tex", "inner.tex"]).unwrap();
-            assert_eq!(rels(cx, &id), ["a.tex"]);
-            with(cx, &id, |l| {
+            touch(p, indexes, &["link/g.tex", "e/f/g.tex", "inner.tex"]).unwrap();
+            assert_eq!(rels(p, indexes), ["a.tex"]);
+            with(p, indexes, |l| {
                 assert_eq!(l.index.get("a.tex").unwrap().text, Some("changed again"))
             })
             .unwrap();
@@ -443,16 +425,22 @@ mod tests {
 
     #[test]
     fn overlays_are_confined_to_the_root() {
-        let cx = &Core::default();
-        let (id, _) = project(cx, "overlay", &[("a.tex", "disk")]);
-        overlay(cx, &id, Utf8UnixPath::new("a.tex"), Some("buf".into())).unwrap();
-        with(cx, &id, |l| {
+        let indexes = &Indexes::default();
+        let (p, _) = &project("ix-overlay", &[("a.tex", "disk")]);
+        overlay(
+            indexes,
+            p.id,
+            Utf8UnixPath::new("a.tex"),
+            Some("buf".into()),
+        )
+        .unwrap();
+        with(p, indexes, |l| {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("buf"))
         })
         .unwrap();
         for bad in crate::test_scratch::escapes() {
             assert!(
-                overlay(cx, &id, Utf8UnixPath::new(bad), Some("y".into())).is_err(),
+                overlay(indexes, p.id, Utf8UnixPath::new(bad), Some("y".into())).is_err(),
                 "{bad}"
             );
         }
@@ -460,10 +448,10 @@ mod tests {
 
     #[test]
     fn non_utf8_text_is_listed_without_text() {
-        let cx = &Core::default();
-        let (id, dir) = project(cx, "utf8", &[]);
+        let indexes = &Indexes::default();
+        let (p, dir) = &project("ix-utf8", &[]);
         std::fs::write(dir.join("bad.tex"), [0xff, 0xfe]).unwrap();
-        with(cx, &id, |l| {
+        with(p, indexes, |l| {
             assert_eq!(
                 l.index.get("bad.tex").unwrap().unindexed,
                 Some(Unindexed::NotUtf8)
@@ -476,9 +464,8 @@ mod tests {
     /// present, a large real-world paper. Prints ms; loose caps.
     #[test]
     fn budget_cold_build() {
-        let cx = &Core::default();
-        let dir = crate::test_scratch::dir("ix-budget");
-        let _ = std::fs::remove_dir_all(&dir);
+        let indexes = &Indexes::default();
+        let (p, dir) = &project("ix-budget", &[]);
         for c in 0..30 {
             let ch = dir.join(format!("chapters/c{c:02}"));
             std::fs::create_dir_all(&ch).unwrap();
@@ -490,13 +477,11 @@ mod tests {
                 std::fs::write(ch.join(format!("s{s:03}.tex")), body).unwrap();
             }
         }
-        let canon = dunce::canonicalize(&dir).unwrap();
-        super::super::grant_root(cx, "ix-budget", &canon.to_string_lossy()).unwrap();
         let t = Instant::now();
-        let n = open(cx, "ix-budget").unwrap();
+        let n = open(p, indexes).unwrap();
         let cold = t.elapsed().as_millis();
         let t = Instant::now();
-        with(cx, "ix-budget", |l| l.index.maps().labels.len()).unwrap();
+        with(p, indexes, |l| l.index.maps().labels.len()).unwrap();
         let rewalk = t.elapsed().as_millis();
         println!(
             "index budget: synthetic {n} files cold {cold} ms, stat re-walk + maps {rewalk} ms"
@@ -504,13 +489,14 @@ mod tests {
         assert_eq!(n, 3000);
         assert!(cold < 10_000, "cold build {cold} ms over the 10 s cap");
         assert!(rewalk < 2_000, "re-walk {rewalk} ms over the 2 s cap");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(dir);
 
         let tvcg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../refs/TVCG_Paper_Ref");
-        if let Ok(canon) = dunce::canonicalize(&tvcg) {
-            super::super::grant_root(cx, "ix-tvcg", &canon.to_string_lossy()).unwrap();
+        if let Ok(root) = dunce::canonicalize(&tvcg) {
+            let (id, dirs) = ("ix-tvcg", p.dirs);
+            let p = &Project { id, root, dirs };
             let t = Instant::now();
-            let n = open(cx, "ix-tvcg").unwrap();
+            let n = open(p, indexes).unwrap();
             let ms = t.elapsed().as_millis();
             println!("index budget: TVCG ref {n} files cold {ms} ms");
             assert!(ms < 10_000, "TVCG cold build {ms} ms over the 10 s cap");
