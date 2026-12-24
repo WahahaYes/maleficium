@@ -8,32 +8,36 @@ import type { BufferState } from '../lib/buffers';
 import { saveFailure, saveTex } from '../lib/files';
 import { workspace } from '../lib/workspace';
 
-/** Save `path` when it has unsaved edits; false when the save failed. */
-async function persist(path: string): Promise<boolean> {
+/** Save `path` when it has unsaved edits; how the save failed, or null. */
+async function persist(path: string): Promise<string | null> {
   const cur: BufferState | undefined = workspace.get().buffers.get(path);
-  if (!cur?.dirty) return true;
+  if (!cur?.dirty) return null;
   try {
     await saveTex(path, cur.value, cur.disk);
-    return true;
+    return null;
   } catch (e) {
     // Close never loses work: the file stays open and dirty.
-    workspace.setStatus(saveFailure(path, e));
-    return false;
+    const failure = saveFailure(path, e);
+    workspace.setStatus(failure);
+    return failure;
   }
 }
 
 export function useBufferManager() {
-  /** Close a file; false when it could not be saved (it stays open). */
-  async function handleCloseBuffer(path: string): Promise<boolean> {
-    if (!(await persist(path))) return false;
-    workspace.drop(path);
-    return true;
+  /** Close a file, or say and return why it could not be saved (it stays open). */
+  async function handleCloseBuffer(path: string): Promise<string | null> {
+    const failure = await persist(path);
+    if (failure === null) workspace.drop(path);
+    return failure;
   }
 
-  /** Close files up to the first that could not be saved; false when there is one. */
-  async function closeMany(paths: string[]): Promise<boolean> {
-    for (const p of paths) if (!(await handleCloseBuffer(p))) return false;
-    return true;
+  /** Close files up to the first that could not be saved, and return why it could not. */
+  async function closeMany(paths: string[]): Promise<string | null> {
+    for (const p of paths) {
+      const failure = await handleCloseBuffer(p);
+      if (failure !== null) return failure;
+    }
+    return null;
   }
 
   return {

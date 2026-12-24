@@ -35,8 +35,8 @@ export interface UseProjectTreeDeps {
   clearMainFile: () => void;
   handleSelect: (path: string) => Promise<void>;
   warmCompile: (mainAbsPath: string, project: SessionRoot, cold?: boolean) => Promise<void>;
-  /** Close every open file (saving the dirty one); false when one stays open. */
-  closeAll: () => Promise<boolean>;
+  /** Close every open file, saving its unsaved text; why one could not be saved and stays open, or null. */
+  closeAll: () => Promise<string | null>;
   /** Give the index the unsaved text; `afresh` when it has none of this window's. */
   syncOverlays: (afresh?: boolean) => Promise<void>;
 }
@@ -62,16 +62,17 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
   const reloadTree = useCallback(
-    async (r: string, deep = false) => {
+    async (r: string, deep = false): Promise<boolean> => {
       let t: TreeEntry[];
       try {
         t = deep ? await listTreeDeep(r) : await listDir1Level(r);
       } catch (e) {
         setTree([]);
         workspace.setStatus(`could not list ${r}: ${errorText(e, 120)}`);
-        return;
+        return false;
       }
       setTree(t);
+      return true;
     },
     [setTree],
   );
@@ -116,8 +117,9 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     }
     // The previous project's files close first (unsaved text is saved);
     // one that cannot be saved stays open and the switch is called off.
-    if (!(await closeAll())) {
-      workspace.setStatus('open cancelled: an open file could not be saved');
+    const unsaved = await closeAll();
+    if (unsaved !== null) {
+      workspace.setStatus('open cancelled: ' + unsaved);
       // Opening it dropped this window's unsaved text there, and it may be
       // the project that stays open.
       await closeProjectRoot(grant.rootId);
@@ -141,9 +143,10 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // backend's root id before resolving.
     if (opts?.main) void setMainFile(grant.rootId, grant.path, opts.main);
     setRecentProjects(touchRecentProject(canon));
-    await reloadTree(canon, false);
-    workspace.setStatus('opened ' + canon);
     trash.clear();
+    // A folder that cannot be listed has said so, and has no file to open.
+    if (!(await reloadTree(canon, false))) return;
+    workspace.setStatus('opened ' + canon);
     const m = await resolveMain(canon, grant.rootId, null);
     workspace.setStatus(
       m ? `opened ${canon} (main: ${m})` : `opened ${canon} (no main file found)`,

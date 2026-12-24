@@ -39,12 +39,13 @@ it('closing writes the unsaved text of every file, showing or not, and keeps one
   open();
   disk.clear();
   locked.add('b.tex');
-  expect(await handleCloseAll()).toBe(false);
-  expect(workspace.get().status).toBe('save failed: /p/b.tex (write failed)');
+  const failure = 'save failed: /p/b.tex (write failed)';
+  expect(await handleCloseAll()).toBe(failure);
+  expect(workspace.get().status).toBe(failure);
   expect(left()).toContain('/p/b.tex');
   expect(workspace.get().buffers.get('/p/b.tex')).toMatchObject({ value: 'new b', dirty: true });
   locked.clear();
-  expect(await handleCloseAll()).toBe(true);
+  expect(await handleCloseAll()).toBe(null);
   expect(left()).toEqual([]);
   expect(Object.fromEntries(disk)).toEqual({
     'a.tex': 'new a',

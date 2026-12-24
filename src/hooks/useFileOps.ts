@@ -15,7 +15,7 @@ import { workspace } from '../lib/workspace';
 export interface UseFileOpsDeps {
   mainFile: string | null;
   trash: FileHistory;
-  reloadTree: (r: string, deep?: boolean) => Promise<void>;
+  reloadTree: (r: string, deep?: boolean) => Promise<unknown>;
   handleSelect: (path: string) => Promise<void>;
 }
 

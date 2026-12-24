@@ -77,7 +77,8 @@ export function useFileSelection({
         say('loaded ' + path);
         resolveMainFor(path);
       } catch (e) {
-        workspace.setStatus('load failed: ' + errorText(e, 120));
+        const failed = 'load failed: ' + errorText(e, 120);
+        workspace.setStatus(unsaved ? `${unsaved}; ${failed}` : failed);
       }
     },
     [refreshRevisionCount, resolveMainFor],

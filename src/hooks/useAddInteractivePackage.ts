@@ -12,7 +12,7 @@ const couldNot = `could not add ${INTERACTIVE_PACKAGE}`;
 
 export function useAddInteractivePackage(deps: {
   compile: () => Promise<void>;
-  reloadTree: (root: string) => Promise<void>;
+  reloadTree: (root: string) => Promise<unknown>;
 }) {
   const latest = useLatest(deps);
   return useCallback(
