@@ -282,16 +282,16 @@ fn folder_page(cx: &Core, root_id: &str, folder: &str) -> Result<String, String>
         return Err(format!("{folder} has a \\ or a : in its path: rename it"));
     }
     let page = format!("{folder}/{}", fold::ENTRY);
-    let root = cx.roots().get(root_id)?;
-    let outside = match mfw_project::fs::resolve_in(&cx.project(root_id)?, &page) {
-        Ok(file) if is_hidden(&root, &file) => {
+    let p = &cx.project(root_id)?;
+    let outside = match mfw_project::fs::resolve_in(p, &page) {
+        Ok(file) if is_hidden(&p.root, &file) => {
             return Err(format!(
                 "{page} is a hidden file (a name in its path, or in what it links to, starts with a dot): rename or move the folder"
             ));
         }
         Ok(file) if file.is_file() => return Ok(page),
         Ok(_) => false,
-        Err(_) => Utf8UnixPath::new(folder).starts_with("..") || root.join(&page).exists(),
+        Err(_) => Utf8UnixPath::new(folder).starts_with("..") || p.root.join(&page).exists(),
     };
     Err(if outside {
         format!("{folder} is outside the project")
@@ -929,14 +929,14 @@ fn export_with(
     cancel: &CancelToken,
     offers_pdf: bool,
 ) -> Result<BundleExported, String> {
-    let root = cx.roots().get(root_id)?;
-    let out = check_destination(&root, dest)?;
+    let p = &cx.project(root_id)?;
+    let out = check_destination(&p.root, dest)?;
     let profile = dest.profile;
 
     // The compiled paper and its pdf; reading them fails when the main file
     // was never compiled. Both are read under the outputs flock, so a compile
     // of the same main cannot write them mid-read.
-    let o = outputs::outputs_of(&cx.project(root_id)?, main_rel)?;
+    let o = outputs::outputs_of(p, main_rel)?;
     let (compiled, pdf_bytes) = {
         let _lock = outputs::lock(&o, cancel, &mut || {})?
             .ok_or_else(|| String::from("export cancelled"))?;
@@ -952,7 +952,7 @@ fn export_with(
     let mut plan = Plan {
         cx,
         root_id,
-        root: root.clone(),
+        root: p.root.clone(),
         warnings: Vec::new(),
         folders: BTreeMap::new(),
     };
@@ -982,7 +982,7 @@ fn export_with(
     // (figures, widget mounts, contents, sanitizing). Its problems are
     // reported; only a conversion that produced no HTML at all refuses.
     let scratch = Scratch::new(&o.outdir, "reader-export")?;
-    let main_canon = mfw_project::fs::resolve_in(&cx.project(root_id)?, main_rel.as_str())?;
+    let main_canon = mfw_project::fs::resolve_in(p, main_rel.as_str())?;
     let main_dir = main_canon
         .parent()
         .map(Path::to_path_buf)
@@ -1002,7 +1002,7 @@ fn export_with(
     let mount_units = mounts(&list.widgets);
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
-        root: &root,
+        root: &p.root,
         main_dir: &main_dir,
         mode: if single {
             reflow::figures::Mode::SingleFile

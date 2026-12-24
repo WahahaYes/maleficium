@@ -104,13 +104,13 @@ pub fn export_pdf(
     dest: &str,
     overwrite: bool,
 ) -> Result<Exported, String> {
-    let root = cx.roots().get(root_id)?;
-    let o = outputs::outputs_of(&cx.project(root_id)?, main_rel)?;
+    let p = &cx.project(root_id)?;
+    let o = outputs::outputs_of(p, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
     if !pdf.is_file() {
         return Err(outputs::no_pdf(main_rel));
     }
-    let out = destination(&root, dest, Some(".pdf"))?;
+    let out = destination(&p.root, dest, Some(".pdf"))?;
     let pdf = dunce::canonicalize(&pdf).map_err(|e| format!("export failed: {e}"))?;
     if dunce::canonicalize(&out).is_ok_and(|there| there == pdf) {
         return Err(format!(

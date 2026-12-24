@@ -623,11 +623,12 @@ pub fn start(
     timeout_secs: u64,
     actor: Actor,
 ) -> Result<JobStarted, String> {
-    let abs = mfw_project::fs::resolve_in(&cx.project(root_id)?, rel.as_str())?;
+    let p = &cx.project(root_id)?;
+    let abs = mfw_project::fs::resolve_in(p, rel.as_str())?;
     if !abs.is_file() {
         return Err(format!("not a file: {rel}"));
     }
-    let main = mfw_project::fs::rel_to(&cx.roots().get(root_id)?, &abs)?;
+    let main = mfw_project::fs::rel_to(&p.root, &abs)?;
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
     let key = SlotKey::Compile(root_id.to_string(), main.clone());
     let running = {

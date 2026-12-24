@@ -152,12 +152,12 @@ pub(crate) fn main_of(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<Utf8UnixPathBuf, String> {
-    let root = cx.roots().get(root_id)?;
-    let abs = fs::resolve_in(&cx.project(root_id)?, main_rel.as_str())?;
+    let p = &cx.project(root_id)?;
+    let abs = fs::resolve_in(p, main_rel.as_str())?;
     if !abs.is_file() {
         return Err(format!("not a file: {}", main_rel));
     }
-    fs::rel_to(&root, &abs)
+    fs::rel_to(&p.root, &abs)
 }
 
 /// Symbols of every reachable TeX file, in graph order.
@@ -188,7 +188,6 @@ pub fn outline_of(
     rel: &Utf8UnixPath,
     text: Option<&str>,
 ) -> Result<OutlineDoc, String> {
-    let p = &cx.project(root_id)?;
     let of = |rel: Utf8UnixPathBuf, text: &str, source, revision| {
         let o = ms::outline(text);
         OutlineDoc {
@@ -203,9 +202,9 @@ pub fn outline_of(
         let revision = ms::revision([(rel.as_str(), text)]);
         return Ok(of(rel.to_owned(), text, Source::Buffer, revision));
     }
-    let root = cx.roots().get(root_id)?;
+    let p = &cx.project(root_id)?;
     let abs = fs::resolve_in(p, rel.as_str())?;
-    let rel = fs::rel_to(&root, &abs)?;
+    let rel = fs::rel_to(&p.root, &abs)?;
     live::with(p, cx.indexes(), |l| {
         let (text, f) = live::indexed_text(l, &rel)?;
         Ok(of(rel.clone(), text, f.source, f.revision.to_string()))
