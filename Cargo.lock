@@ -2212,6 +2212,7 @@ dependencies = [
  "libc",
  "mfw-structure",
  "notify",
+ "same-file",
  "schemars 1.2.3",
  "serde",
  "serde_json",

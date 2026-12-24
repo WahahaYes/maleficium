@@ -277,7 +277,7 @@ export type JobKind = "compile" | "bundle" | "preview";
 
 export type JobUpdate = { "type": "line" } & CompileLine | { "type": "done" } & JobOutcome;
 
-export type BundleWarningKind = "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "reader-style" | "placeholder-poster";
+export type BundleWarningKind = "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "reader-style" | "placeholder-poster" | "leftover-folder";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
 

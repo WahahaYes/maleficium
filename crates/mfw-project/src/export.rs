@@ -2,7 +2,7 @@
 //! compiled pdf as a copy, the sources as a zip. Nothing is written inside
 //! the project.
 
-use crate::{Project, outputs};
+use crate::{Project, fs, guard, outputs};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -48,8 +48,15 @@ pub fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<PathBuf
             name.to_string_lossy()
         )
     })?;
+    fs::check_spelling(&name.to_string_lossy(), cfg!(windows))?;
     let out = parent.join(name);
-    if out.starts_with(root) {
+    if out.is_symlink() {
+        return Err(format!(
+            "export destination is a symlink: {}",
+            out.display()
+        ));
+    }
+    if guard::within(&out, root)? {
         return Err(String::from(
             "export destination is inside the project: choose a folder outside it",
         ));
@@ -60,12 +67,6 @@ pub fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<PathBuf
         return Err(format!(
             "export destination does not end in {ext}: {dest}. Pass a file path that does, such as {}",
             out.with_file_name(format!("paper{ext}")).display()
-        ));
-    }
-    if out.is_symlink() {
-        return Err(format!(
-            "export destination is a symlink: {}",
-            out.display()
         ));
     }
     Ok(out)
@@ -108,8 +109,7 @@ pub fn pdf(
         return Err(outputs::no_pdf(main_rel));
     }
     let out = destination(&p.root, dest, Some(".pdf"))?;
-    let pdf = dunce::canonicalize(&pdf).map_err(|e| format!("export failed: {e}"))?;
-    if dunce::canonicalize(&out).is_ok_and(|there| there == pdf) {
+    if guard::within(&pdf, &out)? {
         return Err(format!(
             "export destination {} is the compiled pdf itself: choose another destination",
             out.display()
@@ -347,17 +347,24 @@ mod tests {
             done
         };
         named("export-named.b.PDF").unwrap();
-        for name in [
-            "export-named",
-            "export-named.b",
-            "export-named.pdf.",
-            "export-named.html",
-        ] {
+        for name in ["export-named", "export-named.b", "export-named.html"] {
             let e = named(name).unwrap_err();
             assert!(
                 e.contains("does not end in .pdf") && e.contains("paper.pdf"),
                 "{e}"
             );
+        }
+        // Windows takes a name with a colon for another folder or a hidden part
+        // of a file, and drops a dot or a space at the end.
+        #[cfg(windows)]
+        for (name, why) in [
+            ("c:export-named.pdf", "cannot hold ':'"),
+            ("export-named.txt:b.pdf", "cannot hold ':'"),
+            ("export-named.pdf.", "cannot end with a dot"),
+        ] {
+            let dest = format!(r"{}\{name}", out.parent().unwrap().display());
+            let e = pdf_to(Path::new(&dest), true).unwrap_err();
+            assert!(e.contains(why), "{e}");
         }
         // The compiled pdf is not written over itself.
         let pdf = o.outdir.join(&o.pdf_name);

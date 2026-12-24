@@ -29,6 +29,8 @@
 - **A figure may come from outside the project.** The exported page shows the file TeX finds, by an absolute path or one that climbs out with `../`, where it showed a placeholder. A reader stylesheet and the files it names may be outside too.
 - **A font command no longer prints its name in the exported page.** A command that `\newfontfamily` or `\newfontface` declares shows nothing there, as the page has its own fonts.
 - **A web page export never replaces a file the paper uses.** It is refused when a widget's page, a figure, a poster or a stylesheet it read is the destination or in it, `overwrite` or not.
+- **Exports check where the destination really is.** A destination that is the project, holds it or is in it is refused in another letter case too, and through a link or a network share of that folder or of one above it. On Windows a name with a `:`, or with a dot or a space at its end, is refused.
+- **A folder export that cannot replace an earlier one leaves it whole.** A file open in it is one reason. Once the new export is in place, a warning names what is left of the earlier one when that cannot be deleted.
 - **`mailto:` links work in the exported page.**
 - **`\graphicspath` works from any file.** An exported paper's figures resolve through the `\graphicspath` in force at the end of the document, an included file's as much as the main file's.
 - **An exported article without a title shows no heading.** It no longer gets the main file's name as a heading; the name is still the page's title, with a warning.
