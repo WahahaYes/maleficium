@@ -113,7 +113,7 @@ fn rel_in_root(root: &Path, main_dir: &Path, input: &str) -> Option<String> {
     } else {
         main_dir.join(p)
     };
-    let canon = dunce::canonicalize(&abs).ok()?;
+    let canon = crate::guard::canonicalize(&abs).ok()?;
     crate::fs::rel_to(root, &canon)
         .ok()
         .map(|r| r.into_string())

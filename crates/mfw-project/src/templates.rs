@@ -1,7 +1,7 @@
 //! Project templates: the bundled set embedded in the binary.
 //! Instantiating writes one new project folder.
 
-use crate::Dirs;
+use crate::{Dirs, guard};
 use typed_path::Utf8UnixPathBuf;
 
 use std::path::{Path, PathBuf};
@@ -181,7 +181,7 @@ fn instantiate(
         ));
     }
     let parent =
-        dunce::canonicalize(parent).map_err(|e| format!("parent folder unreachable: {e}"))?;
+        guard::canonicalize(parent).map_err(|e| format!("parent folder unreachable: {e}"))?;
     if !parent.is_dir() {
         return Err(format!("parent is not a folder: {}", parent.display()));
     }
