@@ -13,10 +13,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::Core;
-use maleficium_events::{AppEvent, BusEvent, LogLine};
+use maleficium_events::{Actor, AppEvent, BusEvent, EventKind, EventScope, LogLine};
+use mfw_papers::bundle::{BundleExported, BundleProfile};
 use mfw_project::Dirs;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use typed_path::Utf8UnixPath;
 
 /// Newest events kept; older lines are dropped by rotation.
 pub const MAX_LOG_EVENTS: usize = 2000;
@@ -135,10 +137,59 @@ fn rotate_path(path: &Path) -> Result<RotateReport, String> {
     })
 }
 
+/// The bus event for one paper export, whoever asked for it.
+pub fn exported(
+    main_rel: &Utf8UnixPath,
+    profile: BundleProfile,
+    r: &Result<BundleExported, String>,
+    actor: Actor,
+) -> BusEvent {
+    let (kind, message, event) = match r {
+        Ok(b) => (
+            if b.warnings.is_empty() {
+                EventKind::Success
+            } else {
+                EventKind::Warn
+            },
+            format!(
+                "exported a {} bundle of {main_rel} to {}",
+                profile.name(),
+                b.path
+            ),
+            AppEvent::BundleExported {
+                main: main_rel.to_owned(),
+                profile,
+                path: b.path.clone(),
+                bytes: b.bytes,
+                widgets: b.widgets,
+                // An event's count: saturates.
+                warnings: u32::try_from(b.warnings.len()).unwrap_or(u32::MAX),
+            },
+        ),
+        Err(e) => (
+            EventKind::Error,
+            format!("bundle export of {main_rel} refused"),
+            AppEvent::BundleFailed {
+                main: main_rel.to_owned(),
+                profile,
+                error: e.chars().take(300).collect(),
+            },
+        ),
+    };
+    BusEvent {
+        at: mfw_project::now_ms(),
+        scope: EventScope::App,
+        kind,
+        actor,
+        message,
+        event,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use maleficium_events::{Actor, AppEvent, EventKind, EventScope};
+    use mfw_papers::bundle::{BundleWarning, BundleWarningKind};
 
     fn bus(action_event: AppEvent, message: &str) -> BusEvent {
         BusEvent {
@@ -170,6 +221,55 @@ mod tests {
              \"event\":{\"action\":\"compile.finish\",\"target\":\"/p/main.tex\",\
              \"ok\":true,\"ms\":1200}}\n"
         );
+    }
+
+    #[test]
+    fn an_exports_event_names_the_profile_and_the_outcome() {
+        let ok = |warnings| {
+            Ok(BundleExported {
+                path: "/x".into(),
+                profile: BundleProfile::Folder,
+                bytes: 5,
+                widgets: 2,
+                warnings,
+            })
+        };
+        let warned = ok(vec![BundleWarning {
+            kind: BundleWarningKind::Figure,
+            message: String::new(),
+        }]);
+        for (r, profile, kind, action, name) in [
+            (
+                ok(vec![]),
+                BundleProfile::Folder,
+                EventKind::Success,
+                "bundle.exported",
+                "folder",
+            ),
+            (
+                warned,
+                BundleProfile::Folder,
+                EventKind::Warn,
+                "bundle.exported",
+                "folder",
+            ),
+            (
+                Err("no".into()),
+                BundleProfile::SingleFile,
+                EventKind::Error,
+                "bundle.failed",
+                "single-file",
+            ),
+        ] {
+            let e = exported(Utf8UnixPath::new("main.tex"), profile, &r, Actor::Agent);
+            assert_eq!(e.kind, kind);
+            assert_eq!(e.message.contains(name), r.is_ok(), "{}", e.message);
+            let j = serde_json::to_value(&e.event).unwrap();
+            assert_eq!(
+                (&j["action"], &j["profile"]),
+                (&action.into(), &name.into())
+            );
+        }
     }
 
     #[test]

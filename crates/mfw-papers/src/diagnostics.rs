@@ -1,7 +1,7 @@
 //! What a compile reports about the paper's widgets.
 
-use crate::Core;
 use crate::widgets::{LostPoster, Paper, PosterLoss, Widget};
+use mfw_project::Project;
 use mfw_structure::Severity;
 
 /// What the export would refuse, or the compile warns of, about one widget.
@@ -26,7 +26,7 @@ pub(crate) fn no_poster(w: &Widget) -> Option<String> {
 
 /// What the export would refuse about the compiled paper's widgets, as errors;
 /// a widget without a poster to show, as a warning.
-pub fn diagnostics(cx: &Core, root_id: &str, paper: &Paper) -> Vec<WidgetDiagnostic> {
+pub fn of(p: &Project, paper: &Paper) -> Vec<WidgetDiagnostic> {
     let warnings = paper.widgets.iter().filter_map(|w| {
         no_poster(w).map(|why| WidgetDiagnostic {
             widget: w.id.clone(),
@@ -34,7 +34,7 @@ pub fn diagnostics(cx: &Core, root_id: &str, paper: &Paper) -> Vec<WidgetDiagnos
             severity: Severity::Warning,
         })
     });
-    crate::bundle::check_compiled(cx, root_id, paper)
+    crate::bundle::check_compiled(p.root(), paper)
         .into_iter()
         .map(|(widget, message)| WidgetDiagnostic {
             widget,

@@ -3,9 +3,9 @@
 //! undefined macros and missing files (`N undefined macros[\a, \b]`,
 //! `N missing files[x.sty]`) the detail lines may not carry.
 
-use crate::Core;
+use mfw_project::Dirs;
 use mfw_project::convert::{self, Conversion, ConvertSpec};
-use mfw_project::engine;
+use mfw_project::engine::{self, EngineCfg};
 use mfw_project::proc::CancelToken;
 
 use std::path::Path;
@@ -24,7 +24,13 @@ const PACKAGES: [(&str, &str); 2] = [
 
 /// Convert `main` (a canonical `.tex` path) under `work`, an empty app-owned
 /// scratch directory; `cancel` stops it.
-pub fn article(cx: &Core, main: &Path, work: &Path, cancel: &CancelToken) -> Conversion {
+pub fn article(
+    dirs: &Dirs,
+    engine: &EngineCfg,
+    main: &Path,
+    work: &Path,
+    cancel: &CancelToken,
+) -> Conversion {
     let bindings = work.join("bindings");
     if let Err(e) = std::fs::create_dir_all(&bindings).and_then(|()| {
         PACKAGES
@@ -37,8 +43,8 @@ pub fn article(cx: &Core, main: &Path, work: &Path, cancel: &CancelToken) -> Con
         };
     }
     let spec = ConvertSpec {
-        engine: cx.engine(),
-        cache: &engine::cache_dir(cx.dirs()),
+        engine,
+        cache: &engine::cache_dir(dirs),
         bundle_url: engine::BUNDLE_URL,
         binding_dir: &bindings,
         input: main,
@@ -200,7 +206,10 @@ mod tests {
 
     #[test]
     fn the_engine_gets_the_bindings_of_the_packages() {
-        let cx = Core::on_fake_engine(mfw_project::Dirs::scratch());
+        let engine = EngineCfg {
+            exe: Some(mfw_project::testing::fake_engine()),
+            ..Default::default()
+        };
         let work = mfw_project::test_scratch::dir("convert-bindings");
         std::fs::create_dir_all(&work).unwrap();
         for (name, text) in PACKAGES {
@@ -208,7 +217,13 @@ mod tests {
                 {"write": {"path": "{out}", "copy": format!("bindings/{name}")}},
             ]});
             std::fs::write(work.join("fake-engine.jsonl"), script.to_string()).unwrap();
-            let c = article(&cx, &work.join("main.tex"), &work, &CancelToken::new());
+            let c = article(
+                &Dirs::scratch(),
+                &engine,
+                &work.join("main.tex"),
+                &work,
+                &CancelToken::new(),
+            );
             assert_eq!(c.html.unwrap(), text);
         }
     }

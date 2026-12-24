@@ -4,6 +4,7 @@
 //! `typescript()`), so the desktop bus, the JSONL event log and the MCP
 //! tools read one schema.
 
+use mfw_papers::bundle::BundleProfile;
 use mfw_project::history::{BatchFile, RecordOutcome, RetentionInfo, Revision, RevisionSkipReason};
 use mfw_project::watch::WatchChange;
 use mfw_structure::{
@@ -143,16 +144,6 @@ pub enum ZoomKind {
 pub enum ExportKind {
     Pdf,
     Zip,
-}
-
-/// The form an exported paper bundle takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum BundleProfile {
-    /// A folder, to host as a static site.
-    Folder,
-    /// One html file that holds everything.
-    SingleFile,
 }
 
 /// How the pre-compile panel came up: on its own after a compile, or at the

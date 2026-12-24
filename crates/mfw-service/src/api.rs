@@ -9,7 +9,8 @@
 
 use crate::Core;
 
-use maleficium_events::{Actor, BundleProfile, BusEvent};
+use maleficium_events::{Actor, BusEvent};
+use mfw_papers::bundle::{self, BundleDest, BundleProfile, Export};
 use mfw_project::export::{Exported, PASS_OVERWRITE};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, RecordOutcome, ReplaceUndone};
@@ -32,7 +33,6 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::article_shelf::ArticleServed;
-use crate::bundle::{BundleDest, Export};
 use crate::compile::{JobRecord, JobStarted, OutputInfo};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
@@ -469,11 +469,16 @@ fn template_list(_cx: &Core, _p: TemplateListParams) -> Result<TemplateList, Str
 }
 
 fn template_create(cx: &Core, p: TemplateCreateParams) -> Result<Created, String> {
-    crate::package::create_project(cx, &p.template, p.parent.as_deref(), p.name.as_deref())
+    mfw_papers::package::create_project(
+        cx.dirs(),
+        &p.template,
+        p.parent.as_deref(),
+        p.name.as_deref(),
+    )
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
-    crate::package::add(cx, &p.root_id, &p.main_rel)
+    mfw_papers::package::add(&cx.project(&p.root_id)?, cx.owns(), &p.main_rel)
 }
 
 fn export_bundle(cx: &Core, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {
@@ -790,10 +795,10 @@ pub fn typescript() -> String {
         crate::session::SessionEvent::decl(&cfg),
         crate::session::JobKind::decl(&cfg),
         crate::session::JobUpdate::decl(&cfg),
-        crate::bundle::BundleWarningKind::decl(&cfg),
-        crate::bundle::BundleWarning::decl(&cfg),
-        crate::bundle::BundleExported::decl(&cfg),
-        crate::bundle::ArticleAnchor::decl(&cfg),
+        bundle::BundleWarningKind::decl(&cfg),
+        bundle::BundleWarning::decl(&cfg),
+        bundle::BundleExported::decl(&cfg),
+        bundle::ArticleAnchor::decl(&cfg),
         ArticleServed::decl(&cfg),
         WatchEvent::decl(&cfg),
         RotateReport::decl(&cfg),

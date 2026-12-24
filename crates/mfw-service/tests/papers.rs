@@ -5,11 +5,11 @@
 //! placeholder joined to its record.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
-use maleficium_core::bundle::{self, BundleDest, BundleExported, BundleProfile, BundleWarningKind};
-use maleficium_core::widgets::{
+use maleficium_core::{CompileOutcome, Core, CoreConfig, compile};
+use mfw_papers::bundle::{self, BundleDest, BundleExported, BundleProfile, BundleWarningKind};
+use mfw_papers::widgets::{
     self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
 };
-use maleficium_core::{CompileOutcome, Core, CoreConfig, compile};
 use mfw_project::Dirs;
 use mfw_project::dirs::env_path;
 use mfw_project::engine::EngineCfg;
@@ -148,7 +148,7 @@ fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
 }
 
 fn list(cx: &Core, rel: &str) -> Result<WidgetList, String> {
-    widgets::widgets(cx, IP, path(rel))
+    widgets::widgets(&cx.project(IP)?, path(rel))
 }
 
 fn repo() -> PathBuf {
@@ -291,8 +291,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
 
     let wn = list(cx, "bad-id.tex");
     check! {c, "widget list before any compile is an error", wn.as_ref().is_err_and(|e| e.contains("compile it first")), wn}
-    let wu = widgets::widgets(cx, "nope", path("main.tex"));
-    check! {c, "widget list refuses unknown roots", wu.is_err(), wu}
     let early = root.with_file_name("early");
     let e = export_to(cx, "main.tex", &early, BundleProfile::Folder);
     check! {c, "export before any compile is refused and writes nothing", e.as_ref().is_err_and(|e| e.contains("compile it first")) && !early.exists(), e}
@@ -391,7 +389,13 @@ fn export_to(
     profile: BundleProfile,
 ) -> Result<BundleExported, String> {
     let dest = bundle_dest(dest, profile);
-    bundle::export_bundle(cx, IP, path(rel), &dest, &CancelToken::default())
+    bundle::export_bundle(
+        &cx.project(IP)?,
+        cx.engine(),
+        path(rel),
+        &dest,
+        &CancelToken::default(),
+    )
 }
 
 /// `path` as a destination an export may write over.
@@ -583,7 +587,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
             .eq(PG.lines())
     };
     check! {c, "playground: the paper holds every widget with its folder and label", says(&widgets), widgets}
-    let wl = widgets::widgets(cx, "pg", path("main.tex"))
+    let wl = widgets::widgets(&cx.project("pg").unwrap(), path("main.tex"))
         .map(|l| l.widgets)
         .unwrap_or_default();
     check! {c, "playground: a widget has a figure number when it has a label", widgets.iter().chain(&wl).all(|w| w.figure.is_some() == w.label.is_some()), widgets}
@@ -618,8 +622,8 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
     let single = dir.join("single.html");
     let e = bundle::export_bundle(
-        cx,
-        "pg",
+        &cx.project("pg").unwrap(),
+        cx.engine(),
         path("main.tex"),
         &bundle_dest(&single, BundleProfile::SingleFile),
         &CancelToken::default(),

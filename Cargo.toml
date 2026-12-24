@@ -5,6 +5,7 @@ resolver = "3"
 members = [
     "src-tauri",
     "crates/mfw-cli",
+    "crates/mfw-papers",
     "crates/mfw-project",
     "crates/mfw-service",
     "crates/mfw-structure",
@@ -14,6 +15,7 @@ members = [
 # with -p maleficium or --workspace.
 default-members = [
     "crates/mfw-cli",
+    "crates/mfw-papers",
     "crates/mfw-project",
     "crates/mfw-service",
     "crates/mfw-structure",

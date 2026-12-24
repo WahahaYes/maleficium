@@ -1,36 +1,51 @@
 use super::*;
+use mfw_project::{Dirs, Roots};
 use std::path::PathBuf;
 
 /// What the package records for a paper like e2e/fixtures/interactive.
 const REAL_SIDECAR: &str = include_str!("../../testdata/interactive/main.mfw");
 
-/// A project with `main` (relative, e.g. `main.tex` or `paper/main.tex`)
-/// and its outdir holding a pdf and the given sidecar. Returns the root id,
-/// the project root and the outdir (to clean up).
-fn compiled(
-    cx: &Core,
-    name: &str,
-    main: &str,
-    sidecar: Option<&str>,
-) -> (String, PathBuf, PathBuf) {
-    let dir = mfw_project::test_scratch::dir(&format!("widgets-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    let main_path = dir.join(main);
-    std::fs::create_dir_all(main_path.parent().unwrap()).unwrap();
-    std::fs::write(&main_path, "x").unwrap();
-    let root = dunce::canonicalize(&dir).unwrap();
-    let id = format!("widgets-{name}");
-    cx.roots().grant_root(&id, &root.to_string_lossy()).unwrap();
-    let o = mfw_project::outputs::outputs_of(&cx.project(&id).unwrap(), Utf8UnixPath::new(main))
-        .unwrap();
-    let _ = std::fs::remove_dir_all(&o.outdir);
-    std::fs::create_dir_all(&o.outdir).unwrap();
-    let stem = o.main_file.strip_suffix(".tex").unwrap();
-    std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.5").unwrap();
-    if let Some(side) = sidecar {
-        std::fs::write(o.outdir.join(format!("{stem}.mfw")), side).unwrap();
+/// An open project whose main.tex left a pdf and the given sidecar in
+/// `outdir`.
+struct Compiled {
+    dirs: Dirs,
+    roots: Roots,
+    outdir: PathBuf,
+}
+
+impl Compiled {
+    fn new(name: &str, sidecar: Option<&str>) -> Self {
+        let dir = mfw_project::test_scratch::dir(&format!("widgets-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.tex"), "x").unwrap();
+        let root = dunce::canonicalize(&dir).unwrap();
+        let mut c = Compiled {
+            dirs: Dirs::scratch(),
+            roots: Roots::default(),
+            outdir: PathBuf::new(),
+        };
+        c.roots
+            .grant_root("paper", &root.to_string_lossy())
+            .unwrap();
+        let o = outputs::outputs_of(&c.open(), Utf8UnixPath::new("main.tex")).unwrap();
+        c.outdir = o.outdir;
+        let _ = std::fs::remove_dir_all(&c.outdir);
+        std::fs::create_dir_all(&c.outdir).unwrap();
+        std::fs::write(c.outdir.join("main.pdf"), "%PDF-1.5").unwrap();
+        if let Some(side) = sidecar {
+            std::fs::write(c.outdir.join("main.mfw"), side).unwrap();
+        }
+        c
     }
-    (id, root, o.outdir)
+
+    fn open(&self) -> Project<'_> {
+        self.roots.project("paper", &self.dirs).unwrap()
+    }
+
+    fn list(&self, main: &str) -> Result<WidgetList, String> {
+        widgets(&self.open(), Utf8UnixPath::new(main))
+    }
 }
 
 fn by_id<'a>(l: &'a WidgetList, id: &str) -> &'a Widget {
@@ -39,13 +54,9 @@ fn by_id<'a>(l: &'a WidgetList, id: &str) -> &'a Widget {
 
 #[test]
 fn the_fixture_joins_into_a_typed_list_in_document_order() {
-    let cx = &Core::default();
-    let (id, root, out) = compiled(cx, "full", "main.tex", Some(REAL_SIDECAR));
-    let bundle = root.join("widgets/demo");
-    std::fs::create_dir_all(&bundle).unwrap();
-    std::fs::write(bundle.join("index.html"), "<p>hi</p>").unwrap();
-
-    let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+    let l = Compiled::new("full", Some(REAL_SIDECAR))
+        .list("main.tex")
+        .unwrap();
     let order: Vec<&str> = l.widgets.iter().map(|w| w.id.as_str()).collect();
     assert_eq!(order, ["fig-above", "fig-below", "fig-no-alt", "fig-demo"]);
     let above = by_id(&l, "fig-above");
@@ -83,43 +94,27 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
     }
     assert_eq!(by_id(&l, "fig-no-alt").alt, "");
     assert_eq!(by_id(&l, "fig-demo").poster, None);
-
-    let _ = std::fs::remove_dir_all(out);
 }
 
 #[test]
 fn a_compile_without_a_sidecar_lists_nothing() {
-    let cx = &Core::default();
-    let (id, _r, out) = compiled(cx, "plain", "main.tex", None);
-    assert_eq!(
-        widgets(cx, &id, Utf8UnixPath::new("main.tex"))
-            .unwrap()
-            .widgets,
-        []
-    );
-    let _ = std::fs::remove_dir_all(out);
+    let c = Compiled::new("plain", None);
+    assert_eq!(c.list("main.tex").unwrap().widgets, []);
 }
 
 #[test]
 fn a_main_that_never_compiled_is_an_error() {
-    let cx = &Core::default();
-    let (id, _r, out) = compiled(cx, "none", "main.tex", Some(REAL_SIDECAR));
-    std::fs::remove_file(out.join("main.pdf")).unwrap();
-    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
+    let c = Compiled::new("none", Some(REAL_SIDECAR));
+    std::fs::remove_file(c.outdir.join("main.pdf")).unwrap();
+    let e = c.list("main.tex").unwrap_err();
     assert!(e.contains("no compiled pdf"), "{e}");
-    let _ = std::fs::remove_dir_all(out);
-
-    assert!(widgets(cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
-    let (id, _r, out) = compiled(cx, "esc", "main.tex", None);
     for bad in mfw_project::test_scratch::escapes() {
-        assert!(widgets(cx, &id, Utf8UnixPath::new(bad)).is_err(), "{bad}");
+        assert!(c.list(bad).is_err(), "{bad}");
     }
-    let _ = std::fs::remove_dir_all(out);
 }
 
 #[test]
 fn a_malformed_sidecar_fails_loudly() {
-    let cx = &Core::default();
     let line = "widget|fig-part|widgets/part|fig:part|1|figures/part.png|height=1pt|Alt";
     let cases: [(&str, String, &str); 6] = [
         (
@@ -142,10 +137,9 @@ fn a_malformed_sidecar_fails_loudly() {
         ),
     ];
     for (name, side, want) in cases {
-        let (id, _r, out) = compiled(cx, &format!("bad-{name}"), "main.tex", Some(&side));
-        let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
+        let c = Compiled::new(&format!("bad-{name}"), Some(&side));
+        let e = c.list("main.tex").unwrap_err();
         assert!(e.contains(want), "{name}: {e}");
-        let _ = std::fs::remove_dir_all(out);
     }
 }
 

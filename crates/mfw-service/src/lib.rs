@@ -1,21 +1,13 @@
 //! Shared core behind every adapter (desktop commands, MCP server): sessions
-//! over [`mfw_project`], compile and export jobs, and interactive papers. No
+//! over [`mfw_project`] and [`mfw_papers`], and compile and export jobs. No
 //! Tauri dependency.
 
 pub mod api;
 pub mod article_shelf;
-pub mod bundle;
 pub mod compile;
 pub mod document;
 pub mod eventlog;
-pub mod package;
-pub mod papers;
-pub mod raster;
-pub mod reader_style;
-pub mod reflow;
 pub mod session;
-pub mod theme;
-pub mod widgets;
 
 pub use compile::{CompileOutcome, JobStatus};
 
