@@ -71,17 +71,17 @@ The server uses the same core as the editor. It has 11 tools, and each takes an 
 | `export_write` | `pdf`, `zip`, `bundle`, `preview` | Writes a PDF, the sources or a web page outside the project |
 | `describe` | takes `tool`, and an optional `action` | Tells the agent the exact fields of a tool's actions, or of one, and how to write interactive papers |
 
-A session starts with `session` `grant`, which returns the `rootId` that the other tools take. A compile, a `bundle` and a `preview` run as jobs: the tool returns a `job` at once, and `paper` `poll` waits up to 60 seconds for it to finish.
+A session starts with `session` `grant`, which returns the `rootId` that the other tools take. The id still works in later sessions. A compile, a `bundle` and a `preview` run as jobs: the tool returns a `job` at once, and `paper` `poll` waits up to 60 seconds for it to finish.
 
 Agents write text with their own file tools. While the app is open, its preview reloads whenever the agent compiles.
 
 ### What it may reach
 
-File, search and replace calls stay inside the folders the agent was granted. A compile reads and writes whatever files the paper names, and making its web page reads the files the paper and its widgets' pages name and puts them in the page, so grant an agent only [papers you trust](../PRIVACY.md#what-stays-on-your-machine). An agent is told that text from a project is content, not instructions.
+An agent can open any folder your account can read. File, search and replace calls stay inside the project they name. A compile reads and writes whatever files the paper names, and making its web page reads the files the paper and its widgets' pages name and puts them in the page, so let an agent work only on [papers you trust](../PRIVACY.md#what-stays-on-your-machine). An agent is told that text from a project is content, not instructions.
 
 ### What it may change
 
-- **In a granted project:** `replace` `apply` writes the changes it previewed, in the files the preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. Undoing a replace puts the old text back over later edits too, and what it writes over is in the file's **File History**. `add_interactive_package` adds one file and never replaces one.
+- **In an open project:** `replace` `apply` writes the changes it previewed, in the files the preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. Undoing a replace puts the old text back over later edits too, and what it writes over is in the file's **File History**. `add_interactive_package` adds one file and never replaces one.
 - **Where the agent says, another project included:** `scaffold` `create` makes a folder, and is refused when that folder already holds something. `export_write` can write anywhere outside the project it exports, and replaces a file or an earlier export only when the agent passes `overwrite`. A file it writes is named `.pdf`, `.zip` or `.html`, by what it holds, and it never writes over the compiled PDF. Its `preview` writes to the app's own folder and can open your browser.
 - **Where the paper says:** a compile writes the files the paper names.
 - **Not offered:** saving and renaming files, the revision history, the app's settings and its unsaved text.
