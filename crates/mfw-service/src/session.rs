@@ -776,7 +776,10 @@ mod tests {
         assert!(!info(cx).unwrap().updated);
 
         let new = dir.join("engine.new");
-        std::fs::copy(&fake, &new).unwrap();
+        // Longer by a byte: a copy keeps the modification time on Windows.
+        let mut bytes = std::fs::read(&fake).unwrap();
+        bytes.push(0);
+        std::fs::write(&new, bytes).unwrap();
         std::fs::rename(&new, &engine).unwrap();
         for _ in 0..2 {
             let started = call(&window, "compileStart", json!({"rootId": id}));
