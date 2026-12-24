@@ -558,10 +558,14 @@ body.m-reader {
 }
 .m-reader :where(main) figure > .ltx_inline-block,
 .m-reader :where(main) .ltx_flex_cell > .ltx_inline-block,
+.m-reader :where(main) .ltx_minipage:has(> .ltx_inline-block > .ltx_centering),
 .m-reader :where(main) .ltx_para:has(> .ltx_inline-block > .ltx_centering) {
   text-align: center;
 }
-.m-reader :where(main) .ltx_para:has(> .ltx_inline-block > .ltx_centering) > .ltx_p {
+.m-reader
+  :where(main)
+  .ltx_para:has(> .ltx_inline-block > .ltx_centering)
+  > .ltx_p:not(.ltx_align_center):not(.ltx_align_right) {
   text-align: start;
 }
 /* Its text is centred on the height TeX gave it, with room for a wider font. */
