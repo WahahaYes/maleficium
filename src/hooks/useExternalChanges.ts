@@ -4,12 +4,13 @@
 // or by polling its stat in a project the session cannot watch: a clean buffer
 // takes the disk content quietly, a dirty one raises a conflict the user
 // resolves (reload, or keep their edits). Writes to a conflicted path are held
-// until then.
+// until then. That the showing file is gone is said.
 
 import { useCallback, useEffect, useState } from 'react';
 import { emit, emitFailure } from '../lib/events';
 import { decideExternal, holdWrites, onSaveRefused, restamped } from '../lib/externalChange';
 import { loadTex } from '../lib/files';
+import { fs } from '../lib/fs-provider';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -27,7 +28,23 @@ export function useExternalChanges() {
       try {
         onDisk = await loadTex(path);
       } catch {
-        continue; // gone or unreadable: the delete path reports it
+        const shows = path === workspace.get().active?.path;
+        if (
+          shows &&
+          (await fs()
+            .stat(path)
+            .catch(() => undefined)) === null
+        ) {
+          workspace.setStatus('deleted on disk: ' + path);
+          emit({
+            scope: 'fs',
+            kind: 'warn',
+            actor: 'system',
+            message: 'deleted on disk: ' + path,
+            event: { action: 'fs.external-delete', path },
+          });
+        }
+        continue;
       }
       const now = workspace.get().buffers.get(path);
       if (!now) continue;

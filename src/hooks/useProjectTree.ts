@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { emit, errorText } from '../lib/events';
 import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
-import { closeProjectRoot, openProjectRoot } from '../lib/projectAccess';
+import { closeProjectRoot, openProjectRoot, projectWatch } from '../lib/projectAccess';
 import {
   getRecentProjects,
   launchTarget,
@@ -20,6 +20,8 @@ import type { SessionRoot } from '../lib/preview-bus';
 import { welcomeProject } from '../lib/templates';
 import { setMainFile } from '../lib/mainFile.tauri';
 import { joinPath } from '../lib/paths';
+import { touched } from '../lib/externalChange';
+import type { Watch } from '../lib/generated/api';
 import { workspace } from '../lib/workspace';
 import { changesSeen, hearsSession, useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
@@ -37,6 +39,20 @@ export interface UseProjectTreeDeps {
   closeAll: () => Promise<boolean>;
   /** Give the index the unsaved text; `afresh` when it has none of this window's. */
   syncOverlays: (afresh?: boolean) => Promise<void>;
+}
+
+/** Whether this window hears of changes to the files in `root`; logs why the session does not. */
+function isWatched(root: string, watch: Watch | null): boolean {
+  if (watch?.state === 'unavailable') {
+    emit({
+      scope: 'fs',
+      kind: 'warn',
+      actor: 'system',
+      message: 'live file tracking unavailable: only open files are checked for outside changes',
+      event: { action: 'fs.watch-unavailable', root, error: watch.reason },
+    });
+  }
+  return watch?.state === 'watching' && hearsSession();
 }
 
 export function useProjectTree(deps: UseProjectTreeDeps) {
@@ -85,8 +101,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   );
 
   // What others changed on disk (the window's own writes are left out): the
-  // tree refreshes, open buffers re-check their files (all of them when
-  // changes were missed), and a delete of the open file is said.
+  // tree refreshes and the open buffers it touches re-check their files. When
+  // changes were missed, all of them do, and the watch may be over.
   const changed = useSession((s) => (projectId ? s.get(projectId)?.changed : undefined));
   const missed = useSession((s) => (projectId ? s.get(projectId)?.missed : undefined));
   useEffect(() => {
@@ -96,19 +112,19 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       path: joinPath(root, rel),
       change,
     }));
+    const open = [...workspace.get().buffers.keys()];
     void reloadTree(root);
-    void checkExternal(missed ? [...workspace.get().buffers.keys()] : batch.map((c) => c.path));
+    const paths = batch.map((c) => c.path);
+    void checkExternal(missed ? open : touched(open, paths));
+    if (missed) {
+      void projectWatch(projectId).then((watch) => {
+        const { project } = workspace.get();
+        if (project?.rootId !== projectId) return;
+        const watched = isWatched(root, watch);
+        if (watched !== project.watched) workspace.setProject({ ...project, watched });
+      });
+    }
     for (const { path, change } of batch) {
-      if (path === workspace.get().active?.path && change === 'delete') {
-        workspace.setStatus('deleted on disk: ' + path);
-        emit({
-          scope: 'fs',
-          kind: 'warn',
-          actor: 'system',
-          message: 'deleted on disk: ' + path,
-          event: { action: 'fs.external-delete', path },
-        });
-      }
       emit({
         scope: 'fs',
         kind: 'info',
@@ -163,20 +179,14 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     }
     const canon = grant.path;
     const previous = workspace.get().project;
-    const watched = grant.watch?.state === 'watching' && hearsSession();
-    workspace.setProject({ root: canon, rootId: grant.rootId, watched });
+    workspace.setProject({
+      root: canon,
+      rootId: grant.rootId,
+      watched: isWatched(canon, grant.watch),
+    });
     // The previous project closes once no unsaved text is on its way there:
     // one that landed later would open it again.
     if (previous) void syncOverlays().then(() => closeProjectRoot(previous.rootId));
-    if (grant.watch?.state === 'unavailable') {
-      emit({
-        scope: 'fs',
-        kind: 'warn',
-        actor: 'system',
-        message: 'live file tracking unavailable: only open files are checked for outside changes',
-        event: { action: 'fs.watch-unavailable', root: canon, error: grant.watch.reason },
-      });
-    }
     // Drop the previous root's main file now: resolveMain below is async,
     // and a compile fired mid-switch must never see the old root's target.
     clearMainFile();

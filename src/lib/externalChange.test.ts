@@ -1,6 +1,13 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { acknowledgeDisk, getOrCreateBuffer, markSaved, updateBuffer } from './buffers';
-import { decideExternal, holdWrites, onSaveRefused, restamped, writesHeld } from './externalChange';
+import {
+  decideExternal,
+  holdWrites,
+  onSaveRefused,
+  restamped,
+  touched,
+  writesHeld,
+} from './externalChange';
 import { saveTex } from './files';
 import { bindProjectRoot, clearProjectRoots } from './fs-provider';
 
@@ -54,6 +61,17 @@ it('names the files whose stat changed since the last look', async () => {
   expect(await look()).toEqual([]);
   vi.mocked(invoke).mockResolvedValue(stat(2));
   expect(await look()).toEqual(['/p/a.tex']);
+  vi.mocked(invoke).mockResolvedValue({ op: 'fileStat', result: null });
+  expect(await look()).toEqual(['/p/a.tex']);
+  expect(await look()).toEqual([]);
+});
+
+it.each([
+  [['/p/ch', '/p/ch.old'], ['/p/ch/a.tex', '/p/chapter.tex'], ['/p/ch/a.tex']],
+  [['/p/a.tex'], ['/p/a.tex', '/p/a.tex.bak'], ['/p/a.tex']],
+  [['C:\\p\\ch'], ['C:\\p\\Ch\\a.tex', 'C:\\p\\ch2\\a.tex'], ['C:\\p\\Ch\\a.tex']],
+])('a change of %s touches the open files it names or holds', (changed, open, want) => {
+  expect(touched(open, changed)).toEqual(want);
 });
 
 describe('disk tracking', () => {

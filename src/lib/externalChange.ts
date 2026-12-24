@@ -7,6 +7,7 @@
 
 import type { BufferState } from './buffers';
 import { lookupProjectRoot } from './fs-provider';
+import { relUnder } from './paths';
 import { request } from './service.tauri';
 
 /**
@@ -25,6 +26,12 @@ export function decideExternal(
   if (onDisk === buf.value) return 'sync';
   if (!buf.dirty) return 'reload';
   return 'conflict';
+}
+
+/** The paths of `open` that `changed` names, or that lie in a folder it names. */
+export function touched(open: Iterable<string>, changed: readonly string[]): string[] {
+  // With a separator at its end, a path lies under itself too.
+  return [...open].filter((p) => changed.some((c) => relUnder(c, p + '/') !== null));
 }
 
 const held = new Set<string>();
@@ -62,9 +69,10 @@ export async function restamped(
   for (const path of paths) {
     const at = lookupProjectRoot(path);
     // A file that cannot be read now is looked at again on the next call.
-    const stat = at && (await request('fileStat', at).catch(() => null));
-    const stamp = stat && `${stat.mtimeMs}:${stat.size}`;
-    if (!stamp || stamps.get(path) === stamp) continue;
+    const stat = at && (await request('fileStat', at).catch(() => undefined));
+    if (!at || stat === undefined) continue;
+    const stamp = stat ? `${stat.mtimeMs}:${stat.size}` : 'gone';
+    if (stamps.get(path) === stamp) continue;
     stamps.set(path, stamp);
     changed.push(path);
   }
