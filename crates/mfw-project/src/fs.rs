@@ -12,7 +12,7 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::history::{RecordOutcome, RevisionSkipReason, Store};
 use crate::watch::OwnWrites;
-use crate::{Dirs, RootId};
+use crate::{Dirs, RootId, guard};
 
 /// Entry kind for directory listings.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -58,7 +58,7 @@ impl Project<'_> {
 /// `path`, joined on `root` and canonicalized: refused when it does not exist
 /// or lies outside `root`.
 pub fn inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
-    let canon = dunce::canonicalize(root.join(path))
+    let canon = guard::canonicalize(&root.join(path))
         .map_err(|e| format!("forbidden path (unresolvable): {}: {}", path.display(), e))?;
     if !canon.starts_with(root) {
         return Err(format!(
@@ -72,7 +72,7 @@ pub fn inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
 /// Resolve `candidate` inside the project: rejects NUL, requires the
 /// canonicalized path to sit under its root.
 pub fn resolve_in(p: &Project, candidate: &str) -> Result<PathBuf, String> {
-    crate::guard::reject_empty_nul(candidate)?;
+    guard::reject_empty_nul(candidate)?;
     inside(&p.root, Path::new(candidate))
 }
 
@@ -80,7 +80,7 @@ pub fn resolve_in(p: &Project, candidate: &str) -> Result<PathBuf, String> {
 /// resolve inside the root, and its last name stays as it is, so a link is the
 /// link itself and never what it leads to.
 fn resolve_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
-    crate::guard::reject_empty_nul(candidate)?;
+    guard::reject_empty_nul(candidate)?;
     let path = Path::new(candidate);
     let (parent, name) = path
         .parent()
@@ -101,7 +101,7 @@ fn resolve_own_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
     if listed || entry.is_symlink() {
         return Ok(entry);
     }
-    let own = dunce::canonicalize(&entry).ok();
+    let own = guard::canonicalize(&entry).ok();
     Ok(own.filter(|own| own.parent() == folder).unwrap_or(entry))
 }
 
@@ -446,7 +446,7 @@ fn create_dirs_inside(root: &Path, rel: &Path) -> Result<(), String> {
     let mut dir = root.to_path_buf();
     for part in rel.components() {
         dir.push(part);
-        match dunce::canonicalize(&dir) {
+        match guard::canonicalize(&dir) {
             Ok(canon) if canon.starts_with(root) => {}
             Ok(_) => {
                 return Err(format!(

@@ -82,7 +82,7 @@
 ### Fixes
 
 - **Reloading the window no longer drops unsaved text.** Refresh or Reload in the right-click menu does nothing. On Windows, F5 and the browser's other shortcuts do nothing either, and Ctrl+R with the cursor in the Article tab no longer reloads the window.
-- **Enter in a dialog does what its button does.** Enter in Go to Line put an empty line in the file. In the file tree, Enter in Rename and in the two New File dialogs opened another file and left the dialog up, and in New Project from Template it did nothing. Enter on a file, a folder or the + button in the tree could open another file as well.
+- **Enter in a dialog does what its button does.** Enter in Go to Line put an empty line in the file. In the file tree, Enter in Rename and in the two New File dialogs opened another file and left the dialog up, and in New Project from Template it did nothing. Enter on a file, a folder or the + button in the tree could open another file as well. A key held down stays with the dialog or menu it was pressed in: Enter held in Go to Line added empty lines to the file, and in New File it opened the dialog again.
 - **Go to Line opens with the caret's line, selected.** It showed the line of the last jump, and typing added to it. The rename dialogs select the name too.
 - **Search results follow a replace and its undo.** They still showed the old text of files open in the editor.
 - **The editor's line numbers follow the theme.** Their column was white in a dark theme.
@@ -90,6 +90,7 @@
 - **Deleting or renaming a link acts on the link.** A delete trashed the file the link led to, and could not be undone. A broken link can be renamed and deleted.
 - **A link that leaves the project is not followed.** Its folder is not listed, search does not find text in it, and changes in it are not reported.
 - **A project path has one spelling.** Operations take a path relative to the project, with no `..`; an absolute path is refused, `export --main` included. On Windows a name that holds a `:`, or ends in a dot or a space, is refused, a new project's folder name included.
+- **A project on a Windows network share syncs from the editor to the PDF.** Double-click in the editor found no page in a project opened by `\\server\share` or a mapped drive. Such a project's paths now read `\\server\share\…`, without `\\?\UNC\`.
 - **A save is refused when the file on disk cannot be read.** It was written without checking for outside changes.
 - **What a save replaces is in history before the write.** A save that failed on a full disk left a cut-off file and no copy of its old text. The file now gets its old text back, and the error says so, or that the text is in history, or that it is gone.
 - **A new file never replaces one.** A second New File… emptied the first `untitled.tex`, and Ctrl+S on a figure's preview could empty the figure. The first is refused with "already exists", and the second does nothing.

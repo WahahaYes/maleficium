@@ -71,7 +71,7 @@ fn dev_dumps() -> Option<PathBuf> {
         return None;
     }
     let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri");
-    dunce::canonicalize(tree.join("resources").join("dumps")).ok()
+    crate::guard::canonicalize(&tree.join("resources").join("dumps")).ok()
 }
 
 /// The bundle every compile resolves against, pinned in `pins.toml`.

@@ -30,7 +30,7 @@ use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use crate::live::{self, Indexes};
-use crate::{Project, RootId};
+use crate::{Project, RootId, guard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "lowercase")]
@@ -156,8 +156,18 @@ impl OwnWrites {
             .insert(key_of(abs), sig);
     }
 
-    /// True while `abs` on disk is still exactly what we left there.
+    /// True while `abs` on disk is still exactly what we left there. Where the
+    /// disk ignores letter case, a name from before a rename still opens the
+    /// file, so what we left under the name it has now counts too.
     fn is_echo(&self, abs: &Path) -> bool {
+        self.holds(abs)
+            || (!abs.is_symlink()
+                && guard::canonicalize(abs).is_ok_and(|own| own != abs && self.holds(&own)))
+    }
+
+    /// True while `abs` holds what we last left under that very name; drops
+    /// the record when it does not.
+    fn holds(&self, abs: &Path) -> bool {
         let key = key_of(abs);
         let want = match self.0.lock().map(|o| o.get(&key).cloned()) {
             Ok(Some(w)) => w,
@@ -516,7 +526,7 @@ mod tests {
     #[test]
     fn an_echo_is_a_recorded_write_removal_or_settle_and_nothing_else() {
         let s = &Session::default();
-        let (_, dir) = &project("watch-echo", &[]);
+        let (p, dir) = &project("watch-echo", &[]);
         let abs = dir.join("a.tex");
         // A save's echoes are suppressed however many arrive.
         std::fs::write(&abs, "mine").unwrap();
@@ -542,6 +552,18 @@ mod tests {
         std::fs::write(dir.join("new.tex"), "moved content").unwrap();
         s.own.mark_settled(&dir.join("new.tex"));
         assert!(s.own.is_echo(&dir.join("new.tex")));
+        // A rename that only changes letter case is an echo under both names,
+        // though the old one may still open the file. An edit after it is not.
+        let [from, to] = ["new.tex", "New.tex"].map(Utf8UnixPath::new);
+        crate::fs::rename_path(p, &s.own, from, to).unwrap();
+        for name in [from, to, from] {
+            assert!(s.own.is_echo(&dir.join(name.as_str())), "{name}");
+        }
+        std::fs::write(dir.join("New.tex"), "theirs").unwrap();
+        for name in [from, to] {
+            let gone = !dir.join(name.as_str()).exists();
+            assert_eq!(s.own.is_echo(&dir.join(name.as_str())), gone, "{name}");
+        }
     }
 
     #[test]
