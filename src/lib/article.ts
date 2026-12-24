@@ -10,9 +10,8 @@
 //
 // Editor-to-article sync is forward-only: the caret's section maps to an
 // anchor (below) and the frame scrolls there. There is no inverse sync:
-// the article never reports back (no tex-line granularity either). The
-// frame only reports where each figure settled, which the app logs; every
-// other frame message is dropped.
+// the article never reports back (no tex-line granularity either), and a
+// message from the frame is dropped.
 
 /** One editor section that can own the caret, with its buffer line. */
 export interface SectionLine {
