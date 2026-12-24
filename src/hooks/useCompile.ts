@@ -110,6 +110,8 @@ export function useCompile(deps: UseCompileDeps) {
   // false, so warm-open and a double Ctrl+R never start two engines; the
   // gate is a ref so two calls in the same tick still collapse.
   const phaseRef = useRef<CompilePhase>('idle');
+  /** The compile the last project to open waits for, while another's runs. */
+  const wantedRef = useRef<{ target: string; project: SessionRoot } | null>(null);
   async function runCompile(
     target: string | null,
     opts?: { skipPersist?: boolean; root?: SessionRoot; popup?: boolean },
@@ -141,7 +143,7 @@ export function useCompile(deps: UseCompileDeps) {
       workspace.setStatus('compile blocked: open a .tex file first');
       return false;
     };
-    if (active && active.kind !== 'text') {
+    if (!opts?.root && active && active.kind !== 'text') {
       return block(active.kind === 'large' ? 'large-placeholder' : 'non-text-selection');
     }
     if (!target) return block('no-document');
@@ -218,79 +220,57 @@ export function useCompile(deps: UseCompileDeps) {
       }
     }
     jobRef.current = null;
-    if (left()) {
-      stopProbe();
-      finish('idle');
-      setCompileStart(null);
-      return true;
-    }
+    const here = !left();
+    const pdf = compiledOk(r) ? r.pdfPath : null;
     const logText = compileLogText(r, src?.mainRel);
-    workspace.setStatus(logText);
-    const ok = compiledOk(r);
-    setCompiled(ok && r.pdfPath ? { text: logText, pdfUrl: r.pdfPath } : null);
-    if (r.missing) {
-      const m = r.missing;
-      const line = missingLine(m, ok)!;
-      emit({
-        scope: 'compile',
-        kind: line.kind,
-        actor,
-        message: line.message,
-        event: {
-          action: 'compile.missing',
-          target,
-          file: m.file ?? null,
-          reason: m.reason,
-        },
-      });
-    }
-    if (ok && r.pdfPath) {
-      finish('success');
-      setCompileStart(null);
+    finish(!here ? 'idle' : pdf ? 'success' : 'failure');
+    setCompileStart(null);
+    if (here) {
+      const spawnFailed = r.failure === 'spawn-failed';
+      workspace.setStatus(spawnFailed ? r.message + ' (engine sidecar failed to start)' : logText);
+      setCompiled(pdf ? { text: logText, pdfUrl: pdf } : null);
       setLogCollapsed(false);
-      emit({
-        scope: 'compile',
-        kind: 'success',
-        actor,
-        message: 'compiled ' + r.pdfPath,
-        event: {
-          action: 'compile.finish',
-          ok: true,
-          target,
-          pdfUrl: r.pdfPath,
-          ms: elapsedMs(),
-        },
-      });
-      emitPdf({ url: r.pdfPath, source: src, revision: null });
-      publishProblems(src, r, actor);
+      const line = missingLine(r.missing, pdf !== null);
+      if (r.missing && line) {
+        emit({
+          scope: 'compile',
+          kind: line.kind,
+          actor,
+          message: line.message,
+          event: {
+            action: 'compile.missing',
+            target,
+            file: r.missing.file ?? null,
+            reason: r.missing.reason,
+          },
+        });
+      }
+    }
+    // Every start gets its finish: the auto-run counts on it.
+    const failed = r.failure === 'cancelled' ? 'info' : 'error';
+    emit({
+      scope: 'compile',
+      kind: !here ? 'info' : pdf ? 'success' : failed,
+      actor,
+      message: pdf ? 'compiled ' + pdf : failureLine(r).slice(0, 300),
+      event: {
+        action: 'compile.finish',
+        target,
+        ms: elapsedMs(),
+        ...(pdf ? { ok: true, pdfUrl: pdf } : { ok: false, reason: r.failure ?? 'engine-error' }),
+      },
+    });
+    if (here && pdf) {
+      emitPdf({ url: pdf, source: src, revision: null });
       emit({
         scope: 'preview',
         kind: 'success',
         actor,
-        message: 'preview ' + r.pdfPath,
-        event: { action: 'preview.update', pdfUrl: r.pdfPath },
+        message: 'preview ' + pdf,
+        event: { action: 'preview.update', pdfUrl: pdf },
       });
-    } else {
-      const spawnFailed = r.failure === 'spawn-failed';
-      finish('failure');
-      setCompileStart(null);
-      setLogCollapsed(false);
-      if (spawnFailed) workspace.setStatus(r.message + ' (engine sidecar failed to start)');
-      emit({
-        scope: 'compile',
-        kind: r.failure === 'cancelled' ? 'info' : 'error',
-        actor,
-        message: failureLine(r).slice(0, 300),
-        event: {
-          action: 'compile.finish',
-          ok: false,
-          target,
-          reason: r.failure ?? 'engine-error',
-          ms: elapsedMs(),
-        },
-      });
-      publishProblems(src, r, actor);
     }
+    if (here) publishProblems(src, r, actor);
     const maxGap = stopProbe();
     emit({
       scope: 'compile',
@@ -299,6 +279,13 @@ export function useCompile(deps: UseCompileDeps) {
       message: `main-thread max frame ${maxGap}ms during compile`,
       event: { action: 'compile.frame-probe', maxFrameMs: maxGap },
     });
+    const wanted = wantedRef.current;
+    wantedRef.current = null;
+    const now = workspace.get().project;
+    // One asked for in the project this run began in is answered by it.
+    if (wanted && now !== doc.project && now?.rootId === wanted.project.rootId) {
+      void runCompile(wanted.target, { skipPersist: true, root: wanted.project });
+    }
     return true;
   }
 
@@ -453,6 +440,7 @@ export function useCompile(deps: UseCompileDeps) {
   async function warmCompile(mainAbsPath: string, project: SessionRoot, cold = false) {
     const src = sourceFor(mainAbsPath, [project]);
     const usable = src != null && (cold || (await outputsFresh(src.rootId, src.mainRel)));
+    if (project.rootId !== workspace.get().project?.rootId) return;
     if (!usable) {
       emit({
         scope: 'compile',
@@ -470,8 +458,8 @@ export function useCompile(deps: UseCompileDeps) {
       message: 'warming preview for ' + mainAbsPath,
       event: { action: 'compile.warm', target: mainAbsPath },
     });
-    await runCompile(mainAbsPath, { skipPersist: true, root: project });
-    // Not owned (user raced us) → their stream wins; nothing to report.
+    if (phaseRef.current === 'compiling') wantedRef.current = { target: mainAbsPath, project };
+    else await runCompile(mainAbsPath, { skipPersist: true, root: project });
   }
 
   async function handleCompileFile(path: string) {
