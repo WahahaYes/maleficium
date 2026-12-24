@@ -10,7 +10,7 @@ use typed_path::Utf8UnixPathBuf;
 
 use crate::symbols::Symbols;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum CheckKind {
     /// Neither the project nor the TeX bundle has this package or class.
@@ -24,13 +24,12 @@ pub enum CheckKind {
 }
 
 /// One pre-compile finding, where the document asks for it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Finding {
     pub kind: CheckKind,
     /// The package, class, tool or font the document asks for.
     pub name: String,
     /// Root-relative file and 1-based line of the request.
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub path: Utf8UnixPathBuf,
     pub line: u32,

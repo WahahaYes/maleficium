@@ -24,14 +24,14 @@ use typed_path::Utf8UnixPathBuf;
 
 use notify::event::{ModifyKind, RenameMode};
 use notify::{Config, Event, EventKind, EventKindMask, RecommendedWatcher, Watcher};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use crate::live::{self, Indexes};
 use crate::{Project, guard};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum WatchChange {
     Create,
@@ -40,7 +40,7 @@ pub enum WatchChange {
 }
 
 /// One change: the root-relative path and what happened to it.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchEvent {
     #[ts(as = "String")]
