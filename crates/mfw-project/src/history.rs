@@ -441,7 +441,7 @@ impl Store {
 
     /// Snapshot the prior content of every file a replace will change, as one
     /// batch. Refuses the whole batch when any file cannot be snapshotted.
-    pub fn record_batch(&self, files: &[(String, Vec<u8>)]) -> Result<String, String> {
+    fn record_batch(&self, files: &[(String, Vec<u8>)]) -> Result<String, String> {
         for (rel, bytes) in files {
             check_keepable(rel, bytes.len())?;
         }
