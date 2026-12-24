@@ -503,7 +503,7 @@ impl Store {
     }
 
     /// The files of one replace batch; empty for an unknown or evicted batch.
-    pub fn batch_files(&self, batch: &str) -> Vec<BatchFile> {
+    fn batch_files(&self, batch: &str) -> Vec<BatchFile> {
         self.read_index()
             .ok()
             .and_then(|i| i.batches.get(batch).map(|b| b.files.clone()))
