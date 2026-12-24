@@ -5,6 +5,7 @@
 pub mod convert;
 pub mod dirs;
 pub mod engine;
+pub mod export;
 pub mod fs;
 pub mod guard;
 pub mod history;

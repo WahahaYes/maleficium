@@ -22,6 +22,7 @@ mod reader;
 use crate::Core;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
+use mfw_project::export;
 use mfw_project::guard;
 use mfw_project::outputs;
 use mfw_project::proc::CancelToken;
@@ -385,7 +386,7 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<String, String> {
     p.files
         .extend(folded.named.iter().map(|f| guard::resolved(&root.join(f))));
     // A folder that cannot be listed whole gets no warning of its files.
-    let unnamed = crate::export::walk_sources(&p.root.join(folder))
+    let unnamed = export::walk_sources(&p.root.join(folder))
         .unwrap_or_default()
         .into_iter()
         .filter(|f| !folded.named.contains(&format!("{folder}/{f}")));
@@ -707,7 +708,7 @@ fn check_destination(root: &Path, dest: &BundleDest) -> Result<PathBuf, String> 
         BundleProfile::SingleFile => Some(".html"),
         BundleProfile::Folder => None,
     };
-    let out = crate::export::destination(root, &dest.path, ext)?;
+    let out = export::destination(root, &dest.path, ext)?;
     if root.starts_with(&out) {
         return Err(
             "export destination contains the project: choose a folder outside it".to_string(),
@@ -731,7 +732,7 @@ fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
                         out.join("paper.html").display()
                     ));
                 }
-                crate::export::check_overwrite(out, dest.overwrite)?;
+                export::check_overwrite(out, dest.overwrite)?;
             }
             _ => {
                 if !m.is_dir() {
@@ -754,7 +755,7 @@ fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
                         out.display()
                     ));
                 }
-                crate::export::check_overwrite(out, dest.overwrite)?;
+                export::check_overwrite(out, dest.overwrite)?;
             }
         },
     }

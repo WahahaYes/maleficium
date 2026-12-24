@@ -10,6 +10,7 @@
 use crate::Core;
 
 use maleficium_events::{Actor, BundleProfile, BusEvent};
+use mfw_project::export::{Exported, PASS_OVERWRITE};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, RecordOutcome, ReplaceUndone};
 use mfw_project::mainfile::{MainResolution, MainSource};
@@ -19,7 +20,7 @@ use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
-    fs, history, live, mainfile, outputs, replace, search, structure, synctex, watch,
+    export, fs, history, live, mainfile, outputs, replace, search, structure, synctex, watch,
 };
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
@@ -34,7 +35,6 @@ use crate::bundle::{BundleDest, Export};
 use crate::compile::{JobRecord, JobStarted, OutputInfo};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
-use crate::export::Exported;
 use crate::session::{ProjectInfo, SessionInfo};
 use crate::templates::{Created, TemplateInfo, TemplateList};
 
@@ -457,11 +457,11 @@ fn outputs_clean(cx: &Core, p: OutputsCleanParams) -> Result<usize, String> {
 }
 
 fn export_pdf(cx: &Core, p: ExportPdfParams) -> Result<Exported, String> {
-    crate::export::export_pdf(cx, &p.root_id, &p.main_rel, &p.dest, p.overwrite)
+    export::pdf(&cx.project(&p.root_id)?, &p.main_rel, &p.dest, p.overwrite)
 }
 
 fn export_zip(cx: &Core, p: ExportZipParams) -> Result<Exported, String> {
-    crate::export::export_zip(cx, &p.root_id, &p.dest, p.overwrite)
+    export::zip(&cx.project(&p.root_id)?, &p.dest, p.overwrite)
 }
 
 fn template_list(_cx: &Core, _p: TemplateListParams) -> Result<TemplateList, String> {
@@ -814,8 +814,7 @@ pub fn typescript() -> String {
     );
     out.push_str(&format!(
         "\n/** How the refusal of an export that `overwrite` would let through ends. */\n\
-         export const PASS_OVERWRITE = {:?};\n",
-        crate::export::PASS_OVERWRITE
+         export const PASS_OVERWRITE = {PASS_OVERWRITE:?};\n",
     ));
     for d in decls {
         out.push_str("\nexport ");
