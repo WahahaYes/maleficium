@@ -51,6 +51,13 @@ export function activeBuffer(s: WorkspaceState): BufferState | undefined {
   return s.active?.kind === 'text' ? s.buffers.get(s.active.path) : undefined;
 }
 
+/** The paths of the open documents and of whatever else is showing. */
+export function openPaths(s: WorkspaceState): string[] {
+  const paths = new Set(s.buffers.keys());
+  if (s.active) paths.add(s.active.path);
+  return [...paths];
+}
+
 /** Project-relative path of a file inside the open project, else null. */
 export function relInProject(s: WorkspaceState, abs: string): string | null {
   return s.project ? relUnder(s.project.root, abs) : null;

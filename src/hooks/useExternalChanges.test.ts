@@ -17,9 +17,9 @@ import {
   type FsProvider,
 } from '../lib/fs-provider';
 import { saveOpen } from '../lib/saveOpen';
-import { workspace, type WorkspaceState } from '../lib/workspace';
+import { openPaths, workspace, type WorkspaceState } from '../lib/workspace';
 
-it('reloads a changed file and says when the showing one is gone, not when it cannot be read', async () => {
+it('reloads a changed file and says while the showing one is gone, not when it cannot be read', async () => {
   const disk = new Map([['/p/ch/b.tex', 'theirs']]);
   let there = false;
   const fs: Partial<FsProvider> = {
@@ -43,6 +43,25 @@ it('reloads a changed file and says when the showing one is gone, not when it ca
   there = false;
   await check(['/p/ch/a.tex', '/p/ch/b.tex']);
   expect(workspace.get().status).toBe('deleted on disk: /p/ch/a.tex');
+  there = true;
+  await check(['/p/ch/a.tex']);
+  expect(workspace.get().status).toBe('ready');
+
+  // So is an image, which has no text open.
+  workspace.activate('/p/fig.png', 'preview');
+  there = false;
+  await check(openPaths(workspace.get()));
+  expect(workspace.get().status).toBe('deleted on disk: /p/fig.png');
+  there = true;
+  await check(openPaths(workspace.get()));
+  expect(workspace.get().status).toBe('ready');
+
+  // Another message stays, and a file whose state is unknown is not called gone.
+  workspace.setStatus('compiled');
+  await check(['/p/fig.png']);
+  fs.stat = () => Promise.reject(new Error('no answer'));
+  await check(['/p/fig.png']);
+  expect(workspace.get().status).toBe('compiled');
 
   // The app's own save, on disk before its answer is back, is no change from outside.
   bindProjectRoot('p1', '/p');

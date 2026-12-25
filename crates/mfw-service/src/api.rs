@@ -761,7 +761,6 @@ fn replace_apply(
 fn replace_undo(cx: &Service, p: ReplaceUndoParams, client: u64) -> Result<ReplaceUndone, String> {
     replace::undo(
         &cx.project(p.root_id)?,
-        cx.indexes(),
         &cx.owns().by(client),
         &p.batch,
         &paths(p.keep_open),

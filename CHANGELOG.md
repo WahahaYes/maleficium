@@ -89,13 +89,15 @@
 
 ### Fixes
 
+- **"Deleted on disk" leaves the status bar once the file is back.** It stayed until something else was said there.
 - **The Article tab loads after a compile.** Opened before the first PDF, or left on an error, it stayed so after a good compile until you pressed a button. While it is open, it now loads the article of each new PDF by itself.
-- **The checks before a compile see a file just added or changed on disk.** After Add it to the project, the compile it starts still listed the package as missing and opened the warnings over a compile that worked.
+- **The warnings before a compile match the files it compiles.** They could miss a file just added or changed on disk, such as a package just added to the project, and text typed or deleted right before Compile.
 - **The PDF and Article tabs stay in view.** In a pane of the default width, the Article tab's toolbar pushed both tabs out, and the button that hides the preview too while a compile ran. The toolbar now has its own row there.
 - **An error in a file included without `.tex` has its row in the log.** With `\input{sec/a}`, an error or warning in `sec/a.tex` had no row to click and was missing from what agents get. The same goes for the project's own `.sty` and `.cls` files.
 - **`\input{sec/a.1}` finds `sec/a.1.tex`, and `\include{sec/b.tex}` finds `sec/b.tex`.** Go to Definition on such a name found nothing, and the file was missing from the checks before a compile and from the files, references and citations agents get.
 - **The Windows installer removes the old agent server and long cached paths.** Installing over 0.5.0 closes and removes `maleficium-mcp.exe`, which an agent set up with it would keep running. An uninstall with "Delete the application data" also removes cached files with very long paths.
 - **An export of a PDF older than the last compile says so.** After a failed or cancelled compile, an export still uses the last good PDF, and it reported plain success. A warning now says that the PDF, or the one behind a web page, is older than the last compile: in the status bar for a PDF, in the export report for a web page, and for agents in `warning` or `warnings`. The app and each agent's server know only of the compiles they ran themselves since they started.
+- **A search right after a save finds the saved text.** For about a quarter of a second after a save, rename, delete, undo of a delete, restore or added package, search, Go to Definition and what agents read of the document still had the files from before.
 - **The preview empties when its PDF is cleaned.** It kept showing the deleted PDF, which could no longer be exported.
 - **Closing a file saves it, showing or not.** A file open in another tab lost its unsaved text when it was closed, by its tab, Close Others, Close All or a switch of project. A replace in open files leaves such text.
 - **Undo Delete brings back unsaved text.** Deleting an open file dropped what was typed since its last save. The file is now saved first, and one that cannot be saved is not deleted.
