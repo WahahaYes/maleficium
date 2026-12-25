@@ -36,7 +36,10 @@ pub fn hand_off(dirs: &Dirs, patience: Duration) -> io::Result<HandOff> {
             if show(&endpoint).await.is_ok() {
                 return Ok(None);
             }
-            if let Bound::Host(listener) = endpoint::bind(&endpoint).await? {
+            let bound = endpoint::bind(&endpoint).await.map_err(|e| {
+                io::Error::new(e.kind(), format!("cannot listen on {endpoint}: {e}"))
+            })?;
+            if let Bound::Host(listener) = bound {
                 return Ok(Some(listener));
             }
             tokio::time::sleep(RETRY).await;
