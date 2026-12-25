@@ -21,9 +21,7 @@ async function persist(path: string): Promise<string | null> {
     workspace.setStatus(failure);
     return failure;
   }
-  // Text typed during the save is still unsaved.
-  if (workspace.get().buffers.get(path)?.value === cur.value) workspace.markSaved(path);
-  else workspace.acknowledgeDisk(path, cur.value);
+  workspace.markSaved(path, cur.value);
   return null;
 }
 
@@ -42,9 +40,13 @@ export async function saveAll(): Promise<string[]> {
 export function useBufferManager() {
   /** Close a file, or say and return why it could not be saved (it stays open). */
   async function handleCloseBuffer(path: string): Promise<string | null> {
-    const failure = await persist(path);
-    if (failure === null) workspace.drop(path);
-    return failure;
+    // Again while text is typed during the save.
+    do {
+      const failure = await persist(path);
+      if (failure !== null) return failure;
+    } while (workspace.get().buffers.get(path)?.dirty);
+    workspace.drop(path);
+    return null;
   }
 
   /** Close files up to the first that could not be saved, and return why it could not. */

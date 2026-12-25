@@ -158,17 +158,15 @@ export function useCompile(deps: UseCompileDeps) {
     // file that fails to save stays dirty. Warm skips this (disk is fresh,
     // warm never writes).
     if (opts?.skipPersist !== true) {
-      const saved: string[] = [];
       for (const [p, buf] of buffers) {
         if (!buf.dirty) continue;
         try {
           await saveTex(p, buf.value, buf.disk);
-          saved.push(p);
+          workspace.markSaved(p, buf.value);
         } catch {
           /* stays dirty */
         }
       }
-      for (const p of saved) workspace.markSaved(p);
     }
     // The backend compiles by session root: a target outside every granted
     // root fails here, never reaching the engine.

@@ -52,8 +52,13 @@ it('closing writes the unsaved text of every file, showing or not, and keeps one
   const { handleCloseBuffer, handleCloseOthers, handleCloseAll } = useBufferManager();
 
   open();
+  // Typed while the file is written: that is written too.
+  duringSave = () => {
+    duringSave = () => {};
+    workspace.setText('/p/a.tex', 'newer a');
+  };
   await handleCloseBuffer('/p/a.tex');
-  expect([...disk]).toEqual([['a.tex', 'new a']]);
+  expect([...disk]).toEqual([['a.tex', 'newer a']]);
   await handleCloseOthers('/p/d.tex');
   expect(disk.get('b.tex')).toBe('new b');
   expect(disk.get('c.tex')).toBe('new c');
