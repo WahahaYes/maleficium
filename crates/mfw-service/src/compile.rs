@@ -485,7 +485,9 @@ impl Jobs {
         let numbered = id.strip_prefix("job-").and_then(|id| id.split_once('-'));
         match numbered {
             Some((nonce, _)) if nonce != self.nonce => {
-                "Maleficium restarted; rerun paper start".to_owned()
+                "this job is from another Maleficium session, or from before a restart: \
+                 if you still need it, start it again here"
+                    .to_owned()
             }
             _ => format!("no such job: {id}"),
         }
@@ -1262,10 +1264,10 @@ mod tests {
 
     #[test]
     fn a_job_the_session_does_not_have_says_why() {
-        let [before, cx] = &[(); 2].map(|()| Service::new(ServiceConfig::scratch()));
-        let restarted = "Maleficium restarted; rerun paper start";
+        let [other, cx] = &[(); 2].map(|()| Service::new(ServiceConfig::scratch()));
+        let elsewhere = "this job is from another Maleficium session";
         for (id, why) in [
-            (before.jobs().next_id(), restarted),
+            (other.jobs().next_id(), elsewhere),
             (cx.jobs().next_id(), "no such job"),
             ("job-404".to_owned(), "no such job"),
         ] {
