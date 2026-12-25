@@ -1151,7 +1151,7 @@ mod tests {
             .map(|n| json!({"err": format!("error: main.tex:{n}: Undefined control sequence")}))
             .chain([json!({"err": "l.1 SECRET"}), json!({"exit": 1})])
             .collect();
-        let pdf = json!({"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}});
+        let pdf = json!({"write": {"path": "{outdir}/main.pdf", "text": "%PDF%%EOF"}});
         let script = [
             json!({"compile": [{"err": "warning: main.tex:2: Overfull"}, pdf]}),
             json!({"compile": errors}),
