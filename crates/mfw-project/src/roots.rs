@@ -5,7 +5,6 @@
 use crate::dirs::{self, Dirs};
 use crate::{Project, guard};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -13,7 +12,7 @@ use std::sync::Mutex;
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-/// A folder's id, half the SHA-256 of its canonical path. It is written as 32
+/// A folder's id, the [`dirs::path_hash`] of its canonical path. It is written as 32
 /// lowercase hex digits, and any other spelling is refused as it is parsed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, schemars::JsonSchema, TS)]
 #[schemars(inline)]
@@ -26,8 +25,7 @@ pub struct RootId(
 impl RootId {
     /// The id of the folder at `canon`, a canonical path.
     pub(crate) fn of(canon: &Path) -> Self {
-        let hash = Sha256::digest(canon.as_os_str().as_encoded_bytes());
-        Self(std::array::from_fn(|i| hash[i]))
+        Self(dirs::path_hash(canon))
     }
 }
 

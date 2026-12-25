@@ -1,6 +1,5 @@
 //! The command-line modes of `maleficium` and `maleficium-cli`: argv in,
-//! exit code out. The app keeps its window and hands every argument list
-//! here.
+//! exit code out. The app hands over how it opens its window.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -12,28 +11,27 @@ use mfw_service::log::{self, LogSink};
 use mfw_service::session::SessionMode;
 use mfw_service::{Service, ServiceConfig};
 
-pub mod dirs;
+mod dirs;
 mod export;
 mod mcp;
 
-/// Which binary called [`run`]: it picks the usage text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Which binary called [`run`].
+#[derive(Debug, Clone, Copy)]
 pub enum Entry {
-    /// `maleficium`, the desktop app.
-    App,
+    /// `maleficium`, the desktop app, with what runs its window.
+    App(fn(ServiceConfig) -> anyhow::Result<()>),
     /// `maleficium-cli`, the command-line binary with no Tauri.
     Cli,
 }
 
-/// One line per mode, then the options; with no arguments the app opens
-/// its window.
+/// One line per mode, then the options.
 const APP_USAGE: &str = "\
-usage: maleficium                          open the editor
+usage: maleficium [options]                open the editor
        maleficium [options] --mcp          serve MCP over stdio
        maleficium [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
        maleficium --version                print the version
        maleficium --help                   print this help
-options (for --mcp and export; the editor window takes none):
+options (before or after the mode):
        --data-dir <dir>  keep state in <dir> and the cache in <dir>/cache
        --engine <path>   run this engine binary
        --dumps <dir>     hand the engine these format dumps
@@ -45,14 +43,26 @@ usage: maleficium-cli [options] --mcp          serve MCP over stdio
        maleficium-cli [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
        maleficium-cli --version                print the version
        maleficium-cli --help                   print this help
-options (for --mcp and export):
+options (before or after the mode):
        --data-dir <dir>  keep state in <dir> and the cache in <dir>/cache
        --engine <path>   run this engine binary
        --dumps <dir>     hand the engine these format dumps
 ";
 
-/// `--data-dir`, `--engine` and `--dumps`, given ahead of the mode.
-#[derive(Debug, Default)]
+/// What a command line asks for.
+#[derive(Debug, PartialEq)]
+enum Mode {
+    /// No mode named.
+    Window,
+    Mcp,
+    /// With its own arguments.
+    Export(Vec<OsString>),
+    Version,
+    Help,
+}
+
+/// `--data-dir`, `--engine` and `--dumps`, as absolute paths.
+#[derive(Debug, Default, PartialEq)]
 struct Options {
     data_dir: Option<PathBuf>,
     engine: Option<PathBuf>,
@@ -60,15 +70,12 @@ struct Options {
 }
 
 impl Options {
-    fn is_empty(&self) -> bool {
-        self.data_dir.is_none() && self.engine.is_none() && self.dumps.is_none()
-    }
-
-    /// The environment's config with these options over it.
-    fn config(self) -> ServiceConfig {
+    /// The environment's config with these options over it, its panics logged.
+    fn session(self, mode: SessionMode) -> ServiceConfig {
         let env = EngineCfg::from_env();
         let dirs = dirs::resolve(self.data_dir.as_deref());
         let path = log::file(&dirs);
+        log::install_panic_hook(path.clone());
         ServiceConfig {
             dirs,
             engine: EngineCfg {
@@ -76,27 +83,52 @@ impl Options {
                 dumps: self.dumps.or(env.dumps),
                 precheck: None,
             },
-            mode: SessionMode::Private,
+            mode,
             hosted: false,
             log: LogSink::File { path },
         }
     }
 }
 
-/// The error for options given without `--mcp` or `export`.
-fn no_mode(entry: Entry) -> &'static str {
-    match entry {
-        Entry::App => {
-            "--data-dir, --engine and --dumps go with --mcp or export; the editor window takes none"
-        }
-        Entry::Cli => "--data-dir, --engine and --dumps go with --mcp or export",
+/// Reads `args` (argv without the program name): the options from any place,
+/// then the mode and what follows it. An error is a usage error.
+fn parse(args: Vec<OsString>) -> Result<(Mode, Options), String> {
+    let mut options = Options::default();
+    let mut rest = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let slot = match arg.to_str() {
+            Some("--data-dir") => &mut options.data_dir,
+            Some("--engine") => &mut options.engine,
+            Some("--dumps") => &mut options.dumps,
+            _ => {
+                rest.push(arg);
+                continue;
+            }
+        };
+        let Some(value) = args.next() else {
+            return Err(format!("{} requires a value", arg.display()));
+        };
+        *slot = Some(mfw_project::dirs::absolute_path(value));
     }
-}
-
-fn usage(entry: Entry) -> &'static str {
-    match entry {
-        Entry::App => APP_USAGE,
-        Entry::Cli => CLI_USAGE,
+    let mut rest = rest.into_iter();
+    let Some(name) = rest.next() else {
+        return Ok((Mode::Window, options));
+    };
+    let mode = match name.to_str() {
+        Some("--mcp") => Mode::Mcp,
+        Some("export") => return Ok((Mode::Export(rest.collect()), options)),
+        Some("--version") => Mode::Version,
+        Some("--help") => Mode::Help,
+        _ => return Err(format!("unknown argument: {}", name.display())),
+    };
+    match rest.next() {
+        Some(extra) => Err(format!(
+            "unexpected argument after {}: {}",
+            name.display(),
+            extra.display()
+        )),
+        None => Ok((mode, options)),
     }
 }
 
@@ -104,7 +136,7 @@ fn usage(entry: Entry) -> &'static str {
 /// 0 success, 1 failure, 2 usage error, 3 export warnings with
 /// `--deny-warnings`.
 pub fn run(args: Vec<OsString>, entry: Entry) -> ExitCode {
-    match dispatch(&args, entry, &mut io::stdout(), &mut io::stderr()) {
+    match dispatch(args, entry, &mut io::stdout(), &mut io::stderr()) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("Error: {e:?}");
@@ -117,74 +149,52 @@ pub fn run(args: Vec<OsString>, entry: Entry) -> ExitCode {
 /// write to `out` and `err`; `--mcp` and `export` use the process's own
 /// stdio.
 fn dispatch(
-    args: &[OsString],
+    args: Vec<OsString>,
     entry: Entry,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> anyhow::Result<ExitCode> {
-    let mut args = args.iter().peekable();
-    let mut options = Options::default();
-    let first = loop {
-        let Some(arg) = args.next() else {
-            if !options.is_empty() {
-                writeln!(err, "error: {}", no_mode(entry))?;
-            }
-            write!(err, "{}", usage(entry))?;
-            return Ok(ExitCode::from(2));
-        };
-        let slot = match arg.to_string_lossy().as_ref() {
-            "--data-dir" => &mut options.data_dir,
-            "--engine" => &mut options.engine,
-            "--dumps" => &mut options.dumps,
-            _ => break arg,
-        };
-        let Some(value) = args.next() else {
-            writeln!(err, "error: {} requires a value", arg.to_string_lossy())?;
-            write!(err, "{}", usage(entry))?;
-            return Ok(ExitCode::from(2));
-        };
-        *slot = Some(mfw_project::dirs::absolute_path(value));
+    let usage = match entry {
+        Entry::App(_) => APP_USAGE,
+        Entry::Cli => CLI_USAGE,
     };
-    let mode = first.to_string_lossy();
-    if matches!(mode.as_ref(), "--mcp" | "--version" | "--help")
-        && let Some(extra) = args.peek()
-    {
-        writeln!(
-            err,
-            "error: unexpected argument after {mode}: {}; options go before the mode",
-            extra.to_string_lossy()
-        )?;
-        write!(err, "{}", usage(entry))?;
-        return Ok(ExitCode::from(2));
-    }
-    let session = || {
-        let config = options.config();
-        log::install_panic_hook(log::file(&config.dirs));
-        config
-    };
-    match mode.as_ref() {
-        "--mcp" => mcp::serve_stdio(&Service::new(session()))?,
-        "export" => return export::export_cli(args, session()),
-        "--version" => writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?,
-        "--help" => write!(out, "{}", usage(entry))?,
-        other => {
-            writeln!(err, "error: unknown argument: {other}")?;
-            write!(err, "{}", usage(entry))?;
-            return Ok(ExitCode::from(2));
+    let refused = match (parse(args), entry) {
+        (Ok((Mode::Window, options)), Entry::App(window)) => {
+            window(options.session(SessionMode::Window))?;
+            return Ok(ExitCode::SUCCESS);
         }
-    }
-    Ok(ExitCode::SUCCESS)
+        (Ok((Mode::Window, _)), Entry::Cli) => "no mode given".to_owned(),
+        (Ok((Mode::Mcp, options)), _) => {
+            mcp::serve_stdio(&Service::new(options.session(SessionMode::Private)))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        (Ok((Mode::Export(args), options)), _) => {
+            return export::export_cli(args.iter(), options.session(SessionMode::Private));
+        }
+        (Ok((Mode::Version, _)), _) => {
+            writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        (Ok((Mode::Help, _)), _) => {
+            write!(out, "{usage}")?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        (Err(refused), _) => refused,
+    };
+    write!(err, "error: {refused}\n{usage}")?;
+    Ok(ExitCode::from(2))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Runs `args` as the app would hand them over: exit code, stdout, stderr.
-    fn app(args: &[&str]) -> (ExitCode, String, String) {
-        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    /// How the app answers `line`: exit code, stdout, stderr.
+    fn app(line: &str) -> (ExitCode, String, String) {
+        let args = line.split_whitespace().map(OsString::from).collect();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = dispatch(&args, Entry::App, &mut out, &mut err).expect("no I/O error");
+        let window = Entry::App(|_| anyhow::bail!("the window opened"));
+        let code = dispatch(args, window, &mut out, &mut err).expect("no window");
         (
             code,
             String::from_utf8(out).expect("utf-8 stdout"),
@@ -193,86 +203,76 @@ mod tests {
     }
 
     #[test]
-    fn app_help_prints_the_app_usage() {
-        assert_eq!(
-            app(&["--help"]),
-            (ExitCode::SUCCESS, APP_USAGE.to_owned(), String::new())
-        );
-    }
-
-    #[test]
-    fn app_version_prints_the_app_version() {
+    fn the_app_prints_its_usage_its_version_and_what_it_refuses() {
         let version = format!("maleficium {}\n", env!("CARGO_PKG_VERSION"));
-        assert_eq!(
-            app(&["--version"]),
-            (ExitCode::SUCCESS, version, String::new())
-        );
-    }
-
-    #[test]
-    fn app_unknown_argument_exits_2_with_the_app_usage() {
-        let err = format!("error: unknown argument: --bogus\n{APP_USAGE}");
-        assert_eq!(app(&["--bogus"]), (ExitCode::from(2), String::new(), err));
-    }
-
-    #[test]
-    fn app_data_dir_without_a_mode_exits_2_saying_the_window_takes_none() {
-        let err = format!("error: {}\n{APP_USAGE}", no_mode(Entry::App));
-        assert_eq!(
-            app(&["--data-dir", "/d"]),
-            (ExitCode::from(2), String::new(), err)
-        );
-    }
-
-    #[test]
-    fn app_option_without_a_value_exits_2() {
-        let err = format!("error: --engine requires a value\n{APP_USAGE}");
-        assert_eq!(app(&["--engine"]), (ExitCode::from(2), String::new(), err));
-    }
-
-    #[test]
-    fn an_option_after_mcp_exits_2_saying_options_go_first() {
-        let err = format!(
-            "error: unexpected argument after --mcp: --data-dir; options go before the mode\n{APP_USAGE}"
-        );
-        assert_eq!(
-            app(&["--mcp", "--data-dir", "/d"]),
-            (ExitCode::from(2), String::new(), err)
-        );
-    }
-
-    #[test]
-    fn an_argument_after_version_exits_2() {
-        let err = format!(
-            "error: unexpected argument after --version: x; options go before the mode\n{APP_USAGE}"
-        );
-        assert_eq!(
-            app(&["--version", "x"]),
-            (ExitCode::from(2), String::new(), err)
-        );
-    }
-
-    #[test]
-    fn options_name_the_dirs_and_the_engine() {
-        let cfg = Options {
-            data_dir: Some(PathBuf::from("/d")),
-            engine: Some(PathBuf::from("/e")),
-            dumps: Some(PathBuf::from("/u")),
+        for (line, stdout) in [("--help", APP_USAGE), ("--version", &version)] {
+            let expected = (ExitCode::SUCCESS, stdout.to_owned(), String::new());
+            assert_eq!(app(line), expected, "{line}");
         }
-        .config();
-        assert_eq!(
-            cfg.dirs,
-            mfw_project::Dirs::under(std::path::Path::new("/d"))
-        );
-        assert_eq!(cfg.engine.exe, Some(PathBuf::from("/e")));
-        assert_eq!(cfg.engine.dumps, Some(PathBuf::from("/u")));
+        for (line, refused) in [
+            ("--bogus", "unknown argument: --bogus"),
+            ("x --mcp", "unknown argument: x"),
+            ("--engine", "--engine requires a value"),
+            ("--mcp --data-dir", "--data-dir requires a value"),
+            ("--version x", "unexpected argument after --version: x"),
+        ] {
+            let stderr = format!("error: {refused}\n{APP_USAGE}");
+            let expected = (ExitCode::from(2), String::new(), stderr);
+            assert_eq!(app(line), expected, "{line}");
+        }
     }
 
     #[test]
-    fn app_no_arguments_exit_2_with_the_app_usage() {
-        assert_eq!(
-            app(&[]),
-            (ExitCode::from(2), String::new(), APP_USAGE.to_owned())
-        );
+    fn the_window_opens_on_the_options() {
+        let window = Entry::App(|config| {
+            assert_eq!(config.mode, SessionMode::Window);
+            assert!(config.dirs.data().ends_with("window/D"));
+            assert_eq!(config.dirs.cache(), config.dirs.data().join("cache"));
+            assert!(config.engine.exe.is_some_and(|p| p.ends_with("E")));
+            assert!(config.engine.dumps.is_some_and(|p| p.ends_with("U")));
+            Ok(())
+        });
+        let data = mfw_project::test_scratch::dir("window").join("D");
+        let mut args = ["--engine", "E", "--dumps", "U", "--data-dir"]
+            .map(OsString::from)
+            .to_vec();
+        args.push(data.into());
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = dispatch(args, window, &mut out, &mut err).expect("the window opens");
+        assert_eq!((code, out, err), (ExitCode::SUCCESS, vec![], vec![]));
+    }
+
+    #[test]
+    fn options_go_before_or_after_the_mode() {
+        let parsed = |line: &str| parse(line.split_whitespace().map(OsString::from).collect());
+        let path = |p: &str| Some(mfw_project::dirs::absolute_path(p));
+        let on_d = || Options {
+            data_dir: path("D"),
+            ..Options::default()
+        };
+        let all = || Options {
+            engine: path("E"),
+            dumps: path("U"),
+            ..on_d()
+        };
+        let export = || Mode::Export(["p", "--out", "o"].map(OsString::from).into());
+        for (line, mode, options) in [
+            ("", Mode::Window, Options::default()),
+            ("--data-dir D", Mode::Window, on_d()),
+            ("--data-dir D --mcp", Mode::Mcp, on_d()),
+            ("--mcp --data-dir D", Mode::Mcp, on_d()),
+            (
+                "--dumps U --data-dir D --engine E export p --out o",
+                export(),
+                all(),
+            ),
+            (
+                "export p --engine E --out o --data-dir D --dumps U",
+                export(),
+                all(),
+            ),
+        ] {
+            assert_eq!(parsed(line), Ok((mode, options)), "{line}");
+        }
     }
 }

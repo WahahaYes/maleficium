@@ -4,6 +4,8 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use crate::guard;
 
 /// Where a session keeps its state (`data`) and its rebuildable outputs
@@ -43,6 +45,12 @@ impl Dirs {
     pub fn cache(&self) -> &Path {
         &self.cache
     }
+}
+
+/// Half the SHA-256 of a canonical path: a name for the folder at `canon`.
+pub fn path_hash(canon: &Path) -> [u8; 16] {
+    let hash = Sha256::digest(canon.as_os_str().as_encoded_bytes());
+    std::array::from_fn(|i| hash[i])
 }
 
 /// A non-empty path from the environment, made absolute.
