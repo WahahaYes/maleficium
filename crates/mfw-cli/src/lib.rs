@@ -81,8 +81,8 @@ impl Options {
     }
 
     /// The environment's config with these options over it, its panics logged.
-    /// The app calls it once it is the host: a launch that is not leaves the
-    /// log alone.
+    /// A launch that shows the open window never calls it, and leaves the log
+    /// alone.
     fn session(self, hosted: bool) -> ServiceConfig {
         let env = EngineCfg::from_env();
         let dirs = self.dirs();
