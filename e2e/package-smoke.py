@@ -19,14 +19,17 @@ The one smoke path for every OS. Only installing is per OS:
 Then the same checks everywhere:
   1. the installed MCP server, the app's --mcp, names itself, compiles a
      page with its bundled engine, and answers a SyncTeX lookup (sidecar
-     lookup, the engine, app dirs, and native paths all work)
+     lookup, the engine, the data dir, and native paths all work)
   2. the app is still running 20 s after its launch (plus the AppImage on Linux)
+     and, but on macOS, keeps its window's storage in the data dir
+  3. every run was given a data dir, and none made the app's default folders
 What it does NOT cover: whether the window shows the project, or how anything
 looks or behaves under input.
 
 Usage: python3 e2e/package-smoke.py <artifact-dir> [--image IMAGE | --in-container]
-Needs: python3 3.9+; Linux: docker. macOS and Windows open the app on the
-user's own data, so run it there as a user made for it (CI runners are).
+Needs: python3 3.9+; Linux: docker. On macOS and Windows it installs the app
+for the user who runs it, and fails where that user already has app data, so run
+it there as a user made for it (CI runners are).
 APT_MIRROR=<url> (an Ubuntu archive, e.g. http://azure.archive.ubuntu.com/ubuntu)
 points the Linux containers' apt there instead of the image's own hosts; CI
 sets it to the runner's mirror. Container apt retries a failed download and
@@ -72,9 +75,10 @@ def one(dir, pattern):
 # ---- shared checks ---------------------------------------------------------
 
 
-def compile_probe(cmd, scratch, env=None):
+def compile_probe(app, scratch, data, env=None):
     """initialize -> session grant -> paper start -> paper poll -> sync forward over
-    the stdio of an installed MCP server, started as `cmd` (a list)."""
+    the stdio of the MCP server of the installed `app`, on the data dir `data`."""
+    cmd = [app, "--data-dir", data, "--mcp"]
     os.makedirs(scratch, exist_ok=True)
     with open(os.path.join(scratch, "main.tex"), "w") as f:
         f.write("\\documentclass{article}\n\\begin{document}\nSmoke.\n\\end{document}\n")
@@ -119,7 +123,10 @@ def stop(p):
 
 
 def launch(name, cmd, env=None):
-    """Start the app; check it is still alive after ALIVE seconds."""
+    """Start the app, `cmd`, on a data dir of its own; check it is still alive after
+    ALIVE seconds and that its window's storage is in that dir."""
+    dir = tempfile.mkdtemp(prefix="smoke-data-")
+    cmd = cmd + ["--data-dir", dir]
     log = tempfile.TemporaryFile()
     p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=os.name == "posix")
     try:
@@ -135,7 +142,24 @@ def launch(name, cmd, env=None):
     if not alive:
         print(data[-3000:])
         fail("%s: exited early (code %s) (log %s)" % (name, p.returncode, path))
+    web = os.path.join(dir, "webview")
+    if platform.system() != "Darwin" and not (os.path.isdir(web) and os.listdir(web)):
+        fail("%s: no window storage in %s" % (name, web))
     say("%s launch ok (log %s)" % (name, path))
+
+
+def no_default_folders():
+    """Every run above named a data dir, so the app's own folders must not exist."""
+    home = os.path.expanduser("~")
+    bases = {
+        "Linux": [os.path.join(home, ".local/share"), os.path.join(home, ".cache")],
+        "Darwin": [os.path.join(home, "Library/Application Support"), os.path.join(home, "Library/Caches")],
+        "Windows": [os.environ.get("APPDATA", ""), os.environ.get("LOCALAPPDATA", "")],
+    }[platform.system()]
+    made = [p for p in (os.path.join(b, IDENT) for b in bases) if os.path.lexists(p)]
+    if made:
+        fail("the app's default folders exist: %s" % made)
+    say("no default folders ok")
 
 
 # ---- object files ----------------------------------------------------------
@@ -176,7 +200,7 @@ def dependency_report(found, checked, allowed):
 
 
 def probes_then_leaks(leaks, probes):
-    """Run `probes` (a function), then fail on `leaks`. A leak is the likely cause of
+    """Run `probes` (a function), then fail on `leaks` or on default folders. A leak is the likely cause of
     a probe failure, so say so; and when the probes pass, still fail on the leak."""
     try:
         probes()
@@ -186,6 +210,7 @@ def probes_then_leaks(leaks, probes):
         raise
     if leaks:
         fail(leaks)
+    no_default_folders()
 
 
 # ---- per OS ----------------------------------------------------------------
@@ -375,17 +400,17 @@ def linux(dir):
             fail("AppImage lacks the latexml format dumps (usr/lib/Maleficium/resources/dumps)")
         app_leaks = linux_appimage_dependencies(os.path.join(t, "squashfs-root"))
     say("AppImage bundles no libwayland, dumps resource ok")
-    home = tempfile.mkdtemp(prefix="smoke-home-")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
-    env["HOME"] = home
+    t = tempfile.mkdtemp(prefix="smoke-")
+    data = os.path.join(t, "data")
+    env = dict(os.environ, GDK_BACKEND="x11")
     # matchbox maximizes the window to the whole screen, as a desktop session would
-    session = "matchbox-window-manager -use_titlebar no & exec maleficium"
+    session = 'matchbox-window-manager -use_titlebar no & exec maleficium "$@"'
     appimage_env = dict(env, APPIMAGE_EXTRACT_AND_RUN="1")
 
     def probes():
-        compile_probe(["/usr/bin/maleficium", "--mcp"], os.path.join(home, "doc-app"), env)
-        compile_probe([os.path.abspath(img), "--mcp"], os.path.join(home, "doc-appimage"), appimage_env)
-        launch("deb", ["xvfb-run", "-a", "-s", "-screen 0 " + LINUX_SCREEN, "sh", "-c", session], env=env)
+        compile_probe("/usr/bin/maleficium", os.path.join(t, "doc-app"), data, env)
+        compile_probe(os.path.abspath(img), os.path.join(t, "doc-appimage"), data, appimage_env)
+        launch("deb", ["xvfb-run", "-a", "-s", "-screen 0 " + LINUX_SCREEN, "sh", "-c", session, "sh"], env=env)
         launch("AppImage", ["xvfb-run", "-a", os.path.abspath(img)], env=appimage_env)
 
     probes_then_leaks("; ".join(l for l in (deb_leaks, app_leaks) if l) or None, probes)
@@ -492,7 +517,7 @@ def macos(dir):
     with macos_hidden_tooling() as env:
 
         def probes():
-            compile_probe([os.path.join(bin, main), "--mcp"], os.path.join(t, "doc-app"), env=env)
+            compile_probe(os.path.join(bin, main), os.path.join(t, "doc-app"), os.path.join(t, "data"), env=env)
             launch("app", [os.path.join(bin, main)], env=env)
 
         probes_then_leaks(deps, probes)
@@ -632,8 +657,10 @@ def windows(dir):
     env = dict(os.environ, PATH=";".join([root + r"\System32", root, root + r"\System32\Wbem"]))
 
     def probes():
-        compile_probe([os.path.join(dest, "Maleficium.exe"), "--mcp"], os.path.join(dest, "..", "smoke-doc-app"), env=env)
-        launch("app", [os.path.join(dest, "Maleficium.exe")], env=env)
+        exe = os.path.join(dest, "Maleficium.exe")
+        t = tempfile.mkdtemp(prefix="smoke-")
+        compile_probe(exe, os.path.join(t, "doc-app"), os.path.join(t, "data"), env=env)
+        launch("app", [exe], env=env)
 
     with windows_hidden_runtime():
         probes_then_leaks(deps, probes)
