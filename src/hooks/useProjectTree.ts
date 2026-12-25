@@ -32,6 +32,8 @@ export interface UseProjectTreeDeps {
   checkExternal: (paths: readonly string[]) => Promise<void>;
   trash: FileHistory;
   resolveMain: (r: string, rootId: string, opened: string | null) => Promise<string | null>;
+  /** Resolve the main file again after files changed. */
+  refreshMain: () => void;
   clearMainFile: () => void;
   handleSelect: (path: string) => Promise<void>;
   warmCompile: (mainAbsPath: string, project: SessionRoot, cold?: boolean) => Promise<void>;
@@ -52,6 +54,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     checkExternal,
     trash,
     resolveMain,
+    refreshMain,
     clearMainFile,
     handleSelect,
     warmCompile,
@@ -61,7 +64,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   const root = useWorkspace((s) => s.project?.root ?? null);
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
-  const reloadTree = useCallback(
+  const listTree = useCallback(
     async (r: string): Promise<boolean> => {
       let t: TreeEntry[];
       try {
@@ -75,6 +78,14 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       return true;
     },
     [setTree],
+  );
+  /** Files came, went or were renamed: list them, and look for the main file. */
+  const reloadTree = useCallback(
+    (r: string): Promise<boolean> => {
+      refreshMain();
+      return listTree(r);
+    },
+    [listTree, refreshMain],
   );
 
   // What others changed on disk (the window's own writes are left out): the
@@ -146,7 +157,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     setRecentProjects(touchRecentProject(canon));
     trash.clear();
     // A folder that cannot be listed has said so, and has no file to open.
-    if (!(await reloadTree(canon))) return;
+    if (!(await listTree(canon))) return;
     workspace.setStatus('opened ' + canon);
     const m = await resolveMain(canon, grant.rootId, null);
     workspace.setStatus(

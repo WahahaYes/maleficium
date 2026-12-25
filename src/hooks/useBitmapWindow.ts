@@ -353,7 +353,10 @@ export function useBitmapWindow({
       } finally {
         endPhase();
       }
-    })();
+    })().catch((e: unknown) => {
+      // A document that was replaced or closed ends its renders.
+      if (docRef.current?.key === key) throw e;
+    });
   }, [
     docKey,
     visible,
