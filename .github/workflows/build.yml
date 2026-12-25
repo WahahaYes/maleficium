@@ -315,7 +315,7 @@ jobs:
       - name: Fake engine
         run: cargo build -p mfw-project --bin fake-engine
       - name: Rust tests
-        run: cargo test -p mfw-project -p mfw-papers -p mfw-service -p mfw-cli --features mfw-project/endpoint
+        run: cargo test --no-fail-fast -p mfw-project -p mfw-papers -p mfw-service -p mfw-cli --features mfw-project/endpoint
       - name: Path tests (vitest)
         if: ${{ !cancelled() }}
         run: npm run test:paths
