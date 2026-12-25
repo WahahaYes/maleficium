@@ -97,14 +97,6 @@ export function shouldLoadArticle(
 export const ARTICLE_SANDBOX =
   'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals allow-pointer-lock';
 
-/**
- * Whether the Article tab can show anything: bytes loaded, and no compile
- * running (the bundle would describe the previous document).
- */
-export function articleAvailable(html: string | null, compiling: boolean): boolean {
-  return html != null && html !== '' && !compiling;
-}
-
 /** Zoom bounds for the article frame, in percent. */
 export const ARTICLE_ZOOM_MIN = 50;
 export const ARTICLE_ZOOM_MAX = 200;

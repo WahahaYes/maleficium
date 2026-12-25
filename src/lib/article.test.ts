@@ -3,7 +3,6 @@ import {
   ARTICLE_SANDBOX,
   anchorForLine,
   anchorMatchesSection,
-  articleAvailable,
   articleModeMessage,
   articleScrollMessage,
   articleZoomLabel,
@@ -68,15 +67,6 @@ describe('editor-to-article anchor sync', () => {
   });
   it('builds the exact scroll message the bytes answer', () => {
     expect(articleScrollMessage('S2')).toEqual({ mfw: 1, type: 'article-scroll', id: 'S2' });
-  });
-});
-
-describe('article availability', () => {
-  it('needs bytes and no running compile', () => {
-    expect(articleAvailable('<html></html>', false)).toBe(true);
-    expect(articleAvailable(null, false)).toBe(false);
-    expect(articleAvailable('', false)).toBe(false);
-    expect(articleAvailable('<html></html>', true)).toBe(false);
   });
 });
 
