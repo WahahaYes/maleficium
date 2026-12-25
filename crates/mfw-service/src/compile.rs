@@ -767,7 +767,7 @@ pub(crate) fn start(
         .map(|(_, id)| id);
     let task = Task::Compile { out, timeout_secs };
     let new = Job::new(key, task, main.clone(), actor, prechecks.clone());
-    let (job, joined) = enqueue(cx, fresh, new);
+    let (job, joined) = enqueue(cx, fresh, new)?;
     Ok(JobStarted {
         job,
         main_rel: main,
@@ -792,7 +792,7 @@ pub(crate) fn start_export(
     let key = SlotKey::Export(root_id, export.dest(p)?);
     let task = Task::Export(export);
     let new = Job::new(key, task, main_rel.to_owned(), actor, Vec::new());
-    let (job, joined) = enqueue(cx, None, new);
+    let (job, joined) = enqueue(cx, None, new)?;
     Ok(JobStarted {
         job,
         main_rel: main_rel.to_owned(),
@@ -806,8 +806,8 @@ pub(crate) fn start_export(
 /// cancelled, else the queued one when it runs the same task of the same main
 /// (a queued job of another is superseded), else queue `new` behind the
 /// running one, else start it on a worker. Returns the job and whether it was
-/// joined.
-fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
+/// joined; fails, with the slot as it was, when no worker can start.
+fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> Result<(String, bool), String> {
     let key = new.slot.clone();
     let mut reg = cx.jobs().reg();
     let (running, queued) = {
@@ -819,12 +819,12 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
         .as_ref()
         .filter(|r| fresh.as_ref() == Some(*r) && job(r).is_some_and(|j| !j.cancel.is_cancelled()))
     {
-        return (r.clone(), true);
+        return Ok((r.clone(), true));
     }
     let mut superseded = None;
     if let Some(q) = queued {
         if job(&q).is_some_and(|j| j.task == new.task && j.main == new.main) {
-            return (q, true);
+            return Ok((q, true));
         }
         superseded = reg.stop(&q, "superseded", cx.bus());
         cx.jobs().settled.notify_all();
@@ -835,17 +835,19 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
     if slot.running.is_some() {
         slot.queued = Some(id.clone());
     } else {
-        slot.running = Some(id.clone());
         let first = new.run(&id, false);
         let cx = cx.clone();
-        std::thread::spawn(move || work(&cx, &key, first));
+        std::thread::Builder::new()
+            .spawn(move || work(&cx, &key, first))
+            .map_err(|e| format!("could not start a thread for {}: {e}", new.main))?;
+        slot.running = Some(id.clone());
     }
     jobs.insert(id.clone(), new);
     drop(reg);
     if let Some(entry) = superseded {
         cx.log().add(entry);
     }
-    (id, false)
+    Ok((id, false))
 }
 
 /// Run one job to its outcome, streaming its lines to `on_line`.
