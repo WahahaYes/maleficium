@@ -117,10 +117,16 @@ def close_window(app):
         run(["wmctrl", "-c", "Maleficium"])
     elif platform.system() == "Windows":
         import ctypes
+        from ctypes import wintypes
 
         WM_CLOSE = 0x10
-        user32 = ctypes.windll.user32
-        expect(user32.PostMessageW(user32.FindWindowW(None, "Maleficium"), WM_CLOSE, 0, 0), "no window to close")
+        user32 = ctypes.WinDLL("user32")
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        window = user32.FindWindowW(None, "Maleficium")
+        expect(window, "no window to close")
+        expect(user32.PostMessageW(window, WM_CLOSE, 0, 0), "the window took no request to close")
     else:
         app.terminate()
 
