@@ -143,7 +143,7 @@
 - **A paper's date no longer runs into its first paragraph.** In the exported page, a paper with no abstract now leaves the same space after its date as one with an abstract.
 - **A paper that drops its widgets and the package has none.** The widget list and the exports refused such a paper, asking for a recompile that did not help. A compile that fails keeps the widgets of the last good one.
 - **An exported page shows figures from the whole project.** A path with `..`, such as `\includegraphics{../figures/plot}` in a paper with a folder of its own, showed a placeholder; now only a path that leaves the project does.
-- **A compile still running at a project switch leaves the new project alone.** Its PDF, message and warnings showed in the project opened meanwhile, which was not compiled. The new project now compiles once that run ends, and until then shows no PDF or article of another project.
+- **A compile still running at a project switch leaves the new project alone.** Its PDF, message and warnings showed in the project opened meanwhile, which was not compiled. The new project now compiles once that run ends, and until then shows no PDF or article of another project. **Compile this file** in its file tree waits for that run too, where it did nothing.
 - **A save refused because the file changed on disk asks what to keep.** It could fail with only a line in the log.
 - **A cancelled compile is reported as cancelled.** A cancelled or superseded run's outcome names `cancelled` as its failure.
 - **The app does not start without a usable data folder, and names it.** It crashed, on Windows without a word and on Linux without naming the folder; on macOS it opened and could not keep its state.
