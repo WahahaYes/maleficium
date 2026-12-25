@@ -89,6 +89,8 @@
 
 ### Fixes
 
+- **The Article tab loads after a compile.** Opened before the first PDF, or left on an error, it stayed so after a good compile until you pressed a button. While it is open, it now loads the article of each new PDF by itself.
+- **The checks before a compile see a file just added or changed on disk.** After Add it to the project, the compile it starts still listed the package as missing and opened the warnings over a compile that worked.
 - **The PDF and Article tabs stay in view.** In a pane of the default width, the Article tab's toolbar pushed both tabs out, and the button that hides the preview too while a compile ran. The toolbar now has its own row there.
 - **An error in a file included without `.tex` has its row in the log.** With `\input{sec/a}`, an error or warning in `sec/a.tex` had no row to click and was missing from what agents get. The same goes for the project's own `.sty` and `.cls` files.
 - **`\input{sec/a.1}` finds `sec/a.1.tex`, and `\include{sec/b.tex}` finds `sec/b.tex`.** Go to Definition on such a name found nothing, and the file was missing from the checks before a compile and from the files, references and citations agents get.
@@ -100,7 +102,6 @@
 - **Quitting saves unsaved text.** Closing the window or Quit lost what was typed right before, and what a replace changed in files open in other tabs. Every open file is now saved first. Quitting also waits for a replace, rename or delete that is still running. When a file cannot be saved, the app names it and asks whether to quit without saving. It also asks when a save takes too long, or when the window does not answer. Text typed while a save was running was marked as saved and could be lost: now it is saved next. Logging out or shutting down, and on macOS Quit in the Dock, still end the app without saving.
 - **A PDF export during a compile is a whole PDF.** It could be cut off when the engine was writing the file at that moment, or had been stopped in the middle of it. Such an export is now refused, and says what to do. So is a web page export whose PDF a stopped compile left cut off.
 - **No engine is left running when Maleficium is killed.** On Linux and macOS a compile went on, with no time limit, after the app or an agent's server was killed, and after Ctrl-C during `export`. The engine now ends with the program that started it.
-- **A PDF export during a compile is a whole PDF.** It could be cut off when the engine was writing the file at that moment, or had been stopped in the middle of it. Such an export is now refused, and says what to do.
 - **A failed PDF or zip export leaves the earlier file.** An export over an earlier one emptied it first, so a full disk lost both.
 - **Coming back from an image leaves the caret where it was.** The editor went to the last jump again, or selected the last search hit again, so the next key replaced that text.
 - **The status bar says "success" only of a compile.** It put the last compile's result and green dot before any message, such as a failed save.

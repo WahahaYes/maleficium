@@ -397,7 +397,8 @@ fn font_families() -> Option<HashSet<String>> {
 /// package or class neither the project nor the bundle provides, biblatex
 /// needing biber, shell escape, and fontspec fonts this machine lacks. A
 /// package is checked once a compile has cached the bundle index, a font
-/// where fontconfig lists the fonts.
+/// where fontconfig lists the fonts. A file with no unsaved text over it is read
+/// as it is on disk now: a watcher tells of a write only a moment later.
 pub fn precompile_checks(
     p: &Project,
     indexes: &Indexes,
@@ -405,6 +406,7 @@ pub fn precompile_checks(
 ) -> Result<Vec<ms::Finding>, String> {
     let main = main_of(p, main_rel)?;
     let bundle = engine::bundle_files(&engine::cache_dir(p.dirs));
+    live::walk_again(indexes, p.id);
     live::with(p, indexes, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());

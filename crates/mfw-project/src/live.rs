@@ -258,7 +258,7 @@ pub(crate) fn set_watched(indexes: &Indexes, root_id: RootId, watched: bool) {
     l.built = false;
 }
 
-/// Have the next read walk the root: changes to it were missed.
+/// Have the next read walk the root: changes to it were missed, or not told yet.
 pub(crate) fn walk_again(indexes: &Indexes, root_id: RootId) {
     let live = live_of(indexes, root_id);
     live.lock().unwrap_or_else(PoisonError::into_inner).built = false;
