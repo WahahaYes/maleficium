@@ -676,14 +676,25 @@ mod tests {
         let save = json!({"rootId": id, "rel": "saved.tex", "text": "a's", "base": null});
         call(&a, "fileSave", save);
         let saved = (Origin::Client(a.id()), "saved.tex".to_owned());
-        assert_eq!(changes(&to_b, "saved.tex"), [saved]);
+        assert_eq!(changes(&to_b, "saved.tex"), std::slice::from_ref(&saved));
         std::fs::write(dir.join("outside.tex"), "x").unwrap();
         let outside = [(Origin::External, "outside.tex".to_owned())];
         assert_eq!(changes(&to_a, "outside.tex"), outside, "not a's own save");
-        assert_eq!(changes(&to_b, "outside.tex"), outside);
+        let mut heard = changes(&to_b, "outside.tex");
+        // The system may tell of the save again.
+        heard.retain(|change| *change != saved);
+        assert_eq!(heard, outside);
+        // What a client hears besides the log and the files, of which the
+        // system may tell late or again.
+        let told = |event: &SessionEvent| {
+            !matches!(
+                event,
+                SessionEvent::Log(_) | SessionEvent::FilesChanged { .. }
+            )
+        };
         call(&b, "mainSet", json!({"rootId": id, "rel": "main.tex"}));
-        let heard = std::iter::from_fn(|| to_a.recv_timeout(Duration::from_secs(20)).ok())
-            .find(|event| !matches!(event, SessionEvent::Log(_)));
+        let heard =
+            std::iter::from_fn(|| to_a.recv_timeout(Duration::from_secs(20)).ok()).find(told);
         assert!(
             matches!(heard, Some(SessionEvent::MainChanged { root, main }) if root == id && main == "main.tex")
         );
@@ -722,7 +733,6 @@ mod tests {
         assert_eq!(holders(), Some(vec![]));
         sweep(cx, in_minutes(11));
         assert_eq!(holders(), None);
-        let told = |event: &SessionEvent| !matches!(event, SessionEvent::Log(_));
         let heard = to_a.try_iter().filter(told).last();
         assert!(matches!(heard, Some(SessionEvent::ProjectClosed { root }) if root == id));
         close(&a);

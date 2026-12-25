@@ -448,6 +448,16 @@ mod tests {
         }
     }
 
+    /// Waits until it is `done` or the budget runs out.
+    fn wait(done: impl Fn() -> bool) {
+        for _ in 0..50 {
+            if done() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// The registries of one session, and what its watcher reported.
     #[derive(Default)]
     struct Session {
@@ -462,21 +472,12 @@ mod tests {
             start(p, &self.own, &self.indexes, hear_in(heard)).unwrap()
         }
 
-        /// Everything heard, once `want` is among it or the budget runs out
-        /// (watcher threads and OS event delivery are timing, not logic).
-        fn hear(&self, want: &str) -> Heard {
-            for _ in 0..50 {
-                if self
-                    .heard
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .any(|(_, rel)| rel == want)
-                {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
+        /// Everything heard, once the change of `rel` by `by` is among it or
+        /// the budget runs out (watcher threads and OS event delivery are
+        /// timing, not logic).
+        fn hear(&self, by: Option<u64>, rel: &str) -> Heard {
+            let want = (by, rel.to_owned());
+            wait(|| self.heard.lock().unwrap().contains(&want));
             self.heard.lock().unwrap().clone()
         }
 
@@ -489,10 +490,13 @@ mod tests {
         }
 
         fn assert_indexed(&self, p: &Project, rel: &str, text: &str) {
-            live::with(p, &self.indexes, |l| {
-                assert_eq!(l.index.get(rel).unwrap().text, Some(text));
-            })
-            .unwrap();
+            let held = || {
+                let text = |l: &live::Live| l.index.get(rel).unwrap().text.map(str::to_owned);
+                live::with(p, &self.indexes, text).unwrap()
+            };
+            // A write told in two reports is in the index after the second.
+            wait(|| held().as_deref() == Some(text));
+            assert_eq!(held().as_deref(), Some(text));
         }
     }
 
@@ -549,15 +553,18 @@ mod tests {
         let watching = s.start(p);
         s.save(p, 7, "a.tex", b"mine", None);
         s.save(p, 7, "a.tex", b"mine 2", Some(b"mine"));
-        let mut heard = s.hear("a.tex");
+        let saved = (Some(7), "a.tex".to_owned());
+        let mut heard = s.hear(Some(7), "a.tex");
         heard.dedup();
-        assert_eq!(heard, [(Some(7), "a.tex".to_owned())]);
+        assert_eq!(heard, std::slice::from_ref(&saved));
         s.assert_indexed(p, "a.tex", "mine 2");
         s.heard.lock().unwrap().clear();
-        s.save(p, 8, "b.tex", b"eight's", None);
         std::fs::write(dir.join("a.tex"), "theirs").unwrap();
-        s.hear("a.tex");
-        let mut heard = s.hear("b.tex");
+        s.save(p, 8, "b.tex", b"eight's", None);
+        s.hear(None, "a.tex");
+        let heard = s.hear(Some(8), "b.tex");
+        // The save may be told again until the file holds something else.
+        let mut heard: Heard = heard.into_iter().skip_while(|h| *h == saved).collect();
         heard.sort();
         heard.dedup();
         let want = [(None, "a.tex".to_owned()), (Some(8), "b.tex".to_owned())];
@@ -565,10 +572,11 @@ mod tests {
         s.assert_indexed(p, "a.tex", "theirs");
         drop(watching);
         let batch = |events| {
-            s.heard.lock().unwrap().clear();
-            let changed = process_batch(p, &s.own, &s.indexes, &hear_in(s.heard.clone()), events);
+            // The watcher may still be reporting its last batch elsewhere.
+            let heard = Arc::<Mutex<Heard>>::default();
+            let changed = process_batch(p, &s.own, &s.indexes, &hear_in(heard.clone()), events);
             assert!(changed);
-            s.heard.lock().unwrap().clone()
+            heard.lock().unwrap().clone()
         };
         let dropped = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
         // Of different lengths: two writes in one tick of the file clock look
@@ -631,7 +639,7 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(50));
                 }
             });
-            let heard = s.hear("seen.tex");
+            let heard = s.hear(None, "seen.tex");
             s.heard.lock().unwrap().push((None, "seen.tex".to_owned()));
             heard
         });
