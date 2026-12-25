@@ -232,8 +232,10 @@ APT_PREP = (
 
 
 def container(dir, image, *mounts):
-    """docker run argv for a clean `image` with the artifacts at /pkg and APT_MIRROR passed in."""
+    """docker run argv for a clean `image` with the artifacts at /pkg, the logs at /logs and
+    APT_MIRROR passed in."""
     argv = ["docker", "run", "--rm", "-e", "APT_MIRROR", "-v", "%s:/pkg:ro" % os.path.abspath(dir)]
+    argv += ["-e", "CI_SMOKE_LOGS=/logs", "-v", "%s:/logs" % os.path.abspath(SMOKE_LOGS)]
     for m in mounts:
         argv += ["-v", m]
     return argv + [image]
