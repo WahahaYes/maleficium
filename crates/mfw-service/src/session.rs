@@ -257,6 +257,7 @@ pub(crate) fn close_project(cx: &Service, root: RootId, client: u64) {
 /// Drop everything `client` holds.
 pub(crate) fn detach(cx: &Service, client: u64) {
     let who = cx.clients().remove(&client);
+    cx.bus().senders().remove(&client);
     for open in cx.projects().values_mut() {
         open.refs.remove(&client);
         open.note_unreferenced();
@@ -470,8 +471,8 @@ pub enum JobUpdate {
     Done(JobOutcome),
 }
 
-/// The subscribed clients' channels by client; one whose receiver is gone is
-/// dropped at the next publish. Clones share them.
+/// The subscribed clients' channels by client. One goes with its client, or at
+/// the next publish once its receiver is gone. Clones share them.
 #[derive(Clone, Default)]
 pub(crate) struct Bus(Arc<Mutex<HashMap<u64, Sender<SessionEvent>>>>);
 
@@ -563,6 +564,7 @@ mod tests {
     use crate::testing::{call, folder, try_call};
     use crate::{Attached, ServiceConfig};
     use serde_json::json;
+    use std::sync::mpsc::TryRecvError;
 
     fn open(by: &Attached, dir: &std::path::Path) -> ProjectInfo {
         match call(by, "projectOpen", json!({"path": dir})) {
@@ -791,6 +793,9 @@ mod tests {
         sweep(cx, in_minutes(11));
         assert_eq!(holders(), Some(vec![b.id()]), "held");
         drop(b);
+        to_b.try_iter().for_each(drop);
+        let left = to_b.try_recv().unwrap_err();
+        assert_eq!(left, TryRecvError::Disconnected, "a client that left");
         sweep(cx, in_minutes(9));
         assert_eq!(holders(), Some(vec![]));
         sweep(cx, in_minutes(11));

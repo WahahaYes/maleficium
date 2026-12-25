@@ -1424,7 +1424,8 @@ mod tests {
     #[test]
     fn engine_lines_reach_the_job_and_subscribers_while_it_runs() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let events = cx.attach(ClientKind::Window, "window").subscribe();
+        let window = cx.attach(ClientKind::Window, "window");
+        let events = window.subscribe();
         let id = scripted(
             cx,
             "stream",
@@ -1739,7 +1740,8 @@ mod tests {
             Some(JobOutcome::Export(o)) => o,
             other => panic!("not a finished export: {other:?}"),
         };
-        let events = cx.attach(ClientKind::Window, "window").subscribe();
+        let window = cx.attach(ClientKind::Window, "window");
+        let events = window.subscribe();
         let done = exported(&start(bundle()).job);
         assert_eq!(done.status, JobStatus::Success, "{done:?}");
         // Its outcome reaches subscribers under the main it exports.
