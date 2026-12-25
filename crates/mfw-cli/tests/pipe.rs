@@ -218,8 +218,8 @@ fn an_agent_joins_the_app_and_outlives_it() {
     assert_eq!(agent.hang_up(), (vec![], String::new()));
 }
 
-/// With no app an agent has a session of its own. It and the app's compile one
-/// main file at once, and neither finds half a pdf.
+/// With no app an agent has a session of its own. When it and the app compile
+/// one main file at once, one waits for the other, and the pdf is whole.
 #[test]
 fn a_private_session_compiles_beside_the_app() {
     let case = Case::new("pipe-beside");
@@ -233,7 +233,7 @@ fn a_private_session_compiles_beside_the_app() {
 
     let whole = format!("%PDF{}", "x".repeat(100_000));
     let pdf = json!({"path": "{outdir}/main.pdf", "text": whole});
-    let script = json!([{"write_partial": pdf}, {"sleep_ms": 300}, {"write": pdf}]);
+    let script = json!([{"write_partial": pdf}, {"sleep_ms": 2_000}, {"write": pdf}]);
     let root = private.grant(4, "pipe-beside-project", script);
     let start = json!({"action": "start", "rootId": root});
     let agents = [&mut private, &mut joined];
@@ -241,13 +241,17 @@ fn a_private_session_compiles_beside_the_app() {
         let job = agent.call(5, "paper", start.clone()).unwrap()["job"].clone();
         (agent, job)
     });
+    let mut waited = 0;
     for (agent, job) in agents {
         let record = agent.call(6, "paper", poll(&job)).unwrap();
         assert_eq!(record["outcome"]["status"], "success", "{record}");
+        let lines = record["lines"].to_string();
+        waited += usize::from(lines.contains("waiting for another compile of main.tex"));
         let output = json!({"action": "output", "rootId": root, "mainRel": "main.tex"});
         let output = agent.call(7, "paper", output).unwrap();
         assert_eq!(output["last"]["status"], "success", "{output}");
     }
+    assert_eq!(waited, 1);
     let runs = scratch("pipe-beside-project").join("fake-engine.count-compile");
     assert_eq!(std::fs::read_to_string(runs).unwrap(), "2");
     let output = json!({"action": "output", "rootId": root, "mainRel": "main.tex"});
