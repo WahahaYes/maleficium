@@ -119,7 +119,7 @@ it.each<[string, string[], (hook: Hook) => void, string[], string?]>([
   chosenMain = null;
   let hook!: Hook;
   const Host = () => {
-    hook = useCompile({ mainFile: null, setLogCollapsed: () => {}, syncOverlays: async () => {} });
+    hook = useCompile({ mainFile: null, syncOverlays: async () => {} });
     return null;
   };
   renderToString(createElement(Host));
@@ -168,7 +168,7 @@ it.each([
   const Host = () => {
     const rel = (path: string) => relInProject(workspace.get(), path);
     sync = useBufferSync('s', workspace.get().buffers, rel);
-    hook = useCompile({ mainFile: '/s/main.tex', setLogCollapsed: () => {}, syncOverlays: sync });
+    hook = useCompile({ mainFile: '/s/main.tex', syncOverlays: sync });
     return null;
   };
   renderToString(createElement(Host));
