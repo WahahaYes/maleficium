@@ -21,8 +21,8 @@ mod window;
 /// Runs the app on `config`, at first with its window or without one, until it
 /// quits or nobody uses it. Agents share its session through `host`, and
 /// another launch shows the window. `args` start the app again on the same
-/// folders and engine. Without a host, or a data folder it can use, it says why
-/// and does not run.
+/// folders and engine. Without a host, a data folder it can use, or the window
+/// it is started with, it says why and does not run.
 pub fn run(
     config: ServiceConfig,
     host: std::io::Result<Host>,
@@ -38,7 +38,17 @@ pub fn run(
         Ok(host) => host,
         // A dialog would come up on a desktop where nobody asked for the app.
         Err(why) if !window || std::io::stderr().is_terminal() => anyhow::bail!(why),
-        Err(why) => return refuse(why),
+        Err(why) => {
+            let app = tauri::Builder::default()
+                .plugin(tauri_plugin_dialog::init())
+                .setup(move |app| {
+                    refuse(app.handle(), why);
+                    Ok(())
+                })
+                .build(context())?;
+            app.run(|_, _| {});
+            return Ok(());
+        }
     };
     // GTK says why it cannot start, where the event loop would panic.
     #[cfg(target_os = "linux")]
@@ -61,13 +71,7 @@ pub fn run(
             closing::quit,
             closing::restart
         ])
-        .on_window_event(closing::on_window_event)
-        .setup(move |app| {
-            if window {
-                window::open(app.handle())?;
-            }
-            Ok(())
-        });
+        .on_window_event(closing::on_window_event);
     #[cfg(target_os = "macos")]
     let builder = menu::with_quit(builder);
     // An app without a window leaves the focus where it is.
@@ -94,17 +98,19 @@ pub fn run(
     let mut hosting = None;
     let mut restarts = false;
     app.run(move |app, event| match event {
-        // The window of this launch is open, so another's finds it.
         RunEvent::Ready => {
+            let Some(host) = host.take() else { return };
+            // Before the host serves, so another launch finds it open.
+            if window && let Err(why) = window::open(app) {
+                return refuse(app, why);
+            }
             let (shows, exits) = (app.clone(), app.clone());
-            hosting = host.take().map(|host| {
-                host.serve(
-                    service.clone(),
-                    life.clone(),
-                    move |asked| window::show(&shows, asked.token),
-                    move || exits.exit(0),
-                )
-            });
+            hosting = Some(host.serve(
+                service.clone(),
+                life.clone(),
+                move |asked| window::show(&shows, asked.token),
+                move || exits.exit(0),
+            ));
         }
         // The Dock and Finder focus the app, but leave a minimized window so.
         #[cfg(target_os = "macos")]
@@ -155,23 +161,15 @@ fn context() -> tauri::Context {
 
 /// Says on stderr and in a dialog why the window cannot open, and exits with 1
 /// once the dialog is closed.
-fn refuse(why: String) -> anyhow::Result<()> {
+fn refuse(app: &AppHandle, why: String) {
     // The dialog says it too.
     let _ = writeln!(std::io::stderr(), "Error: {why}");
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .setup(move |app| {
-            let handle = app.handle().clone();
-            app.dialog()
-                .message(why)
-                .title("Maleficium Cannot Start")
-                .kind(MessageDialogKind::Error)
-                .show(move |_| handle.exit(1));
-            Ok(())
-        })
-        .build(context())?;
-    app.run(|_, _| {});
-    Ok(())
+    let handle = app.clone();
+    app.dialog()
+        .message(why)
+        .title("Maleficium Cannot Start")
+        .kind(MessageDialogKind::Error)
+        .show(move |_| handle.exit(1));
 }
 
 /// The page of the window that is open, once it has loaded.
