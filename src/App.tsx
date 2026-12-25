@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import CompileButton from './components/CompileButton';
+import LogPanel from './components/LogPanel';
 import MenuBar from './components/MenuBar';
 import { baseName, relUnder } from './lib/paths';
 import { type EditorViewportHandle } from './components/EditorViewport';
@@ -461,6 +462,16 @@ export default function App({
             }}
           />
         }
+      />
+      <LogPanel
+        root={projectId}
+        rootPath={root}
+        height={shell.layout.logHeight}
+        onHeight={shell.setLogHeight}
+        collapsed={logCollapsed}
+        onToggleCollapse={shell.toggleLog}
+        onJump={nav.openFinding}
+        onAddPackage={addPackage}
       />
       <StatusBar
         mainFile={relOf(mainFile)}
