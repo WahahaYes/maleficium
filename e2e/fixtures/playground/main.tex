@@ -213,6 +213,8 @@ Figure~\ref{fig:drawing} is drawn in the source with TikZ, and so is the mark~\s
 \begin{figure}[ht]
 \centering
 \resizebox{0.5\textwidth}{!}{\tikz\draw[fill=yellow] (0,0) rectangle (4,1);}
+
+\step{4}: the edge, \step{5}: the fill.
 \caption{A filled drawing scaled by its box.}
 \end{figure}
 
@@ -228,6 +230,23 @@ A rule \rule{4cm}{1pt} in a line, and a listing.
 def double(x):
     return 2 * x
 \end{lstlisting}
+
+\noindent\begin{minipage}{0.6\textwidth}
+\begin{flushright}
+\tikz\draw[->] (0,0) -- (2,1); \tikz\draw[->] (0,0) -- (2,1);
+
+A label at the right.
+\end{flushright}
+Plain text after it.
+\end{minipage}
+
+\begin{flushleft}
+\tikz[baseline=(n.base)]\node[circle, draw, fill=yellow, inner sep=1pt] (n) {6}; starts a line.
+
+\scalebox{2}{\tikz\draw[->] (0,0) -- (3,1);}
+
+A left label.
+\end{flushleft}
 
 \subsection{Subfloats}
 Figure~\ref{fig:subs} uses the standard \texttt{subcaption} package, with

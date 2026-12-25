@@ -2118,6 +2118,7 @@ name = "maleficium"
 version = "0.5.0"
 dependencies = [
  "anyhow",
+ "gtk",
  "mfw-cli",
  "mfw-papers",
  "mfw-project",
@@ -2165,8 +2166,11 @@ dependencies = [
  "mfw-project",
  "mfw-service",
  "rmcp",
+ "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

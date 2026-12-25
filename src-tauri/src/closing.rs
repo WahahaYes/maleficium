@@ -1,4 +1,5 @@
-//! Closing a window whose page does not answer.
+//! Closing a window whose page does not answer, and a restart, which the page
+//! asks for as the window closes.
 //!
 //! The page saves the open files before the window closes, so a close request
 //! waits for the page. One that crashed or hangs never answers.
@@ -23,6 +24,17 @@ static LAST: AtomicU64 = AtomicU64::new(0);
 #[tauri::command]
 pub fn close_heard() {
     WAITING.store(0, Ordering::Relaxed);
+}
+
+/// Quits, then starts the app that is installed now with this one's arguments.
+/// `AppHandle::restart` would skip `RunEvent::Exit`, which ends the hosting.
+#[tauri::command]
+pub fn restart<R: Runtime>(window: Window<R>) {
+    // Nothing typed while the hosting ends would be saved.
+    if let Err(e) = window.hide() {
+        eprintln!("cannot hide the window: {e}");
+    }
+    window.app_handle().request_restart();
 }
 
 /// Asks whether to quit when the page does not answer a request to close. It

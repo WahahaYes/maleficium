@@ -4,14 +4,16 @@ use mfw_project::Dirs;
 use mfw_project::dirs::path_hash;
 use tauri::utils::config::WindowConfig;
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Runtime, Url, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, Url, WebviewWindow, WebviewWindowBuilder};
+
+pub const MAIN: &str = "main";
 
 /// Opens the main window. What its page stores is `dirs`' own: a folder in the
 /// data folder, and on macOS, where WebKit picks the place, a profile named
 /// for the data folder.
 pub fn open_main<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<WebviewWindow<R>> {
     let config = WindowConfig {
-        label: "main".to_owned(),
+        label: MAIN.to_owned(),
         title: "Maleficium".to_owned(),
         width: 800.0,
         height: 600.0,
@@ -38,4 +40,37 @@ fn open_outside<R: Runtime>(url: &Url) -> NewWindowResponse<R> {
         eprintln!("cannot open {url}: {e}");
     }
     NewWindowResponse::Deny
+}
+
+/// Brings the main window to the front, and says whether there is one. `token`
+/// is a launch's permission from the desktop to take the focus.
+pub fn show_main<R: Runtime>(app: &AppHandle<R>, token: Option<String>) -> bool {
+    let window = app.get_webview_window(MAIN);
+    window.is_some_and(|window| raise(window, token).is_ok())
+}
+
+/// GTK's own calls, since tao does not focus a window that is still minimized.
+/// Without a token a Wayland desktop may only say that the window is ready.
+#[cfg(target_os = "linux")]
+fn raise<R: Runtime>(window: WebviewWindow<R>, token: Option<String>) -> tauri::Result<()> {
+    use gtk::prelude::{GtkWindowExt, WidgetExt};
+
+    window.clone().run_on_main_thread(move || {
+        let Ok(window) = window.gtk_window() else {
+            return;
+        };
+        window.show_all();
+        window.deiconify();
+        if let Some(token) = token {
+            window.set_startup_id(&token);
+        }
+        window.present();
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn raise<R: Runtime>(window: WebviewWindow<R>, _: Option<String>) -> tauri::Result<()> {
+    window.show()?;
+    window.unminimize()?;
+    window.set_focus()
 }

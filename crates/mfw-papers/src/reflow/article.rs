@@ -491,10 +491,12 @@ fn ltx_colour(style: &str, name: &str) -> Option<String> {
 }
 
 /// Fits a TikZ drawing to the page. The colour it has where the author gave
-/// none (its ink) becomes the text's, and one that starts a paragraph joins
-/// the text, which latexml puts after it. Two keep their ink: one that stands
-/// alone, marked `m-drawing` to sit on the paper's colour, and one that fills
-/// a shape with a colour, on which the ink may lie.
+/// none (its ink) becomes the text's, and one that starts a paragraph, or a
+/// small one that starts a line set apart, joins the text, which latexml puts
+/// after it. Two keep their ink: one that stands alone, marked `m-drawing` to
+/// sit on the paper's colour, and one that fills a shape with a colour, on which
+/// the ink may lie. In a figure's line one that is not small, or one with ink and
+/// such a fill, stands alone.
 fn place_drawing(drawing: &dom_query::NodeRef) {
     const PAINTS: [&str; 2] = ["fill", "stroke"];
     let ink = drawing
@@ -525,6 +527,7 @@ fn place_drawing(drawing: &dom_query::NodeRef) {
         }
     }
     drawing.remove_attr("color");
+    apply_scale(drawing);
 
     let holder = drawing.parent().filter(|p| p.has_class("ltx_inline-block"));
     let around = drawing.ancestors(None);
@@ -532,19 +535,24 @@ fn place_drawing(drawing: &dom_query::NodeRef) {
         .iter()
         .find(|a| a.has_name("figure") || a.has_name("figcaption"))
         .is_some_and(|a| a.has_class("ltx_figure"));
-    let mut alone = in_figure
+    let below = |side: &str, max: f64| {
+        let size = drawing.attr(side).and_then(|v| v.parse::<f64>().ok());
+        size.is_some_and(|size| size < max)
+    };
+    // Less than two lines high, and as narrow.
+    let is_mark =
+        below("height", 40.0) && below("width", 40.0) && !(in_figure && has_ink && has_fill);
+    let mut alone = in_figure && !(is_mark && in_text(&around))
         || holder.and_then(|h| h.parent()).is_some_and(|block| {
             block.has_name("figure")
                 || block.has_class("ltx_para")
                 || block.has_class("ltx_flex_cell")
         });
-    let text = holder
-        .and_then(|h| h.next_element_sibling())
-        .filter(|p| p.has_class("ltx_p"));
-    if let (Some(holder), Some(text)) = (holder, text)
+    let set_apart = in_figure || SIDES.iter().any(|(_, class)| drawing.has_class(class));
+    if let Some(holder) = holder
         && alone
-        && !in_figure
-        && !drawing.has_class("ltx_centering")
+        && (!set_apart || is_mark)
+        && let Some(text) = text_after(&holder)
     {
         alone = false;
         if !text.text().starts_with([',', '.', ':', ';', '!', '?', ')']) {
@@ -559,6 +567,105 @@ fn place_drawing(drawing: &dom_query::NodeRef) {
         let style = drawing.attr("style").unwrap_or_default();
         drawing.set_attr("style", &format!("color:{ink};{style}"));
     }
+}
+
+/// Whether the paragraph or table cell a drawing is in, the nearest of `around`,
+/// holds text besides drawings.
+fn in_text(around: &[dom_query::NodeRef]) -> bool {
+    let line = around
+        .iter()
+        .find(|a| a.has_class("ltx_p") || a.has_class("ltx_td"));
+    line.is_some_and(|line| {
+        line.descendants().iter().any(|n| {
+            n.is_text()
+                && !n.text().trim().is_empty()
+                && !n.ancestors(None).iter().any(|a| a.has_name("svg"))
+        })
+    })
+}
+
+/// The paragraph right after a drawing's `holder`. In a figure latexml ends a
+/// row between the two: the drawing is then taken out, and with it a cell that
+/// held nothing else. One in a box beside others stays there.
+fn text_after<'a>(holder: &dom_query::NodeRef<'a>) -> Option<dom_query::NodeRef<'a>> {
+    let is_text = |n: &dom_query::NodeRef| n.has_class("ltx_p");
+    if let Some(next) = holder.next_element_sibling() {
+        return Some(next).filter(is_text);
+    }
+    let mut cell = holder.parent()?;
+    while !cell.has_class("ltx_flex_cell") {
+        if !cell.has_class("ltx_block") || cell.next_element_sibling().is_some() {
+            return None;
+        }
+        cell = cell.parent()?;
+    }
+    let is_break = |n: &dom_query::NodeRef| n.has_class("ltx_flex_break");
+    let starts_row = cell.prev_element_sibling().as_ref().is_none_or(is_break);
+    if !starts_row && !holder.parent()?.has_class("ltx_flex_cell") {
+        return None;
+    }
+    let row_end = cell.next_element_sibling().filter(is_break)?;
+    let text = row_end
+        .next_element_sibling()?
+        .first_element_child()
+        .filter(is_text)?;
+    holder.remove_from_parent();
+    let is_content = |n: &dom_query::NodeRef| n.is_element() && !n.has_class("ltx_block");
+    if !cell.descendants().iter().any(is_content) {
+        if starts_row {
+            row_end.remove_from_parent();
+        }
+        cell.remove_from_parent();
+    }
+    Some(text)
+}
+
+/// The alignments of a box, each with the class of a drawing that has it.
+const SIDES: [(&str, &str); 3] = [
+    ("ltx_align_left", "ltx_align_left"),
+    ("ltx_align_center", "ltx_centering"),
+    ("ltx_align_right", "ltx_align_right"),
+];
+
+/// Gives a drawing the size the boxes around it alone (`\resizebox`,
+/// `\scalebox`) scale it to, in place of the boxes.
+fn apply_scale(drawing: &dom_query::NodeRef) {
+    let [holder, inner, outer] = &drawing.ancestors(Some(3))[..] else {
+        return;
+    };
+    let style = inner.attr("style").unwrap_or_default();
+    let factors = style
+        .split_once(" scale(")
+        .and_then(|(_, rest)| rest.split_once(')')?.0.split_once(','))
+        .and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?)));
+    let Some((x, y)) = factors else {
+        return;
+    };
+    let is_only = inner.has_class("ltx_transformed_inner")
+        && inner.element_children().len() == 1
+        && inner.text().trim() == drawing.text().trim();
+    if !is_only || x != y || x <= 0.0 || style.contains("rotate") {
+        return;
+    }
+    for (attr, start, end) in [
+        ("width", "", ""),
+        ("height", "", ""),
+        ("style", "vertical-align:", "px"),
+    ] {
+        let value = drawing.attr(attr).unwrap_or_default();
+        let size = value.strip_prefix(start).and_then(|v| v.strip_suffix(end));
+        if let Some(size) = size.and_then(|v| v.parse::<f64>().ok()) {
+            drawing.set_attr(attr, &format!("{start}{:.2}{end}", size * x));
+        }
+    }
+    for (box_class, class) in SIDES {
+        if outer.has_class(box_class) {
+            drawing.add_class(class);
+        }
+    }
+    outer.insert_before(holder);
+    outer.remove_from_parent();
+    apply_scale(drawing);
 }
 
 /// Replace a proof-final U+220E with a CSS-drawn end mark (`m-qed` in the

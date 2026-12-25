@@ -18,6 +18,7 @@ use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 mod tests;
@@ -89,7 +90,7 @@ const GROUPS: &[Group] = &[
             action(
                 "log",
                 RequestKind::LogTail,
-                "what this session did and saw, oldest first, as `result`: compiles, file changes, exports and failures, each with a `message`.",
+                "what this session did and saw, by you, the user or another agent, oldest first, as `result`: compiles, file changes, exports and failures, each with a `message`.",
             ),
         ],
         annotations: Annotations {
@@ -169,7 +170,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         tool: "structure",
-        blurb: "Learn what a document holds from its saved files, with no compile. The document is every file the main file `mainRel` includes.",
+        blurb: "Learn what a document holds, with no compile. The document is every file the main file `mainRel` includes. In the open app's session, text the user has not saved is read in place of the file's, but not by `document_structure`.",
         actions: &[
             action(
                 "outline",
@@ -207,7 +208,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         tool: "search",
-        blurb: "Search a project's saved files. Nothing is written.",
+        blurb: "Search a project's files. In the open app's session, text the user has not saved is searched in place of the file's. Nothing is written.",
         actions: &[
             action(
                 "search",
@@ -235,7 +236,7 @@ const GROUPS: &[Group] = &[
             action(
                 "apply",
                 RequestKind::ReplaceApply,
-                "writes the previewed changes to the files and returns a `batch`. Nothing is written when a file changed since the preview. A token works once.",
+                "writes the previewed changes to the files and returns a `batch`. Nothing is written when a file changed since the preview or has unsaved text in the user's editor. A token works once.",
             ),
             action(
                 "undo",
@@ -649,8 +650,9 @@ impl ServerHandler for Server {
     }
 }
 
-/// Serves `service` to the agent at the other end of `stream` until it hangs up.
-pub async fn serve<S>(stream: S, service: &Service) -> anyhow::Result<()>
+/// Serves `service` to the agent at the other end of `stream` until it hangs
+/// up. After `stop` its calls get 2 s to be answered.
+pub async fn serve<S>(stream: S, service: &Service, stop: &CancellationToken) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -658,17 +660,8 @@ where
         service: service.clone(),
         client: OnceLock::new(),
     };
-    server.serve(stream).await?.waiting().await?;
+    // rmcp cancels the token it gets once the agent is gone.
+    let stop = stop.child_token();
+    server.serve_with_ct(stream, stop).await?.waiting().await?;
     Ok(())
-}
-
-/// Serves `service` over the process's stdin and stdout, then stops its jobs.
-pub fn serve_stdio(service: &Service) -> anyhow::Result<()> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    let stdio = tokio::io::join(tokio::io::stdin(), tokio::io::stdout());
-    let served = runtime.block_on(serve(stdio, service));
-    service.shutdown();
-    served
 }

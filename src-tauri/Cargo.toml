@@ -27,3 +27,7 @@ mfw-service = { path = "../crates/mfw-service" }
 mfw-cli = { path = "../crates/mfw-cli" }
 mfw-papers = { path = "../crates/mfw-papers" }
 mfw-project = { path = "../crates/mfw-project" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The version tauri's windows are of.
+gtk = "0.19.0"

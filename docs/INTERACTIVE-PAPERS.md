@@ -268,7 +268,7 @@ It applies after the reader's own rules. Set the `--m-*` variables for both mode
 
 The colours, fonts, `--m-size-base` and `--m-radius` also reach every widget. A widget gets [the page's colours and fonts](#colours-and-fonts) with the values they have when it loads and when the mode changes, those from `@media` included. Nothing reports a misspelt variable name or a value CSS cannot use. Other rules style the page only. The PDF does not change.
 
-A graphic, a poster or a TikZ drawing that stands alone sits on the paper's own colour in both modes: the one `\pagecolor` sets after the package loads, or white. A stylesheet can set it as `--m-paper`. A drawing without labels whose every line and shape has a colour of its own has no ground. Neither has one in a line of text, a plain table's cell or a caption, where what its author gave no colour takes the text's, or stays black when the drawing fills a shape with a colour. A widget's frame has the page's background, `--m-color-bg`.
+A graphic, a poster or a TikZ drawing that stands alone sits on the paper's own colour in both modes: the one `\pagecolor` sets after the package loads, or white. A stylesheet can set it as `--m-paper`. A drawing without labels whose every line and shape has a colour of its own has no ground. Neither has one in a line of text, a plain table's cell or a caption, where what its author gave no colour takes the text's, or stays black when the drawing fills a shape with a colour. In a figure's line of text, one that has a label or leaves a line or shape without a colour still has the ground when it is 40 px or more in height or width, or fills a shape with a colour. A widget's frame has the page's background, `--m-color-bg`.
 
 ## Limits
 

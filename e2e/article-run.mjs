@@ -219,8 +219,9 @@ const proofsOf = (page) =>
 
 // ---- a drawing ----
 // A TikZ drawing shows with its text, on the paper's colour in dark mode too,
-// and shrinks to a narrow page, in a box of its figure as well. One in a line
-// of text or a caption keeps its place there, in the text's colour.
+// and shrinks to a narrow page, at the size a box of its figure gives it. The
+// text after it has its own alignment. One in a line of text, a figure's too, or
+// a caption keeps its place there, in the text's colour, or in black on a fill.
 {
   const { ctx, page } = await open('', {
     colorScheme: 'dark',
@@ -235,16 +236,25 @@ const proofsOf = (page) =>
       height: box?.height,
       right: box?.right,
       grounds: [...document.querySelectorAll('figure svg.ltx_picture')]
-        .filter((e) => !e.closest('figcaption'))
+        .filter((e) => !e.closest('figcaption, .ltx_p'))
         .map((e) => getComputedStyle(e).backgroundColor),
-      label: [...document.querySelectorAll('.ltx_p')]
-        .filter((p) => p.textContent.startsWith('A label under'))
-        .map((p) => getComputedStyle(p).textAlign.replace('-webkit-', '')),
+      scaled: +document
+        .querySelector('figure svg.ltx_picture:not(:has(text, foreignObject))')
+        ?.getAttribute('width'),
+      aligned: ['A label under', 'A label at', 'A left label', 'Plain text after']
+        .map((start) =>
+          [...document.querySelectorAll('.ltx_p')].find((p) => p.textContent.startsWith(start)),
+        )
+        .flatMap((p) => p && [p.previousElementSibling, p])
+        .map((e) => e && getComputedStyle(e).textAlign.replace('-webkit-', '')),
+      tops: [...document.querySelectorAll('.ltx_minipage > * > svg.ltx_align_right')].map(
+        (e) => e.getBoundingClientRect().top,
+      ),
       page: document.documentElement.scrollWidth,
     };
   });
   check(
-    'a drawing shows on the paper colour, within a narrow page',
+    'a drawing shows on the paper colour, within a narrow page, the text after it aligned',
     d.text &&
       d.width > 200 &&
       d.height > 40 &&
@@ -252,7 +262,10 @@ const proofsOf = (page) =>
       d.page <= 400 &&
       d.grounds.length === 2 &&
       d.grounds.every((ground) => ground === 'rgb(255, 255, 255)') &&
-      d.label.join() === 'center',
+      d.scaled > 200 &&
+      d.aligned.join() === 'center,center,right,right,start,left,right,start' &&
+      d.tops.length === 2 &&
+      d.tops[0] === d.tops[1],
     JSON.stringify(d),
   );
   const marks = await page.evaluate(() =>
@@ -266,18 +279,19 @@ const proofsOf = (page) =>
         const box = svg.getBoundingClientRect();
         const style = getComputedStyle(svg);
         const ink = getComputedStyle(svg.querySelector('path')).stroke;
+        const filled = !!svg.querySelector('[fill="#FFFF00"]');
         return {
           off: Math.abs((box.top + box.bottom - line.top - line.bottom) / 2),
           plain: style.padding === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)',
-          ink: ink === getComputedStyle(text.parentElement).color,
-          joined: !!mark.previousSibling || text.data.startsWith(': this'),
+          ink: ink === (filled ? 'rgb(0, 0, 0)' : getComputedStyle(text.parentElement).color),
+          joined: !!mark.previousSibling || /^(: | starts)/.test(text.data),
         };
       },
     ),
   );
   check(
     'a drawing in a line of text or a caption is part of the line',
-    marks.length === 3 && marks.every((m) => m.off < 4 && m.plain && m.ink && m.joined),
+    marks.length === 6 && marks.every((m) => m.off < 4 && m.plain && m.ink && m.joined),
     JSON.stringify(marks),
   );
   const rules = await page.evaluate(() =>

@@ -579,6 +579,27 @@ body.m-reader {
 .m-reader :where(main) .ltx_para:has(> .ltx_inline-block > .ltx_centering) {
   text-align: center;
 }
+/* A drawing at the right takes its block there, but for what has no alignment. */
+.m-reader :where(main) .ltx_para:has(> .ltx_inline-block > .ltx_picture.ltx_align_right),
+.m-reader :where(main) .ltx_minipage:has(> .ltx_inline-block > .ltx_picture.ltx_align_right) {
+  text-align: right;
+}
+.m-reader
+  :where(main)
+  :where(
+    .ltx_para:has(> .ltx_inline-block > .ltx_picture.ltx_align_right) > :not(.ltx_inline-block)
+  ),
+.m-reader
+  :where(main)
+  :where(
+    .ltx_minipage:has(> .ltx_inline-block > .ltx_picture.ltx_align_right) > :not(.ltx_inline-block)
+  ) {
+  text-align: start;
+}
+.m-reader
+  :where(main)
+  .ltx_minipage:has(> .ltx_inline-block > .ltx_picture.ltx_centering)
+  > .ltx_p:not(.ltx_align_center):not(.ltx_align_right),
 .m-reader
   :where(main)
   .ltx_para:has(> .ltx_inline-block > .ltx_centering)
