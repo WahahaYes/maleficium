@@ -508,7 +508,7 @@ jobs:
           CI_E2E_LOGS: ${{ runner.temp }}/e2e-logs
           # Below the job's limit, so a hung suite still uploads its log.
           CI_E2E_TIMEOUT: '900'
-        run: sh scripts/ci-e2e.sh
+        run: DRIVER_CACHE="$HOME/.cache" sh scripts/ci-e2e.sh
       - name: Upload suite logs
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

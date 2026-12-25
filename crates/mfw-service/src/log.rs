@@ -1157,7 +1157,7 @@ mod tests {
             .map(|n| json!({"err": format!("error: main.tex:{n}: Undefined control sequence")}))
             .chain([json!({"err": "l.1 SECRET"}), json!({"exit": 1})])
             .collect();
-        let pdf = json!({"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}});
+        let pdf = json!({"write": {"path": "{outdir}/main.pdf", "text": "%PDF%%EOF"}});
         let script = [
             json!({"compile": [{"err": "warning: main.tex:2: Overfull"}, pdf]}),
             json!({"compile": errors}),
@@ -1296,10 +1296,25 @@ mod tests {
             })
         };
         let until = |want: &str| until(cx, seen, |e| e == want);
+        // A new permission is no change of the text. Windows does not tell them
+        // apart, and macOS may tell of an earlier change along with it.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = PermissionsExt::from_mode(0o444);
+            std::fs::set_permissions(dir.join("a.tex"), mode).unwrap();
+        }
         std::fs::write(dir.join("b.tex"), "y").unwrap();
         let heard = changed("b.tex");
         let lost = |e: &String| e.contains("conflict: ") && e.contains("b.tex");
         assert!(!heard.iter().any(lost), "{heard:?}");
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(!heard.iter().any(|e| e.contains("a.tex")), "{heard:?}");
+            let mode = PermissionsExt::from_mode(0o644);
+            std::fs::set_permissions(dir.join("a.tex"), mode).unwrap();
+        }
         std::fs::write(dir.join("a.tex"), "y").unwrap();
         until("warn app conflict: a.tex changed on disk while you were editing it");
         std::fs::remove_file(dir.join("b.tex")).unwrap();
