@@ -497,8 +497,12 @@ body.m-reader {
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
+/* A \vrule has TeX's own width. */
+.m-reader :where(main) .ltx_rule:not([style*='width:']) {
+  width: 0.4pt;
+}
 /* A hairline is a pixel thick; one with no width or no height is a strut. */
-.m-reader :where(main) .ltx_rule:not([style*='width:0.0pt'], [style*='height:0.0pt']) {
+.m-reader :where(main) .ltx_rule:not([style*='width:0.0pt']):not([style*='height:0.0pt']) {
   min-width: 1px;
   min-height: 1px;
 }
