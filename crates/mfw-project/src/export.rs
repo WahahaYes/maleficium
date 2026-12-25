@@ -4,8 +4,10 @@
 
 use crate::{Project, fs, guard, outputs};
 
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use serde::Serialize;
@@ -94,16 +96,61 @@ pub fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The file at `out`, open to be written: a new one, or an emptied one when
-/// `overwrite`.
-fn create(out: &Path, overwrite: bool) -> Result<std::fs::File, String> {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .create_new(!overwrite)
-        .open(out)
-        .map_err(|e| format!("cannot write {}: {e}", out.display()))
+/// A free hidden name beside `out`, for what becomes or was `out`.
+pub fn hidden_beside(out: &Path, what: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let hidden = format!(".{name}.mfw-{what}-{}-{n}", std::process::id());
+        let path = out.with_file_name(hidden);
+        if std::fs::symlink_metadata(&path).is_err() {
+            return path;
+        }
+    }
+}
+
+/// Writes `out` whole or not at all: `fill` writes a file beside it, which then
+/// takes its place, so a failed export leaves what was there. The new file has
+/// the permissions of the one it replaces, where the disk keeps any; they must
+/// let it be written.
+fn write(
+    out: &Path,
+    overwrite: bool,
+    fill: impl FnOnce(&mut File) -> std::io::Result<u64>,
+) -> Result<u64, String> {
+    let stage = hidden_beside(out, "partial");
+    let failed = |e| format!("cannot write {}: {e}", out.display());
+    let held = match File::options().write(true).open(out) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        held => Some(
+            held.and_then(|f| f.metadata())
+                .map_err(failed)?
+                .permissions(),
+        ),
+    };
+    let mut file = File::create_new(&stage)
+        .map_err(|e| format!("cannot make a file beside {}: {e}", out.display()))?;
+    if let Some(held) = held {
+        // necro-allow rust/swallowed-error: a disk that keeps no permissions has none to lose
+        let _ = file.set_permissions(held);
+    }
+    let written = fill(&mut file)
+        .and_then(|bytes| fs::sync(&file).map(|()| bytes))
+        .map_err(failed);
+    // Closed before it is renamed.
+    drop(file);
+    let written = written.and_then(|bytes| {
+        // It may have appeared since the export began.
+        check_overwrite(out, overwrite)?;
+        std::fs::rename(&stage, out).map_err(failed)?;
+        Ok(bytes)
+    });
+    if written.is_err() {
+        // necro-allow rust/swallowed-error: the caller gets the first error; a failure leaves the hidden file beside the destination
+        let _ = std::fs::remove_file(&stage);
+    }
+    written
 }
 
 /// Copy main_rel's compiled pdf to `dest`, over what is there only when
@@ -128,10 +175,9 @@ pub fn pdf(
         ));
     }
     check_overwrite(&out, overwrite)?;
-    let failed = |e: std::io::Error| format!("export failed: {e}");
-    let mut file = std::fs::File::open(&pdf).map_err(failed)?;
+    let mut file = File::open(&pdf).map_err(|e| format!("export failed: {e}"))?;
     let written = file.metadata().and_then(|m| m.modified()).ok();
-    let bytes = std::io::copy(&mut file, &mut create(&out, overwrite)?).map_err(failed)?;
+    let bytes = write(&out, overwrite, |to| std::io::copy(&mut file, to))?;
     let exported = Exported {
         path: out.to_string_lossy().to_string(),
         bytes,
@@ -181,12 +227,13 @@ pub fn zip(p: &Project, dest: &str, overwrite: bool) -> Result<Exported, String>
         entries.push((rel.clone(), data));
     }
     let zip = zip_stored(&entries)?;
-    create(&out, overwrite)?
-        .write_all(&zip)
-        .map_err(|e| format!("export failed: {e}"))?;
+    let bytes = write(&out, overwrite, |to| {
+        to.write_all(&zip)?;
+        Ok(zip.len() as u64)
+    })?;
     Ok(Exported {
         path: out.to_string_lossy().to_string(),
-        bytes: zip.len() as u64,
+        bytes,
         files: files.into_iter().map(Utf8UnixPathBuf::from).collect(),
         warning: None,
     })
@@ -332,6 +379,25 @@ mod tests {
             assert!(e.contains("is a symlink"), "{e}");
             assert_eq!(std::fs::read(root.join("main.tex")).unwrap(), b"x");
         }
+        // An earlier export keeps its permissions, and one that is protected is
+        // not replaced.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = || std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+            let set = |m| std::fs::set_permissions(&out, PermissionsExt::from_mode(m)).unwrap();
+            set(0o600);
+            zip(true).unwrap();
+            assert_eq!(mode(), 0o600);
+            set(0o400);
+            assert!(zip(true).unwrap_err().contains("cannot write"));
+            assert_eq!(mode(), 0o400);
+        }
+        // A second name of a project file becomes a file of its own.
+        std::fs::remove_file(&out).unwrap();
+        std::fs::hard_link(root.join("main.tex"), &out).unwrap();
+        zip(true).unwrap();
+        assert_eq!(std::fs::read(root.join("main.tex")).unwrap(), b"x");
         let _ = std::fs::remove_file(out);
     }
 

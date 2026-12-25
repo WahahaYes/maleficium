@@ -346,11 +346,33 @@ fn copy_then_remove(from: &Path, to: &Path) -> std::io::Result<()> {
     let bytes = std::fs::read(from)?;
     // Refused when `to` is taken, so what is there from here on is this copy.
     let mut copy = std::fs::File::create_new(to)?;
-    // A full network disk may say so only here.
-    let written = copy.write_all(&bytes).and_then(|()| copy.sync_all());
+    let written = copy.write_all(&bytes).and_then(|()| sync(&copy));
     drop(copy);
     or_remove(to, written)?;
     finish_move(from, to)
+}
+
+/// Has the disk take all that was written to `file`: a full network disk may say
+/// so only here.
+pub(crate) fn sync(file: &std::fs::File) -> std::io::Result<()> {
+    let synced = file.sync_all();
+    // On macOS that asks the drive to empty its cache, which some network disks
+    // refuse.
+    #[cfg(target_os = "macos")]
+    if let Err(e) = &synced
+        && matches!(
+            e.raw_os_error(),
+            Some(libc::ENOTSUP | libc::ENOTTY | libc::EINVAL)
+        )
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: a plain syscall on a file that is open.
+        return match unsafe { libc::fsync(file.as_raw_fd()) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        };
+    }
+    synced
 }
 
 /// Removes `from`, whose copy is at `to`, or that copy when `from` is there to
