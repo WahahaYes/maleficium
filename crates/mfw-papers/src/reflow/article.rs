@@ -21,7 +21,7 @@ use super::join::{self, JoinError};
 use crate::bundle::fold;
 use crate::widgets::PdfLink;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// One widget's mount unit, as the page's script finds and mounts it.
@@ -102,7 +102,7 @@ fn macro_name(text: &str) -> String {
 
 /// Group span texts into per-macro counts, most spots first, ties by name.
 fn group_undefined(texts: Vec<String>) -> Vec<UndefinedMacro> {
-    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for t in texts {
         *counts.entry(macro_name(&t)).or_default() += 1;
     }
@@ -286,6 +286,7 @@ fn post_process(
 
     // The page colour is the reader theme's (`--m-paper`), not latexml's.
     page_background(&article);
+    text_colour(&article);
 
     // A widget inside a captioned float: the float's caption is its caption.
     for fig in doc.select("figure[data-widget]").nodes() {
@@ -424,7 +425,11 @@ fn post_process(
 /// colour from the theme record instead, so a math background inherited from
 /// the root goes; one set by a box inside the article (`\colorbox`) stays.
 fn page_background(article: &dom_query::NodeRef) {
-    let Some(page) = article.attr("style").as_deref().and_then(ltx_background) else {
+    let Some(page) = article
+        .attr("style")
+        .as_deref()
+        .and_then(|s| ltx_colour(s, "--ltx-bg-color"))
+    else {
         return;
     };
     for n in article.descendants() {
@@ -441,7 +446,7 @@ fn page_background(article: &dom_query::NodeRef) {
             .any(|a| {
                 a.attr("style")
                     .as_deref()
-                    .and_then(ltx_background)
+                    .and_then(|s| ltx_colour(s, "--ltx-bg-color"))
                     .is_some()
             });
         if !boxed {
@@ -450,11 +455,36 @@ fn page_background(article: &dom_query::NodeRef) {
     }
 }
 
-/// The value of `--ltx-bg-color` in an inline style, latexml's background.
-fn ltx_background(style: &str) -> Option<String> {
+/// Shows math in the colour of the paper's text as the page shows that text.
+/// The colour most of the text has (a `\color` that holds for the whole paper)
+/// is only a `--ltx-fg-color` there, which no reader rule uses, but on math it
+/// is a `mathcolor` too, which goes. Math in any other colour keeps it.
+fn text_colour(article: &dom_query::NodeRef) {
+    let mut letters: BTreeMap<Option<String>, usize> = BTreeMap::new();
+    for text in article.descendants().iter().filter(|n| n.is_text()) {
+        let colour = text.ancestors(None).iter().find_map(|a| {
+            a.attr("style")
+                .and_then(|s| ltx_colour(&s, "--ltx-fg-color"))
+        });
+        *letters.entry(colour).or_default() += text.text().trim().len();
+    }
+    let Some((Some(most), _)) = letters.into_iter().max_by_key(|(_, n)| *n) else {
+        return;
+    };
+    for n in article.descendants() {
+        if n.attr("mathcolor")
+            .is_some_and(|c| c.eq_ignore_ascii_case(&most))
+        {
+            n.remove_attr("mathcolor");
+        }
+    }
+}
+
+/// The colour an inline style gives latexml's variable `name`.
+fn ltx_colour(style: &str, name: &str) -> Option<String> {
     style.split(';').find_map(|d| {
         let (k, v) = d.split_once(':')?;
-        (k.trim() == "--ltx-bg-color").then(|| v.trim().to_string())
+        (k.trim() == name).then(|| v.trim().to_string())
     })
 }
 

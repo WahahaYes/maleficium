@@ -473,7 +473,7 @@ fn a_proof_without_a_title_gets_the_plain_one() {
 }
 
 #[test]
-fn the_page_colour_leaves_the_math_but_a_boxed_highlight_stays() {
+fn the_page_and_text_colours_leave_the_math_and_any_other_stays() {
     // latexml's shape for `\pagecolor{coffeepaper}` and one `\colorbox` of
     // the same colour: the root carries the page colour, every math token
     // restates it.
@@ -490,4 +490,11 @@ fn the_page_colour_leaves_the_math_but_a_boxed_highlight_stays() {
         a.html
     );
     assert!(a.html.contains("mathbackground=\"#FFFF00\""));
+
+    // `\color{ink}` for the whole paper, and one symbol in red.
+    let html = "<article class=\"ltx_document\"><p><span style=\"--ltx-fg-color:#1E1B24;\">The text\
+        </span><math><mi style=\"--ltx-fg-color:#1E1B24;\" mathcolor=\"#1E1B24\">E</mi>\
+        <mi style=\"--ltx-fg-color:#FF0000;\" mathcolor=\"#FF0000\">m</mi></math></p></article>";
+    let h = build_with(html, "mfw 2\n", figures::Mode::SingleFile).html;
+    assert!(!h.contains("mathcolor=\"#1E1B24\"") && h.contains("mathcolor=\"#FF0000\""));
 }
