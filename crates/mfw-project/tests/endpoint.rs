@@ -174,6 +174,15 @@ async fn only_the_lock_holder_replaces_a_stale_socket() {
     // Taking the lock and touching both say they are in use.
     let age = |path: &Path| std::fs::metadata(path).unwrap().modified().unwrap();
     assert!(age(&lock) > SystemTime::UNIX_EPOCH);
+
+    // With its files deleted the host is replaced, and leaves the next one's
+    // files alone.
+    host.touch().unwrap();
     std::fs::remove_file(&socket).unwrap();
+    std::fs::remove_file(&lock).unwrap();
+    let mut next = case.host().await;
     assert!(host.touch().is_err());
+    drop(host);
+    next.touch().unwrap();
+    case.pair(&mut next).await;
 }

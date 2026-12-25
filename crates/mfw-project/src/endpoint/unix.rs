@@ -77,7 +77,7 @@ pub struct Listener {
     inner: UnixListener,
     endpoint: Endpoint,
     /// Exclusive: whoever holds it is the host.
-    _lock: File,
+    lock: File,
     /// Locked too, shared, unless another program had it: systemd-tmpfiles
     /// leaves a locked folder alone.
     _dir: File,
@@ -95,19 +95,26 @@ impl Listener {
     }
 
     /// Marks the socket and the lock as in use, for cleaners that delete old
-    /// temp files. Fails when one of them is gone.
+    /// temp files. Fails when they are gone or another host's.
     pub fn touch(&self) -> io::Result<()> {
+        if !in_place(&self.lock, &self.endpoint.lock())? {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         touch(&self.endpoint.lock())?;
         touch(&self.endpoint.socket())
     }
 }
 
 impl Drop for Listener {
-    /// Unlinks the socket while the lock is still held. The lock file stays:
-    /// unlinking it would let two processes lock two files of one name.
+    /// Unlinks the socket while the lock is still held. When the lock file was
+    /// deleted, the socket may be another host's, and stays. The lock file
+    /// stays too: unlinking it would let two processes lock two files of one
+    /// name.
     fn drop(&mut self) {
-        // necro-allow rust/swallowed-error: a socket left behind is stale, and the next host replaces it
-        let _ = std::fs::remove_file(self.endpoint.socket());
+        if in_place(&self.lock, &self.endpoint.lock()).unwrap_or(false) {
+            // necro-allow rust/swallowed-error: a socket left behind is stale, and the next host replaces it
+            let _ = std::fs::remove_file(self.endpoint.socket());
+        }
     }
 }
 
@@ -133,7 +140,7 @@ pub async fn bind(endpoint: &Endpoint) -> io::Result<Bound> {
     let listener = Listener {
         inner: UnixListener::bind(endpoint.socket())?,
         endpoint: endpoint.clone(),
-        _lock: lock,
+        lock,
         _dir: dir,
     };
     // The lock file may be an old one.
