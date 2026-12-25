@@ -37,13 +37,23 @@ impl std::fmt::Debug for EngineCfg {
 }
 
 impl EngineCfg {
+    /// Only what `MFW_ENGINE` and `MFW_DUMPS` name.
+    pub fn named() -> Self {
+        Self {
+            exe: env_path("MFW_ENGINE"),
+            dumps: env_path("MFW_DUMPS"),
+            precheck: None,
+        }
+    }
+
     /// `MFW_ENGINE`, else the engine beside this executable (where the
     /// bundler and tauri-build put it); `MFW_DUMPS`, else the dev tree's
     /// dumps in a debug build.
     pub fn from_env() -> Self {
+        let named = Self::named();
         Self {
-            exe: env_path("MFW_ENGINE").or_else(engine_beside_exe),
-            dumps: env_path("MFW_DUMPS").or_else(dev_dumps),
+            exe: named.exe.or_else(engine_beside_exe),
+            dumps: named.dumps.or_else(dev_dumps),
             precheck: None,
         }
     }
