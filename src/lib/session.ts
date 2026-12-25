@@ -4,7 +4,7 @@
 import type { OutputStamp, SessionEvent } from './generated/api';
 
 export interface SessionProject {
-  /** The main file last chosen while this window listened (root-relative). */
+  /** The main file last chosen, or renamed, while this window listened (root-relative). */
   main: string | null;
   /** The pdf of each main file, as its last compile or clean left it; null without one. */
   outputs: ReadonlyMap<string, OutputStamp | null>;

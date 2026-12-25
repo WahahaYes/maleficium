@@ -1,6 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { resolveMainFileTauri, setMainFile } from '../lib/mainFile.tauri';
-import { joinPath } from '../lib/paths';
 import { workspace } from '../lib/workspace';
 import { useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
@@ -12,27 +11,58 @@ export function useMainFile() {
   const [mainSource, setMainSource] = useState('');
   const [mainCandidates, setMainCandidates] = useState<string[]>([]);
 
+  /**
+   * What a scan that finds several files goes by: the one that the magic comment
+   * of the .tex file last opened names, the project's own one, also while it is
+   * gone, and the one showing.
+   */
+  const known = useRef<{ magic?: string; own?: string; shown?: string }>({});
+
   const clearMain = useCallback(() => {
+    known.current = {};
     setMainFileState(null);
     setMainSource('');
     setMainCandidates([]);
   }, []);
 
+  /** The newest resolve: an older one that answers late changes nothing. */
+  const newest = useRef(0);
   const resolveMain = useCallback(async (r: string, rootId: string, opened: string | null) => {
+    const turn = ++newest.current;
     const res = await resolveMainFileTauri(rootId, opened);
     // A resolve for a root that is no longer open never touches the open
     // project's main file.
     if (r !== workspace.get().project?.root) return null;
-    setMainFileState(res.mainFile);
-    setMainSource(res.source);
-    setMainCandidates(res.candidates);
-    return res.mainFile;
+    if (turn !== newest.current) return res.mainFile;
+    const { source, candidates } = res;
+    const k = known.current;
+    if (opened?.endsWith('.tex')) k.magic = undefined;
+    // A file that came does not change what Compile builds.
+    const kept = [k.magic, k.own, k.shown].find((f) => f && candidates.includes(f));
+    const main = (source === 'scan' && kept) || res.mainFile;
+    k.shown = main ?? undefined;
+    if (source === 'magic') k.magic = k.shown;
+    else if (source === 'config' || !k.own) k.own = k.shown;
+    setMainFileState(main);
+    setMainSource(source);
+    setMainCandidates(candidates);
+    return main;
   }, []);
 
-  // The main file someone chose, in this window or not: it wins over any resolved.
-  const root = useWorkspace((w) => w.project?.root);
+  /** Resolve again: a file came, went or was renamed. */
+  const refreshMain = useCallback(() => {
+    const { project, active } = workspace.get();
+    if (!project) return;
+    const opened = active?.kind === 'text' ? active.path : null;
+    void resolveMain(project.root, project.rootId, opened);
+  }, [resolveMain]);
+
+  // Someone chose a main file, in this window or not.
   const projectId = useWorkspace((w) => w.project?.rootId);
   const chosen = useSession((s) => (projectId ? s.get(projectId)?.main : null));
+  useEffect(() => {
+    if (chosen) refreshMain();
+  }, [chosen, refreshMain]);
 
   /** Choose `path` as the project's main file. */
   async function chooseMain(path: string) {
@@ -42,9 +72,13 @@ export function useMainFile() {
     workspace.setStatus('main file: ' + path);
   }
 
-  const shown =
-    root && chosen
-      ? { mainFile: joinPath(root, chosen), mainSource: 'config', mainCandidates: [] }
-      : { mainFile, mainSource, mainCandidates };
-  return { ...shown, clearMain, resolveMain, chooseMain };
+  return {
+    mainFile,
+    mainSource,
+    mainCandidates,
+    clearMain,
+    resolveMain,
+    refreshMain,
+    chooseMain,
+  };
 }
