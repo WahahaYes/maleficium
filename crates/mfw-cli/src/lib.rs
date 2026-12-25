@@ -23,8 +23,9 @@ use launch::HandOff;
 /// Which binary called [`run`].
 #[derive(Debug, Clone, Copy)]
 pub enum Entry {
-    /// `maleficium`, the desktop app, with what runs its window as the host.
-    App(fn(ServiceConfig, Host) -> anyhow::Result<()>),
+    /// `maleficium`, the desktop app, with what runs its window as the host, or
+    /// says why this process cannot be it.
+    App(fn(ServiceConfig, io::Result<Host>) -> anyhow::Result<()>),
     /// `maleficium-cli`, the command-line binary with no Tauri.
     Cli,
 }
@@ -180,10 +181,12 @@ fn dispatch(
     };
     let refused = match (parse(args), entry) {
         (Ok((Mode::Window, options)), Entry::App(window)) => {
-            match launch::hand_off(&options.dirs(), launch::PATIENCE)? {
-                HandOff::Shown => {}
-                HandOff::BecomeHost(host) => window(options.session(true), host)?,
-            }
+            let host = match launch::hand_off(&options.dirs(), launch::PATIENCE) {
+                Ok(HandOff::Shown) => return Ok(ExitCode::SUCCESS),
+                Ok(HandOff::BecomeHost(host)) => Ok(host),
+                Err(why) => Err(why),
+            };
+            window(options.session(true), host)?;
             return Ok(ExitCode::SUCCESS);
         }
         (Ok((Mode::Window, _)), Entry::Cli) => "no mode given".to_owned(),
@@ -248,7 +251,8 @@ mod tests {
 
     #[test]
     fn the_window_opens_on_the_options() {
-        let window = Entry::App(|config, _| {
+        let window = Entry::App(|config, host| {
+            assert!(host.is_ok());
             assert!(config.hosted);
             assert!(config.dirs.data().ends_with("window/D"));
             assert!(config.engine.exe.is_some_and(|p| p.ends_with("E")));
