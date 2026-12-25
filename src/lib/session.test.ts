@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
-import type { OutputStamp, SessionEvent } from './generated/api';
+import type { JobKind, OutputStamp, SessionEvent } from './generated/api';
 import { decideExternal } from './externalChange';
 import { previewOf } from './preview-bus';
-import { reduceSession, type SessionState } from './session';
+import { LINES_KEPT, reduceSession, type SessionState } from './session';
 
 const root = 'r1';
 const after = (...events: Parameters<typeof reduceSession>[1][]): SessionState =>
@@ -55,6 +55,31 @@ it('holds the projects with the main file chosen', () => {
   expect(reduceSession(chosen, { event: 'projectClosed', root }).size).toBe(0);
 });
 
+const line = (job: string, text: string, of = root, kind: JobKind = 'compile'): SessionEvent => ({
+  event: 'job',
+  job,
+  kind,
+  root: of,
+  main: 'main.tex',
+  actor: 'user',
+  update: { type: 'line', stream: 'stderr', text },
+});
+
+it('keeps the last lines of the newest compile of each project', () => {
+  const heard = after(
+    line('j1', 'old'),
+    line('j2', 'new'),
+    line('j1', 'late'),
+    line('j3', 'page', root, 'bundle'),
+    line('j4', 'theirs', 'r2'),
+  );
+  expect(heard.get(root)!.transcript).toMatchObject({ job: 'j2', lines: ['new'] });
+  expect(heard.get('r2')!.transcript).toMatchObject({ job: 'j4', lines: ['theirs'] });
+  const many = Array.from({ length: LINES_KEPT + 5 }, (_, n) => line('j1', `${n}`));
+  const { lines } = after(...many).get(root)!.transcript!;
+  expect([lines.length, lines[0]]).toEqual([LINES_KEPT, '5']);
+});
+
 const first: OutputStamp = { path: '/out/main.pdf', mtimeMs: 1, bytes: 10 };
 const second: OutputStamp = { ...first, mtimeMs: 2 };
 
@@ -67,9 +92,9 @@ it.each<[string, SessionEvent, 'stays' | 'reloads' | 'empties']>([
 ])('the preview hears of %s', (_, event, then) => {
   const source = { rootId: root, rootPath: '/p', mainRel: 'main.tex' };
   const before = after(output('main.tex', first));
-  const shown = previewOf(before, source);
+  const shown = previewOf(before.get(root)?.outputs, source);
   expect(shown).toMatchObject({ source, pdfUrl: '/out/main.pdf' });
-  const now = previewOf(reduceSession(before, event), source);
+  const now = previewOf(reduceSession(before, event).get(root)?.outputs, source);
   if (then === 'reloads') expect(now!.stamp).not.toBe(shown!.stamp);
   else expect(now).toEqual(then === 'stays' ? shown : null);
 });

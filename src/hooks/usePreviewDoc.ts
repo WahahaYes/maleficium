@@ -21,7 +21,7 @@ export function usePreviewDoc(
     [rootId, rootPath, mainRel],
   );
   return previewOf(
-    useSession((s) => s),
+    useSession((s) => (rootId !== undefined ? s.get(rootId)?.outputs : undefined)),
     source,
   );
 }

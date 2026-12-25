@@ -2,7 +2,7 @@
 // (zoom).
 
 import { relUnder } from './paths';
-import type { SessionState } from './session';
+import type { SessionProject } from './session';
 import type { ZoomAction } from './zoom';
 
 /** The main file whose output is shown, inside a granted session root. */
@@ -33,9 +33,12 @@ export interface PreviewDoc {
   stamp: string;
 }
 
-/** The pdf of `source`, by what the session said of its outputs. */
-export function previewOf(s: SessionState, source: PreviewSource | null): PreviewDoc | null {
-  const output = source && s.get(source.rootId)?.outputs.get(source.mainRel);
+/** The pdf of `source`, by what the session said of its project's `outputs`. */
+export function previewOf(
+  outputs: SessionProject['outputs'] | undefined,
+  source: PreviewSource | null,
+): PreviewDoc | null {
+  const output = source && outputs?.get(source.mainRel);
   if (!output) return null;
   return { source, pdfUrl: output.path, stamp: `${output.mtimeMs}-${output.bytes}` };
 }
