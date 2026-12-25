@@ -13,6 +13,7 @@ import { mainFileTip } from './lib/mainFileTip';
 import { paletteCommands } from './lib/palette';
 import type { AppearancePrefs } from './lib/appearance';
 import StatusBar from './components/StatusBar';
+import UpdateBanner from './components/UpdateBanner';
 import { useExternalChanges } from './hooks/useExternalChanges';
 import { useAddInteractivePackage } from './hooks/useAddInteractivePackage';
 import { listDir1Level, TreeEntry } from './lib/files';
@@ -343,6 +344,7 @@ export default function App({
           />
         }
       />
+      <UpdateBanner />
       <WorkArea
         shell={shell}
         side={

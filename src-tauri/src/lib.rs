@@ -26,7 +26,8 @@ pub fn run(config: ServiceConfig, host: Host) -> anyhow::Result<()> {
             commands::api::blob,
             commands::api::subscribe,
             article::article_open,
-            closing::close_heard
+            closing::close_heard,
+            closing::restart
         ])
         .on_window_event(closing::on_window_event)
         .setup(move |app| {

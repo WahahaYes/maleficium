@@ -12,6 +12,7 @@ use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -408,12 +409,6 @@ struct Registry {
 }
 
 impl Registry {
-    fn job(&mut self, id: &str) -> Result<&mut Job, String> {
-        self.jobs
-            .get_mut(id)
-            .ok_or_else(|| format!("unknown job: {id}"))
-    }
-
     /// Settle `id` with `outcome`, published on `bus`: it leaves its slot's
     /// running or queued place and becomes the slot's last job, dropping
     /// the one before.
@@ -455,11 +450,23 @@ impl Registry {
 }
 
 /// Jobs by id and slot. `settled` wakes polls when a job finishes.
-#[derive(Default)]
 pub(crate) struct Jobs {
     reg: Mutex<Registry>,
     settled: Condvar,
+    /// In the id of each of this session's jobs, and of no other session's.
+    nonce: String,
     next: AtomicU64,
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        Self {
+            reg: Default::default(),
+            settled: Default::default(),
+            nonce: format!("{:08x}", RandomState::new().hash_one(0) >> 32),
+            next: Default::default(),
+        }
+    }
 }
 
 impl Jobs {
@@ -469,7 +476,21 @@ impl Jobs {
     }
 
     fn next_id(&self) -> String {
-        format!("job-{}", self.next.fetch_add(1, Ordering::Relaxed) + 1)
+        let n = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("job-{}-{n}", self.nonce)
+    }
+
+    /// Why there is no job `id`: it is another session's, or nobody's.
+    fn unknown(&self, id: &str) -> String {
+        let numbered = id.strip_prefix("job-").and_then(|id| id.split_once('-'));
+        match numbered {
+            Some((nonce, _)) if nonce != self.nonce => {
+                "this job is from another Maleficium session, or from before a restart: \
+                 if you still need it, start it again here"
+                    .to_owned()
+            }
+            _ => format!("no such job: {id}"),
+        }
     }
 }
 
@@ -1011,7 +1032,7 @@ pub(crate) fn poll(
     let until = Instant::now() + Duration::from_millis(wait_ms.min(MAX_POLL_WAIT_MS));
     let mut reg = jobs.reg();
     loop {
-        let j = reg.job(job)?;
+        let j = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
         let left = until.saturating_duration_since(Instant::now());
         if j.outcome.is_some() || left.is_zero() {
             return Ok(j.record(tail));
@@ -1062,13 +1083,15 @@ pub(crate) fn outdated(
 /// running engine or converter and spawns nothing after. A settled job has
 /// "nothing to cancel".
 pub(crate) fn cancel(cx: &Service, job: &str) -> Result<(), String> {
-    let mut reg = cx.jobs().reg();
-    if reg.job(job)?.outcome.is_some() {
+    let jobs = cx.jobs();
+    let mut reg = jobs.reg();
+    let found = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
+    if found.outcome.is_some() {
         return Err(String::from("nothing to cancel"));
     }
     let stopped = reg.stop(job, "cancelled", cx.bus());
     drop(reg);
-    cx.jobs().settled.notify_all();
+    jobs.settled.notify_all();
     if let Some(entry) = stopped {
         cx.log().add(entry);
     }
@@ -1240,10 +1263,18 @@ mod tests {
     }
 
     #[test]
-    fn unknown_jobs_fail() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        assert!(poll(cx, "job-404", 0, 10).is_err());
-        assert!(cancel(cx, "job-404").is_err());
+    fn a_job_the_session_does_not_have_says_why() {
+        let [other, cx] = &[(); 2].map(|()| Service::new(ServiceConfig::scratch()));
+        let elsewhere = "this job is from another Maleficium session";
+        for (id, why) in [
+            (other.jobs().next_id(), elsewhere),
+            (cx.jobs().next_id(), "no such job"),
+            ("job-404".to_owned(), "no such job"),
+        ] {
+            let polled = poll(cx, &id, 0, 10).unwrap_err();
+            assert!(polled.starts_with(why), "{id}: {polled}");
+            assert_eq!(cancel(cx, &id), Err(polled));
+        }
     }
 
     #[test]
