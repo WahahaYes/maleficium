@@ -772,13 +772,7 @@ pub(crate) fn start(
     actor: Actor,
 ) -> Result<JobStarted, String> {
     if cx.stale().is_some() {
-        let restarts = cx.private().is_none() && !cx.has_window();
-        let why = if restarts {
-            "Maleficium was updated and restarts once its running jobs end: retry in a few seconds"
-        } else {
-            mfw_project::proc::UPDATED
-        };
-        return Err(why.to_owned());
+        return Err(mfw_project::proc::UPDATED.to_owned());
     }
     let p = &cx.project(root_id)?;
     let abs = mfw_project::fs::resolve_in(p, rel.as_str())?;

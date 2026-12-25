@@ -188,13 +188,9 @@ impl Service {
     /// it was found replaced, no job runs, and there is no window to offer the
     /// user a restart.
     pub fn gives_way(&self) -> bool {
-        !self.has_window() && self.jobs().is_idle() && self.stale().is_some()
-    }
-    pub(crate) fn has_window(&self) -> bool {
-        let clients = self.clients();
-        clients
-            .values()
-            .any(|client| client.kind == ClientKind::Window)
+        let is_window = |client: &session::ClientInfo| client.kind == ClientKind::Window;
+        let has_window = self.clients().values().any(is_window);
+        !has_window && self.jobs().is_idle() && self.stale().is_some()
     }
     pub fn dirs(&self) -> &Dirs {
         &self.0.config.dirs

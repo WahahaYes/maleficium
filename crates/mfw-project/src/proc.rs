@@ -17,7 +17,8 @@ use crate::dirs::env_path;
 use crate::guard::resolved;
 
 /// What a job that hit [`Ended::Updated`] tells the user.
-pub const UPDATED: &str = "Maleficium was updated while running: restart it";
+pub const UPDATED: &str = "Maleficium was updated: restart it. Without a window it restarts by \
+                           itself once its jobs end";
 
 /// How often the runner checks for exit, the deadline and cancel.
 const POLL: Duration = Duration::from_millis(50);

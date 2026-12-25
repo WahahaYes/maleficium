@@ -20,8 +20,8 @@ use mfw_project::engine::EngineCfg;
 use mfw_project::test_scratch::dir as scratch;
 use mfw_project::testing::{fake_engine, fake_engine_cfg};
 use mfw_service::log::{self, LogSink};
-use mfw_service::{ClientKind, Service, ServiceConfig};
-use serde_json::json;
+use mfw_service::{Service, ServiceConfig};
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::runtime::Runtime;
 
@@ -400,8 +400,8 @@ fn the_app_ends_once_nobody_uses_it() {
     hosting.quit();
 }
 
-/// An app whose files are replaced goes on while it has a window, or a job that
-/// runs. Then it ends, though an agent is connected.
+/// An app without a window whose files are replaced ends once its last job did,
+/// though an agent is connected.
 #[test]
 fn an_updated_app_without_a_window_ends() {
     let case = Case::new("host-updated");
@@ -413,7 +413,6 @@ fn an_updated_app_without_a_window_ends() {
         exe: Some(engine.clone()),
         ..fake_engine_cfg()
     });
-    let window = service.attach(ClientKind::Window, "window");
     let (exit, ended) = mpsc::channel();
     let exit = move || exit.send(()).unwrap();
     let show = |_: Show| Ok(false);
@@ -422,9 +421,16 @@ fn an_updated_app_without_a_window_ends() {
         .serve(service, Life::new(PATIENCE), show, exit);
     let mut agent = case.client();
     agent.shake_hands("agent");
-    let root = agent.grant(3, "host-updated-project", json!([{"sleep_ms": 60_000}]));
+    let root = agent.grant(
+        3,
+        "host-updated-project",
+        json!([{"out": "it runs"}, {"sleep_ms": 60_000}]),
+    );
     let start = json!({"action": "start", "rootId": root});
     let job = agent.call(4, "paper", start.clone()).unwrap()["job"].clone();
+    let poll = json!({"action": "poll", "job": job, "tail": 5, "waitMs": 100});
+    let runs = |record: Value| record.to_string().contains("it runs");
+    while !runs(agent.call(5, "paper", poll.clone()).unwrap()) {}
 
     // The one that runs can be moved on every system, and not written to.
     // Longer by a byte: a copy keeps the modification time on Windows.
@@ -432,11 +438,8 @@ fn an_updated_app_without_a_window_ends() {
     new.push(0);
     std::fs::rename(&engine, dir.join("engine.old")).unwrap();
     std::fs::write(&engine, new).unwrap();
-    let refused = agent.call(5, "paper", start.clone()).unwrap_err();
-    assert!(refused.contains("restart it"), "{refused}");
-    drop(window);
     let refused = agent.call(6, "paper", start).unwrap_err();
-    assert!(refused.contains("retry in a few seconds"), "{refused}");
+    assert!(refused.contains("was updated"), "{refused}");
     let looks = Duration::from_secs(6);
     assert!(ended.recv_timeout(looks).is_err(), "a job runs");
 
