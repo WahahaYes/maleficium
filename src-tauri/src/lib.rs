@@ -4,7 +4,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::PageLoadEvent;
 
 mod article;
+mod closing;
 mod commands;
+#[cfg(target_os = "macos")]
+mod menu;
 mod window;
 
 /// Runs the editor window on `config` until it closes. Agents share its
@@ -22,12 +25,16 @@ pub fn run(config: ServiceConfig, host: Host) -> anyhow::Result<()> {
             commands::api::call,
             commands::api::blob,
             commands::api::subscribe,
-            article::article_open
+            article::article_open,
+            closing::close_heard
         ])
+        .on_window_event(closing::on_window_event)
         .setup(move |app| {
             window::open_main(app.handle(), &dirs)?;
             Ok(())
         });
+    #[cfg(target_os = "macos")]
+    let builder = menu::with_quit(builder);
     // macOS may end the page's process, and the app loads the page again.
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {

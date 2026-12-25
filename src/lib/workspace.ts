@@ -83,8 +83,9 @@ export const transitions = {
   setText: (s: WorkspaceState, path: string, text: string): WorkspaceState =>
     withBuffers(s, updateBuffer(s.buffers, path, text)),
 
-  markSaved: (s: WorkspaceState, path: string): WorkspaceState =>
-    withBuffers(s, markBufferSaved(s.buffers, path)),
+  /** Record a save of `text`: a document edited since then stays unsaved. */
+  markSaved: (s: WorkspaceState, path: string, text: string): WorkspaceState =>
+    withBuffers(s, markBufferSaved(s.buffers, path, text)),
 
   /** Replace a document with what is on disk: saved. */
   reload: (s: WorkspaceState, path: string, content: string): WorkspaceState =>

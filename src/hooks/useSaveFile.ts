@@ -33,7 +33,7 @@ export function useSaveFile({
       const cur = buffers.get(fileName);
       const text = cur?.value ?? tex;
       await saveTex(fileName, text, cur?.disk);
-      workspace.markSaved(fileName);
+      workspace.markSaved(fileName, text);
       await refreshRevisionCount(fileName);
       workspace.setStatus('saved ' + fileName);
       if (changesDisk(cur, text)) compileAfterSave(fileName);
@@ -51,7 +51,7 @@ export function useSaveFile({
       if (cur?.dirty) {
         saveTex(fileName, cur.value, cur.disk)
           .then(async () => {
-            workspace.markSaved(fileName);
+            workspace.markSaved(fileName, cur.value);
             await refreshRevisionCount(fileName);
             if (changesDisk(cur, cur.value)) compileAfterSave(fileName);
             workspace.setStatus('autosaved ' + new Date().toTimeString().slice(0, 8));

@@ -35,7 +35,7 @@ export function useFileSelection({
         if (cur?.dirty) {
           try {
             await saveTex(leaving, cur.value, cur.disk);
-            workspace.markSaved(leaving);
+            workspace.markSaved(leaving, cur.value);
             await refreshRevisionCount(leaving);
           } catch (e) {
             unsaved = saveFailure(leaving, e);

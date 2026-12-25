@@ -76,7 +76,7 @@ it.each([
 
 describe('disk tracking', () => {
   it('a save records the written text as the disk', () => {
-    const m = markSaved(updateBuffer(loaded('a'), '/p/a.tex', 'b'), '/p/a.tex');
+    const m = markSaved(updateBuffer(loaded('a'), '/p/a.tex', 'b'), '/p/a.tex', 'b');
     expect(m.get('/p/a.tex')).toMatchObject({ value: 'b', dirty: false, disk: 'b' });
   });
   it('keeping edits acknowledges the disk and leaves them dirty', () => {
