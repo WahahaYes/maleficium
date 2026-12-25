@@ -2,7 +2,8 @@
 // the app did, newest last.
 //
 // The list follows the newest entry. While the user reads further up nothing
-// moves under them: new entries come below, and none is dropped above.
+// moves under them: new entries come below, and the rows they started from stay
+// as long as the window holds them.
 
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
@@ -53,7 +54,10 @@ function Transcript({ job, root }: { job: string; root: string }) {
     return kept?.job === job ? kept.lines : null;
   });
   const top = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => top.current?.parentElement?.scrollIntoView(), []);
+  useLayoutEffect(() => {
+    // Its result is no cleanup: Chromium returns a promise.
+    top.current?.parentElement?.scrollIntoView();
+  }, []);
   return (
     <div ref={top}>
       {lines ? (
@@ -153,15 +157,17 @@ function Entries({
     () => (from === null ? entries.slice(-DRAWN) : entries.filter((e) => e.seq >= from)),
     [entries, from],
   );
+  /** The first entry drawn: a ref, so `look` stays the same and no row redraws. */
+  const first = useRef<number | null>(null);
   useLayoutEffect(() => {
+    first.current = rows.length > 0 ? rows[0].seq : null;
     const el = scroller.current;
     if (el && from === null) el.scrollTop = el.scrollHeight;
-  }, [entries, from, height]);
-  const first = rows.length > 0 ? rows[0].seq : null;
+  }, [rows, from, height]);
   const look = useCallback(() => {
     const el = scroller.current;
-    if (el) setFrom(el.scrollHeight - el.scrollTop - el.clientHeight > 4 ? first : null);
-  }, [first]);
+    if (el) setFrom(el.scrollHeight - el.scrollTop - el.clientHeight > 4 ? first.current : null);
+  }, []);
   return (
     <Box
       ref={scroller}
@@ -249,7 +255,10 @@ export default memo(function LogPanel({
           '& .MuiToggleButton-root': { px: 1, py: 0.25, fontSize: typeScale.caption },
         }}
       >
-        <Typography variant="caption">Log ({entries.length})</Typography>
+        <Typography variant="caption">
+          Log ({entries.length > DRAWN ? `last ${DRAWN} of ` : ''}
+          {entries.length})
+        </Typography>
         {collapsed ? null : (
           <>
             <ToggleButtonGroup
