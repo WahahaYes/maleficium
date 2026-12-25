@@ -5,6 +5,8 @@
 
 pub mod convert;
 pub mod dirs;
+#[cfg(feature = "endpoint")]
+pub mod endpoint;
 pub mod engine;
 pub mod export;
 pub mod fs;

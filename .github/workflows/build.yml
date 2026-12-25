@@ -285,8 +285,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
 
-  # What can differ by OS without the app or the engine: mfw-project's process
-  # and file code, the paths of mfw-papers and mfw-service, and the TS path layer. The
+  # What can differ by OS without the app or the engine: mfw-project's process,
+  # file and endpoint code, the paths of mfw-papers and mfw-service, and the TS path layer. The
   # steps are make test-native's (Windows runners have no make). Only the app's
   # Rust toolchain and npm.
   native:
@@ -314,7 +314,7 @@ jobs:
       - name: Fake engine
         run: cargo build -p mfw-project --bin fake-engine
       - name: Rust tests
-        run: cargo test -p mfw-project -p mfw-papers -p mfw-service
+        run: cargo test -p mfw-project -p mfw-papers -p mfw-service --features mfw-project/endpoint
       - name: Path tests (vitest)
         if: ${{ !cancelled() }}
         run: npm run test:paths
