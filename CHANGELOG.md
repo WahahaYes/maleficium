@@ -89,6 +89,7 @@
 - **Agents work in the open app's session.** `maleficium --mcp` joins the app that is open on its data folder: the preview reloads when an agent compiles, the Log panel shows what agents do, and agents see the same projects and jobs. With no app open an agent has a private session, as before. When the app closes, calls still waiting get the error `-32000` "Maleficium closed; retry", and the agent goes on in a private session. See [With the app open](docs/MCP.md#with-the-app-open).
 - **One window for each data folder.** Starting Maleficium while it is open shows the open window. With another `--data-dir` it opens a window of its own.
 - **A bar offers a restart once Maleficium was updated.** Nothing compiles after an update while it is open, and only the failed compile said why. The bar comes up under the menus the next time something compiles, and stays until you restart. Restart saves every open file first, as quitting does, and opens the app on the same data folder.
+- **One window for each data folder.** Starting Maleficium while it is open shows the open window, in front of the others where the desktop allows it. With another `--data-dir` it opens a window of its own.
 - **The log takes about 10 MB at most.** Once `log.jsonl` passes 5 MB it becomes `log.1.jsonl`, in place of the one before, and a new file is started.
 - **Project ids are longer.** History, trash and main-file choices kept under the old ids are no longer reachable, though the old folders stay in the app's data folder.
 
