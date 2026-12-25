@@ -1,7 +1,10 @@
 import { useCallback, useState } from 'react';
 import { errorText } from '../lib/errorText';
+import { loadTex } from '../lib/files';
+import type { BufferEdit } from '../lib/generated/index';
 import { joinPath } from '../lib/paths';
 import { projectIndex, type Query } from '../lib/project-index';
+import { changeFiles, inTurn } from '../lib/saveOpen';
 import { relInProject as relInWorkspace, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -12,14 +15,35 @@ const relInProject = (abs: string) => relInWorkspace(workspace.get(), abs);
 const openRels = () =>
   [...workspace.get().buffers.keys()].map(relInProject).filter((r): r is string => r != null);
 
+/** Give the open documents the new texts, which are edits like any other. */
+async function takeEdits(root: string, edits: readonly BufferEdit[]) {
+  for (const { rel, text } of edits) {
+    const path = joinPath(root, rel);
+    if (workspace.get().buffers.has(path)) {
+      workspace.setText(path, text);
+      continue;
+    }
+    // Closed since the replace began, so nothing wrote it.
+    await inTurn(path, async () => {
+      const onDisk = await loadTex(path).catch(() => null);
+      if (onDisk === null) return;
+      workspace.setText(path, text);
+      workspace.acknowledgeDisk(path, onDisk);
+    });
+  }
+}
+
 // Project-wide search and replace, plus the one-step undo of the last replace.
 export function useProjectReplace({
   mainFile,
   syncOverlays,
+  checkExternal,
 }: {
   mainFile: string | null;
   /** Gives the index the unsaved buffers as they are now. */
   syncOverlays: () => Promise<void>;
+  /** Has the open documents among `paths` take what the disk holds. */
+  checkExternal: (paths: readonly string[]) => Promise<void>;
 }) {
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
   const root = useWorkspace((s) => s.project?.root ?? null);
@@ -52,14 +76,19 @@ export function useProjectReplace({
   const runApply = useCallback(
     async (token: string) => {
       if (!projectId || !root) throw new Error('no project open');
-      const res = await projectIndex().replaceApply(projectId, token, openRels());
-      // The edits are paths in the project the replace ran in.
-      for (const e of res.edits) workspace.setText(joinPath(root, e.rel), e.text);
+      const res = await changeFiles(async () => {
+        const applied = await projectIndex().replaceApply(projectId, token, openRels());
+        // The edits are paths in the project the replace ran in.
+        await takeEdits(root, applied.edits);
+        return applied;
+      });
       const files = res.written.length + res.edits.length;
       setLastReplace({ batch: res.batch, replacements: res.replacements, files });
+      // One opened since then may hold the text from before.
+      await checkExternal(res.written.map((rel) => joinPath(root, rel)));
       return res;
     },
-    [projectId, root],
+    [projectId, root, checkExternal],
   );
   const undoReplace = useCallback(async () => {
     if (!projectId || !root || !lastReplace) return;
@@ -67,9 +96,13 @@ export function useProjectReplace({
     let restored: number;
     let skipped: string[];
     try {
-      const res = await projectIndex().replaceUndo(projectId, batch, openRels());
+      const res = await changeFiles(async () => {
+        const undone = await projectIndex().replaceUndo(projectId, batch, openRels());
+        await takeEdits(root, undone.edits);
+        return undone;
+      });
       setLastReplace((last) => (last?.batch === batch ? null : last));
-      for (const e of res.edits) workspace.setText(joinPath(root, e.rel), e.text);
+      await checkExternal(res.restored.map((f) => joinPath(root, f.rel)));
       restored = res.restored.length + res.edits.length;
       skipped = res.skipped.map((s) => `${s.rel} (${s.reason})`);
     } catch (e) {
@@ -81,7 +114,7 @@ export function useProjectReplace({
         ? `undid replace in ${restored} files. Any later edits you had saved in them are in File History`
         : `undo replace restored ${restored} files, not ${skipped.join(', ')}. Any later edits you had saved in the restored files are in File History`,
     );
-  }, [projectId, root, lastReplace]);
+  }, [projectId, root, lastReplace, checkExternal]);
   // A replace belongs to the project it ran in.
   const [replaceProject, setReplaceProject] = useState(projectId);
   if (projectId !== replaceProject) {

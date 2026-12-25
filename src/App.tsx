@@ -58,6 +58,16 @@ const wholeWorkspace = (s: WorkspaceState) => s;
 /** Project-relative path of a file inside the open project, else null. */
 const relInProject = (abs: string | null) => (abs ? relInWorkspace(workspace.get(), abs) : null);
 
+/** One tree level. An unreadable folder lists empty, and says so when a click `asked` for it. */
+async function expandDir(dir: string, asked: boolean): Promise<TreeEntry[]> {
+  try {
+    return await listDir1Level(dir);
+  } catch (e) {
+    if (asked) workspace.setStatus(`could not list ${dir}: ${errorText(e, 120)}`);
+    return [];
+  }
+}
+
 export default function App({
   themeMode = 'dark',
   onThemeMode = () => {},
@@ -124,21 +134,12 @@ export default function App({
     return (root ? relUnder(root, abs) : null) ?? abs;
   };
 
-  /** One tree level on expand; an unreadable folder says so and lists empty. */
-  async function expandDir(dir: string): Promise<TreeEntry[]> {
-    try {
-      return await listDir1Level(dir);
-    } catch (e) {
-      workspace.setStatus(`could not list ${dir}: ${errorText(e, 120)}`);
-      return [];
-    }
-  }
-
   const { logCollapsed, setLogCollapsed } = shell;
   const {
     compile,
     cancel,
     compilePhase,
+    outcome,
     compileTimer,
     compiled,
     built,
@@ -193,6 +194,7 @@ export default function App({
   const { lastReplace, runSearch, runPreview, runApply, undoReplace } = useProjectReplace({
     mainFile,
     syncOverlays,
+    checkExternal,
   });
   const {
     currentLine,
@@ -378,9 +380,6 @@ export default function App({
               onExpandDir: expandDir,
               rootDir: root,
               mainFile,
-              lazy: true,
-              maxDepth: 2,
-              filterHidden: true,
             }}
             outlineVisible={shell.outlineVisible}
             outline={{ entries: outline.entries, onJump: (line) => setCurrentLine(line) }}
@@ -483,7 +482,8 @@ export default function App({
           relInProject(fileName) ?? fileName ?? ''
         } — click to open History`}
         onOpenHistory={() => void history.openHistory()}
-        phase={compilePhase}
+        // Another message says nothing of the compile.
+        phase={compilePhase === 'compiling' || log === outcome ? compilePhase : 'idle'}
         timer={compileTimer}
         message={compilePhase === 'compiling' ? (progress ?? log) : log}
         messageTitle={compilePhase === 'compiling' ? undefined : compileLogTitle(log, compiled)}

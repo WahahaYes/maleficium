@@ -1,0 +1,61 @@
+// saveOpen.ts — saving open documents, one save of a file at a time.
+
+import { changesDisk } from './buffers';
+import { saveTex } from './files';
+import { workspace } from './workspace';
+
+/** What was last asked for of each file, while it runs or waits. */
+const last = new Map<string, Promise<unknown>>();
+
+/**
+ * Run `work` on the file `path` once what was asked for before has ended,
+ * however it ended. Saves, the check for changes on disk and a restore take
+ * turns: otherwise a save under way would look like a change from outside.
+ * `work` must not wait for another turn on the same file.
+ */
+export function inTurn<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const before = last.get(path);
+  const turn = (before ? before.then(work, work) : work()).finally(() => {
+    if (last.get(path) === turn) last.delete(path);
+  });
+  last.set(path, turn);
+  return turn;
+}
+
+/** The replaces, renames and deletes that run. */
+const changes = new Set<Promise<unknown>>();
+
+/** Run `work`, which changes files and then the documents open on them. */
+export function changeFiles<T>(work: () => Promise<T>): Promise<T> {
+  const change = work().finally(() => changes.delete(change));
+  changes.add(change);
+  return change;
+}
+
+/**
+ * Wait until no change runs, however it ended, and return whether one did. Until
+ * then an open document may still get new text, or a new name.
+ */
+export async function changesEnded(): Promise<boolean> {
+  if (changes.size === 0) return false;
+  const waiting = 'waiting for a replace, rename or delete to finish';
+  workspace.setStatus(waiting);
+  while (changes.size > 0) await Promise.allSettled(changes);
+  if (workspace.get().status === waiting) workspace.setStatus('ready');
+  return true;
+}
+
+/**
+ * Save an open document: the text it holds when its turn comes. Returns whether
+ * that differs from what was on disk.
+ */
+export function saveOpen(path: string): Promise<boolean> {
+  return inTurn(path, async () => {
+    const buf = workspace.get().buffers.get(path);
+    // Closed or renamed while this waited.
+    if (!buf) return false;
+    await saveTex(path, buf.value, buf.disk);
+    workspace.markSaved(path, buf.value);
+    return changesDisk(buf, buf.value);
+  });
+}

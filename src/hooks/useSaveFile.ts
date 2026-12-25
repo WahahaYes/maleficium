@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react';
-import { changesDisk } from '../lib/buffers';
-import { saveFailure, saveTex } from '../lib/files';
+import { saveFailure } from '../lib/files';
+import { saveOpen } from '../lib/saveOpen';
 import { activeText, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -19,10 +19,9 @@ export function useSaveFile({
   const tex = useWorkspace(activeText);
 
   const save = useCallback(async () => {
-    const { active, buffers } = workspace.get();
+    const { active } = workspace.get();
     if (!active) return;
     const fileName = active.path;
-    const tex = activeText(workspace.get());
     if (active.kind === 'large') {
       workspace.setStatus('save blocked: large placeholder file is not loaded');
       return;
@@ -30,13 +29,12 @@ export function useSaveFile({
     // A preview holds no text to save.
     if (active.kind !== 'text') return;
     try {
-      const cur = buffers.get(fileName);
-      const text = cur?.value ?? tex;
-      await saveTex(fileName, text, cur?.disk);
-      workspace.markSaved(fileName, text);
+      const changed = await saveOpen(fileName);
+      // Renamed, deleted or closed while it waited for its turn.
+      if (!workspace.get().buffers.has(fileName)) return;
       await refreshRevisionCount(fileName);
       workspace.setStatus('saved ' + fileName);
-      if (changesDisk(cur, text)) compileAfterSave(fileName);
+      if (changed) compileAfterSave(fileName);
     } catch (e) {
       // Refused (held for a conflict, or the file changed on disk) or failed:
       // the buffer stays dirty, and the user is told instead of nothing happening.
@@ -47,13 +45,12 @@ export function useSaveFile({
   useEffect(() => {
     if (!fileName) return;
     const t = setTimeout(() => {
-      const cur = workspace.get().buffers.get(fileName);
-      if (cur?.dirty) {
-        saveTex(fileName, cur.value, cur.disk)
-          .then(async () => {
-            workspace.markSaved(fileName, cur.value);
+      if (workspace.get().buffers.get(fileName)?.dirty) {
+        saveOpen(fileName)
+          .then(async (changed) => {
+            if (!workspace.get().buffers.has(fileName)) return;
             await refreshRevisionCount(fileName);
-            if (changesDisk(cur, cur.value)) compileAfterSave(fileName);
+            if (changed) compileAfterSave(fileName);
             workspace.setStatus('autosaved ' + new Date().toTimeString().slice(0, 8));
           })
           .catch((e) => {

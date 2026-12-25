@@ -11,7 +11,7 @@ use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::history::{RecordOutcome, RevisionSkipReason, Store};
-use crate::watch::OwnWrites;
+use crate::watch::{Changing, OwnWrites};
 use crate::{Dirs, RootId, guard};
 
 /// Entry kind for directory listings.
@@ -313,6 +313,7 @@ pub fn trash_file(
     let home = trash_home(p);
     std::fs::create_dir_all(&home).map_err(|e| format!("trash home unreachable: {}", e))?;
     let own_rel = rel_to(&p.root, &abs)?;
+    let mut own = own.changing();
     // The stamp only has to be free: two deletes can share a millisecond.
     let token = (crate::now_ms()..)
         .map(|stamp| trash_name(own_rel.as_str(), stamp))
@@ -346,11 +347,33 @@ fn copy_then_remove(from: &Path, to: &Path) -> std::io::Result<()> {
     let bytes = std::fs::read(from)?;
     // Refused when `to` is taken, so what is there from here on is this copy.
     let mut copy = std::fs::File::create_new(to)?;
-    // A full network disk may say so only here.
-    let written = copy.write_all(&bytes).and_then(|()| copy.sync_all());
+    let written = copy.write_all(&bytes).and_then(|()| sync(&copy));
     drop(copy);
     or_remove(to, written)?;
     finish_move(from, to)
+}
+
+/// Has the disk take all that was written to `file`: a full network disk may say
+/// so only here.
+pub(crate) fn sync(file: &std::fs::File) -> std::io::Result<()> {
+    let synced = file.sync_all();
+    // On macOS that asks the drive to empty its cache, which some network disks
+    // refuse.
+    #[cfg(target_os = "macos")]
+    if let Err(e) = &synced
+        && matches!(
+            e.raw_os_error(),
+            Some(libc::ENOTSUP | libc::ENOTTY | libc::EINVAL)
+        )
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: a plain syscall on a file that is open.
+        return match unsafe { libc::fsync(file.as_raw_fd()) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        };
+    }
+    synced
 }
 
 /// Removes `from`, whose copy is at `to`, or that copy when `from` is there to
@@ -393,6 +416,7 @@ pub(crate) fn write_over(
     new: &[u8],
     kept: bool,
 ) -> Result<(), String> {
+    let mut own = own.changing();
     let abs = resolve_write(p, rel)?;
     let now = read_there(&abs).map_err(|e| format!("cannot read {rel}: {e}"))?;
     if now.as_deref() != Some(new) {
@@ -410,7 +434,7 @@ pub(crate) fn write_over(
         drop(file);
         if let Err(e) = written {
             let back = resolve_write(p, rel).is_ok_and(|again| again == abs)
-                && put_back(own, &abs, old, new).unwrap_or(false);
+                && put_back(&mut own, &abs, old, new).unwrap_or(false);
             let state = match old {
                 None if back => "no file was made",
                 None => "part of it may be on disk",
@@ -427,19 +451,26 @@ pub(crate) fn write_over(
 
 /// Gives the file at `abs` back what it held before a write of `new` failed.
 /// False when it holds anything but the start of `new`: that is not ours.
-fn put_back(own: &OwnWrites, abs: &Path, old: Option<&[u8]>, new: &[u8]) -> std::io::Result<bool> {
+fn put_back(
+    own: &mut Changing,
+    abs: &Path,
+    old: Option<&[u8]>,
+    new: &[u8],
+) -> std::io::Result<bool> {
     let now = read_there(abs)?;
-    if now.as_deref() == old {
-        return Ok(true);
-    }
-    if !now.is_some_and(|now| new.starts_with(&now)) {
+    let is_back = now.as_deref() == old;
+    if !is_back && !now.is_some_and(|now| new.starts_with(&now)) {
         return Ok(false);
     }
     if let Some(old) = old {
-        std::fs::write(abs, old)?;
+        if !is_back {
+            std::fs::write(abs, old)?;
+        }
         own.mark_written(abs, old);
     } else {
-        std::fs::remove_file(abs)?;
+        if !is_back {
+            std::fs::remove_file(abs)?;
+        }
         own.mark_removed(abs);
     }
     Ok(true)
@@ -447,7 +478,7 @@ fn put_back(own: &OwnWrites, abs: &Path, old: Option<&[u8]>, new: &[u8]) -> std:
 
 /// Create the missing folders of `rel` under `root`, one at a time, so none
 /// is made past a link that leaves the project. `own` remembers them.
-fn create_dirs_inside(root: &Path, own: &OwnWrites, rel: &Path) -> Result<(), String> {
+fn create_dirs_inside(root: &Path, own: &mut Changing, rel: &Path) -> Result<(), String> {
     let mut dir = root.to_path_buf();
     for part in rel.components() {
         dir.push(part);
@@ -478,8 +509,9 @@ pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, S
     if !occupied(&src) {
         return Err(format!("no longer in the trash: {rel}"));
     }
+    let mut own = own.changing();
     if let Some(parent) = Path::new(&rel).parent() {
-        create_dirs_inside(&p.root, own, parent)?;
+        create_dirs_inside(&p.root, &mut own, parent)?;
     }
     let dest = resolve_entry(p, &rel)?;
     check_free(&dest, &rel)?;
@@ -629,6 +661,7 @@ pub fn rename_path(
 ) -> Result<(), String> {
     let from = resolve_own_entry(p, old_rel.as_str())?;
     let to = resolve_entry(p, new_rel.as_str())?;
+    let mut own = own.changing();
     if !respells(&from, &to) {
         check_free(&to, new_rel.as_str())?;
     }
@@ -641,6 +674,7 @@ pub fn rename_path(
 /// Create a project directory and its missing parents.
 pub fn make_dir(p: &Project, own: &OwnWrites, rel: &Utf8UnixPath) -> Result<(), String> {
     let abs = resolve_write(p, rel.as_str())?;
+    let mut own = own.changing();
     std::fs::create_dir_all(&abs).map_err(|e| format!("mkdir failed: {}", e))?;
     own.mark_settled(&abs);
     Ok(())
