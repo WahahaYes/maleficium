@@ -171,6 +171,8 @@ def shared_session(name, app, env=None):
             expect(not late.is_set(), "late")
         except Exception as e:
             why = "not done after %d s" % seconds if late.is_set() else e
+            with open(output.name, errors="replace") as f:
+                print(f.read()[-3000:])
             fail("%s step %d, %s: %s: %s" % (name, n, what, type(e).__name__, why))
         finally:
             timer.cancel()
