@@ -2122,6 +2122,7 @@ dependencies = [
  "mfw-papers",
  "mfw-project",
  "mfw-service",
+ "open",
  "serde",
  "tauri",
  "tauri-build",
