@@ -627,7 +627,7 @@ body.m-reader {
 }
 .m-reader :where(main) .ltx_flex_cell {
   flex: 1 1 14rem;
-  flex-direction: column;
+  flex-flow: column nowrap;
 }
 .m-reader :where(main) .ltx_missing_figure {
   display: flex;
