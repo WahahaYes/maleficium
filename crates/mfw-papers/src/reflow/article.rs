@@ -329,7 +329,8 @@ fn post_process(
     }
 
     // In-page links: a citation or reference to `page.html#x` becomes `#x`
-    // when `x` is in the article; a fragment with no target is unlinked.
+    // when `x` is in the article; a fragment with no target is unlinked. A
+    // listing's download arrow holds the listing's text.
     let ids: HashSet<String> = article
         .descendants()
         .iter()
@@ -341,6 +342,7 @@ fn post_process(
         if ["http://", "https://", "mailto:"]
             .iter()
             .any(|kept| lower.starts_with(kept))
+            || (a.has_attr("download") && lower.starts_with("data:text/plain;base64,"))
         {
             continue;
         }
