@@ -311,9 +311,11 @@ def shared_session(name, app, env=None):
                 code = window.wait()
                 expect(code == -signal.SIGTERM, "the app ended with code %s" % code)
             else:
-                while "window" in [c["kind"] for c in session(agent)["clients"]]:
+                now = session(agent)
+                while any(c["kind"] == "window" for c in now["clients"]):
                     time.sleep(0.5)
-                expect(session(agent)["pid"] == info["pid"], session(agent))
+                    now = session(agent)
+                expect(now["pid"] == info["pid"], now)
             agent.close()
             if platform.system() != "Darwin":
                 code = window.wait()
