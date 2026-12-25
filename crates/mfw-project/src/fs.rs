@@ -446,8 +446,8 @@ fn put_back(own: &OwnWrites, abs: &Path, old: Option<&[u8]>, new: &[u8]) -> std:
 }
 
 /// Create the missing folders of `rel` under `root`, one at a time, so none
-/// is made past a link that leaves the project.
-fn create_dirs_inside(root: &Path, rel: &Path) -> Result<(), String> {
+/// is made past a link that leaves the project. `own` remembers them.
+fn create_dirs_inside(root: &Path, own: &OwnWrites, rel: &Path) -> Result<(), String> {
     let mut dir = root.to_path_buf();
     for part in rel.components() {
         dir.push(part);
@@ -459,7 +459,10 @@ fn create_dirs_inside(root: &Path, rel: &Path) -> Result<(), String> {
                     rel.display()
                 ));
             }
-            Err(_) => std::fs::create_dir(&dir).map_err(|e| format!("restore failed: {e}"))?,
+            Err(_) => {
+                std::fs::create_dir(&dir).map_err(|e| format!("restore failed: {e}"))?;
+                own.mark_settled(&dir);
+            }
         }
     }
     Ok(())
@@ -476,7 +479,7 @@ pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, S
         return Err(format!("no longer in the trash: {rel}"));
     }
     if let Some(parent) = Path::new(&rel).parent() {
-        create_dirs_inside(&p.root, parent)?;
+        create_dirs_inside(&p.root, own, parent)?;
     }
     let dest = resolve_entry(p, &rel)?;
     check_free(&dest, &rel)?;
