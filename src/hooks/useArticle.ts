@@ -1,8 +1,7 @@
 // useArticle.ts — the Article tab's page.
 //
 // Loads the reader bundle for the open main file on demand, as the URL of
-// the page the app shelved (a fresh one per load). A finished compile
-// auto-refreshes through the preview stamp.
+// the page the app shelved (a fresh one per load).
 
 import { useCallback, useState } from 'react';
 import { openArticle } from '../lib/article.tauri';
@@ -14,7 +13,7 @@ export function useArticle(projectId: string | null) {
   const [anchors, setAnchors] = useState<ArticleAnchor[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** The preview's stamp when the page was last loaded. */
+  /** The preview's stamp when a load last began, whatever came of it. */
   const [stamp, setStamp] = useState<string | null>(null);
 
   // Another project starts with no page.

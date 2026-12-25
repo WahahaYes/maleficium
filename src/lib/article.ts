@@ -77,19 +77,16 @@ export function articleScrollMessage(id: string): { mfw: 1; type: 'article-scrol
 }
 
 /**
- * Whether the article should reload: a page shown, another pdf in the
- * preview than when it loaded, and no compile running.
- * Never loads on its own: with no page shown the first visit stays manual.
+ * Whether the Article tab should load by itself: it is open, the preview has
+ * another pdf than the one last tried, and neither a compile nor a load runs.
  */
-export function shouldRefreshArticle(
-  shown: string | null,
-  loadedStamp: string | null,
+export function shouldLoadArticle(
+  open: boolean,
+  triedStamp: string | null,
   docStamp: string | null,
-  compiling: boolean,
+  busy: boolean,
 ): boolean {
-  return (
-    shown != null && shown !== '' && !compiling && docStamp != null && docStamp !== loadedStamp
-  );
+  return open && !busy && docStamp != null && docStamp !== triedStamp;
 }
 
 /**
