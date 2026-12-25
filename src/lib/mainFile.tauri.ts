@@ -2,18 +2,10 @@
 // contract. Resolution order, the association store, and `..`
 // canonicalization live in the service; this layer only shapes paths.
 
+import { errorText } from './errorText';
 import { request } from './service.tauri';
-import type { MainSource } from './generated/api';
+import type { MainResolution } from './generated/api';
 import { relUnder } from './paths';
-
-export type MainFileSource = MainSource;
-
-export interface MainFileResolution {
-  mainFile: string | null;
-  source: MainFileSource;
-  /** All tied candidates when the scan found >1; empty otherwise. */
-  candidates: string[];
-}
 
 /**
  * Resolve the main file for `root`. `rootId` is the project's grant id
@@ -22,21 +14,23 @@ export interface MainFileResolution {
 export async function resolveMainFileTauri(
   rootId: string,
   openedFile: string | null,
-): Promise<MainFileResolution> {
-  const r = await request('mainResolve', { rootId, openedAbs: openedFile });
-  return { mainFile: r.main, source: r.source, candidates: r.candidates };
+): Promise<MainResolution> {
+  return await request('mainResolve', { rootId, openedAbs: openedFile });
 }
 
 /**
  * Persist explicit user association to the service's store, keyed by the grant's
  * `rootId`. Takes the project root + the file's path (absolute or rel);
- * stores rel.
+ * stores rel. Returns why it could not be recorded, or null.
  */
 export async function setMainFile(
   rootId: string,
   root: string,
   absOrRelPath: string,
-): Promise<void> {
+): Promise<string | null> {
   const rel = relUnder(root, absOrRelPath) ?? absOrRelPath;
-  await request('mainSet', { rootId, rel });
+  return await request('mainSet', { rootId, rel }).then(
+    () => null,
+    (e: unknown) => `main file not recorded: ${absOrRelPath} (${errorText(e, 120)})`,
+  );
 }
