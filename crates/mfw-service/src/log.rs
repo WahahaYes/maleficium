@@ -318,7 +318,7 @@ impl LogKind {
                     }
                     SessionWhat::AgentConnected { name } => format!("Agent connected: {name}"),
                     SessionWhat::AgentLeft { name } => format!("Agent left: {name}"),
-                    SessionWhat::Updated => "Maleficium was updated: restart it".to_owned(),
+                    SessionWhat::Updated => "Maleficium was updated".to_owned(),
                     SessionWhat::WatchUnavailable { reason } => {
                         format!("Changes on disk are not noticed: {reason}")
                     }
@@ -1282,8 +1282,8 @@ mod tests {
         assert_eq!(
             told(),
             [
-                "warn app updated: Maleficium was updated: restart it",
-                "error agent refused: Can't compile: Maleficium was updated while running: restart it",
+                "warn app updated: Maleficium was updated",
+                "error agent refused: Can't compile: Maleficium was updated: restart it, or reconnect an agent whose session is private. An app without a window restarts by itself once its jobs end",
             ]
         );
     }

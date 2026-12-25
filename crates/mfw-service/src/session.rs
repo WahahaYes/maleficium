@@ -935,6 +935,9 @@ mod tests {
             })
             .collect();
         assert_eq!(heard, [engine]);
+        assert!(!cx.gives_way(), "the window offers a restart");
+        drop(window);
+        assert!(cx.gives_way());
     }
 
     /// What a client asks right after a write of the service sees it, before the

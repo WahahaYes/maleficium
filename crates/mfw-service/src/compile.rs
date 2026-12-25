@@ -475,6 +475,11 @@ impl Jobs {
         self.reg.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether no job runs or waits to.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.reg().jobs.values().all(|job| job.outcome.is_some())
+    }
+
     fn next_id(&self) -> String {
         let n = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         format!("job-{}-{n}", self.nonce)

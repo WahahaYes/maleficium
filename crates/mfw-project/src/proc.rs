@@ -13,8 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
+use crate::dirs::env_path;
+use crate::guard::resolved;
+
 /// What a job that hit [`Ended::Updated`] tells the user.
-pub const UPDATED: &str = "Maleficium was updated while running: restart it";
+pub const UPDATED: &str = "Maleficium was updated: restart it, or reconnect an agent whose \
+                           session is private. An app without a window restarts by itself once \
+                           its jobs end";
 
 /// How often the runner checks for exit, the deadline and cancel.
 const POLL: Duration = Duration::from_millis(50);
@@ -491,6 +496,20 @@ impl Drop for Tree {
     }
 }
 
+/// The file this program is started from: its AppImage, or its executable.
+/// Asked before an update can replace that, when Linux no longer names it.
+pub fn own_program() -> std::io::Result<PathBuf> {
+    let exe = resolved(&std::env::current_exe()?);
+    Ok(app_image(&exe, env_path).unwrap_or(exe))
+}
+
+/// The AppImage that `exe` is in. An agent that is an AppImage itself passes on
+/// variables that name its own.
+fn app_image(exe: &Path, var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let unpacked = resolved(&var("APPDIR")?);
+    var("APPIMAGE").filter(|_| exe.starts_with(unpacked))
+}
+
 /// What the files a host runs from looked like when it started.
 #[derive(Debug, Clone)]
 pub struct Identity {
@@ -537,5 +556,25 @@ impl Identity {
             .iter()
             .find(|(p, stamp)| Stamp::of(p).is_some_and(|now| now != *stamp))
             .map(|(p, _)| p.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_image_is_the_one_the_executable_is_in() {
+        // As the system names it: a temp folder may be a link or a short name.
+        let at = resolved(&crate::test_scratch::dir("app-image"));
+        let var = |name: &str| match name {
+            "APPDIR" => Some(at.join("mount")),
+            "APPIMAGE" => Some(at.join("App.AppImage")),
+            _ => None,
+        };
+        let inside = at.join("mount/usr/bin/maleficium");
+        assert_eq!(app_image(&inside, var), Some(at.join("App.AppImage")));
+        assert_eq!(app_image(&at.join("bin/maleficium"), var), None);
+        assert_eq!(app_image(&inside, |_| None), None);
     }
 }
