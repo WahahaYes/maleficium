@@ -450,7 +450,7 @@ export const COMMANDS = [
     id: 'view.toggle-log',
     section: 'view',
     group: 'panels',
-    label: 'Log Stream',
+    label: 'Log',
     checked: (ctx) => !ctx.logCollapsed,
     run: (g) => g.shell.toggleLog(),
   },

@@ -11,9 +11,10 @@ export interface PaneLayout {
 const DEFAULT_LAYOUT: PaneLayout = { editorRatio: 0.6, logHeight: 160, sideWidth: 260 };
 const clampRatio = (r: number) => Math.min(0.8, Math.max(0.2, r));
 export const clampSideWidth = (w: number) => Math.min(520, Math.max(200, w));
-const SIDE_NUDGE = 20;
+const clampLogHeight = (h: number) => Math.min(600, Math.max(80, h));
+const NUDGE = 20;
 export const dragSideWidth = (w: number, dx: number) => clampSideWidth(w + dx);
-export const nudgeSideWidth = (w: number, dir: number) => clampSideWidth(w + dir * SIDE_NUDGE);
+export const nudgeSideWidth = (w: number, dir: number) => clampSideWidth(w + dir * NUDGE);
 
 export function parseLayout(raw: string | null | undefined): PaneLayout {
   if (!raw) return DEFAULT_LAYOUT;
@@ -21,7 +22,7 @@ export function parseLayout(raw: string | null | undefined): PaneLayout {
     const j = JSON.parse(raw) as Partial<PaneLayout>;
     return {
       editorRatio: typeof j.editorRatio === 'number' ? clampRatio(j.editorRatio) : 0.6,
-      logHeight: typeof j.logHeight === 'number' ? Math.max(80, Math.min(600, j.logHeight)) : 160,
+      logHeight: typeof j.logHeight === 'number' ? clampLogHeight(j.logHeight) : 160,
       sideWidth: typeof j.sideWidth === 'number' ? clampSideWidth(j.sideWidth) : 260,
     };
   } catch {
@@ -62,7 +63,6 @@ export function useShellLayout() {
   const toggleOutline = useCallback(() => setOutlineVisible((v) => !v), []);
   const collapsePreview = useCallback(() => setPreviewCollapsed(true), []);
 
-  const setLogHeight = useCallback((h: number) => setLayout((l) => ({ ...l, logHeight: h })), []);
   const dragSplitter = useCallback(
     (dx: number) =>
       setLayout((l) => ({
@@ -84,6 +84,16 @@ export function useShellLayout() {
     (dir: number) => setLayout((l) => ({ ...l, sideWidth: nudgeSideWidth(l.sideWidth, dir) })),
     [],
   );
+  /** The log's splitter is above it: dragged down, the log gets lower. */
+  const dragLog = useCallback(
+    (dy: number) =>
+      setLayout((l) => ({
+        ...l,
+        logHeight: clampLogHeight(Math.min(window.innerHeight * 0.6, l.logHeight - dy)),
+      })),
+    [],
+  );
+  const nudgeLog = useCallback((dir: number) => dragLog(dir * NUDGE), [dragLog]);
 
   return {
     treeVisible,
@@ -105,10 +115,11 @@ export function useShellLayout() {
     toggleLog,
     toggleOutline,
     collapsePreview,
-    setLogHeight,
     dragSplitter,
     nudgeSplitter,
     dragSide,
     nudgeSide,
+    dragLog,
+    nudgeLog,
   };
 }

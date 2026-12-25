@@ -14,6 +14,7 @@ import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/pdf';
 import type { PreviewSource } from '../lib/preview-bus';
 import { clampPage } from '../lib/previewNav';
 import { JUMP_LOCK_MS } from './useSyncLock';
+import { reportPreview } from './useViewReport';
 
 export interface LocalPdfPage {
   getViewport: (o: { scale: number }) => PdfViewport;
@@ -213,6 +214,7 @@ export function usePdfDocument({
         if (!cancelled) {
           setNumPages(pdf.numPages);
           setDocKey(key);
+          if (source) reportPreview(source, stamp);
         }
         // Probe liveness is per-document: superseded only when a NEWER docKey
         // commits (docRef moves on), never by renders or re-mounts.
@@ -221,6 +223,7 @@ export function usePdfDocument({
         if (!cancelled) {
           setError(`Failed to load PDF: ${String(e)}`);
           setPhase('');
+          if (source) reportPreview(source, stamp, e);
         }
       }
     };

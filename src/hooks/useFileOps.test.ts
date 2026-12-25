@@ -146,9 +146,10 @@ describe('useFileOps delete → undo', () => {
   });
 
   it('reports undo with an empty trash as a failure', async () => {
-    const { ops } = harness();
+    const { state, ops } = harness();
     await ops().handleUndo();
     expect(said()).toBe('undo failed: nothing to undo');
+    expect(state.reloads).toBe(1);
   });
 });
 

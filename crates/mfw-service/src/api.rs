@@ -33,7 +33,7 @@ use typed_path::Utf8UnixPathBuf;
 
 use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
 use crate::document::DocumentStructure;
-use crate::log::{FileOp, KindName, Level, LogEntry, LogKind, answered, planned};
+use crate::log::{FileOp, KindName, Level, LogEntry, LogKind, PreviewShown, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
 /// A file moved to the trash.
@@ -279,13 +279,22 @@ params! {
         /// Only entries with a higher `seq`.
         since: Option<u64>,
         kinds: Option<Vec<KindName>>,
-        /// Leaves out the entries below it.
+        /// Leaves out the entries below it. A compile that succeeded with
+        /// warnings is `info`.
         min_level: Option<Level>,
         /// Only entries about this project.
         root_id: Option<RootId>,
         /// How many entries to return, the newest: 100 when absent. The
         /// session holds 1000.
         max: Option<usize>,
+    },
+    ViewReportParams {
+        /// The file the window shows now.
+        rel: Option<Rel>,
+        /// How its preview took a pdf.
+        preview: Option<PreviewShown>,
+        /// The project of both. A report does not hold it open.
+        root_id: Option<RootId>,
     },
 }
 
@@ -473,6 +482,7 @@ operations! {
         ArticleBuild via article_build(ArticleBuildParams) -> ArticleView,
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
         LogTail via log_tail(LogTailParams) -> Vec<LogEntry>,
+        ViewReport via view_report(ViewReportParams, actor) -> (),
     }
     blob {
         FileReadBytes via file_read_bytes(FileReadBytesParams),
@@ -501,6 +511,12 @@ impl Attached {
 
 fn log_tail(cx: &Service, p: LogTailParams) -> Result<Vec<LogEntry>, String> {
     Ok(cx.log().tail(&p))
+}
+
+fn view_report(cx: &Service, p: ViewReportParams, actor: Actor) -> Result<(), String> {
+    let entry = LogEntry::viewing(actor, p.root_id, p.rel, p.preview);
+    cx.log().add(entry);
+    Ok(())
 }
 
 fn project_open(cx: &Service, p: ProjectOpenParams, client: u64) -> Result<ProjectInfo, String> {
@@ -901,6 +917,7 @@ pub fn typescript() -> String {
         LogKind::decl(&cfg),
         KindName::decl(&cfg),
         crate::log::SessionWhat::decl(&cfg),
+        PreviewShown::decl(&cfg),
         crate::log::CompileWhat::decl(&cfg),
         FileOp::decl(&cfg),
         crate::log::ExportWhat::decl(&cfg),
@@ -984,7 +1001,7 @@ mod tests {
             JobPoll LabelsRefs LogTail Macros MainResolve MainSet Outline OutputInfo \
             OutputPdfBytes OutputsClean PackageAddInteractive ProjectClose ProjectOpen ReplaceApply \
             ReplacePreview ReplaceUndo SearchFiles SearchText SessionInfo SyncForward \
-            SyncInverse TemplateCreate TemplateList";
+            SyncInverse TemplateCreate TemplateList ViewReport";
         assert_eq!(have, want.split_whitespace().collect::<Vec<_>>());
     }
 

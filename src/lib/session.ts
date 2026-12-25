@@ -12,7 +12,20 @@ export interface SessionProject {
   changed: ReadonlySet<string>;
   /** Changes were missed: any file may have changed since the window last looked. */
   missed: boolean;
+  /** What the engine printed for the newest compile; null before one. */
+  transcript: Transcript | null;
 }
+
+export interface Transcript {
+  job: string;
+  /** The last ones. */
+  lines: readonly string[];
+  /** The compiles before it: one may run on beside it. */
+  older: ReadonlySet<string>;
+}
+
+/** How many lines of a compile are kept. */
+export const LINES_KEPT = 500;
 
 /** The session's projects by root id. */
 export type SessionState = ReadonlyMap<string, SessionProject>;
@@ -25,10 +38,11 @@ const HEARD_NOTHING: SessionProject = {
   outputs: new Map(),
   changed: new Set(),
   missed: false,
+  transcript: null,
 };
 
 export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): SessionState {
-  if (e.event === 'job' || e.event === 'updated' || e.event === 'log') return s;
+  if (e.event === 'updated' || e.event === 'log') return s;
   const project = s.get(e.root) ?? HEARD_NOTHING;
   const becomes = (now: Partial<SessionProject>) => new Map(s).set(e.root, { ...project, ...now });
   switch (e.event) {
@@ -47,6 +61,17 @@ export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): S
       const changed = new Set(project.changed);
       for (const c of e.changes) changed.add(c.rel);
       return becomes({ changed, missed: project.missed || e.changes.length === 0 });
+    }
+    case 'job': {
+      if (e.kind !== 'compile' || e.update.type !== 'line') return s;
+      let was = project.transcript;
+      if (was?.older.has(e.job)) return s;
+      if (was?.job !== e.job) {
+        const older = was ? new Set(was.older).add(was.job) : new Set<string>();
+        was = { job: e.job, lines: [], older };
+      }
+      const lines = [...was.lines, e.update.text].slice(-LINES_KEPT);
+      return becomes({ transcript: { ...was, lines } });
     }
     case 'changesSeen':
       return becomes({ changed: HEARD_NOTHING.changed, missed: false });

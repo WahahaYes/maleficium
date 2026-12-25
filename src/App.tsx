@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import CompileButton from './components/CompileButton';
+import LogPanel from './components/LogPanel';
 import MenuBar from './components/MenuBar';
 import { baseName, relUnder } from './lib/paths';
 import { type EditorViewportHandle } from './components/EditorViewport';
@@ -50,6 +51,7 @@ import { useFileOps } from './hooks/useFileOps';
 import { useRevisionHistory } from './hooks/useRevisionHistory';
 import { useBufferSync } from './hooks/useBufferSync';
 import { useSynctex } from './hooks/useSynctex';
+import { useViewReport } from './hooks/useViewReport';
 
 const wholeWorkspace = (s: WorkspaceState) => s;
 
@@ -95,6 +97,7 @@ export default function App({
   const history = useRevisionHistory();
 
   const syncOverlays = useBufferSync(projectId, buffers, relInProject);
+  useViewReport(projectId, relInProject(fileName));
 
   const { mainFile, mainSource, mainCandidates, clearMain, resolveMain, chooseMain } =
     useMainFile();
@@ -459,6 +462,17 @@ export default function App({
             }}
           />
         }
+      />
+      <LogPanel
+        root={projectId}
+        rootPath={root}
+        height={shell.layout.logHeight}
+        onDrag={shell.dragLog}
+        onKeyResize={shell.nudgeLog}
+        collapsed={logCollapsed}
+        onToggleCollapse={shell.toggleLog}
+        onJump={nav.openFinding}
+        onAddPackage={addPackage}
       />
       <StatusBar
         mainFile={relOf(mainFile)}

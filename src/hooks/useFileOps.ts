@@ -90,11 +90,12 @@ export function useFileOps(deps: UseFileOpsDeps) {
     const r = await undoTrash(trash, projectId);
     if (r.ok) {
       workspace.setStatus('restored ' + (entry?.originalPath ?? 'from trash'));
-      const root = workspace.get().project?.root;
-      if (root) await reloadTree(root);
     } else {
       workspace.setStatus('undo failed: ' + errorText(r.error, 120));
     }
+    // One that failed may have made the file's folder.
+    const root = workspace.get().project?.root;
+    if (root) await reloadTree(root);
   }
 
   return {
