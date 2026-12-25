@@ -61,7 +61,7 @@ describe('buffers dirty tracking', () => {
     const edited = updateBuffer(new Map([['/a.tex', first]]), '/a.tex', 'a2');
     edited.set('/b.tex', { value: 'b', dirty: false, disk: 'b', version: 0 });
     expect(edited.get('/a.tex')?.dirty).toBe(true);
-    const saved = markSaved(edited, '/a.tex');
+    const saved = markSaved(edited, '/a.tex', 'a2');
     expect(saved.get('/a.tex')?.dirty).toBe(false);
   });
   it('a save changes disk only when the text differs from it', () => {
