@@ -476,10 +476,13 @@ impl LogEntry {
         actor: Actor,
         root: Option<RootId>,
         rel: Option<Rel>,
-        preview: Option<PreviewShown>,
+        mut preview: Option<PreviewShown>,
     ) -> Self {
-        let failed = match &preview {
-            Some(PreviewShown::Failed { error, .. }) => Some(first_line(error)),
+        let failed = match &mut preview {
+            Some(PreviewShown::Failed { error, .. }) => {
+                *error = first_line(error);
+                Some(error.clone())
+            }
             _ => None,
         };
         let what = SessionWhat::Viewing { rel, preview };
@@ -931,6 +934,7 @@ mod tests {
         seen.set(entries.last().map_or(seen.get(), |e| e.seq));
         let told = entries.into_iter().map(|e| {
             let v = serde_json::to_value(&e).unwrap();
+            assert!(!v.to_string().contains("SECRET"), "{v}");
             let field = if v["kind"]["op"].is_null() {
                 "what"
             } else {
@@ -990,7 +994,6 @@ mod tests {
             }
             let answer = try_call(by, op, params);
             let news = news(cx, seen);
-            assert!(news.iter().all(|e| !e.contains("SECRET")), "{news:?}");
             (answer, news)
         };
         let big = format!("SECRET{}", "x".repeat(2 * 1024 * 1024));
@@ -1016,7 +1019,7 @@ mod tests {
             (window, "fileRead", json!({"rel": "gone.tex"}), ""),
             (window, "viewReport", json!({"rel": "a.tex"}), "info user viewing: Viewing a.tex"),
             (window, "viewReport", json!({"preview": {"type": "ok", "main": "a.tex", "stamp": "1-2"}}), "info user viewing: Showing the PDF of a.tex"),
-            (window, "viewReport", json!({"preview": {"type": "failed", "main": "a.tex", "error": "Invalid PDF structure\nat 1"}}), "error user viewing: Preview of a.tex failed: Invalid PDF structure"),
+            (window, "viewReport", json!({"preview": {"type": "failed", "main": "a.tex", "error": "Invalid PDF structure\nSECRET"}}), "error user viewing: Preview of a.tex failed: Invalid PDF structure"),
         ];
         for (by, op, params, told) in rows {
             let want: Vec<&str> = Some(told).into_iter().filter(|t| !t.is_empty()).collect();

@@ -279,7 +279,8 @@ params! {
         /// Only entries with a higher `seq`.
         since: Option<u64>,
         kinds: Option<Vec<KindName>>,
-        /// Leaves out the entries below it.
+        /// Leaves out the entries below it. A compile that succeeded with
+        /// warnings is `info`.
         min_level: Option<Level>,
         /// Only entries about this project.
         root_id: Option<RootId>,

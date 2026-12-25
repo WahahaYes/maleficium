@@ -715,7 +715,8 @@ export type LogTailParams = {
  */
 since: number | null, kinds: Array<KindName> | null, 
 /**
- * Leaves out the entries below it.
+ * Leaves out the entries below it. A compile that succeeded with
+ * warnings is `info`.
  */
 minLevel: Level | null, 
 /**
