@@ -62,6 +62,9 @@ async fn one_process_hosts_a_data_dir_until_it_lets_go() {
     let host = one.host().await;
     assert!(one.is_taken().await);
     let _other = two.host().await;
+    // A client the host has not accepted yet changes nothing.
+    let _waiting = endpoint::connect(&two.endpoint).await.unwrap();
+    assert!(two.is_taken().await);
 
     // The name does not change once the data dir is there.
     std::fs::create_dir_all(&one.root).unwrap();

@@ -33,7 +33,8 @@ pub use sys::Listener;
 pub enum Bound {
     /// This process is the host.
     Host(Listener),
-    /// Another process of this user is the host, or is becoming it.
+    /// Another process is the host, or is becoming it. [`connect`] tells
+    /// whether it is this user's.
     Taken,
 }
 
@@ -52,8 +53,8 @@ pub fn path(dirs: &Dirs) -> io::Result<Endpoint> {
     Endpoint::new(&key(path_hash(dirs.data())))
 }
 
-/// Takes the endpoint, or finds it taken. Fails when what is there belongs to
-/// another user. Runs in a tokio runtime with I/O and time enabled, as
+/// Takes the endpoint, or finds it taken. Fails when what is there is seen
+/// to belong to another user. Runs in a tokio runtime with I/O and time enabled, as
 /// [`connect`] does.
 pub async fn bind(endpoint: &Endpoint) -> io::Result<Bound> {
     sys::bind(endpoint).await

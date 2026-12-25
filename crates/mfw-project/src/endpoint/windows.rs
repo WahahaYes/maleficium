@@ -99,6 +99,10 @@ pub async fn bind(endpoint: &Endpoint) -> io::Result<Bound> {
             Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < until => {
                 tokio::time::sleep(RETRY).await;
             }
+            // Its host has yet to accept a client. Whose pipe it is stays
+            // unchecked, which is safe: nothing was sent to it, and `connect`
+            // checks the owner before it gives out a stream.
+            Err(e) if is(&e, ERROR_PIPE_BUSY) => return Ok(Bound::Taken),
             Err(e) => return Err(e),
         }
     }
