@@ -191,7 +191,7 @@ A widget may load anything from any site, and its links, forms and dialogs work.
 
 The app's Article tab shows the page that **File > Preview in Browser** opens, without its "Download PDF" link: the PDF is in the tab beside it. A widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
 
-- A link that opens a new tab opens a web address in your browser and a `mailto:` address in your mail program. Any other address does nothing.
+- A link that opens a new tab opens a web address in your browser and a `mailto:` address in your mail program, at most one a second. Any other address does nothing.
 - A page shown with `embed-open` has no origin, so YouTube and Vimeo do not play.
 - A widget's download is saved on Linux, but a second one of the same name fails. macOS and Windows are not tested.
 
