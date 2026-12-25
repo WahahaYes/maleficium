@@ -255,13 +255,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_others_could_enter_or_own_is_refused() {
-        let root = crate::test_scratch::dir("endpoint");
+        let root = crate::test_scratch::dir("ep");
         std::fs::create_dir_all(&root).unwrap();
+        // Short names: a socket path on macOS holds 103 bytes, and its temp
+        // folder takes half.
         let at = |dir: &str| Endpoint {
             dir: root.join(dir),
             name: dir.into(),
         };
-        let private = at("private");
+        let private = at("ok");
         assert!(matches!(bind(&private).await, Ok(Bound::Host(_))));
         assert!(open_dir(&private.dir, uid()).is_ok());
         assert!(open_dir(&private.dir, uid() + 1).is_err());

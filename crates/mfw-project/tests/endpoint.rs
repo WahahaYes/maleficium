@@ -87,6 +87,31 @@ async fn a_second_client_connects_while_the_first_is_open() {
 }
 
 #[tokio::test]
+async fn a_client_is_served_after_a_launch_that_lost() {
+    let case = Case::new("lost");
+    let mut host = case.host().await;
+    let serve = async {
+        loop {
+            // On Windows the launch that lost connects too, and says nothing.
+            let served = host.accept().await.unwrap();
+            if let Ok((line, mut served)) = endpoint::read_first_line(served).await {
+                served.write_all(line.as_bytes()).await.unwrap();
+                return served;
+            }
+        }
+    };
+    let launches = async {
+        assert!(case.is_taken().await);
+        let mut client = endpoint::connect(&case.endpoint).await.unwrap();
+        client.write_all(b"HELLO\n").await.unwrap();
+        let mut reply = [0; 5];
+        client.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"HELLO");
+    };
+    tokio::join!(serve, launches);
+}
+
+#[tokio::test]
 async fn the_first_line_is_read_and_then_read_again() {
     let case = Case::new("lines");
     let mut host = case.host().await;
@@ -97,12 +122,17 @@ async fn the_first_line_is_read_and_then_read_again() {
     ] {
         let (mut client, served) = case.pair(&mut host).await;
         let sent = format!("{first}\n{{\"id\":2}}\n{{\"id\":3}}\n");
-        client.write_all(sent.as_bytes()).await.unwrap();
-        let (line, mut served) = endpoint::read_first_line(served).await.unwrap();
-        assert_eq!(line, first);
-        let mut got = vec![0; sent.len()];
-        served.read_exact(&mut got).await.unwrap();
-        assert!(got == sent.as_bytes());
+        // Read while it is written: the system holds only part of it.
+        let read = async {
+            let (line, mut served) = endpoint::read_first_line(served).await.unwrap();
+            assert_eq!(line, first);
+            let mut got = vec![0; sent.len()];
+            served.read_exact(&mut got).await.unwrap();
+            assert!(got == sent.as_bytes());
+            served
+        };
+        let (written, mut served) = tokio::join!(client.write_all(sent.as_bytes()), read);
+        written.unwrap();
         // Both ways stay open.
         served.write_all(b"ok").await.unwrap();
         let mut reply = [0; 2];
