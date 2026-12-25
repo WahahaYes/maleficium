@@ -665,12 +665,3 @@ where
     server.serve_with_ct(stream, stop).await?.waiting().await?;
     Ok(())
 }
-
-/// Serves `service` over the process's stdin and stdout, then stops its jobs.
-pub fn serve_stdio(service: &Service) -> anyhow::Result<()> {
-    let runtime = crate::runtime()?;
-    let stdio = tokio::io::join(tokio::io::stdin(), tokio::io::stdout());
-    let served = runtime.block_on(serve(stdio, service, &CancellationToken::new()));
-    service.shutdown();
-    served
-}
