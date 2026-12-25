@@ -234,7 +234,7 @@ fn every_action_answers() {
         json!({"synctex": [{"out": "Page:3"}, {"out": "Input:main.tex"}, {"out": "Line:1"}]});
     let script = [
         json!({"compile": [
-            {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}},
+            {"write": {"path": "{outdir}/main.pdf", "text": "%PDF%%EOF"}},
             {"write": {"path": "{outdir}/fake-engine.jsonl", "text": synctex.to_string()}},
         ]}),
         json!({"compile": [{"exit": 1}]}),

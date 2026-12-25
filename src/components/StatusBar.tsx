@@ -86,9 +86,13 @@ export default function StatusBar({
       }}
     >
       <Box sx={{ color, typography: 'caption', display: 'inline-flex', flexShrink: 0 }}>
-        <LabeledIcon label={`Compile status: ${phase}`}>
-          <CircleIcon fontSize="inherit" />
-        </LabeledIcon>
+        {phase === 'idle' ? (
+          <CircleIcon fontSize="inherit" aria-hidden />
+        ) : (
+          <LabeledIcon label={`Compile status: ${phase}`}>
+            <CircleIcon fontSize="inherit" />
+          </LabeledIcon>
+        )}
       </Box>
       <Tooltip title={messageTitle ?? message}>
         <Typography
@@ -96,8 +100,8 @@ export default function StatusBar({
           noWrap
           sx={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
         >
-          {phase}
-          {phase === 'compiling' ? ` ${timer}s` : ''} · {message}
+          {phase === 'idle' ? '' : `${phase}${phase === 'compiling' ? ` ${timer}s` : ''} · `}
+          {message}
         </Typography>
       </Tooltip>
       {warnings > 0 ? (

@@ -15,7 +15,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-use typed_path::{Utf8TypedPath, Utf8TypedPathBuf, Utf8UnixPathBuf};
+use typed_path::{Utf8TypedPath, Utf8TypedPathBuf, Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::patterns;
 
@@ -59,24 +59,62 @@ fn is_font_trace(message: &str) -> bool {
     patterns::FONT_TRACE_REQUEST.is_match(message) || patterns::FONT_TRACE_TARGET.is_match(message)
 }
 
-pub fn diagnostics(log: &str, root: &str, base: &str) -> Vec<Diagnostic> {
+/// The file of the project the engine read as `named`, which it prints as the
+/// document wrote it: that very file, else the one with `.tex` added. When
+/// neither `is_file`, `named` itself if it ends in `.tex`. `None` for a file the
+/// compile makes: the project may hold an old one of that name.
+fn file_read(
+    named: Utf8UnixPathBuf,
+    is_file: &dyn Fn(&Utf8UnixPath) -> bool,
+) -> Option<Utf8UnixPathBuf> {
+    if let Some("aux" | "bbl" | "toc" | "lof" | "lot" | "out") = named.extension() {
+        return None;
+    }
+    if is_file(&named) {
+        return Some(named);
+    }
+    let with_tex = Utf8UnixPathBuf::from(format!("{named}.tex"));
+    if is_file(&with_tex) {
+        return Some(with_tex);
+    }
+    named.as_str().ends_with(".tex").then_some(named)
+}
+
+/// The errors and warnings of an engine log that name a file and a line.
+/// `is_file` says whether a root-relative path is a file of the project.
+pub fn diagnostics(
+    log: &str,
+    root: &str,
+    base: &str,
+    is_file: &dyn Fn(&Utf8UnixPath) -> bool,
+) -> Vec<Diagnostic> {
     let root = Utf8TypedPath::derive(root).normalize();
     let base = Utf8TypedPath::derive(base).normalize();
     let mut all: Vec<Diagnostic> = Vec::new();
     for line in log.lines() {
-        match patterns::LOG_FILE_LINE.captures(line) {
-            Some(m) => {
-                let message = m[3].to_string();
-                if is_font_trace(&message) {
-                    continue;
-                }
-                let path = root_relative(&m[1], &root, &base);
-                let severity = if line.trim_start().starts_with("warning:") {
+        let found = patterns::LOG_FILE_LINE.captures(line);
+        if found.as_ref().is_some_and(|m| is_font_trace(&m[4])) {
+            continue;
+        }
+        let placed = found.and_then(|m| {
+            if m.get(1).is_none() && !m[2].ends_with(".tex") {
+                return None;
+            }
+            let path = match root_relative(&m[2], &root, &base) {
+                Some(named) => Some(file_read(named, is_file)?),
+                None => None,
+            };
+            Some((m, path))
+        });
+        match placed {
+            Some((m, path)) => {
+                let message = m[4].to_string();
+                let severity = if m.get(1).is_some_and(|s| s.as_str() == "warning") {
                     Severity::Warning
                 } else {
                     Severity::Error
                 };
-                let Some(nr): Option<u32> = m[2].parse().ok() else {
+                let Some(nr): Option<u32> = m[3].parse().ok() else {
                     continue;
                 };
                 all.push(Diagnostic {
@@ -211,6 +249,11 @@ Package hyperref Warning: Rerun to get /PageLabels entry.";
         assert_eq!(w[0].line, Some(345));
     }
 
+    /// In a project with no files.
+    fn diagnostics(log: &str, root: &str, base: &str) -> Vec<Diagnostic> {
+        super::diagnostics(log, root, base, &|_| false)
+    }
+
     fn d(path: Option<&str>, line: u32, message: &str) -> Diagnostic {
         Diagnostic {
             external: path.is_none(),
@@ -243,6 +286,48 @@ Package hyperref Warning: Rerun to get /PageLabels entry.";
             diagnostics("a/b/../c.tex:7: x", "/tmp/x", "/tmp/x"),
             vec![d(Some("a/c.tex"), 7, "x")]
         );
+    }
+
+    /// The engine prints a file as the document wrote it, and reads the file of
+    /// that very name before the one with `.tex` added.
+    #[test]
+    fn a_file_named_without_tex_is_the_one_the_engine_read() {
+        let files = [
+            "p/sec/a.tex",
+            "p/sec/a.1.tex",
+            "p/sec/two words.tex",
+            "p/b.txt",
+            "p/main.bbl",
+            "p/both",
+            "p/both.tex",
+        ];
+        let read = |line: &str| {
+            let is_file = |rel: &Utf8UnixPath| files.contains(&rel.as_str());
+            super::diagnostics(line, "/r", "/r/p", &is_file)
+        };
+        for (named, path) in [
+            ("sec/a", "p/sec/a.tex"),
+            ("./sec/a", "p/sec/a.tex"),
+            ("/r/p/sec/a", "p/sec/a.tex"),
+            ("sec/a.1", "p/sec/a.1.tex"),
+            ("sec/two words", "p/sec/two words.tex"),
+            ("b.txt", "p/b.txt"),
+            ("both", "p/both"),
+        ] {
+            let line = format!("error: {named}:3: Undefined control sequence");
+            let want = d(Some(path), 3, "Undefined control sequence");
+            assert_eq!(read(&line), [want], "{named}");
+        }
+        assert_eq!(read("error: ../../sec/a:3: x"), [d(None, 3, "x")]);
+        // No file of the project, or no line of the engine's.
+        for line in [
+            "error: sec/gone:3: x",
+            "error: main.bbl:3: x",
+            "sec/a:3: x",
+            "error: main 10:30 x",
+        ] {
+            assert_eq!(read(line), [], "{line}");
+        }
     }
 
     #[test]

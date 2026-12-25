@@ -16,7 +16,7 @@ import { workspace } from '../lib/workspace';
 export interface UseFileOpsDeps {
   mainFile: string | null;
   trash: FileHistory;
-  reloadTree: (r: string, deep?: boolean) => Promise<unknown>;
+  reloadTree: (r: string) => Promise<unknown>;
   handleSelect: (path: string) => Promise<void>;
 }
 
@@ -27,7 +27,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
     try {
       const full = await createFile(dirPath, name);
       const root = workspace.get().project?.root;
-      if (root) await reloadTree(root, false);
+      if (root) await reloadTree(root);
       await handleSelect(full);
     } catch (e) {
       workspace.setStatus('create failed: ' + errorText(e, 120));
@@ -45,7 +45,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
       const full = await changeFiles(() => inTurn(oldPath, rename));
       workspace.setStatus('renamed to ' + full);
       const root = workspace.get().project?.root;
-      if (root) await reloadTree(root, false);
+      if (root) await reloadTree(root);
     } catch (e) {
       workspace.setStatus('rename failed: ' + errorText(e, 120));
     }
@@ -100,7 +100,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
         r.removed > 0 ? `Cleaned ${src.mainRel} (${r.removed} files)` : 'Clean: already clean',
       );
       const root = workspace.get().project?.root;
-      if (root) await reloadTree(root, false);
+      if (root) await reloadTree(root);
     } else {
       workspace.setStatus('Clean failed: ' + errorText(r.error, 120));
     }

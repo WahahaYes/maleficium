@@ -28,8 +28,8 @@ git add -A
 git -c user.email=driver@local -c user.name=driver commit -qm "fixture"
 ROOT="$SCRATCH/proj"
 
-# Use the warm engine cache
-export MFW_CACHE_DIR="${DRIVER_CACHE:-$HOME/.cache}/io.github.wahahayes.maleficium"
+# The engine cache is the harnesses' own, kept across runs (DRIVER_CACHE).
+export MFW_CACHE_DIR="${DRIVER_CACHE:-${TMPDIR:-/tmp}/maleficium-driver-cache-$(id -u)}/io.github.wahahayes.maleficium"
 export MFW_DATA_DIR="$SCRATCH/data"
 
 # Unset DISPLAY and WAYLAND_DISPLAY to ensure headless operation

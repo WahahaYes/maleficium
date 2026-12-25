@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText } from '../lib/errorText';
-import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
+import { listDir1Level, openProject, type TreeEntry } from '../lib/files';
 import { closeProjectRoot, openProjectRoot, projectWatch } from '../lib/projectAccess';
 import {
   getRecentProjects,
@@ -62,10 +62,10 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
   const reloadTree = useCallback(
-    async (r: string, deep = false): Promise<boolean> => {
+    async (r: string): Promise<boolean> => {
       let t: TreeEntry[];
       try {
-        t = deep ? await listTreeDeep(r) : await listDir1Level(r);
+        t = await listDir1Level(r);
       } catch (e) {
         setTree([]);
         workspace.setStatus(`could not list ${r}: ${errorText(e, 120)}`);
@@ -145,7 +145,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     setRecentProjects(touchRecentProject(canon));
     trash.clear();
     // A folder that cannot be listed has said so, and has no file to open.
-    if (!(await reloadTree(canon, false))) return;
+    if (!(await reloadTree(canon))) return;
     workspace.setStatus('opened ' + canon);
     const m = await resolveMain(canon, grant.rootId, null);
     workspace.setStatus(
