@@ -107,6 +107,7 @@ def engines():
     else:
         cmd = ["ps", "-Awwo", "pid=,ppid=,stat=,args="]
     rows = [l.split(None, 3) for l in run(cmd, capture_output=True, text=True, errors="replace").stdout.splitlines()]
+    expect(os.getpid() in {int(r[0]) for r in rows}, "the list of processes lacks this one")
     return {int(r[0]): int(r[1]) for r in rows if "maleficium-engine" in r[-1] and not r[2].startswith("Z")}
 
 
@@ -130,13 +131,15 @@ def engine_ends_with(p, mcp, dir):
     while left := ours & engines().keys():
         if time.monotonic() > deadline:
             for pid in left:
-                os.kill(pid, signal.SIGTERM)
+                with contextlib.suppress(OSError):  # it ended just now
+                    os.kill(pid, signal.SIGTERM)
             raise RuntimeError("still running 10 s after the kill: engine %s" % left)
         time.sleep(0.2)
 
 
 def stop(p):
-    """Kill `p`, and on Linux and macOS what it started."""
+    """Kill `p`, and on Linux and macOS what it started, but for engines, which lead
+    groups of their own."""
     if p.poll() is not None:
         return
     if os.name == "posix":
