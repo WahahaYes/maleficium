@@ -429,8 +429,11 @@ fn an_updated_app_without_a_window_ends() {
     let start = json!({"action": "start", "rootId": root});
     let job = agent.call(4, "paper", start.clone()).unwrap()["job"].clone();
     let poll = json!({"action": "poll", "job": job, "tail": 5, "waitMs": 100});
-    let runs = |record: Value| record.to_string().contains("it runs");
-    while !runs(agent.call(5, "paper", poll.clone()).unwrap()) {}
+    let mut record = Value::Null;
+    while !record.to_string().contains("it runs") {
+        record = agent.call(5, "paper", poll.clone()).unwrap();
+        assert!(record["outcome"].is_null(), "{record}");
+    }
 
     // The one that runs can be moved on every system, and not written to.
     // Longer by a byte: a copy keeps the modification time on Windows.
