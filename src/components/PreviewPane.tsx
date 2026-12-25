@@ -1,5 +1,6 @@
 // The preview column: PDF and Article tabs sharing one pane. The tab row ends
-// with the icon button that hides the column.
+// with the icon button that hides the column; the article's toolbar is in it
+// where the pane is wide enough, else below it.
 //
 // The PDF tab is the SyncTeX bitmap view. The Article tab renders the last
 // compile's reader bundle in a sandboxed frame. Sync is
@@ -66,6 +67,12 @@ export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, '
   onHide: () => void;
 }
 
+/** Narrower, the tabs give up their padding. Both limits hold at 150% scale. */
+const NARROW = '@container (max-width: 250px)';
+/** The tabs, the article's toolbar and the hide button fit in one row. */
+const WIDE = '@container (min-width: 740px)';
+const TAB_SX = { minHeight: 36, py: 0.5, [NARROW]: { minWidth: 0, px: 0.5 } };
+
 export default function PreviewPane({
   projectId,
   compiling = false,
@@ -99,18 +106,38 @@ export default function PreviewPane({
         overflow: 'hidden',
       }}
     >
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      <Box
+        sx={{
+          containerType: 'inline-size',
+          flexShrink: 0,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          columnGap: 1,
+        }}
+      >
         <Tabs
           aria-label="Preview type"
           value={tab}
           onChange={(_, v: PreviewTab) => setTab(v)}
           sx={{ minHeight: 36 }}
         >
-          <Tab label="PDF" value="pdf" sx={{ minHeight: 36, py: 0.5 }} />
-          <Tab label="Article" value="article" sx={{ minHeight: 36, py: 0.5 }} />
+          <Tab label="PDF" value="pdf" sx={TAB_SX} />
+          <Tab label="Article" value="article" sx={TAB_SX} />
         </Tabs>
         {tab === 'article' ? (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: 'auto' }}>
+          <Box
+            sx={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: 0.5,
+              order: 1,
+              flexBasis: '100%',
+              [WIDE]: { order: 0, flexBasis: 'auto', ml: 'auto' },
+            }}
+          >
             {compiling ? (
               <Typography variant="caption" color="text.secondary">
                 Compiling…
@@ -147,23 +174,27 @@ export default function PreviewPane({
                 <DarkModeIcon fontSize="small" />
               </ToggleButton>
             </ToggleButtonGroup>
-            <Button
-              size="small"
-              aria-label="Zoom article out"
-              onClick={() => setArticleZoom((z) => stepArticleZoom(z, 'out'))}
-            >
-              <ZoomOutIcon fontSize="small" />
-            </Button>
-            <Typography variant="caption" aria-label="Article zoom">
-              {articleZoomLabel(articleZoom)}
-            </Typography>
-            <Button
-              size="small"
-              aria-label="Zoom article in"
-              onClick={() => setArticleZoom((z) => stepArticleZoom(z, 'in'))}
-            >
-              <ZoomInIcon fontSize="small" />
-            </Button>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+              <Button
+                size="small"
+                aria-label="Zoom article out"
+                sx={{ minWidth: 0 }}
+                onClick={() => setArticleZoom((z) => stepArticleZoom(z, 'out'))}
+              >
+                <ZoomOutIcon fontSize="small" />
+              </Button>
+              <Typography variant="caption" aria-label="Article zoom">
+                {articleZoomLabel(articleZoom)}
+              </Typography>
+              <Button
+                size="small"
+                aria-label="Zoom article in"
+                sx={{ minWidth: 0 }}
+                onClick={() => setArticleZoom((z) => stepArticleZoom(z, 'in'))}
+              >
+                <ZoomInIcon fontSize="small" />
+              </Button>
+            </Box>
           </Box>
         ) : null}
         <Tooltip title="Hide preview">
@@ -171,7 +202,7 @@ export default function PreviewPane({
             size="small"
             aria-label="Hide preview"
             onClick={onHide}
-            sx={{ ml: tab === 'article' ? 0 : 'auto' }}
+            sx={{ ml: 'auto', [WIDE]: { ml: tab === 'article' ? 0 : 'auto' } }}
           >
             <ChevronRightIcon fontSize="small" />
           </IconButton>
