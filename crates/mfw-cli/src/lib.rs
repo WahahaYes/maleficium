@@ -16,6 +16,7 @@ mod export;
 pub mod host;
 pub mod launch;
 mod mcp;
+mod pipe;
 
 use host::Host;
 use launch::HandOff;
@@ -190,8 +191,9 @@ fn dispatch(
             return Ok(ExitCode::SUCCESS);
         }
         (Ok((Mode::Window, _)), Entry::Cli) => "no mode given".to_owned(),
-        (Ok((Mode::Mcp, options)), _) => {
-            mcp::serve_stdio(&Service::new(options.session(false)))?;
+        (Ok((Mode::Mcp, options)), entry) => {
+            let app = matches!(entry, Entry::App(_)).then(|| options.dirs());
+            pipe::serve_stdio(app, || Service::new(options.session(false)))?;
             return Ok(ExitCode::SUCCESS);
         }
         (Ok((Mode::Export(args), options)), _) => {
