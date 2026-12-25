@@ -58,17 +58,16 @@ export function PaneSplitter({
         // A drag selects no text; the splitter still takes the focus.
         e.preventDefault();
         e.currentTarget.focus();
+      }}
+      onPointerDown={(e) => {
+        // Captured, the drag goes on over an iframe and ends with the button.
+        e.currentTarget.setPointerCapture(e.pointerId);
         start.current = at(e);
-        const move = (m: MouseEvent) => {
-          onDrag(at(m) - start.current);
-          start.current = at(m);
-        };
-        const up = () => {
-          window.removeEventListener('mousemove', move);
-          window.removeEventListener('mouseup', up);
-        };
-        window.addEventListener('mousemove', move);
-        window.addEventListener('mouseup', up);
+      }}
+      onPointerMove={(e) => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        onDrag(at(e) - start.current);
+        start.current = at(e);
       }}
     />
   );
