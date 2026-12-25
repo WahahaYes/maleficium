@@ -1,4 +1,4 @@
-// quit.tauri.ts — closing the window, which quits the app.
+// quit.tauri.ts — closing the window, which quits the app or restarts it.
 
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -31,6 +31,15 @@ function failuresOf(saves: Promise<string[]>): Promise<string[]> {
     .finally(() => clearTimeout(timer));
 }
 
+/** The app starts again once the window has closed. */
+let restarting = false;
+
+/** Restart the app: the window closes as for a quit, and stays when it would. */
+export async function restart(): Promise<void> {
+  restarting = true;
+  await getCurrentWindow().close();
+}
+
 /**
  * Have a request to close the window run `saveAll` first, which returns why
  * each file it could not save could not. The window then closes, or stays when
@@ -49,8 +58,10 @@ export function saveBeforeQuit(saveAll: () => Promise<string[]>): void {
     try {
       const failures = await failuresOf(saveAll());
       if (failures.length > 0 && !(await quitAnyway(failures))) event.preventDefault();
+      else if (restarting) await invoke('restart');
     } finally {
       closing = false;
+      restarting = false;
     }
   });
 }

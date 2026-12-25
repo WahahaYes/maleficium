@@ -1,4 +1,5 @@
-//! Closing a window whose page does not answer.
+//! Closing a window whose page does not answer, and a restart, which the page
+//! asks for as the window closes.
 //!
 //! The page saves the open files before the window closes, so a close request
 //! waits for the page. One that crashed or hangs never answers.
@@ -6,7 +7,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tauri::{Manager, Runtime, Window, WindowEvent};
+use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
 use tauri_plugin_dialog::{
     DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
 };
@@ -23,6 +24,13 @@ static LAST: AtomicU64 = AtomicU64::new(0);
 #[tauri::command]
 pub fn close_heard() {
     WAITING.store(0, Ordering::Relaxed);
+}
+
+/// Quits, then starts the app that is installed now with this one's arguments.
+/// `AppHandle::restart` would skip `RunEvent::Exit`, which ends the hosting.
+#[tauri::command]
+pub fn restart<R: Runtime>(app: AppHandle<R>) {
+    app.request_restart();
 }
 
 /// Asks whether to quit when the page does not answer a request to close. It
