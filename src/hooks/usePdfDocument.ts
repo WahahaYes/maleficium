@@ -13,8 +13,8 @@ import type { PdfTextContent, PdfViewport } from '../lib/pdfjs';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/pdf';
 import type { PreviewSource } from '../lib/preview-bus';
 import { clampPage } from '../lib/previewNav';
-import { reportPreview } from '../lib/viewReport';
 import { JUMP_LOCK_MS } from './useSyncLock';
+import { reportPreview } from './useViewReport';
 
 export interface LocalPdfPage {
   getViewport: (o: { scale: number }) => PdfViewport;
