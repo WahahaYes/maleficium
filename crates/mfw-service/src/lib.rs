@@ -18,8 +18,7 @@ pub struct ServiceConfig {
     pub dirs: Dirs,
     pub engine: EngineCfg,
     pub mode: session::SessionMode,
-    /// Whether this is the one session that other processes join. It alone
-    /// starts a new log file when the old one is full.
+    /// Whether this is the app's session, which other processes join.
     pub hosted: bool,
     pub log: log::LogSink,
 }
@@ -136,7 +135,7 @@ impl Service {
             .chain(config.engine.exe.as_deref())
             .collect();
         let identity = proc::Identity::record(&files);
-        let log = Arc::new(log::Log::new(config.log.clone(), config.hosted));
+        let log = Arc::new(log::Log::new(config.log.clone()));
         log.add(log::LogEntry::session(
             None,
             log::SessionWhat::Started {
