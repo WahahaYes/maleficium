@@ -96,8 +96,8 @@ export default function StatusBar({
           noWrap
           sx={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
         >
-          {phase}
-          {phase === 'compiling' ? ` ${timer}s` : ''} · {message}
+          {phase === 'idle' ? '' : `${phase}${phase === 'compiling' ? ` ${timer}s` : ''} · `}
+          {message}
         </Typography>
       </Tooltip>
       {warnings > 0 ? (
