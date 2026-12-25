@@ -53,13 +53,14 @@ export function useBufferManager() {
 
   /** Close the files `which` picks, up to the first that could not be saved, and return why it could not. */
   async function closeMany(which: (path: string) => boolean): Promise<string | null> {
-    // A rename gives an open file another path.
-    await changesEnded();
-    for (const p of [...workspace.get().buffers.keys()].filter(which)) {
-      const failure = await handleCloseBuffer(p);
+    // Until none is left: one may open, or get another name, while another is saved.
+    for (;;) {
+      await changesEnded();
+      const next = [...workspace.get().buffers.keys()].find(which);
+      if (next === undefined) return null;
+      const failure = await handleCloseBuffer(next);
       if (failure !== null) return failure;
     }
-    return null;
   }
 
   return {
