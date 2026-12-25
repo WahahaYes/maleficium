@@ -5,7 +5,7 @@ use mfw_project::dirs::path_hash;
 use tauri::utils::config::WindowConfig;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 
-const MAIN: &str = "main";
+pub const MAIN: &str = "main";
 
 /// Opens the main window. What its page stores is `dirs`' own: a folder in the
 /// data folder, and on macOS, where WebKit picks the place, a profile named
