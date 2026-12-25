@@ -17,6 +17,7 @@ import { message } from '@tauri-apps/plugin-dialog';
 import { saveAll, useBufferManager } from './useBufferManager';
 import { bindProjectRoot } from '../lib/fs-provider';
 import { SAVES_MS, saveBeforeQuit } from '../lib/quit.tauri';
+import { saveOpen } from '../lib/saveOpen';
 import { workspace } from '../lib/workspace';
 
 const disk = new Map<string, string>();
@@ -83,6 +84,46 @@ it('closing writes the unsaved text of every file, showing or not, and keeps one
     'c.tex': 'new c',
     'd.tex': 'new d',
   });
+});
+
+it('two saves of one file take turns, and the second writes the newest text', async () => {
+  // As the service does: a save against text the disk no longer holds is refused.
+  disk.set('t.tex', 'old');
+  const waiting: (() => void)[] = [];
+  vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+    const { text, base } = (args as { req: { params: { text: string; base: string } } }).req.params;
+    await new Promise<void>((go) => waiting.push(go));
+    if (disk.get('t.tex') !== base) throw 'changed on disk';
+    disk.set('t.tex', text);
+    return { op: 'fileSave', result: { status: 'unchanged' } };
+  });
+  workspace.openBuffer('/p/t.tex', 'old');
+  workspace.edit('one');
+  const autosave = saveOpen('/p/t.tex');
+  workspace.edit('one two');
+  const closed = useBufferManager().handleCloseBuffer('/p/t.tex');
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  waiting.shift()?.();
+  expect(await autosave).toBe(true);
+  workspace.edit('one two three');
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  waiting.shift()?.();
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  waiting.shift()?.();
+  expect(await closed).toBe(null);
+  expect(disk.get('t.tex')).toBe('one two three');
+
+  // One that fails does not stop the next.
+  workspace.openBuffer('/p/t.tex', 'stale');
+  const refused = saveOpen('/p/t.tex');
+  const next = saveOpen('/p/t.tex');
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  waiting.shift()?.();
+  await expect(refused).rejects.toBe('changed on disk');
+  disk.set('t.tex', 'stale');
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  waiting.shift()?.();
+  expect(await next).toBe(false);
 });
 
 it('quitting saves every file and closes none, and asks when one cannot be saved', async () => {
