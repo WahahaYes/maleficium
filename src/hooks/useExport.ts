@@ -23,6 +23,7 @@ import type { PreviewSource, SessionRoot } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
 import { baseName, joinPath, withExtension } from '../lib/paths';
 import { workspace } from '../lib/workspace';
+import { saveAll } from './useBufferManager';
 import { cancelRun, canCancel, startRun, type ExportRun } from '../lib/exportProgress';
 
 /** The last path segment without a `.tex` suffix, for default file names. */
@@ -154,6 +155,12 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     }
     const to = await pickFile('Export Project as Zip', stem(p.path), 'Zip archive', 'zip');
     if (!to) return;
+    // The zip holds what is on disk.
+    const [unsaved] = await saveAll();
+    if (unsaved) {
+      workspace.setStatus('export zip failed: ' + unsaved);
+      return;
+    }
     await report(
       'zip',
       writeTo(to, (overwrite) => exportZip(p.rootId, to.dest, overwrite)),
