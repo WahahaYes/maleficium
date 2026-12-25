@@ -73,6 +73,11 @@ export interface PdfDocument {
   error: string | null;
 }
 
+/** Frees what the pdf.js worker keeps of a document. */
+function release(pdf: DocLike | undefined) {
+  if (pdf && 'loadingTask' in pdf) void pdf.loadingTask.destroy().catch(() => {});
+}
+
 export function usePdfDocument({
   pdfUrl,
   source,
@@ -186,7 +191,11 @@ export function usePdfDocument({
           await yieldUi();
           setPhase('loading...');
           pdf = await openPdfSource(pdfUrl, source);
-          if (cancelled) return;
+          if (cancelled) {
+            release(pdf);
+            return;
+          }
+          release(docRef.current?.pdf);
           docRef.current = { key, pdf };
         }
         if (cancelled) return;
@@ -255,6 +264,14 @@ export function usePdfDocument({
     textLayerRef,
     visibleRef,
   ]);
+
+  useEffect(
+    () => () => {
+      release(docRef.current?.pdf);
+      docRef.current = null;
+    },
+    [docRef],
+  );
 
   return { error };
 }

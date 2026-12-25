@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { mockGetDocument } = vi.hoisted(() => ({ mockGetDocument: vi.fn() }));
 
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
-  GlobalWorkerOptions: {},
+  PDFWorker: { create: ({ port }: { port: unknown }) => ({ port }) },
   TextLayer: class FakeTextLayer {},
   getDocument: (...args: unknown[]) => mockGetDocument(...args),
 }));
@@ -98,7 +98,7 @@ describe('pdf worker load failure', () => {
     mockGetDocument.mockReturnValue({ promise: Promise.resolve({ numPages: 1 }) });
     const doc = await pdfjs.openPdfSource('/p/fig.pdf', null);
     expect(doc.numPages).toBe(1);
-    expect(mockGetDocument).toHaveBeenCalledWith({ data });
+    expect(mockGetDocument).toHaveBeenCalledWith({ data, worker: expect.anything() });
     expect(readBytes).toHaveBeenCalledWith('/p/fig.pdf');
   });
 });
