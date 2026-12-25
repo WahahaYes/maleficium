@@ -4,7 +4,8 @@
 // or by polling its stat in a project the session cannot watch: a clean buffer
 // takes the disk content quietly, a dirty one raises a conflict the user
 // resolves (reload, or keep their edits). Writes to a conflicted path are held
-// until then. That the showing file is gone is said.
+// until then. That the showing file, a preview included, is gone is said, until
+// it is back.
 
 import { useCallback, useEffect, useState } from 'react';
 import { errorText } from '../lib/errorText';
@@ -12,7 +13,7 @@ import { decideExternal, holdWrites, onSaveRefused, restamped } from '../lib/ext
 import { loadTex } from '../lib/files';
 import { fs } from '../lib/fs-provider';
 import { inTurn } from '../lib/saveOpen';
-import { workspace } from '../lib/workspace';
+import { openPaths, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
 const STAT_POLL_MS = 2000;
@@ -22,20 +23,19 @@ export function useExternalChanges() {
   const [conflicts, setConflicts] = useState<string[]>([]);
 
   const checkOne = useCallback(async (path: string) => {
-    if (!workspace.get().buffers.has(path)) return;
+    if (!openPaths(workspace.get()).includes(path)) return;
+    const stat = await fs()
+      .stat(path)
+      .catch(() => undefined);
+    const gone = 'deleted on disk: ' + path;
+    const { active, status } = workspace.get();
+    if (stat === null && active?.path === path) workspace.setStatus(gone);
+    if (stat && status === gone) workspace.setStatus('ready');
+    if (stat === null || !workspace.get().buffers.has(path)) return;
     let onDisk: string;
     try {
       onDisk = await loadTex(path);
     } catch {
-      const shows = path === workspace.get().active?.path;
-      if (
-        shows &&
-        (await fs()
-          .stat(path)
-          .catch(() => undefined)) === null
-      ) {
-        workspace.setStatus('deleted on disk: ' + path);
-      }
       return;
     }
     const now = workspace.get().buffers.get(path);
@@ -69,7 +69,7 @@ export function useExternalChanges() {
     const timer = setInterval(() => {
       if (busy) return;
       busy = true;
-      void restamped([...workspace.get().buffers.keys()], stamps)
+      void restamped(openPaths(workspace.get()), stamps)
         .then(check)
         .finally(() => {
           busy = false;

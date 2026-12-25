@@ -313,7 +313,7 @@ pub fn trash_file(
     let home = trash_home(p);
     std::fs::create_dir_all(&home).map_err(|e| format!("trash home unreachable: {}", e))?;
     let own_rel = rel_to(&p.root, &abs)?;
-    let mut own = own.changing();
+    let mut own = own.changing(p);
     // The stamp only has to be free: two deletes can share a millisecond.
     let token = (crate::now_ms()..)
         .map(|stamp| trash_name(own_rel.as_str(), stamp))
@@ -416,7 +416,7 @@ pub(crate) fn write_over(
     new: &[u8],
     kept: bool,
 ) -> Result<(), String> {
-    let mut own = own.changing();
+    let mut own = own.changing(p);
     let abs = resolve_write(p, rel)?;
     let now = read_there(&abs).map_err(|e| format!("cannot read {rel}: {e}"))?;
     if now.as_deref() != Some(new) {
@@ -433,6 +433,7 @@ pub(crate) fn write_over(
         let written = file.set_len(0).and_then(|()| file.write_all(new));
         drop(file);
         if let Err(e) = written {
+            own.mark_unknown(&abs);
             let back = resolve_write(p, rel).is_ok_and(|again| again == abs)
                 && put_back(&mut own, &abs, old, new).unwrap_or(false);
             let state = match old {
@@ -509,7 +510,7 @@ pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, S
     if !occupied(&src) {
         return Err(format!("no longer in the trash: {rel}"));
     }
-    let mut own = own.changing();
+    let mut own = own.changing(p);
     if let Some(parent) = Path::new(&rel).parent() {
         create_dirs_inside(&p.root, &mut own, parent)?;
     }
@@ -661,7 +662,7 @@ pub fn rename_path(
 ) -> Result<(), String> {
     let from = resolve_own_entry(p, old_rel.as_str())?;
     let to = resolve_entry(p, new_rel.as_str())?;
-    let mut own = own.changing();
+    let mut own = own.changing(p);
     if !respells(&from, &to) {
         check_free(&to, new_rel.as_str())?;
     }
@@ -674,7 +675,7 @@ pub fn rename_path(
 /// Create a project directory and its missing parents.
 pub fn make_dir(p: &Project, own: &OwnWrites, rel: &Utf8UnixPath) -> Result<(), String> {
     let abs = resolve_write(p, rel.as_str())?;
-    let mut own = own.changing();
+    let mut own = own.changing(p);
     std::fs::create_dir_all(&abs).map_err(|e| format!("mkdir failed: {}", e))?;
     own.mark_settled(&abs);
     Ok(())

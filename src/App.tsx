@@ -155,7 +155,7 @@ export default function App({
     closePrecheck,
     precheckPopup,
     setPrecheckPopup,
-  } = useCompile({ mainFile, setLogCollapsed });
+  } = useCompile({ mainFile, setLogCollapsed, syncOverlays });
   const save = useSaveFile({
     refreshRevisionCount: history.refreshRevisionCount,
     compileAfterSave,
@@ -326,7 +326,6 @@ export default function App({
     mainDoc,
     projectId,
     previewStamp: previewDoc?.stamp ?? null,
-    compiling: compilePhase === 'compiling',
     currentLine,
     sections: outline.sections,
   });
@@ -455,6 +454,7 @@ export default function App({
               src: article.src,
               loading: article.loading,
               error: article.error,
+              triedStamp: article.stamp,
               canLoad: mainDoc != null && pdfUrl != null,
               onLoad: articleSync.loadNow,
               anchor: articleSync.anchor,
