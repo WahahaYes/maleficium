@@ -2,9 +2,10 @@
 //
 // Owns the pdf.js import and exposes the TextLayer constructor for the
 // selectable-text overlay. Canvas is paint, DOM spans are the document.
-// Where a document's bytes come from (a URL vs a compiled main file) lives here.
+// Where a document's bytes come from (a compiled main file vs a project's file) lives here.
 import 'pdfjs-dist/web/pdf_viewer.css';
 import { outputPdfBytes } from './compile';
+import { loadPreviewBytes } from './files';
 import type { PreviewSource } from './preview-bus';
 import type {
   PDFDocumentProxy,
@@ -78,24 +79,17 @@ export type PdfDoc = PDFDocumentProxy;
 export type PdfTextContent = TextContent;
 export type PdfViewport = PageViewport;
 
-export async function openPdf(url: string): Promise<PDFDocumentProxy> {
-  const { pdfJs, workerFailed } = await getPdfJs();
-  return await Promise.race([pdfJs.getDocument({ url }).promise, workerFailed]);
-}
-
 export async function openPdfFromBytes(data: Uint8Array): Promise<PDFDocumentProxy> {
   const { pdfJs, workerFailed } = await getPdfJs();
   return await Promise.race([pdfJs.getDocument({ data }).promise, workerFailed]);
 }
 
-/**
- * Open a Preview document: a compiled main file's pdf by its source, or with
- * no source the URL itself (blob:, http(s):) via pdf.js.
- */
+/** Open the pdf at `path`: a compiled main file's by its `source`, else a project's own file. */
 export async function openPdfSource(
-  url: string,
+  path: string,
   source: PreviewSource | null,
 ): Promise<PDFDocumentProxy> {
-  if (!source) return openPdf(url);
-  return openPdfFromBytes(await outputPdfBytes(source.rootId, source.mainRel));
+  return openPdfFromBytes(
+    source ? await outputPdfBytes(source.rootId, source.mainRel) : await loadPreviewBytes(path),
+  );
 }

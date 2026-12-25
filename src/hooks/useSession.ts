@@ -8,6 +8,7 @@ import { workspace } from '../lib/workspace';
 
 let state: SessionState = new Map();
 let log: readonly LogEntry[] = [];
+let updated = false;
 const readers = new Set<() => void>();
 let listening = false;
 
@@ -23,20 +24,34 @@ function takeLog(more: readonly LogEntry[]) {
   readers.forEach((changed) => changed());
 }
 
-const hear = (e: SessionEvent) => (e.event === 'log' ? takeLog([e]) : take(e));
+function takeUpdated() {
+  updated = true;
+  readers.forEach((changed) => changed());
+}
+
+function hear(e: SessionEvent) {
+  if (e.event === 'log') takeLog([e]);
+  else if (e.event === 'updated') takeUpdated();
+  else take(e);
+}
 
 /** The first reader subscribes to the session's events, for every reader. */
 function read(changed: () => void) {
   readers.add(changed);
   if (!listening) {
     listening = true;
-    // What was logged before the events came.
+    // What was logged, and whether the app was updated, before the events came.
     const tail = { since: null, kinds: null, minLevel: null, rootId: null, max: LOG_HELD };
     subscribe(hear).then(
-      () =>
+      () => {
         request('logTail', tail).then(takeLog, (e: unknown) =>
           workspace.setStatus('could not read the log: ' + errorText(e)),
-        ),
+        );
+        request('sessionInfo', {}).then(
+          (info) => info.updated && takeUpdated(),
+          (e: unknown) => workspace.setStatus('could not look for an update: ' + errorText(e)),
+        );
+      },
       (e: unknown) => {
         listening = false;
         workspace.setStatus('no live updates from the session: ' + errorText(e));
@@ -54,6 +69,11 @@ export function useSession<T>(select: (s: SessionState) => T): T {
 /** The session's newest log entries, in order. */
 export function useSessionLog(): readonly LogEntry[] {
   return useSyncExternalStore(read, () => log);
+}
+
+/** Whether Maleficium or its engine was replaced since the app started. */
+export function useUpdated(): boolean {
+  return useSyncExternalStore(read, () => updated);
 }
 
 /** Whether the session's events reach this window. */
