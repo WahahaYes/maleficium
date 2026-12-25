@@ -5,12 +5,13 @@
 // The PDF tab is the SyncTeX bitmap view. The Article tab renders the last
 // compile's reader bundle in a sandboxed frame. Sync is
 // forward-only: the caret's section posts its anchor into the frame and the
-// bytes scroll there; the article never reports back. The Article tab loads
-// on demand, reloads by hand, and its reload stays off while a compile runs.
+// bytes scroll there; the article never reports back. While it is
+// open, the Article tab loads once for each new pdf. It also reloads by hand,
+// except during a compile.
 // The article has no pages, so only zoom carries over.
 
 import type { ComponentProps } from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
@@ -29,6 +30,7 @@ import {
   loadArticleMode,
   resolveArticleMode,
   saveArticleMode,
+  shouldLoadArticle,
   stepArticleZoom,
   type ArticleMode,
 } from '../lib/article';
@@ -46,6 +48,8 @@ export interface ArticlePaneProps {
   src: string | null;
   loading: boolean;
   error: string | null;
+  /** The preview's stamp when a load last began, whatever came of it. */
+  triedStamp: string | null;
   /** False with no compiled output to read. */
   canLoad: boolean;
   onLoad: () => void;
@@ -81,20 +85,16 @@ export default function PreviewPane({
   const [articleMode, setArticleMode] = useState<ArticleMode>(loadArticleMode);
   const appDark = useTheme().palette.mode === 'dark';
 
-  const select = (next: PreviewTab) => {
-    setTab(next);
-    // First visit loads the article; later visits keep what is shown.
-    if (
-      next === 'article' &&
-      article.canLoad &&
-      !compiling &&
-      !article.src &&
-      !article.loading &&
-      !article.error
-    ) {
-      article.onLoad();
-    }
-  };
+  const { canLoad, triedStamp, loading, onLoad } = article;
+  const loads = shouldLoadArticle(
+    tab === 'article',
+    triedStamp,
+    canLoad ? pdf.stamp : null,
+    compiling || loading,
+  );
+  useEffect(() => {
+    if (loads) onLoad();
+  }, [loads, onLoad]);
 
   return (
     <Box
@@ -119,7 +119,7 @@ export default function PreviewPane({
         <Tabs
           aria-label="Preview type"
           value={tab}
-          onChange={(_, v: PreviewTab) => select(v)}
+          onChange={(_, v: PreviewTab) => setTab(v)}
           sx={{ minHeight: 36 }}
         >
           <Tab label="PDF" value="pdf" sx={TAB_SX} />

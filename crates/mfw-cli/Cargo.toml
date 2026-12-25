@@ -21,11 +21,15 @@ mfw-papers = { path = "../mfw-papers" }
 mfw-project = { path = "../mfw-project", features = ["endpoint"] }
 anyhow = "1.0.104"
 dirs = "7.0.0"
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 rmcp = { version = "3.12.1", default-features = false, features = ["server"] }
-tokio = { version = "1.53.1", features = ["rt-multi-thread", "io-std", "io-util"] }
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "io-std", "io-util", "macros", "sync", "time"] }
+tokio-util = "0.7.19"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 mfw-service = { path = "../mfw-service", features = ["test-support"] }
 mfw-project = { path = "../mfw-project", features = ["test-support"] }
-tokio = { version = "1.53.1", features = ["macros"] }

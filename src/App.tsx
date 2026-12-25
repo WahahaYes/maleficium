@@ -13,6 +13,7 @@ import { mainFileTip } from './lib/mainFileTip';
 import { paletteCommands } from './lib/palette';
 import type { AppearancePrefs } from './lib/appearance';
 import StatusBar from './components/StatusBar';
+import UpdateBanner from './components/UpdateBanner';
 import { useExternalChanges } from './hooks/useExternalChanges';
 import { useAddInteractivePackage } from './hooks/useAddInteractivePackage';
 import { listDir1Level, TreeEntry } from './lib/files';
@@ -155,7 +156,7 @@ export default function App({
     closePrecheck,
     precheckPopup,
     setPrecheckPopup,
-  } = useCompile({ mainFile, setLogCollapsed });
+  } = useCompile({ mainFile, setLogCollapsed, syncOverlays });
   const save = useSaveFile({
     refreshRevisionCount: history.refreshRevisionCount,
     compileAfterSave,
@@ -326,7 +327,6 @@ export default function App({
     mainDoc,
     projectId,
     previewStamp: previewDoc?.stamp ?? null,
-    compiling: compilePhase === 'compiling',
     currentLine,
     sections: outline.sections,
   });
@@ -345,6 +345,7 @@ export default function App({
           />
         }
       />
+      <UpdateBanner />
       <WorkArea
         shell={shell}
         side={
@@ -455,6 +456,7 @@ export default function App({
               src: article.src,
               loading: article.loading,
               error: article.error,
+              triedStamp: article.stamp,
               canLoad: mainDoc != null && pdfUrl != null,
               onLoad: articleSync.loadNow,
               anchor: articleSync.anchor,

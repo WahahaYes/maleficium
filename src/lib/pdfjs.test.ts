@@ -69,12 +69,11 @@ describe('pdf worker load failure', () => {
   it('shares one worker between concurrent callers', async () => {
     const pdfjs = await freshPdfjs();
     const handle = pdfjs.getPdfJs();
-    const pending = pdfjs.openPdf('asset:///x.pdf');
+    const pending = pdfjs.openPdfFromBytes(new Uint8Array([1]));
     await vi.waitFor(() => expect(FakeWorker.instances.length).toBe(1));
     FakeWorker.instances[0].fireError(new Event('error'));
     await expect(handle).resolves.toBeDefined();
     await expect(pending).rejects.toThrow('pdf worker failed to load');
-    expect(mockGetDocument).toHaveBeenCalledWith({ url: 'asset:///x.pdf' });
     expect(FakeWorker.instances.length).toBe(1);
   });
 
@@ -90,11 +89,16 @@ describe('pdf worker load failure', () => {
     expect(FakeWorker.instances.length).toBe(2);
   });
 
-  it('opens when the worker loads', async () => {
+  it('opens a file of the project by its bytes, never a URL', async () => {
     const pdfjs = await freshPdfjs();
+    const data = new Uint8Array([37]);
+    const readBytes = vi.fn(async () => data);
+    const { setProviders } = await import('./fs-provider');
+    setProviders({ fs: { readBytes } as never, dialog: {} as never });
     mockGetDocument.mockReturnValue({ promise: Promise.resolve({ numPages: 1 }) });
-    const doc = await pdfjs.openPdf('https://x/y.pdf');
+    const doc = await pdfjs.openPdfSource('/p/fig.pdf', null);
     expect(doc.numPages).toBe(1);
-    expect(mockGetDocument).toHaveBeenCalledWith({ url: 'https://x/y.pdf' });
+    expect(mockGetDocument).toHaveBeenCalledWith({ data });
+    expect(readBytes).toHaveBeenCalledWith('/p/fig.pdf');
   });
 });

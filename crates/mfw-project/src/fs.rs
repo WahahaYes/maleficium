@@ -313,7 +313,7 @@ pub fn trash_file(
     let home = trash_home(p);
     std::fs::create_dir_all(&home).map_err(|e| format!("trash home unreachable: {}", e))?;
     let own_rel = rel_to(&p.root, &abs)?;
-    let mut own = own.changing();
+    let mut own = own.changing(p);
     // The stamp only has to be free: two deletes can share a millisecond.
     let token = (crate::now_ms()..)
         .map(|stamp| trash_name(own_rel.as_str(), stamp))
@@ -416,7 +416,7 @@ pub(crate) fn write_over(
     new: &[u8],
     kept: bool,
 ) -> Result<(), String> {
-    let mut own = own.changing();
+    let mut own = own.changing(p);
     let abs = resolve_write(p, rel)?;
     let now = read_there(&abs).map_err(|e| format!("cannot read {rel}: {e}"))?;
     if now.as_deref() != Some(new) {
@@ -433,6 +433,7 @@ pub(crate) fn write_over(
         let written = file.set_len(0).and_then(|()| file.write_all(new));
         drop(file);
         if let Err(e) = written {
+            own.mark_unknown(&abs);
             let back = resolve_write(p, rel).is_ok_and(|again| again == abs)
                 && put_back(&mut own, &abs, old, new).unwrap_or(false);
             let state = match old {
@@ -509,7 +510,7 @@ pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, S
     if !occupied(&src) {
         return Err(format!("no longer in the trash: {rel}"));
     }
-    let mut own = own.changing();
+    let mut own = own.changing(p);
     if let Some(parent) = Path::new(&rel).parent() {
         create_dirs_inside(&p.root, &mut own, parent)?;
     }
@@ -661,7 +662,7 @@ pub fn rename_path(
 ) -> Result<(), String> {
     let from = resolve_own_entry(p, old_rel.as_str())?;
     let to = resolve_entry(p, new_rel.as_str())?;
-    let mut own = own.changing();
+    let mut own = own.changing(p);
     if !respells(&from, &to) {
         check_free(&to, new_rel.as_str())?;
     }
@@ -674,7 +675,7 @@ pub fn rename_path(
 /// Create a project directory and its missing parents.
 pub fn make_dir(p: &Project, own: &OwnWrites, rel: &Utf8UnixPath) -> Result<(), String> {
     let abs = resolve_write(p, rel.as_str())?;
-    let mut own = own.changing();
+    let mut own = own.changing(p);
     std::fs::create_dir_all(&abs).map_err(|e| format!("mkdir failed: {}", e))?;
     own.mark_settled(&abs);
     Ok(())
@@ -702,19 +703,23 @@ pub(crate) fn mtime_ms(meta: &std::fs::Metadata) -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// What is at `rel`: none when nothing is, or when it lies outside the project.
+/// Fails when that cannot be told, as in a folder that cannot be read.
 pub fn stat_path(p: &Project, rel: &Utf8UnixPath) -> Result<Option<FileStat>, String> {
-    let Ok(abs) = inside(&p.root, Path::new(rel.as_str())) else {
-        return Ok(None);
-    };
-    match std::fs::metadata(&abs) {
-        Ok(m) => Ok(Some(FileStat {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let stat = guard::canonicalize(&p.root.join(rel.as_str())).and_then(|abs| {
+        let inside = abs.starts_with(&p.root);
+        inside.then(|| std::fs::metadata(&abs)).transpose()
+    });
+    match stat {
+        Ok(m) => Ok(m.map(|m| FileStat {
             size: m.len(),
             mtime_ms: mtime_ms(&m),
             is_file: m.is_file(),
             is_dir: m.is_dir(),
         })),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("stat failed: {}", e)),
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
+        Err(e) => Err(format!("stat failed: {rel}: {e}")),
     }
 }
 
@@ -1024,17 +1029,19 @@ mod tests {
         names.sort();
         assert_eq!(names, ["B.tex", "c.tex"]);
         // Where case tells two files apart, one never replaces the other, in
-        // a folder that cannot be listed either.
+        // a folder that cannot be listed or entered either.
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::fs::PermissionsExt;
             let sub = dir.join("sub");
             std::fs::write(sub.join("b.tex"), "lower").unwrap();
-            for mode in [0o700, 0o300] {
+            for mode in [0o700, 0o300, 0o600] {
                 std::fs::set_permissions(&sub, PermissionsExt::from_mode(mode)).unwrap();
                 let renamed = rename_path(p, own, path("sub/b.tex"), path("sub/B.tex"));
+                let stat = stat_path(p, path("sub/b.tex"));
                 std::fs::set_permissions(&sub, PermissionsExt::from_mode(0o700)).unwrap();
                 assert!(renamed.is_err(), "{mode:o}");
+                assert!(!matches!(stat, Ok(None)), "it is there: {mode:o}");
                 assert_eq!(std::fs::read(sub.join("B.tex")).unwrap(), b"hello");
             }
         }

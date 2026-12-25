@@ -12,6 +12,7 @@ use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -408,12 +409,6 @@ struct Registry {
 }
 
 impl Registry {
-    fn job(&mut self, id: &str) -> Result<&mut Job, String> {
-        self.jobs
-            .get_mut(id)
-            .ok_or_else(|| format!("unknown job: {id}"))
-    }
-
     /// Settle `id` with `outcome`, published on `bus`: it leaves its slot's
     /// running or queued place and becomes the slot's last job, dropping
     /// the one before.
@@ -455,11 +450,23 @@ impl Registry {
 }
 
 /// Jobs by id and slot. `settled` wakes polls when a job finishes.
-#[derive(Default)]
 pub(crate) struct Jobs {
     reg: Mutex<Registry>,
     settled: Condvar,
+    /// In the id of each of this session's jobs, and of no other session's.
+    nonce: String,
     next: AtomicU64,
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        Self {
+            reg: Default::default(),
+            settled: Default::default(),
+            nonce: format!("{:08x}", RandomState::new().hash_one(0) >> 32),
+            next: Default::default(),
+        }
+    }
 }
 
 impl Jobs {
@@ -469,7 +476,21 @@ impl Jobs {
     }
 
     fn next_id(&self) -> String {
-        format!("job-{}", self.next.fetch_add(1, Ordering::Relaxed) + 1)
+        let n = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("job-{}-{n}", self.nonce)
+    }
+
+    /// Why there is no job `id`: it is another session's, or nobody's.
+    fn unknown(&self, id: &str) -> String {
+        let numbered = id.strip_prefix("job-").and_then(|id| id.split_once('-'));
+        match numbered {
+            Some((nonce, _)) if nonce != self.nonce => {
+                "this job is from another Maleficium session, or from before a restart: \
+                 if you still need it, start it again here"
+                    .to_owned()
+            }
+            _ => format!("no such job: {id}"),
+        }
     }
 }
 
@@ -767,7 +788,7 @@ pub(crate) fn start(
         .map(|(_, id)| id);
     let task = Task::Compile { out, timeout_secs };
     let new = Job::new(key, task, main.clone(), actor, prechecks.clone());
-    let (job, joined) = enqueue(cx, fresh, new);
+    let (job, joined) = enqueue(cx, fresh, new)?;
     Ok(JobStarted {
         job,
         main_rel: main,
@@ -792,7 +813,7 @@ pub(crate) fn start_export(
     let key = SlotKey::Export(root_id, export.dest(p)?);
     let task = Task::Export(export);
     let new = Job::new(key, task, main_rel.to_owned(), actor, Vec::new());
-    let (job, joined) = enqueue(cx, None, new);
+    let (job, joined) = enqueue(cx, None, new)?;
     Ok(JobStarted {
         job,
         main_rel: main_rel.to_owned(),
@@ -806,10 +827,15 @@ pub(crate) fn start_export(
 /// cancelled, else the queued one when it runs the same task of the same main
 /// (a queued job of another is superseded), else queue `new` behind the
 /// running one, else start it on a worker. Returns the job and whether it was
-/// joined.
-fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
+/// joined. Fails, with the slot as it was, once the session shuts down or when
+/// no worker can start.
+fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> Result<(String, bool), String> {
     let key = new.slot.clone();
     let mut reg = cx.jobs().reg();
+    // Under the registry's lock: a job is refused here, or `shutdown` finds it.
+    if cx.exit_token().is_cancelled() {
+        return Err("Maleficium is closing".to_owned());
+    }
     let (running, queued) = {
         let slot = reg.slots.entry(key.clone()).or_default();
         (slot.running.clone(), slot.queued.clone())
@@ -819,12 +845,12 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
         .as_ref()
         .filter(|r| fresh.as_ref() == Some(*r) && job(r).is_some_and(|j| !j.cancel.is_cancelled()))
     {
-        return (r.clone(), true);
+        return Ok((r.clone(), true));
     }
     let mut superseded = None;
     if let Some(q) = queued {
         if job(&q).is_some_and(|j| j.task == new.task && j.main == new.main) {
-            return (q, true);
+            return Ok((q, true));
         }
         superseded = reg.stop(&q, "superseded", cx.bus());
         cx.jobs().settled.notify_all();
@@ -835,17 +861,19 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
     if slot.running.is_some() {
         slot.queued = Some(id.clone());
     } else {
-        slot.running = Some(id.clone());
         let first = new.run(&id, false);
         let cx = cx.clone();
-        std::thread::spawn(move || work(&cx, &key, first));
+        std::thread::Builder::new()
+            .spawn(move || work(&cx, &key, first))
+            .map_err(|e| format!("could not start a thread for {}: {e}", new.main))?;
+        slot.running = Some(id.clone());
     }
     jobs.insert(id.clone(), new);
     drop(reg);
     if let Some(entry) = superseded {
         cx.log().add(entry);
     }
-    (id, false)
+    Ok((id, false))
 }
 
 /// Run one job to its outcome, streaming its lines to `on_line`.
@@ -1007,7 +1035,7 @@ pub(crate) fn poll(
     let until = Instant::now() + Duration::from_millis(wait_ms.min(MAX_POLL_WAIT_MS));
     let mut reg = jobs.reg();
     loop {
-        let j = reg.job(job)?;
+        let j = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
         let left = until.saturating_duration_since(Instant::now());
         if j.outcome.is_some() || left.is_zero() {
             return Ok(j.record(tail));
@@ -1058,13 +1086,15 @@ pub(crate) fn outdated(
 /// running engine or converter and spawns nothing after. A settled job has
 /// "nothing to cancel".
 pub(crate) fn cancel(cx: &Service, job: &str) -> Result<(), String> {
-    let mut reg = cx.jobs().reg();
-    if reg.job(job)?.outcome.is_some() {
+    let jobs = cx.jobs();
+    let mut reg = jobs.reg();
+    let found = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
+    if found.outcome.is_some() {
         return Err(String::from("nothing to cancel"));
     }
     let stopped = reg.stop(job, "cancelled", cx.bus());
     drop(reg);
-    cx.jobs().settled.notify_all();
+    jobs.settled.notify_all();
     if let Some(entry) = stopped {
         cx.log().add(entry);
     }
@@ -1236,15 +1266,27 @@ mod tests {
     }
 
     #[test]
-    fn unknown_jobs_fail() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        assert!(poll(cx, "job-404", 0, 10).is_err());
-        assert!(cancel(cx, "job-404").is_err());
+    fn a_job_the_session_does_not_have_says_why() {
+        let [other, cx] = &[(); 2].map(|()| Service::new(ServiceConfig::scratch()));
+        let elsewhere = "this job is from another Maleficium session";
+        for (id, why) in [
+            (other.jobs().next_id(), elsewhere),
+            (cx.jobs().next_id(), "no such job"),
+            ("job-404".to_owned(), "no such job"),
+        ] {
+            let polled = poll(cx, &id, 0, 10).unwrap_err();
+            assert!(polled.starts_with(why), "{id}: {polled}");
+            assert_eq!(cancel(cx, &id), Err(polled));
+        }
     }
 
     #[test]
-    fn shutdown_without_jobs_is_a_no_op() {
-        Service::new(ServiceConfig::scratch()).shutdown();
+    fn a_session_that_shut_down_starts_no_job() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let id = scripted(cx, "closing", r#"{"compile": []}"#);
+        cx.shutdown();
+        let refused = start(cx, id, Utf8UnixPath::new("main.tex"), 5, Actor::User);
+        assert_eq!(refused.unwrap_err(), "Maleficium is closing");
     }
 
     /// How many times the fake engine ran `sub`.
@@ -1544,6 +1586,44 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .unwrap();
         (id, root)
+    }
+
+    /// A start's prechecks see what a client wrote right before it, which the
+    /// project's watcher has not told of yet.
+    #[test]
+    fn prechecks_see_the_files_as_just_written() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let (id, root) = settled(cx, "just-written");
+        let text = "\\usepackage{maleficium-interactive}";
+        std::fs::write(root.join("main.tex"), text).unwrap();
+        // The listing of a bundle without the package.
+        let cache = mfw_project::engine::cache_dir(cx.dirs());
+        let listing = cache.file_name().unwrap().to_str().unwrap();
+        let data = cache.join("bundles/data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join(format!("{listing}.index")), "article.cls 0 1\n").unwrap();
+
+        let by = &cx.attach(ClientKind::Window, "test");
+        let call = |op: &str, mut params: serde_json::Value| {
+            params["rootId"] = serde_json::json!(id);
+            crate::testing::call(by, op, params)
+        };
+        call("fileStat", serde_json::json!({"rel": "main.tex"}));
+        crate::session::last_change(cx, id).expect("it is watched");
+        let missing = || match call("compileStart", serde_json::json!({})) {
+            Response::CompileStart(started) => started.prechecks.len(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(missing(), 1);
+        let main = serde_json::json!({"mainRel": "main.tex"});
+        call("packageAddInteractive", main);
+        assert_eq!(missing(), 0, "added");
+        let sty = "maleficium-interactive.sty";
+        call("fileTrash", serde_json::json!({"rel": sty, "confirm": sty}));
+        assert_eq!(missing(), 1, "deleted");
+        let save = serde_json::json!({"rel": "main.tex", "text": "x", "base": text});
+        call("fileSave", save);
+        assert_eq!(missing(), 0, "no longer asked for");
     }
 
     /// One slot per main: with a watcher and nothing changed, a second
