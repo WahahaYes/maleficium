@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { message } from '@tauri-apps/plugin-dialog';
 import { errorText } from './errorText';
+import { workspace } from './workspace';
 
 const QUIT = 'Quit Without Saving';
 /** How long the saves may take before the user is asked. */
@@ -37,7 +38,12 @@ let restarting = false;
 /** Restart the app: the window closes as for a quit, and stays when it would. */
 export async function restart(): Promise<void> {
   restarting = true;
-  await getCurrentWindow().close();
+  try {
+    await getCurrentWindow().close();
+  } catch (e) {
+    restarting = false;
+    workspace.setStatus('could not restart: ' + errorText(e));
+  }
 }
 
 /**
