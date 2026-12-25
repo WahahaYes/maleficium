@@ -1,6 +1,8 @@
 use mfw_service::{ClientKind, Service, ServiceConfig};
+use std::io::{IsTerminal, Write};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::PageLoadEvent;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 mod article;
 mod closing;
@@ -12,6 +14,12 @@ mod window;
 /// Runs the editor window on `config` until it closes.
 pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
     let dirs = config.dirs.clone();
+    if let Err(why) = dirs.make_data() {
+        if std::io::stderr().is_terminal() {
+            anyhow::bail!(why);
+        }
+        return refuse(why);
+    }
     let service = Service::new(config);
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -41,13 +49,36 @@ pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
             eprintln!("cannot load the page again: {e}");
         }
     });
-    builder
-        .build(tauri::generate_context!())?
-        .run(move |_, event| {
-            if let tauri::RunEvent::Exit = event {
-                service.shutdown();
-            }
-        });
+    builder.build(context())?.run(move |_, event| {
+        if let tauri::RunEvent::Exit = event {
+            service.shutdown();
+        }
+    });
+    Ok(())
+}
+
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+/// Says on stderr and in a dialog why the window cannot open, and exits with 1
+/// once the dialog is closed.
+fn refuse(why: String) -> anyhow::Result<()> {
+    // The dialog says it too.
+    let _ = writeln!(std::io::stderr(), "Error: {why}");
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            app.dialog()
+                .message(why)
+                .title("Maleficium Cannot Start")
+                .kind(MessageDialogKind::Error)
+                .show(move |_| handle.exit(1));
+            Ok(())
+        })
+        .build(context())?;
+    app.run(|_, _| {});
     Ok(())
 }
 

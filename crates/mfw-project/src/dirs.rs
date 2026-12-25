@@ -45,6 +45,17 @@ impl Dirs {
     pub fn cache(&self) -> &Path {
         &self.cache
     }
+
+    /// Makes the data folder. Fails, naming it, when no file can be made in it.
+    pub fn make_data(&self) -> Result<(), String> {
+        let probe = self.data.join(format!("{}.tmp", std::process::id()));
+        std::fs::create_dir_all(&self.data)
+            .and_then(|()| File::create(&probe))
+            .map_err(|e| format!("cannot use the data folder {}: {e}", self.data.display()))?;
+        // necro-allow rust/swallowed-error: the folder takes files, and one left behind is empty
+        let _ = std::fs::remove_file(probe);
+        Ok(())
+    }
 }
 
 /// Half the SHA-256 of a canonical path: a name for the folder at `canon`.
@@ -102,9 +113,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_data_dir_holds_the_cache() {
+    fn a_data_dir_holds_the_cache_and_is_named_when_it_cannot_be_used() {
         let dirs = Dirs::under(&crate::test_scratch::dir("under"));
         assert_eq!(dirs.cache(), dirs.data().join("cache"));
+
+        dirs.make_data().unwrap();
+        assert_eq!(std::fs::read_dir(dirs.data()).unwrap().count(), 0);
+
+        let file = dirs.data().join("file");
+        std::fs::write(&file, "").unwrap();
+        let why = Dirs::under(&file).make_data().unwrap_err();
+        let named = format!("cannot use the data folder {}: ", file.display());
+        assert!(why.starts_with(&named), "{why}");
     }
 
     #[test]
