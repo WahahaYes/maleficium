@@ -39,7 +39,8 @@ pub fn run(config: ServiceConfig, host: std::io::Result<Host>) -> anyhow::Result
             commands::api::blob,
             commands::api::subscribe,
             article::article_open,
-            closing::close_heard
+            closing::close_heard,
+            closing::restart
         ])
         .on_window_event(closing::on_window_event)
         .setup(move |app| {

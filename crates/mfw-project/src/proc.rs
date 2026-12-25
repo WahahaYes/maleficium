@@ -414,7 +414,7 @@ impl Drop for Tree {
 /// What the files a host runs from looked like when it started.
 #[derive(Debug, Clone)]
 pub struct Identity {
-    files: Vec<(PathBuf, Option<Stamp>)>,
+    files: Vec<(PathBuf, Stamp)>,
 }
 
 /// Length, modification time and (on unix) inode: a rename over the file
@@ -440,21 +440,22 @@ impl Stamp {
 }
 
 impl Identity {
-    /// Stamp each of `paths` now.
+    /// Stamp each of `paths` now, but for one that cannot be read.
     pub fn record(paths: &[&Path]) -> Identity {
         Identity {
             files: paths
                 .iter()
-                .map(|p| (p.to_path_buf(), Stamp::of(p)))
+                .filter_map(|p| Some((p.to_path_buf(), Stamp::of(p)?)))
                 .collect(),
         }
     }
 
-    /// The first recorded file whose stamp differs now, or that is gone.
+    /// The first recorded file that another took the place of. One that is
+    /// missing or cannot be read now is not replaced: it may come back.
     pub fn changed(&self) -> Option<PathBuf> {
         self.files
             .iter()
-            .find(|(p, stamp)| Stamp::of(p) != *stamp)
+            .find(|(p, stamp)| Stamp::of(p).is_some_and(|now| now != *stamp))
             .map(|(p, _)| p.clone())
     }
 }
