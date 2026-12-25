@@ -299,6 +299,10 @@ it('quitting waits for a running replace, rename and delete', async () => {
   workspace.openBuffer('/p/b.tex', 'typed');
   workspace.setText('/p/b.tex', 'typed again');
   const remove = () => autosaved('/p/b.tex', ops.handleDelete('/p/b.tex'));
-  await quitDuring(remove, 'fileTrash', { token: 't' });
+  await quitDuring(remove, 'fileTrash', { token: 't' }, () => {
+    // Undo Delete brings it back.
+    expect([...disk]).toEqual([['b.tex', 'typed again']]);
+    disk.clear();
+  });
   expect([...disk]).toEqual([]);
 });
