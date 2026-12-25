@@ -102,6 +102,8 @@ pub fn run(
             let Some(host) = host.take() else { return };
             // Before the host serves, so another launch finds it open.
             if window && let Err(why) = window::open(app) {
+                // Behind the dialog, macOS may still ask for a window.
+                window::end(app);
                 return refuse(app, why);
             }
             let (shows, exits) = (app.clone(), app.clone());
