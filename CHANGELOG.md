@@ -96,6 +96,7 @@
 - **Closing a file saves it, showing or not.** A file open in another tab lost its unsaved text when it was closed, by its tab, Close Others, Close All or a switch of project. A replace in open files leaves such text.
 - **Undo Delete brings back unsaved text.** Deleting an open file dropped what was typed since its last save. The file is now saved first, and one that cannot be saved is not deleted.
 - **Quitting saves unsaved text.** Closing the window or Quit lost what was typed right before, and what a replace changed in files open in other tabs. Every open file is now saved first. Quitting also waits for a replace, rename or delete that is still running. When a file cannot be saved, the app names it and asks whether to quit without saving. It also asks when a save takes too long, or when the window does not answer. Text typed while a save was running was marked as saved and could be lost: now it is saved next. Logging out or shutting down, and on macOS Quit in the Dock, still end the app without saving.
+- **No engine is left running when Maleficium is killed.** On Linux and macOS a compile went on, with no time limit, after the app or an agent's server was killed, and after Ctrl-C during `export`. The engine now ends with the program that started it.
 - **A PDF export during a compile is a whole PDF.** It could be cut off when the engine was writing the file at that moment, or had been stopped in the middle of it. Such an export is now refused, and says what to do.
 - **A failed PDF or zip export leaves the earlier file.** An export over an earlier one emptied it first, so a full disk lost both.
 - **Coming back from an image leaves the caret where it was.** The editor went to the last jump again, or selected the last search hit again, so the next key replaced that text.
@@ -129,6 +130,7 @@
 - **A compile still running at a project switch leaves the new project alone.** Its PDF, message and warnings showed in the project opened meanwhile, which was not compiled. The new project now compiles once that run ends, and until then shows no PDF or article of another project.
 - **A save refused because the file changed on disk asks what to keep.** It could fail with only a line in the log.
 - **A cancelled compile is reported as cancelled.** A cancelled or superseded run's outcome names `cancelled` as its failure.
+- **The app does not start without a usable data folder, and names it.** It crashed, on Windows without a word and on Linux without naming the folder; on macOS it opened and could not keep its state.
 - **`maleficium --version` and `--help` print and exit.** They opened the editor window. `--version` prints the version, `--help` lists every mode, and any other unknown argument prints the usage to stderr and exits with code 2, without opening a window.
 
 ## 0.5.0 - 2026-12-04
