@@ -241,9 +241,11 @@ def shared_session(name, app, env=None):
             expect(session(agent)["pid"] == info["pid"], session(agent))
 
         with step(6, "the agent goes on once the app is closed", 60):
+            app_lives()
             close_window(window)
             code = window.wait()
-            expect(code == 0 or platform.system() == "Darwin", "the app ended with code %s" % code)
+            closed = -signal.SIGTERM if platform.system() == "Darwin" else 0
+            expect(code == closed, "the app ended with code %s" % code)
             ok, now = agent.tool("session", {"action": "info"})
             if not ok:  # the app went away with the request
                 now = session(agent)
