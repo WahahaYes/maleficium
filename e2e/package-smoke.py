@@ -22,8 +22,11 @@ Then the same checks everywhere:
      the bundled engine and looks a line up in it, there and then in the open
      window's session; the first launch opens the
      welcome project; the app outlives a killed agent, a second launch leaves
-     it to the open app, which outlives its window until the agent leaves; an engine in the middle
-     of a compile ends with the server or the app that is killed
+     it to the open app, which outlives its window until the agent leaves; a
+     launch opens the window of an app that an agent started, whose compile
+     goes on when the window closes; that app, once updated, makes way for the
+     new one; an engine in the middle of a compile ends with the server or the
+     app that is killed
   2. every run was given a data dir, and none made the app's default folders
 What it does NOT cover: how anything looks or behaves under input, and which
 window has the focus after the second launch.
@@ -117,9 +120,8 @@ def engines():
     return {pid: parent for pid, (parent, name) in processes().items() if "maleficium-engine" in name}
 
 
-def engine_ends_with(p, mcp, dir):
-    """Kill `p`, whose session `mcp` is in, while TeX loops in a compile there: its
-    engines, known by their parent before the kill, end within 10 s."""
+def start_loop(mcp, dir):
+    """Start a compile in which TeX loops: its job, once TeX runs."""
     paper = tempfile.mkdtemp(prefix="loop-", dir=dir)
     with open(os.path.join(paper, "main.tex"), "w") as f:
         f.write("\\def\\loop{\\loop}\\loop\n")
@@ -129,6 +131,13 @@ def engine_ends_with(p, mcp, dir):
     while "Running TeX" not in str(rec):
         rec = tool(mcp, "paper", action="poll", job=job, tail=5, waitMs=500)
         expect(not rec["outcome"], "compile: %s" % rec)
+    return job
+
+
+def engine_ends_with(p, mcp, dir):
+    """Kill `p`, whose session `mcp` is in, while TeX loops in a compile there: its
+    engines, known by their parent before the kill, end within 10 s."""
+    start_loop(mcp, dir)
     parent = tool(mcp, "session", action="info")["pid"]
     ours = {pid for pid, started_by in engines().items() if started_by == parent}
     expect(ours, "process %d runs no engine" % parent)
@@ -255,6 +264,20 @@ def shared_session(name, app, env=None):
         expect(session(agent)["mode"] == "window", session(agent))
         return window, agent
 
+    def ends(pid):
+        """Wait until the app `pid`, which may be no child of this process, is gone."""
+        while pid in processes():
+            expect(not late.is_set(), "the app still runs")
+            time.sleep(0.5)
+
+    def windows(mcp, wanted):
+        """Wait until the session of `mcp` has `wanted` windows, and give its info."""
+        while True:
+            now = session(mcp)
+            if sum(c["kind"] == "window" for c in now["clients"]) == wanted:
+                return now
+            time.sleep(0.5)
+
     def app_lives(window):
         expect(window.poll() is None, "the app ended with code %s" % window.returncode)
 
@@ -265,9 +288,7 @@ def shared_session(name, app, env=None):
             expect(info["mode"] == "window", info)
             compile_page(agent, paper)
             agent.close()
-            while info["pid"] in processes():
-                expect(not late.is_set(), "the app still runs")
-                time.sleep(0.5)
+            ends(info["pid"])
 
         with step(2, "the first launch opens the welcome project", 60):
             window, agent = open_app()
@@ -311,23 +332,55 @@ def shared_session(name, app, env=None):
                 code = window.wait()
                 expect(code == -signal.SIGTERM, "the app ended with code %s" % code)
             else:
-                now = session(agent)
-                while any(c["kind"] == "window" for c in now["clients"]):
-                    time.sleep(0.5)
-                    now = session(agent)
+                now = windows(agent, 0)
                 expect(now["pid"] == info["pid"], now)
             agent.close()
             if platform.system() != "Darwin":
                 code = window.wait()
                 expect(code == 0, "the app ended with code %s" % code)
 
+        with step(7, "a launch opens the window of an app that an agent started", 60):
+            agent = connect()
+            info = windows(agent, 0)
+            job = start_loop(agent, dir)
+            code = start(app).wait()
+            expect(code == 0, "exit code %s" % code)
+            now = windows(agent, 1)
+            expect(now["pid"] == info["pid"], now)
+            if platform.system() != "Darwin":
+                close_window(None)
+                now = windows(agent, 0)
+                expect(now["pid"] == info["pid"], now)
+            rec = tool(agent, "paper", action="poll", job=job, waitMs=0)
+            expect(not rec["outcome"], "the agent's compile ended with the window: %s" % rec)
+
+        if platform.system() != "Darwin":  # where the window is still open
+            with step(8, "an updated app with no window makes way once its jobs end", 60):
+                old = app[0] + ".old"
+                os.rename(app[0], old)  # which a running program allows on Windows too
+                shutil.copyfile(old, app[0])
+                shutil.copymode(old, app[0])
+                time.sleep(7)  # longer than it takes the app to notice
+                expect(info["pid"] in processes(), "the app ended under a running compile")
+                tool(agent, "paper", action="cancel", job=job)
+                ends(info["pid"])
+                os.remove(old)
+                now = session(agent)
+                expect(now["mode"] == "window" and now["pid"] != info["pid"], now)
+                info = now
+        agent.close()
+        if platform.system() == "Darwin":
+            os.kill(info["pid"], signal.SIGTERM)
+
         if platform.system() == "Linux":  # where a variable takes the display away
-            with step(7, "a killed private session takes its engine along", 60):
+            with step(9, "a killed private session takes its engine along", 60):
+                ends(info["pid"])
                 agent = connect(dict(env or os.environ, DISPLAY="", WAYLAND_DISPLAY=""))
                 expect(session(agent)["mode"] == "private", session(agent))
                 engine_ends_with(agent.p, agent, dir)
 
-        with step(8, "a killed app takes its engine along", 60):
+        with step(10, "a killed app takes its engine along", 60):
+            ends(info["pid"])
             window, agent = open_app()
             engine_ends_with(window, agent, dir)
     finally:
@@ -606,7 +659,9 @@ def linux(dir):
 
     def probes():
         shared_session("deb", ["/usr/bin/maleficium"])
-        shared_session("AppImage", [os.path.abspath(img)], env=dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1"))
+        # A copy, which the session replaces as an update does.
+        own = shutil.copy2(img, tempfile.mkdtemp(prefix="appimage-"))
+        shared_session("AppImage", [own], env=dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1"))
 
     probes_then_leaks("; ".join(l for l in (deb_leaks, app_leaks) if l) or None, probes)
 
