@@ -6,6 +6,7 @@
 //   node e2e/article-run.mjs --single <file.html> [--browser chromium|firefox|webkit]
 //
 // make test-papers exports the playground paper (tests/papers.rs) and calls this with it.
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { arg, check, finish, launch, sleep, until } from './browser.mjs';
 
@@ -293,6 +294,49 @@ const proofsOf = (page) =>
     marks.length === 6 && marks.every((m) => m.off < 4 && m.plain && m.ink && m.joined),
     JSON.stringify(marks),
   );
+  const rules = await page.evaluate(() =>
+    [...document.querySelectorAll('.ltx_p .ltx_rule')].map((rule) => {
+      const box = rule.getBoundingClientRect();
+      const { backgroundColor, color } = getComputedStyle(rule);
+      return [Math.round(box.width), Math.round(box.height), backgroundColor === color];
+    }),
+  );
+  check(
+    'a rule shows at its size in the text colour',
+    JSON.stringify(rules) === '[[152,1,true]]',
+    JSON.stringify(rules),
+  );
+  await ctx.close();
+}
+
+// ---- a listing ----
+// Its arrow downloads the listing's text.
+{
+  const { ctx, page } = await open();
+  const arrow = page.locator('.ltx_listing_data a');
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 5_000 }).catch(() => null),
+    arrow.click(),
+  ]);
+  const text = download && (await readFile(await download.path(), 'utf8'));
+  check(
+    "a listing's arrow downloads its text",
+    text === 'def double(x):\n    return 2 * x',
+    JSON.stringify(text),
+  );
+  await ctx.close();
+}
+
+// ---- widgets side by side, scripts off ----
+// Their posters and captions stay inside the figure that holds the pair.
+{
+  const { ctx, page } = await open('', { javaScriptEnabled: false });
+  const below = await page.evaluate(() => {
+    const pair = document.querySelector('.ltx_flex_figure:has([data-widget])').parentElement;
+    const bottom = (e) => e.getBoundingClientRect().bottom;
+    return Math.max(...[...pair.querySelectorAll('*')].map(bottom)) - bottom(pair);
+  });
+  check('a pair of posters stays inside its figure', below < 1, String(below));
   await ctx.close();
 }
 
