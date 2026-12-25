@@ -89,6 +89,7 @@
 
 ### Fixes
 
+- **The PDF and Article tabs stay in view.** In a pane of the default width, the Article tab's toolbar pushed both tabs out, and the button that hides the preview too while a compile ran. The toolbar now has its own row there.
 - **The Windows installer removes the old agent server and long cached paths.** Installing over 0.5.0 closes and removes `maleficium-mcp.exe`, which an agent set up with it would keep running. An uninstall with "Delete the application data" also removes cached files with very long paths.
 - **An export of a PDF older than the last compile says so.** After a failed or cancelled compile, an export still uses the last good PDF, and it reported plain success. A warning now says that the PDF, or the one behind a web page, is older than the last compile: in the status bar for a PDF, in the export report for a web page, and for agents in `warning` or `warnings`. The app and each agent's server know only of the compiles they ran themselves since they started.
 - **The preview empties when its PDF is cleaned.** It kept showing the deleted PDF, which could no longer be exported.
