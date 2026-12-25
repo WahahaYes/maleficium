@@ -89,6 +89,7 @@
 
 ### Fixes
 
+- **The checks before a compile see a file just added or changed on disk.** After Add it to the project, the compile it starts still listed the package as missing and opened the warnings over a compile that worked.
 - **The PDF and Article tabs stay in view.** In a pane of the default width, the Article tab's toolbar pushed both tabs out, and the button that hides the preview too while a compile ran. The toolbar now has its own row there.
 - **An error in a file included without `.tex` has its row in the log.** With `\input{sec/a}`, an error or warning in `sec/a.tex` had no row to click and was missing from what agents get. The same goes for the project's own `.sty` and `.cls` files.
 - **`\input{sec/a.1}` finds `sec/a.1.tex`, and `\include{sec/b.tex}` finds `sec/b.tex`.** Go to Definition on such a name found nothing, and the file was missing from the checks before a compile and from the files, references and citations agents get.
