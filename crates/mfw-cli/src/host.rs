@@ -1,0 +1,220 @@
+//! The open app's end of the endpoint. The first line of a connection says
+//! what it is: an agent's MCP messages, or a control line of another launch,
+//! which gets one line back.
+
+use std::io::{self, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use mfw_project::endpoint::{self, Listener, Stream};
+use mfw_service::Service;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::runtime::Runtime;
+use tokio::task::{JoinHandle, JoinSet};
+use tokio_util::sync::CancellationToken;
+
+use crate::mcp;
+
+/// Asks who the host is: a [`Hello`] comes back.
+pub const HELLO: &str = "HELLO";
+/// With a [`Show`] after a space, asks for the window: [`OK`] comes back when
+/// there is one to show and the app is not quitting.
+pub const SHOW: &str = "SHOW";
+pub(crate) const OK: &str = "OK";
+
+/// How many bytes the first line may have.
+pub(crate) const LONGEST_LINE: u64 = 1024 * 1024;
+/// How long a connection may take to send it.
+const FIRST_LINE: Duration = Duration::from_secs(10);
+/// How long to wait after a connection could not be accepted. The reason, such
+/// as too many open files, would come back at once.
+const PAUSE: Duration = Duration::from_secs(1);
+/// How often the endpoint is marked as in use.
+const TOUCH: Duration = Duration::from_secs(60 * 60);
+/// How long the connections get to end: an agent's calls have 2 s of it.
+const DRAIN: Duration = Duration::from_secs(4);
+/// How long the runtime then gets to drop what is left.
+const DROP: Duration = Duration::from_secs(1);
+
+/// Which app the host is.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hello {
+    pub pid: u32,
+    pub version: String,
+}
+
+/// What a launch says to have the window shown.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Show {
+    /// The desktop's permission for the window to take the focus.
+    pub token: Option<String>,
+}
+
+/// Asks for the window to be shown, and says whether there is one.
+type ShowWindow = Arc<dyn Fn(Show) -> bool + Send + Sync>;
+
+/// What a first line asks for.
+enum Line {
+    /// The line is an MCP message.
+    Mcp,
+    Hello,
+    Show(Show),
+}
+
+impl Line {
+    /// None for a line that asks for nothing known.
+    fn parse(line: &str) -> Option<Self> {
+        if line.starts_with('{') {
+            return Some(Self::Mcp);
+        }
+        if line == HELLO {
+            return Some(Self::Hello);
+        }
+        let show = line.strip_prefix(SHOW)?.strip_prefix(' ')?;
+        serde_json::from_str(show).ok().map(Self::Show)
+    }
+}
+
+/// The endpoint, held by this process, and the runtime it runs in.
+pub struct Host {
+    // Dropped before the runtime it needs.
+    listener: Listener,
+    runtime: Runtime,
+}
+
+impl Host {
+    pub(crate) fn new(runtime: Runtime, listener: Listener) -> Self {
+        Self { listener, runtime }
+    }
+
+    /// Lets agents and other launches in. An agent joins `service`; a launch
+    /// has `show` called, from any thread.
+    pub fn serve(
+        self,
+        service: Service,
+        show: impl Fn(Show) -> bool + Send + Sync + 'static,
+    ) -> Hosting {
+        let stop = CancellationToken::new();
+        let quitting = Arc::new(AtomicBool::new(false));
+        let quits = quitting.clone();
+        let show = move |asked| !quits.load(Ordering::Relaxed) && show(asked);
+        let accepting = accept(self.listener, service.clone(), Arc::new(show), stop.clone());
+        Hosting {
+            accepting: self.runtime.spawn(accepting),
+            runtime: self.runtime,
+            service,
+            quitting,
+            stop,
+        }
+    }
+}
+
+/// A host that lets connections in.
+pub struct Hosting {
+    accepting: JoinHandle<()>,
+    runtime: Runtime,
+    service: Service,
+    /// A launch gets no window that is about to close: it tries again until it
+    /// can host.
+    quitting: Arc<AtomicBool>,
+    stop: CancellationToken,
+}
+
+impl Hosting {
+    /// Ends the session: its jobs stop, the agents get the answers that are
+    /// left and are cut off, and the endpoint is free. Every step has a
+    /// deadline.
+    pub fn quit(self) {
+        self.quitting.store(true, Ordering::Relaxed);
+        // Before the agents go, since one may wait for a job.
+        self.service.shutdown();
+        self.stop.cancel();
+        let ended = async { tokio::time::timeout(DRAIN, self.accepting).await };
+        if let Err(e) = self.runtime.block_on(ended) {
+            tell(format_args!("the agents did not leave: {e}"));
+        }
+        self.runtime.shutdown_timeout(DROP);
+    }
+}
+
+/// Accepts connections until `stop`, each served in a task of its own, then
+/// waits for them to end and lets go of the endpoint.
+async fn accept(
+    mut listener: Listener,
+    service: Service,
+    show: ShowWindow,
+    stop: CancellationToken,
+) {
+    let mut connections = JoinSet::new();
+    let mut touch = tokio::time::interval(TOUCH);
+    loop {
+        tokio::select! {
+            () = stop.cancelled() => break,
+            Some(_) = connections.join_next() => {}
+            _ = touch.tick() => {
+                if let Err(e) = listener.touch() {
+                    tell(format_args!("cannot mark the endpoint as in use: {e}"));
+                }
+            }
+            accepted = listener.accept() => match accepted {
+                Ok(stream) => {
+                    let (service, show, stop) = (service.clone(), show.clone(), stop.clone());
+                    connections.spawn(async move {
+                        if let Err(e) = serve_connection(stream, &service, &*show, &stop).await {
+                            tell(format_args!("a connection ended: {e:#}"));
+                        }
+                    });
+                }
+                Err(e) => {
+                    tell(format_args!("cannot accept a connection: {e}"));
+                    stop.run_until_cancelled(tokio::time::sleep(PAUSE)).await;
+                }
+            },
+        }
+    }
+    while connections.join_next().await.is_some() {}
+}
+
+/// Serves one connection until it ends or `stop`. A client that sends no first
+/// line in time, one too long or an unknown one is cut off.
+async fn serve_connection(
+    stream: Stream,
+    service: &Service,
+    show: &(dyn Fn(Show) -> bool + Send + Sync),
+    stop: &CancellationToken,
+) -> anyhow::Result<()> {
+    let first = endpoint::read_first_line(stream, LONGEST_LINE);
+    let first = stop.run_until_cancelled(tokio::time::timeout(FIRST_LINE, first));
+    let Some(Ok(Ok((line, mut stream)))) = first.await else {
+        return Ok(());
+    };
+    match Line::parse(&line) {
+        Some(Line::Mcp) => mcp::serve(stream, service, stop).await?,
+        Some(Line::Hello) => {
+            let hello = Hello {
+                pid: std::process::id(),
+                version: env!("CARGO_PKG_VERSION").to_owned(),
+            };
+            reply(&mut stream, &serde_json::to_string(&hello)?).await?;
+        }
+        Some(Line::Show(asked)) => {
+            if show(asked) {
+                reply(&mut stream, OK).await?;
+            }
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+async fn reply(stream: &mut (impl AsyncWrite + Unpin), line: &str) -> io::Result<()> {
+    stream.write_all(format!("{line}\n").as_bytes()).await?;
+    stream.flush().await
+}
+
+/// Says so on stderr. A closed one is no reason to panic, as `eprintln` would.
+fn tell(what: std::fmt::Arguments) {
+    let _ = writeln!(io::stderr(), "{what}");
+}

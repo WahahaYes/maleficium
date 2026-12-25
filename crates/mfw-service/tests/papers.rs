@@ -244,7 +244,6 @@ fn fixture_papers() {
     let cx = Service::new(ServiceConfig {
         dirs: Dirs::new(&data, &cache),
         engine: EngineCfg::from_env(),
-        mode: mfw_service::session::SessionMode::Private,
         hosted: false,
         log: mfw_service::log::LogSink::Memory,
     });

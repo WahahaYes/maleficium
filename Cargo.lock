@@ -2164,8 +2164,10 @@ dependencies = [
  "mfw-project",
  "mfw-service",
  "rmcp",
+ "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]

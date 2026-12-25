@@ -806,10 +806,15 @@ pub(crate) fn start_export(
 /// cancelled, else the queued one when it runs the same task of the same main
 /// (a queued job of another is superseded), else queue `new` behind the
 /// running one, else start it on a worker. Returns the job and whether it was
-/// joined; fails, with the slot as it was, when no worker can start.
+/// joined. Fails, with the slot as it was, once the session shuts down or when
+/// no worker can start.
 fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> Result<(String, bool), String> {
     let key = new.slot.clone();
     let mut reg = cx.jobs().reg();
+    // Under the registry's lock: a job is refused here, or `shutdown` finds it.
+    if cx.exit_token().is_cancelled() {
+        return Err("Maleficium is closing".to_owned());
+    }
     let (running, queued) = {
         let slot = reg.slots.entry(key.clone()).or_default();
         (slot.running.clone(), slot.queued.clone())
@@ -1245,8 +1250,12 @@ mod tests {
     }
 
     #[test]
-    fn shutdown_without_jobs_is_a_no_op() {
-        Service::new(ServiceConfig::scratch()).shutdown();
+    fn a_session_that_shut_down_starts_no_job() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let id = scripted(cx, "closing", r#"{"compile": []}"#);
+        cx.shutdown();
+        let refused = start(cx, id, Utf8UnixPath::new("main.tex"), 5, Actor::User);
+        assert_eq!(refused.unwrap_err(), "Maleficium is closing");
     }
 
     /// How many times the fake engine ran `sub`.

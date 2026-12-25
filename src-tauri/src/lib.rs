@@ -1,3 +1,4 @@
+use mfw_cli::host::Host;
 use mfw_service::{ClientKind, Service, ServiceConfig};
 use std::io::{IsTerminal, Write};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -11,15 +12,21 @@ mod commands;
 mod menu;
 mod window;
 
-/// Runs the editor window on `config` until it closes.
-pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
+/// Runs the editor window on `config` until it closes. Agents share its
+/// session through `host`, and another launch shows it. Without a host, or a
+/// data folder it can use, it says why and opens nothing.
+pub fn run(config: ServiceConfig, host: std::io::Result<Host>) -> anyhow::Result<()> {
     let dirs = config.dirs.clone();
-    if let Err(why) = dirs.make_data() {
-        if std::io::stderr().is_terminal() {
-            anyhow::bail!(why);
-        }
-        return refuse(why);
-    }
+    // A host without a data folder ends here: the dialog may stay up for long,
+    // and the next launch gets the endpoint now.
+    let host = host
+        .map_err(|e| e.to_string())
+        .and_then(|host| dirs.make_data().map(|()| host));
+    let host = match host {
+        Ok(host) => host,
+        Err(why) if std::io::stderr().is_terminal() => anyhow::bail!(why),
+        Err(why) => return refuse(why),
+    };
     let service = Service::new(config);
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -49,9 +56,16 @@ pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
             eprintln!("cannot load the page again: {e}");
         }
     });
-    builder.build(context())?.run(move |_, event| {
-        if let tauri::RunEvent::Exit = event {
-            service.shutdown();
+    let app = builder.build(context())?;
+    let handle = app.handle().clone();
+    let hosting = host.serve(service, move |_| window::show_main(&handle));
+    let mut hosting = Some(hosting);
+    app.run(move |_, event| {
+        // The window closed, Quit, or a restart that was requested.
+        if let tauri::RunEvent::Exit = event
+            && let Some(hosting) = hosting.take()
+        {
+            hosting.quit();
         }
     });
     Ok(())
