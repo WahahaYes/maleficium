@@ -235,12 +235,13 @@ async fn serve_connection(stream: Stream, door: &Door) -> anyhow::Result<()> {
         Some(Line::Show(asked)) => match show(asked) {
             // A window that goes with the app is none.
             Ok(true) if !life.is_over() => reply(&mut stream, OK).await?,
-            Ok(_) => {}
-            Err(why) => {
+            Err(why) if !life.is_over() => {
                 tell(format_args!("{why}"));
                 let why = why.replace(['\r', '\n'], " ");
                 reply(&mut stream, &format!("{NO} {why}")).await?;
             }
+            // The launch tries again.
+            _ => {}
         },
         Some(Line::Hello) | None => {}
     }
