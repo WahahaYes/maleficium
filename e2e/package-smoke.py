@@ -18,8 +18,9 @@ The one smoke path for every OS. Only installing is per OS:
            System32 on PATH and the runner's Visual C++ runtime renamed aside
 Then the same checks everywhere:
   1. shared_session, on Linux for the .deb and the AppImage: an agent, the app's
-     --mcp, compiles a page with the bundled engine and looks a line up in it,
-     alone and then in the open window's session; the first launch opens the
+     --mcp, starts the app, which ends after the agent; it compiles a page with
+     the bundled engine and looks a line up in it, there and then in the open
+     window's session; the first launch opens the
      welcome project; the app outlives a killed agent, a second launch leaves
      it to the open app, which outlives its window until the agent leaves; an engine in the middle
      of a compile ends with the server or the app that is killed
@@ -99,8 +100,8 @@ def compile_page(mcp, paper):
     return root
 
 
-def engines():
-    """The engines running on this machine, whoever started them: {pid: parent's pid}."""
+def processes():
+    """What runs on this machine, whoever started it: {pid: (parent's pid, name or command)}."""
     if platform.system() == "Windows":
         row = "ForEach-Object { '{0} {1} R {2}' -f $_.ProcessId, $_.ParentProcessId, $_.Name }"
         cmd = ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | " + row]
@@ -108,7 +109,12 @@ def engines():
         cmd = ["ps", "-Awwo", "pid=,ppid=,stat=,args="]
     rows = [l.split(None, 3) for l in run(cmd, capture_output=True, text=True, errors="replace").stdout.splitlines()]
     expect(os.getpid() in {int(r[0]) for r in rows}, "the list of processes lacks this one")
-    return {int(r[0]): int(r[1]) for r in rows if "maleficium-engine" in r[-1] and not r[2].startswith("Z")}
+    return {int(r[0]): (int(r[1]), r[-1]) for r in rows if not r[2].startswith("Z")}
+
+
+def engines():
+    """The engines among them: {pid: parent's pid}."""
+    return {pid: parent for pid, (parent, name) in processes().items() if "maleficium-engine" in name}
 
 
 def engine_ends_with(p, mcp, dir):
@@ -186,7 +192,8 @@ def shared_session(name, app, env=None):
 
     def start(cmd, **kw):
         kw.setdefault("stdout", output)
-        kw.update(stderr=output, env=env, start_new_session=os.name == "posix")
+        kw["env"] = kw.get("env") or env
+        kw.update(stderr=output, start_new_session=os.name == "posix")
         p = subprocess.Popen(cmd, **kw)
         started.append(p)
         if late.is_set():
@@ -218,8 +225,8 @@ def shared_session(name, app, env=None):
             timer.cancel()
         say("%s step %d, %s: ok in %.1f s" % (name, n, what, time.monotonic() - began))
 
-    def connect():
-        mcp = McpClient(app + ["--mcp"], "smoke", popen=start)
+    def connect(env=None):
+        mcp = McpClient(app + ["--mcp"], "smoke", env=env, popen=start)
         expect(mcp.server_info["name"] == "maleficium", "serverInfo is %s" % mcp.server_info)
         return mcp
 
@@ -231,26 +238,36 @@ def shared_session(name, app, env=None):
         entries = tool(mcp, "session", action="log", **asked)["result"]
         return [((e["kind"]["type"], (e["kind"].get("what") or e["kind"]["op"])["type"]), e) for e in entries]
 
+    def sessions():
+        """How many sessions the data dir's log has the start of."""
+        with contextlib.suppress(FileNotFoundError), open(os.path.join(data, "maleficium-log", "log.jsonl")) as f:
+            return sum('"type":"session"' in l and '"type":"started"' in l for l in f)
+        return 0
+
     def open_app():
         """Start the app, and give it and an agent in its session."""
+        before = sessions()
         window = start(app)
-        agent = connect()
-        while session(agent)["mode"] != "window":  # it came before the app
+        while sessions() == before:  # an agent that came before it would start another
             app_lives(window)
-            agent.close()
-            time.sleep(0.5)
-            agent = connect()
+            time.sleep(0.2)
+        agent = connect()
+        expect(session(agent)["mode"] == "window", session(agent))
         return window, agent
 
     def app_lives(window):
         expect(window.poll() is None, "the app ended with code %s" % window.returncode)
 
     try:
-        with step(1, "a private session with no app open", 240):
+        with step(1, "an agent starts the app, which ends after it", 240):
             agent = connect()
-            expect(session(agent)["mode"] == "private", session(agent))
+            info = session(agent)
+            expect(info["mode"] == "window", info)
             compile_page(agent, paper)
             agent.close()
+            while info["pid"] in processes():
+                expect(not late.is_set(), "the app still runs")
+                time.sleep(0.5)
 
         with step(2, "the first launch opens the welcome project", 60):
             window, agent = open_app()
@@ -294,17 +311,19 @@ def shared_session(name, app, env=None):
                 code = window.wait()
                 expect(code == -signal.SIGTERM, "the app ended with code %s" % code)
             else:
-                while "window" in {c["kind"] for c in (now := session(agent))["clients"]}:
+                while "window" in [c["kind"] for c in session(agent)["clients"]]:
                     time.sleep(0.5)
-                expect(now["pid"] == info["pid"], now)
+                expect(session(agent)["pid"] == info["pid"], session(agent))
             agent.close()
             if platform.system() != "Darwin":
                 code = window.wait()
                 expect(code == 0, "the app ended with code %s" % code)
 
-        with step(7, "a killed server takes its engine along", 60):
-            agent = connect()
-            engine_ends_with(agent.p, agent, dir)
+        if platform.system() == "Linux":  # where a variable takes the display away
+            with step(7, "a killed private session takes its engine along", 60):
+                agent = connect(dict(env or os.environ, DISPLAY="", WAYLAND_DISPLAY=""))
+                expect(session(agent)["mode"] == "private", session(agent))
+                engine_ends_with(agent.p, agent, dir)
 
         with step(8, "a killed app takes its engine along", 60):
             window, agent = open_app()
