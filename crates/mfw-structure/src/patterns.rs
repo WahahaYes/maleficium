@@ -90,10 +90,10 @@ patterns! {
 
     // Engine logs.
 
-    /// A `file.tex:line: message` log line, after the engine's `error:` or
-    /// `warning:`: (1) the path, which holds a `:` only after a drive letter,
-    /// (2) the line, (3) the message.
-    LOG_FILE_LINE = r"^(?:(?:error|warning):\s+)?((?:[A-Za-z]:)?[^\s:][^:]*\.tex):(\d+):?\s*(.*)";
+    /// A `file:line: message` log line, after the engine's `error:` or
+    /// `warning:` (1), without which the file ends in `.tex`: (2) the path,
+    /// which holds a `:` only after a drive letter, (3) the line, (4) the message.
+    LOG_FILE_LINE = r"^(?:(error|warning):\s+)?((?:[A-Za-z]:)?[^\s:][^:]*):(\d+):?\s*(.*)";
     /// XeTeX font tracing's request line (`\XeTeXtracingfonts=1`, set by
     /// libertine.sty under XeTeX).
     FONT_TRACE_REQUEST = r#"^Requested font ".+" at [0-9.]+pt$"#;
