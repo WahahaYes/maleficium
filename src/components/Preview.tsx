@@ -36,7 +36,7 @@ import { useSyncLock } from '../hooks/useSyncLock';
 
 export interface PreviewProps {
   pdfUrl: string | null;
-  /** The compiled main file whose pdf this is; null when pdf.js fetches `pdfUrl` itself. */
+  /** The compiled main file whose pdf this is; null when `pdfUrl` is a file of the project. */
   source: PreviewSource | null;
   /** Which writing of the pdf it is: another one opens it again. */
   stamp: string;

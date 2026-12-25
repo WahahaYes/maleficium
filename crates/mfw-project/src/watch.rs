@@ -14,7 +14,7 @@
 //! report ends the thread once the folder it watches is no longer the one at
 //! the project's path.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,19 +61,41 @@ enum Sig {
 
 /// Expected disk state by normalized absolute path, each with the client that
 /// left it. A clone shares the record, and marks its writes as its client's.
+/// The indexes given to `new` learn of a change at its end, before the watcher
+/// tells of it.
 #[derive(Clone, Default)]
 pub struct OwnWrites {
     left: Arc<Mutex<Left>>,
+    indexes: Indexes,
     client: u64,
 }
 
 type Left = HashMap<String, (Sig, u64)>;
 
 /// The record, held while a client changes the disk and marks what it changed:
-/// the watcher judges no path meanwhile.
+/// the watcher judges no path meanwhile. The end of it has the index read what
+/// changed.
 pub struct Changing<'a> {
+    // Dropped first, so no other write waits for the index.
     left: MutexGuard<'a, Left>,
+    changed: Changed<'a>,
     client: u64,
+}
+
+/// The paths a client changed in a project, which its index reads on drop.
+struct Changed<'a> {
+    p: &'a Project<'a>,
+    indexes: &'a Indexes,
+    paths: Vec<String>,
+}
+
+impl Drop for Changed<'_> {
+    fn drop(&mut self) {
+        let Self { p, indexes, paths } = self;
+        if let Err(e) = live::touch(p, indexes, paths) {
+            eprintln!("index for {} missed {} changes: {e}", p.id, paths.len());
+        }
+    }
 }
 
 /// A project's watcher thread, which stops when this is dropped.
@@ -132,11 +154,19 @@ fn sig_of(path: &Path) -> Sig {
 }
 
 impl OwnWrites {
+    /// An empty record, whose writes `indexes` learn of.
+    pub fn new(indexes: &Indexes) -> Self {
+        Self {
+            indexes: indexes.clone(),
+            ..Self::default()
+        }
+    }
+
     /// The same record, for what `client` writes.
     pub fn by(&self, client: u64) -> Self {
         Self {
-            left: self.left.clone(),
             client,
+            ..self.clone()
         }
     }
 
@@ -144,11 +174,16 @@ impl OwnWrites {
         self.left.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Taken before the checks that a change to the disk rests on, and held until
-    /// the change is marked.
-    pub fn changing(&self) -> Changing<'_> {
+    /// Taken before the checks that a change to `p` on disk rests on, and held
+    /// until the change is marked.
+    pub fn changing<'a>(&'a self, p: &'a Project<'a>) -> Changing<'a> {
         Changing {
             left: self.left(),
+            changed: Changed {
+                p,
+                indexes: &self.indexes,
+                paths: Vec::new(),
+            },
             client: self.client,
         }
     }
@@ -182,6 +217,12 @@ impl OwnWrites {
 impl Changing<'_> {
     fn mark(&mut self, abs: &Path, sig: Sig) {
         self.left.insert(key_of(abs), (sig, self.client));
+        self.mark_unknown(abs);
+    }
+
+    /// We changed `abs`, and what it holds now is not for us to say.
+    pub(crate) fn mark_unknown(&mut self, abs: &Path) {
+        self.changed.paths.push(abs.to_string_lossy().into_owned());
     }
 
     /// We wrote `bytes` to `abs`.
@@ -416,9 +457,9 @@ fn process_batch(
         return missed;
     }
     // Every change, hidden ones included, is what the disk now holds.
-    let abs: Vec<String> = order
-        .iter()
-        .chain(&quiet)
+    let changed: BTreeSet<_> = order.iter().chain(&quiet).collect();
+    let abs: Vec<String> = changed
+        .into_iter()
         .map(|rel| root.join(rel).to_string_lossy().into_owned())
         .collect();
     if let Err(e) = live::touch(p, indexes, &abs) {
@@ -527,7 +568,7 @@ mod tests {
         let abs = dir.join("a.tex");
         // A save's echoes are suppressed however many arrive.
         std::fs::write(&abs, "mine").unwrap();
-        s.own.changing().mark_written(&abs, b"mine");
+        s.own.changing(p).mark_written(&abs, b"mine");
         assert!(s.is_echo(&abs));
         assert!(s.is_echo(&abs));
         // An external edit right after it is reported, and the record is
@@ -538,7 +579,7 @@ mod tests {
         assert!(!s.is_echo(&abs));
         // One checked in the middle of a write is judged once that is marked.
         let own = s.own.by(7);
-        let mut changing = own.changing();
+        let mut changing = own.changing(p);
         std::fs::write(&abs, "mo").unwrap();
         let (checks, checking) = mpsc::channel();
         let writer = std::thread::scope(|on| {
@@ -558,13 +599,13 @@ mod tests {
         assert!(!s.is_echo(&dir.join("b.tex")));
         // A removal matches an absent path only.
         let old = dir.join("old.tex");
-        s.own.changing().mark_removed(&old);
+        s.own.changing(p).mark_removed(&old);
         assert!(s.is_echo(&old));
         std::fs::write(&old, "recreated elsewhere").unwrap();
         assert!(!s.is_echo(&old));
         // A settled path is recorded from what the disk holds.
         std::fs::write(dir.join("new.tex"), "moved content").unwrap();
-        s.own.changing().mark_settled(&dir.join("new.tex"));
+        s.own.changing(p).mark_settled(&dir.join("new.tex"));
         assert!(s.is_echo(&dir.join("new.tex")));
         // A rename that only changes letter case is an echo under both names,
         // though the old one may still open the file. An edit after it is not.
