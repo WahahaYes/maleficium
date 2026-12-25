@@ -27,6 +27,13 @@ pub struct MainOutputs {
     pub pdf_name: String,
 }
 
+impl MainOutputs {
+    /// The main file's canonical path.
+    pub fn main(&self) -> PathBuf {
+        self.dir.join(&self.main_file)
+    }
+}
+
 /// Derive the outputs of a canonical main-file path, under the cache dir.
 pub fn main_outputs(cache: &Path, main_canon: &Path) -> Result<MainOutputs, String> {
     let dir = main_canon

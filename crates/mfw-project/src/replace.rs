@@ -91,8 +91,9 @@ pub fn preview(
 }
 
 /// Apply a previewed plan. Files named in `keep_open` are not written: their
-/// new text comes back in `edits` for the caller's open buffers. Every file,
-/// written or not, is in the returned history batch.
+/// new text comes back in `edits` for the caller's open buffers. Refused when
+/// another is one of `unsaved`, the files somebody has unsaved text of. Every
+/// file, written or not, is in the returned history batch.
 pub fn apply(
     p: &Project,
     indexes: &Indexes,
@@ -100,6 +101,7 @@ pub fn apply(
     plans: &Plans,
     token: &str,
     keep_open: &[Utf8UnixPathBuf],
+    unsaved: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceApplied, String> {
     let held = {
         let mut plans = plans.held();
@@ -141,7 +143,7 @@ pub fn apply(
             .open(&abs)
             .and_then(|mut file| file.read_to_end(&mut disk))
             .map_err(|e| format!("nothing replaced, cannot write {}: {e}", f.file.rel))?;
-        if disk != f.before.as_bytes() {
+        if disk != f.before.as_bytes() || unsaved.contains(&f.file.rel) {
             stale.push(f.file.rel.to_string());
         }
         targets.push(f);
@@ -257,7 +259,8 @@ mod tests {
         }
 
         fn apply(&self, token: &str, open: &[Utf8UnixPathBuf]) -> Result<ReplaceApplied, String> {
-            apply(&self.p, &self.indexes, &self.own, &self.plans, token, open)
+            let (p, plans) = (&self.p, &self.plans);
+            apply(p, &self.indexes, &self.own, plans, token, open, &[])
         }
 
         fn undo(&self, batch: &str, open: &[Utf8UnixPathBuf]) -> Result<ReplaceUndone, String> {

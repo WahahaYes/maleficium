@@ -5,11 +5,11 @@ use crate::api::BufferSyncParams;
 use crate::compile::JobOutcome;
 use crate::log::{FileOp, Log, LogEntry, LogKind, SessionWhat};
 use crate::{Actor, ClientKind, Service};
-use mfw_project::fs::read_bytes;
+use mfw_project::fs::{read_bytes, rel_to};
 use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
 use mfw_project::proc::Identity;
 use mfw_project::watch::{self, WatchEvent, Watching};
-use mfw_project::{Project, RootId, live};
+use mfw_project::{Project, RootId, guard, live};
 use mfw_structure::CompileLine;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -336,16 +336,23 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
     })
 }
 
-/// Tell the clients which pdf `main` (canonical) of `root`, compiled into
-/// `out`, has now.
-pub(crate) fn output_changed(cx: &Service, root: RootId, main: &Utf8UnixPath, out: &MainOutputs) {
-    match output_stamp(out) {
-        Ok(stamp) => cx.bus().publish(&SessionEvent::OutputChanged {
-            root,
-            main: main.to_owned(),
-            stamp,
-        }),
-        Err(e) => eprintln!("the outputs of {main} were not looked at: {e}"),
+/// Tell the clients which pdf the main file of `out` has now, in every open
+/// project that holds it.
+pub(crate) fn output_changed(cx: &Service, out: &MainOutputs) {
+    let path = out.main();
+    let stamp = match output_stamp(out) {
+        Ok(stamp) => stamp,
+        Err(e) => return eprintln!("the outputs of {} were not looked at: {e}", path.display()),
+    };
+    let open: Vec<RootId> = cx.projects().keys().copied().collect();
+    for root in open {
+        if let Ok(p) = cx.project(root)
+            && let Ok(main) = rel_to(p.root(), &path)
+        {
+            let stamp = stamp.clone();
+            cx.bus()
+                .publish(&SessionEvent::OutputChanged { root, main, stamp });
+        }
     }
 }
 
@@ -494,11 +501,12 @@ impl Bus {
 }
 
 /// A client's unsaved text of a file. The index shows a file's last one.
-#[derive(Clone)]
 pub(crate) struct Overlay {
     client: u64,
     root: RootId,
     rel: Utf8UnixPathBuf,
+    /// The file's canonical path, by which other projects that hold it know it.
+    path: PathBuf,
     text: String,
 }
 
@@ -510,7 +518,8 @@ fn newest(all: &[Overlay], root: RootId, rel: &Utf8UnixPath) -> Option<String> {
 /// Lay `client`'s text over a file, or lift it (no text), which shows the
 /// text laid before it again.
 pub(crate) fn sync_buffer(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
-    let (root, rel) = (p.root_id, p.rel.into());
+    let (root, rel) = (p.root_id, Utf8UnixPathBuf::from(p.rel));
+    let path = guard::resolved(&cx.project(root)?.root().join(rel.as_str()));
     let mut all = cx.overlays();
     all.retain(|o| (o.client, o.root, &o.rel) != (client, root, &rel));
     let shown = p.text.clone().or_else(|| newest(&all, root, &rel));
@@ -519,6 +528,7 @@ pub(crate) fn sync_buffer(cx: &Service, p: BufferSyncParams, client: u64) -> Res
         client,
         root,
         rel,
+        path,
         text,
     }));
     Ok(())
@@ -536,13 +546,13 @@ pub(crate) fn release(cx: &Service, client: u64, root: Option<RootId>) {
     }
 }
 
-/// The files of `p` with a text that is not, byte for byte, what the disk
-/// holds. One that cannot be read counts.
+/// The files of `p` with a text, laid in any project, that is not, byte for
+/// byte, what the disk holds. One that cannot be read counts.
 pub(crate) fn unsaved(cx: &Service, p: &Project) -> Vec<Utf8UnixPathBuf> {
-    let here = |o: &&Overlay| o.root == p.id();
-    let mut texts: Vec<_> = cx.overlays().iter().filter(here).cloned().collect();
-    texts.retain(|o| read_bytes(p, &o.rel).ok().as_deref() != Some(o.text.as_bytes()));
-    let rels: BTreeSet<_> = texts.into_iter().map(|o| o.rel).collect();
+    let here = |o: &Overlay| Some((rel_to(p.root(), &o.path).ok()?, o.text.clone()));
+    let mut texts: Vec<_> = cx.overlays().iter().filter_map(here).collect();
+    texts.retain(|(rel, text)| read_bytes(p, rel).ok().as_deref() != Some(text.as_bytes()));
+    let rels: BTreeSet<_> = texts.into_iter().map(|(rel, _)| rel).collect();
     rels.into_iter().collect()
 }
 
@@ -878,6 +888,106 @@ mod tests {
         let gone = ["main.tex", "other.tex"].map(|main| (main.to_owned(), None));
         assert_eq!(heard, gone, "cleaned");
         assert!(left("ch/deep.tex").is_some());
+    }
+
+    /// A file is one file, whichever project names it: here one of a folder that
+    /// is open as a project and of the project around it. Each says that the
+    /// other has unsaved text of it, and replaces nothing under that. Clients
+    /// hear of its pdf in both, and an export from one knows how the last compile
+    /// from the other ended.
+    #[test]
+    fn projects_that_overlap_share_their_files() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let dir = &folder("session-overlap");
+        let paper = &dir.join("paper");
+        std::fs::create_dir_all(paper).unwrap();
+        std::fs::write(paper.join("main.tex"), "old").unwrap();
+        let pdf = json!({"path": "{outdir}/main.pdf", "text": "%PDF%%EOF"});
+        let script = format!(
+            "{}\n{}",
+            json!({"compile": [{"write": pdf}]}),
+            json!({"compile": [{"exit": 1}]})
+        );
+        std::fs::write(paper.join("fake-engine.jsonl"), script).unwrap();
+        let (window, agent) = (
+            cx.attach(ClientKind::Window, "window"),
+            cx.attach(ClientKind::Agent, "agent"),
+        );
+        let events = window.subscribe();
+        let inner = (&window, open(&window, paper).root_id, "main.tex");
+        let outer = (&agent, open(&agent, dir).root_id, "paper/main.tex");
+
+        type Named<'a> = (&'a Attached, RootId, &'a str);
+        let lay = |(by, id, rel): Named, text: Option<&str>| {
+            call(
+                by,
+                "bufferSync",
+                json!({"rootId": id, "rel": rel, "text": text}),
+            );
+        };
+        let unsaved = |(_, id, _): Named| super::unsaved(cx, &cx.project(id).unwrap());
+        for (typing, other) in [(inner, outer), (outer, inner)] {
+            lay(typing, Some("old, unsaved"));
+            assert_eq!(unsaved(typing), [typing.2]);
+            assert_eq!(unsaved(other), [other.2]);
+            let (by, id, rel) = other;
+            let plan = json!({"rootId": id, "query": {"pattern": "old"}, "replacement": "new"});
+            let Response::ReplacePreview(plan) = call(by, "replacePreview", plan) else {
+                panic!("no plan");
+            };
+            let apply = json!({"rootId": id, "token": plan.token});
+            let why = try_call(by, "replaceApply", apply).unwrap_err();
+            assert!(
+                why.contains("unsaved in an editor") && why.contains(rel),
+                "{why}"
+            );
+            let kept = std::fs::read_to_string(paper.join("main.tex")).unwrap();
+            assert_eq!(kept, "old");
+            lay(typing, None);
+            assert!(unsaved(other).is_empty());
+        }
+        // A link inside the project leads to the same file.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("paper", dir.join("link")).unwrap();
+            lay((outer.0, outer.1, "link/main.tex"), Some("x"));
+            assert_eq!(unsaved(inner), [inner.2]);
+            assert_eq!(unsaved(outer), [outer.2]);
+            lay((outer.0, outer.1, "link/main.tex"), None);
+        }
+
+        let compile = |(by, id, rel): Named| {
+            let start = json!({"rootId": id, "mainRel": rel});
+            let Response::CompileStart(started) = call(by, "compileStart", start) else {
+                panic!("not started");
+            };
+            call(by, "jobPoll", json!({"job": started.job, "waitMs": 60_000}));
+        };
+        // The projects told of the pdf, by the main file's path there, and
+        // whether there is one.
+        let told = || {
+            let pdfs = events.try_iter().filter_map(|event| match event {
+                SessionEvent::OutputChanged { root, main, stamp } => {
+                    Some(((root, main.to_string()), stamp.is_some()))
+                }
+                _ => None,
+            });
+            pdfs.collect::<BTreeMap<_, _>>()
+        };
+        let both = |pdf| BTreeMap::from([inner, outer].map(|(_, id, rel)| ((id, rel.into()), pdf)));
+        compile(outer);
+        assert_eq!(told(), both(true));
+        compile(outer);
+        let dest = folder("session-overlap-out").join("a.pdf");
+        let export = json!({"rootId": inner.1, "mainRel": inner.2, "dest": dest});
+        let Response::ExportPdf(exported) = call(&window, "exportPdf", export) else {
+            panic!("not exported");
+        };
+        assert!(exported.warning.is_some(), "the last compile failed");
+        told();
+        let clean = json!({"rootId": outer.1, "mainRel": outer.2});
+        call(&agent, "outputsClean", clean);
+        assert_eq!(told(), both(false));
     }
 
     /// Once the engine is replaced no compile runs. The clients hear of it

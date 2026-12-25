@@ -79,7 +79,7 @@ fn a_failed_write_keeps_the_old_text() {
         };
         let plan = replace::preview(p, indexes, plans, &q, &"y".repeat(2_000), None).unwrap();
         assert_eq!(plan.files.len(), 2);
-        replace::apply(p, indexes, own, plans, &plan.token, &[]).unwrap_err()
+        replace::apply(p, indexes, own, plans, &plan.token, &[], &[]).unwrap_err()
     };
     let e = replace();
     assert!(

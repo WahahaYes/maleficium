@@ -13,6 +13,7 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -232,7 +233,7 @@ pub struct JobStarted {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum SlotKey {
     Compile(RootId, Utf8UnixPathBuf),
-    Export(RootId, std::path::PathBuf),
+    Export(RootId, PathBuf),
 }
 
 impl SlotKey {
@@ -388,21 +389,21 @@ impl Job {
 }
 
 /// One slot's jobs: the running one, the one queued behind it, and the last
-/// [`FINISHED_KEPT`] that finished, oldest first. A compile slot
-/// keeps when the pdf its last compile that ran left was written, and whether
-/// that compile succeeded.
+/// [`FINISHED_KEPT`] that finished, oldest first.
 #[derive(Default)]
 struct Slot {
     running: Option<String>,
     queued: Option<String>,
     finished: VecDeque<String>,
-    left: Option<(SystemTime, bool)>,
 }
 
 #[derive(Default)]
 struct Registry {
     jobs: HashMap<String, Job>,
     slots: HashMap<SlotKey, Slot>,
+    /// By a main file's canonical path, when the pdf that its last compile that
+    /// ran left was written, and whether that compile succeeded.
+    left: HashMap<PathBuf, (SystemTime, bool)>,
 }
 
 impl Registry {
@@ -860,7 +861,7 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> Result<(String, boo
         superseded = reg.stop(&q, "superseded", cx.bus());
         cx.jobs().settled.notify_all();
     }
-    let Registry { jobs, slots } = &mut *reg;
+    let Registry { jobs, slots, .. } = &mut *reg;
     let slot = slots.entry(key.clone()).or_default();
     let id = cx.jobs().next_id();
     if slot.running.is_some() {
@@ -897,7 +898,7 @@ fn run_task(
             let r = cx.project(root_id).and_then(|p| {
                 let main = &structure::main_of(&p, main)?;
                 let (mut b, written) = export.run(&p, cx.engine(), main, cancel)?;
-                if outdated(cx, root_id, main, written) {
+                if outdated(cx, &p, main, written) {
                     let kind = BundleWarningKind::EarlierCompile;
                     let message = format!("the compiled PDF behind this page is older than the last compile of {main}: the text is from the source as it is now, and the rest may not match it");
                     b.warnings.insert(0, BundleWarning { kind, message });
@@ -953,7 +954,7 @@ fn work(cx: &Service, key: &SlotKey, first: Run) {
     }
 }
 
-/// The compile sequence under the outputs flock of `(root, main)`. Waiting
+/// The compile sequence under the outputs flock of the main file. Waiting
 /// for it is cancellable.
 fn locked(
     cx: &Service,
@@ -976,19 +977,17 @@ fn locked(
     };
     let outcome = sequence(cx, root_id, main, out, cancel, on_line);
     let pdf = out.outdir.join(&out.pdf_name);
-    let left = std::fs::metadata(&pdf).and_then(|m| m.modified());
-    let key = SlotKey::Compile(root_id, main.to_owned());
-    if let Ok(left) = left
-        && let Some(slot) = cx.jobs().reg().slots.get_mut(&key)
-    {
-        slot.left = Some((left, outcome.status == JobStatus::Success));
+    if let Ok(written) = std::fs::metadata(&pdf).and_then(|m| m.modified()) {
+        let left = (written, outcome.status == JobStatus::Success);
+        cx.jobs().reg().left.insert(out.main(), left);
     }
-    crate::session::output_changed(cx, root_id, main, out);
+    crate::session::output_changed(cx, out);
     outcome
 }
 
 /// Remove the outputs of `main_rel`, which go with those of every main file in
-/// its folder, and tell the clients of each one compiled here. How many files went.
+/// its folder, and tell the clients of each one whose pdf a compile here left.
+/// How many files went.
 pub(crate) fn clean(
     cx: &Service,
     root_id: RootId,
@@ -996,24 +995,14 @@ pub(crate) fn clean(
 ) -> Result<usize, String> {
     let p = &cx.project(root_id)?;
     let main = structure::main_of(p, main_rel)?;
-    let dir = outputs::outputs_of(p, &main)?.dir;
+    let out = outputs::outputs_of(p, &main)?;
     let removed = outputs::clean_outputs(p, &main)?;
-    let mut mains: BTreeSet<_> = cx
-        .jobs()
-        .reg()
-        .slots
-        .keys()
-        .filter_map(|key| match key {
-            SlotKey::Compile(root, m) if *root == root_id => Some(m.clone()),
-            _ => None,
-        })
-        .filter(|m| m.parent() == main.parent())
-        .collect();
-    mains.insert(main);
+    let mut mains = BTreeSet::from([out.main()]);
+    let beside = |m: &&PathBuf| m.parent() == Some(&out.dir);
+    mains.extend(cx.jobs().reg().left.keys().filter(beside).cloned());
     for main in mains {
-        let file = dir.join(main.file_name().unwrap_or_default());
-        let out = outputs::main_outputs(cx.dirs().cache(), &file)?;
-        crate::session::output_changed(cx, root_id, &main, &out);
+        let out = outputs::main_outputs(cx.dirs().cache(), &main)?;
+        crate::session::output_changed(cx, &out);
     }
     Ok(removed)
 }
@@ -1061,18 +1050,21 @@ pub(crate) fn last_outcome(
 }
 
 /// Whether the pdf an export read, last written at `written`, is older than
-/// this session's last compile of `main` (canonical) that ran: that compile
-/// left a newer one, or left this one and did not succeed.
+/// this session's last compile of `main` (canonical) that ran, from whichever
+/// project: that compile left a newer one, or left this one and did not succeed.
 pub(crate) fn outdated(
     cx: &Service,
-    root_id: RootId,
+    p: &Project,
     main: &Utf8UnixPath,
     written: Option<SystemTime>,
 ) -> bool {
-    let reg = cx.jobs().reg();
-    let slot = reg.slots.get(&SlotKey::Compile(root_id, main.to_owned()));
-    slot.and_then(|s| s.left)
-        .zip(written)
+    let left = cx
+        .jobs()
+        .reg()
+        .left
+        .get(&p.root().join(main.as_str()))
+        .copied();
+    left.zip(written)
         .is_some_and(|((left, succeeded), written)| {
             written < left || (written == left && !succeeded)
         })

@@ -576,7 +576,7 @@ fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<Exported, String> {
     let project = &cx.project(p.root_id)?;
     let main = structure::main_of(project, &p.main_rel)?;
     let (mut exported, written) = export::pdf(project, &main, &p.dest, p.overwrite)?;
-    exported.warning = outdated(cx, p.root_id, &main, written)
+    exported.warning = outdated(cx, project, &main, written)
         .then(|| format!("this PDF is older than the last compile of {main}"));
     Ok(exported)
 }
@@ -742,13 +742,15 @@ fn replace_apply(
     p: ReplaceApplyParams,
     client: u64,
 ) -> Result<ReplaceApplied, String> {
+    let project = &cx.project(p.root_id)?;
     replace::apply(
-        &cx.project(p.root_id)?,
+        project,
         cx.indexes(),
         &cx.owns().by(client),
         cx.plans(),
         &p.token,
         &paths(p.keep_open),
+        &crate::session::unsaved(cx, project),
     )
 }
 
