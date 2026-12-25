@@ -204,17 +204,10 @@ fn project(p: &Project, watch: Watch) -> ProjectInfo {
 /// only its first. The project opens with the first ref of all. An open also
 /// starts a watcher again that ended or could not start.
 pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) -> Watch {
-    let path = p.root().to_string_lossy().into_owned();
     let (starting, opened) = {
         let mut projects = cx.projects();
         let opened = !projects.contains_key(&p.id());
-        let open = projects.entry(p.id()).or_insert_with(|| {
-            cx.bus().publish(&SessionEvent::ProjectOpened {
-                root: p.id(),
-                path: path.clone(),
-            });
-            Open::default()
-        });
+        let open = projects.entry(p.id()).or_default();
         let refs = open.refs.entry(client).or_default();
         if opens || *refs == 0 {
             *refs += 1;
@@ -226,6 +219,7 @@ pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) -> Watch
         (open.starting.clone(), opened)
     };
     if opened {
+        let path = p.root().to_string_lossy().into_owned();
         let what = SessionWhat::ProjectOpened { path };
         cx.log().add(LogEntry::session(Some(p.id()), what));
     }
@@ -396,14 +390,8 @@ impl Updates {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum SessionEvent {
-    ProjectOpened {
-        root: RootId,
-        path: String,
-    },
     /// The session let go of a project that no client held any more.
-    ProjectClosed {
-        root: RootId,
-    },
+    ProjectClosed { root: RootId },
     /// The user chose the project's main file, or the chosen one was renamed.
     MainChanged {
         root: RootId,
@@ -427,9 +415,7 @@ pub enum SessionEvent {
     },
     /// The file at `path`, Maleficium or its engine, was replaced: nothing
     /// runs until a restart. Comes once.
-    Updated {
-        path: String,
-    },
+    Updated { path: String },
     /// A job of `main` in `root` moved on.
     Job {
         job: String,
