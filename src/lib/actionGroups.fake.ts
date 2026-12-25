@@ -12,6 +12,7 @@ export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
     shrinkSelection: vi.fn(),
   };
   const g = {
+    app: { quit: vi.fn() },
     active: { path: '/p/a.tex', inProject: true, root: '/p', ...over },
     shell: {
       setPreset: vi.fn(),

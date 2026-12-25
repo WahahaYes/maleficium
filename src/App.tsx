@@ -31,6 +31,7 @@ import { errorText } from './lib/errorText';
 import { historyAvailability } from './lib/history.view';
 import { useExport } from './hooks/useExport';
 import { buildMenus, runCommand, type MenuContext } from './lib/commands';
+import { quit } from './lib/quit.tauri';
 import type { ActionGroups } from './lib/actionGroups';
 import { FileHistory } from './lib/file-history';
 import { useProjectReplace } from './hooks/useProjectReplace';
@@ -261,6 +262,7 @@ export default function App({
     recentProjects,
   };
   const actionGroups: ActionGroups = {
+    app: { quit },
     active: { path: fileName, inProject: isProjectFile(fileName), root },
     shell,
     appearance: { setTheme: onThemeMode, setDensity: onDensityMode },
