@@ -8,6 +8,8 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
   getDocument: (...args: unknown[]) => mockGetDocument(...args),
 }));
 
+const destroy = vi.fn(async () => {});
+
 type ErrorListener = (e: Event) => void;
 
 // The module worker's load failure: constructed, then a bare 'error'.
@@ -48,11 +50,19 @@ async function freshPdfjs() {
 beforeEach(() => {
   vi.stubGlobal('Worker', FakeWorker);
   mockGetDocument.mockReset();
-  mockGetDocument.mockReturnValue({ promise: new Promise(() => {}) });
+  destroy.mockClear();
+  mockGetDocument.mockReturnValue({ promise: new Promise(() => {}), destroy });
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('frees a file that does not open', async () => {
+  const pdfjs = await freshPdfjs();
+  mockGetDocument.mockReturnValue({ promise: Promise.reject(new Error('not a PDF')), destroy });
+  await expect(pdfjs.openPdfFromBytes(new Uint8Array([1]))).rejects.toThrow('not a PDF');
+  expect(destroy).toHaveBeenCalledOnce();
 });
 
 describe('pdf worker load failure', () => {
