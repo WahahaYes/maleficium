@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useMemo } from 'react';
-import { anchorForLine, shouldRefreshArticle } from '../lib/article';
+import { useCallback, useMemo } from 'react';
+import { anchorForLine } from '../lib/article';
 import type { PreviewSource } from '../lib/preview-bus';
 import { useArticle } from './useArticle';
 
-// The Article tab kept in step with the project: reloads after a newer
-// compile and follows the caret's section.
+// The Article tab's page for the project's main file, and the caret's section
+// in it.
 export function useArticleSync({
   mainDoc,
   projectId,
   previewStamp,
-  compiling,
   currentLine,
   sections,
 }: {
@@ -18,23 +17,12 @@ export function useArticleSync({
   projectId: string | null;
   /** The preview's stamp: each new pdf has its own. */
   previewStamp: string | null;
-  compiling: boolean;
   currentLine: number;
   /** The active buffer's outline sections. */
   sections: { line: number; title: string }[];
 }) {
-  // The Article tab's bytes: loaded on demand, reloaded by hand.
   const article = useArticle(projectId);
-  const { src, stamp, load, anchors } = article;
-  // Auto-refresh: when the article is not of the pdf the preview shows,
-  // reload it. Never loads on its own: the first visit stays manual (see
-  // shouldRefreshArticle).
-  useEffect(() => {
-    if (!mainDoc) return;
-    if (shouldRefreshArticle(src, stamp, previewStamp, compiling)) {
-      void load(mainDoc.rootId, mainDoc.mainRel, previewStamp);
-    }
-  }, [mainDoc, previewStamp, compiling, src, stamp, load]);
+  const { load, anchors } = article;
   const loadNow = useCallback(() => {
     if (mainDoc) void load(mainDoc.rootId, mainDoc.mainRel, previewStamp);
   }, [mainDoc, load, previewStamp]);

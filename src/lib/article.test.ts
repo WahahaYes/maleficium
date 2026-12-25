@@ -3,13 +3,12 @@ import {
   ARTICLE_SANDBOX,
   anchorForLine,
   anchorMatchesSection,
-  articleAvailable,
   articleModeMessage,
   articleScrollMessage,
   articleZoomLabel,
   clampArticleZoom,
   resolveArticleMode,
-  shouldRefreshArticle,
+  shouldLoadArticle,
   stepArticleZoom,
 } from './article';
 
@@ -71,27 +70,20 @@ describe('editor-to-article anchor sync', () => {
   });
 });
 
-describe('article availability', () => {
-  it('needs bytes and no running compile', () => {
-    expect(articleAvailable('<html></html>', false)).toBe(true);
-    expect(articleAvailable(null, false)).toBe(false);
-    expect(articleAvailable('', false)).toBe(false);
-    expect(articleAvailable('<html></html>', true)).toBe(false);
+describe('article loading', () => {
+  it.each<[string, Parameters<typeof shouldLoadArticle>]>([
+    ['nothing was tried yet', [true, null, 'a', false]],
+    ['the last try was of another pdf', [true, 'a', 'b', false]],
+  ])('loads when %s', (_label, args) => {
+    expect(shouldLoadArticle(...args)).toBe(true);
   });
-});
-
-describe('article auto-refresh', () => {
-  it('reloads shown bytes when the preview has another pdf', () => {
-    expect(shouldRefreshArticle('<html></html>', 'a', 'b', false)).toBe(true);
-  });
-  it.each<[string, Parameters<typeof shouldRefreshArticle>]>([
-    ['never loaded', [null, null, 'a', false]],
-    ['empty bytes', ['', null, 'a', false]],
-    ['of the same pdf', ['<html></html>', 'a', 'a', false]],
-    ['no pdf is there', ['<html></html>', 'a', null, false]],
-    ['compiling', ['<html></html>', 'a', 'b', true]],
+  it.each<[string, Parameters<typeof shouldLoadArticle>]>([
+    ['the tab is not open', [false, 'a', 'b', false]],
+    ['this pdf was tried', [true, 'a', 'a', false]],
+    ['no pdf is there', [true, 'a', null, false]],
+    ['a compile or a load runs', [true, 'a', 'b', true]],
   ])('stays put while %s', (_label, args) => {
-    expect(shouldRefreshArticle(...args)).toBe(false);
+    expect(shouldLoadArticle(...args)).toBe(false);
   });
 });
 
