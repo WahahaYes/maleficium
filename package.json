@@ -44,7 +44,6 @@
     "@mui/material": "^9.5.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
-    "@tauri-apps/plugin-fs": "^2.8.0",
     "codemirror": "^6.0.2",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",

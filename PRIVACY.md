@@ -6,7 +6,7 @@ Maleficium runs entirely on your machine. There is no account, no server, and no
 
 - Your projects stay in your own folders. The app never writes build files, history, or logs into them.
 - Compiling a paper lets it read and write files with your permissions, inside its project or outside it. Compile only papers you trust. We check the templates and examples that come with Maleficium.
-- Everything else the app keeps lives in your system's app-data and cache folders, outside your projects: build outputs, revision history, the trash, a log of what Maleficium did, the browser-preview copy of a paper bundle, and a list of up to 1,000 projects you, an agent or an export opened, with their paths and main files.
+- Everything else the app keeps lives in your system's app-data and cache folders, outside your projects: build outputs, revision history, the trash, a log of what Maleficium did, the browser-preview copy of a paper bundle, what the window remembers (theme, layout, recent projects; on macOS in `~/Library/WebKit/<app id>`), and a list of up to 1,000 projects you, an agent or an export opened, with their paths and main files.
 - The log, `maleficium-log/log.jsonl` in the app-data folder, has a line for each start, crash, project opened or closed, agent connected, file opened in the editor, saved or changed, PDF shown in the preview, compile and export. A line names files, folders and errors. It never copies a file's text on purpose, but a compile's line holds TeX's own errors and warnings, and the line of an export that failed holds the converter's error. Both can quote a few words of the paper. The log stays on your machine, and you can delete it whenever Maleficium is not running.
 - Those folders are named after the app id, `io.github.wahahayes.maleficium`:
 
@@ -16,7 +16,7 @@ Maleficium runs entirely on your machine. There is no account, no server, and no
   | macOS | `~/Library/Application Support/<app id>` | `~/Library/Caches/<app id>` |
   | Windows | `%APPDATA%\<app id>` | `%LOCALAPPDATA%\<app id>` |
 
-  Uninstalling keeps both, so your history survives a reinstall. To remove everything, delete them after uninstalling. Deleting the cache is always safe: the TeX support files download again on the next online compile.
+  Uninstalling keeps both, so your history survives a reinstall. To remove everything, delete them after uninstalling, and on macOS `~/Library/WebKit/<app id>` too. Deleting the cache is always safe: the TeX support files download again on the next online compile.
 
 - There is no telemetry and no auto-updater. The app never reports usage, contents, or diagnostics anywhere.
 

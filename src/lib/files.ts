@@ -1,4 +1,4 @@
-import { dialog, fs, lookupProjectRoot } from './fs-provider';
+import { dialog, fs, projectPath } from './fs-provider';
 import { baseName, dirName, joinPath, safeName } from './paths';
 import { TEXT_EXTENSIONS } from './generated/structure';
 import { errorText } from './errorText';
@@ -96,7 +96,7 @@ export function sortTreeEntries<T extends { name: string; type: string }>(entrie
 }
 
 export async function openProject(): Promise<string | null> {
-  const path = await dialog().openDirectory({ recursive: true });
+  const path = await dialog().openDirectory();
   return path ?? null;
 }
 
@@ -168,11 +168,8 @@ export async function loadTex(path: string): Promise<string> {
  */
 export async function saveTex(path: string, content: string, expected?: string): Promise<void> {
   if (writesHeld(path)) throw new Error('changed on disk: reload or keep your edits first');
-  const proj = lookupProjectRoot(path);
-  if (!proj) throw new Error('outside any open project: ' + path);
   await request('fileSave', {
-    rootId: proj.rootId,
-    rel: proj.rel,
+    ...projectPath(path),
     text: content,
     base: expected ?? null,
   }).catch((e: unknown) => {

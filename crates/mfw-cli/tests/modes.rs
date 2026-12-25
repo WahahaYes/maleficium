@@ -78,7 +78,7 @@ fn an_unknown_argument_exits_2_with_the_usage() {
 fn no_arguments_exit_2_with_the_usage() {
     let out = cli(&[]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).starts_with("usage: maleficium-cli"));
+    assert!(stderr(&out).starts_with("error: no mode given\nusage: maleficium-cli"));
 }
 
 /// Each way an export ends, on the fake engine: the arguments after
@@ -189,6 +189,7 @@ fn export_ends_with_the_code_of_its_outcome() {
         let data = data(args.split(' ').next().unwrap_or_default());
         let out = Command::new(env!("CARGO_BIN_EXE_maleficium-cli"))
             .current_dir(&dir)
+            .env_remove("MFW_CACHE_DIR")
             .arg("--data-dir")
             .arg(&data)
             .arg("--engine")

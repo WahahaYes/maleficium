@@ -1,28 +1,16 @@
-use mfw_service::log::{self, LogSink};
-use mfw_service::session::SessionMode;
 use mfw_service::{ClientKind, Service, ServiceConfig};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::PageLoadEvent;
 
 mod article;
 mod commands;
+mod window;
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() -> tauri::Result<()> {
-    // The window keeps Tauri's app dirs: its plugin-fs reads are scoped to
-    // them.
-    let dirs = mfw_cli::dirs::app();
-    let path = log::file(&dirs);
-    log::install_panic_hook(path.clone());
-    let service = Service::new(ServiceConfig {
-        dirs,
-        engine: mfw_project::engine::EngineCfg::from_env(),
-        mode: SessionMode::Window,
-        hosted: false,
-        log: LogSink::File { path },
-    });
+/// Runs the editor window on `config` until it closes.
+pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
+    let dirs = config.dirs.clone();
+    let service = Service::new(config);
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(no_reload())
         .manage(service.attach(ClientKind::Window, "window"))
@@ -33,7 +21,11 @@ pub fn run() -> tauri::Result<()> {
             commands::api::blob,
             commands::api::subscribe,
             article::article_open
-        ]);
+        ])
+        .setup(move |app| {
+            window::open_main(app.handle(), &dirs)?;
+            Ok(())
+        });
     // macOS may end the page's process, and the app loads the page again.
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
