@@ -27,6 +27,8 @@ import { relUnder } from '../lib/paths';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
+/** How long a compile waits for the index to have the saved text. */
+const SYNC_WAIT_MS = 1000;
 const NO_TEX_FILE = 'compile blocked: open a .tex file first';
 
 /** The compile lifecycle. `phaseRef` leads this state by a tick. */
@@ -42,10 +44,12 @@ export interface PrecheckFindings {
 export interface UseCompileDeps {
   mainFile: string | null;
   setLogCollapsed: (v: boolean) => void;
+  /** Gives the index the unsaved buffers as they are now. */
+  syncOverlays: () => Promise<void>;
 }
 
 export function useCompile(deps: UseCompileDeps) {
-  const { mainFile, setLogCollapsed } = deps;
+  const { mainFile, setLogCollapsed, syncOverlays } = deps;
 
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
@@ -172,6 +176,10 @@ export function useCompile(deps: UseCompileDeps) {
           /* stays dirty */
         }
       }
+      // The checks before the compile read the index. They inform, never
+      // block, so an index that fails or is slow holds up no compile.
+      const waited = new Promise((done) => setTimeout(done, SYNC_WAIT_MS));
+      await Promise.race([Promise.allSettled([syncOverlays()]), waited]);
     }
     // The backend compiles by session root: a target outside every granted
     // root fails here, never reaching the engine.
