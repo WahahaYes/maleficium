@@ -489,6 +489,23 @@ body.m-reader {
   vertical-align: super;
   font-size: 0.75em;
 }
+/* A \rule stands on the baseline in the text's colour, in print too. */
+.m-reader :where(main) .ltx_rule {
+  max-width: 100%;
+  overflow: hidden;
+  background: currentColor;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+/* A hairline is a pixel thick; one with no width or no height is a strut. */
+.m-reader :where(main) .ltx_rule:not([style*='width:0.0pt'], [style*='height:0.0pt']) {
+  min-width: 1px;
+  min-height: 1px;
+}
+.m-reader :where(main) .ltx_rule.ltx_align_center {
+  display: block !important;
+  margin-inline: auto;
+}
 
 /* Figures, captions, tables */
 .m-reader :where(main) figure.ltx_figure,
