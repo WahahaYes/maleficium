@@ -4,6 +4,7 @@
 //! An app that would have a window prints `open` once it lets agents in, and
 //! runs until its stdin closes. One without ends soon after the last agent left.
 
+use std::ffi::OsString;
 use std::io::Read;
 use std::process::ExitCode;
 use std::sync::mpsc;
@@ -18,7 +19,12 @@ fn main() -> ExitCode {
     mfw_cli::run(std::env::args_os().skip(1).collect(), Entry::App(app))
 }
 
-fn app(config: ServiceConfig, host: std::io::Result<Host>, window: bool) -> anyhow::Result<()> {
+fn app(
+    config: ServiceConfig,
+    host: std::io::Result<Host>,
+    window: bool,
+    _: Vec<OsString>,
+) -> anyhow::Result<()> {
     let life = Life::new(Duration::from_secs(3));
     let _window = window.then(|| life.stay());
     let (exit, unused) = mpsc::channel();

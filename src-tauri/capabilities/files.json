@@ -3,11 +3,5 @@
   "identifier": "files",
   "description": "The main window: Tauri's core, closing the window and file dialogs",
   "windows": ["main"],
-  "permissions": [
-    "core:default",
-    "core:window:allow-destroy",
-    "dialog:default",
-    "dialog:allow-open",
-    "dialog:allow-save"
-  ]
+  "permissions": ["core:default", "core:window:allow-destroy", "dialog:default"]
 }
