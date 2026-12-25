@@ -15,6 +15,12 @@ name = "mfw_cli"
 name = "maleficium-cli"
 path = "src/bin/maleficium-cli.rs"
 
+# What the tests start as the app.
+[[bin]]
+name = "fake-app"
+path = "src/bin/fake-app.rs"
+test = false
+
 [dependencies]
 mfw-service = { path = "../mfw-service" }
 mfw-papers = { path = "../mfw-papers" }

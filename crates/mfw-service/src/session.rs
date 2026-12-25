@@ -79,6 +79,8 @@ pub struct ClientInfo {
 pub struct SessionInfo {
     pub pid: u32,
     pub mode: SessionMode,
+    /// Why the session is private.
+    pub reason: Option<String>,
     pub version: String,
     pub data_dir: String,
     pub projects: Vec<SessionProject>,
@@ -321,7 +323,11 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
     let clients = cx.clients();
     Ok(SessionInfo {
         pid: std::process::id(),
-        mode: cx.mode(),
+        mode: match cx.private() {
+            Some(_) => SessionMode::Private,
+            None => SessionMode::Window,
+        },
+        reason: cx.private().map(str::to_owned),
         version: env!("CARGO_PKG_VERSION").to_string(),
         data_dir: cx.dirs().data().to_string_lossy().into_owned(),
         projects,
@@ -576,6 +582,7 @@ mod tests {
         assert_eq!(empty.main, None);
         let i = info(cx).unwrap();
         assert_eq!((i.pid, i.mode), (std::process::id(), SessionMode::Private));
+        assert_eq!(i.reason.as_deref(), Some("it is a test's"));
         assert_eq!(i.data_dir, cx.dirs().data().to_string_lossy());
         let held = |project, by: &Attached| SessionProject {
             project,

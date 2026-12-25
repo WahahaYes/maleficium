@@ -1,9 +1,10 @@
-//! `--mcp`: an agent's MCP over stdin and stdout. The agent works in the
-//! session of the open app, or else in a private one in this process. When the
-//! app goes away, the agent goes on in a private one.
+//! `--mcp`: an agent's MCP over stdin and stdout. This process passes it on to
+//! the app, which it starts when none is open, and again when the app ended.
+//! Where the app cannot be started, the agent has a private session in this
+//! process.
 
 use std::cell::{Cell, RefCell};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::time::Duration;
 
 use mfw_project::Dirs;
@@ -17,10 +18,11 @@ use tokio::io::{
     WriteHalf,
 };
 use tokio::sync::mpsc;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
 
-use crate::{host, launch, mcp};
+use crate::launch::{PATIENCE, RETRY};
+use crate::mcp;
 
 /// How long the answers an agent is owed may take once it hung up.
 const DRAIN: Duration = Duration::from_secs(5);
@@ -30,72 +32,94 @@ const DROP: Duration = Duration::from_secs(1);
 /// How many bytes wait between the agent and a private session.
 const BUFFER: usize = 64 * 1024;
 
+/// Asks a new session whether it answers. Its id is of no request of the
+/// agent's, which is not heard before the answer.
+const PING: &[u8] = b"{\"jsonrpc\": \"2.0\", \"id\": 0, \"method\": \"ping\"}\n";
+
 /// Serves MCP over the process's stdin and stdout until the agent hangs up: in
-/// the session of the app that is open on `app`, or in the one `private` makes.
+/// the session of the app on `dirs`, which `start` starts, or in the one that
+/// `private` makes once it is told why there is no app to work in.
 pub(crate) fn serve_stdio(
-    app: Option<Dirs>,
-    private: impl FnOnce() -> Service,
+    dirs: &Dirs,
+    start: impl Fn() -> Result<(), String> + Clone + Send + 'static,
+    private: impl FnOnce(String) -> Service,
 ) -> anyhow::Result<()> {
     let runtime = crate::runtime()?;
-    let served = runtime.block_on(serve(app, private));
+    let served = runtime.block_on(serve(dirs, start, private));
     runtime.shutdown_timeout(DROP);
     served
 }
 
-async fn serve(app: Option<Dirs>, private: impl FnOnce() -> Service) -> anyhow::Result<()> {
+async fn serve(
+    dirs: &Dirs,
+    start: impl Fn() -> Result<(), String> + Clone + Send + 'static,
+    private: impl FnOnce(String) -> Service,
+) -> anyhow::Result<()> {
     let mut agent = Agent {
         input: Lines::new(tokio::io::stdin()),
         output: tokio::io::stdout(),
         talk: RefCell::default(),
     };
-    // The app cuts off a connection that says nothing, so it is looked for
-    // once there is something to say.
-    if !agent.speaks().await {
-        return Ok(());
-    }
-    if let Some(dirs) = app
-        && let Some(stream) = join(&dirs).await
-        && !agent.relay(Session::new(stream)).await
-    {
-        return Ok(());
-    }
-    let service = private();
+    let (why, opening) = loop {
+        // An app that ended is started again only once there is something to say.
+        if !agent.speaks().await {
+            return Ok(());
+        }
+        let opening = agent.talk.borrow().opening();
+        match join(dirs, &start, &opening).await {
+            Ok(session) => {
+                if !agent.relay(session).await {
+                    return Ok(());
+                }
+            }
+            Err(why) => break (why, opening),
+        }
+    };
+    let service = private(why);
     let (ours, theirs) = tokio::io::duplex(BUFFER);
     let its = service.clone();
     let serving =
         tokio::spawn(async move { mcp::serve(theirs, &its, &CancellationToken::new()).await });
-    let mut session = Session::new(ours);
-    let greeting = agent.talk.take().greeting;
-    session.greet(&greeting).await;
-    agent.relay(session).await;
+    if let Ok(session) = Session::open(ours, &opening).await {
+        agent.relay(session).await;
+    }
     service.shutdown();
     // It has its own deadline for the calls that are left.
     serving.await?
 }
 
-/// A connection to the app that is open on `dirs`; none when there is no app,
-/// or none that can be reached, and then stderr says why.
-async fn join(dirs: &Dirs) -> Option<Stream> {
-    let joined = async {
-        let endpoint = endpoint::path(dirs)?;
-        // An app that is starting, closing or stuck takes connections too.
-        launch::hello(&endpoint).await?;
-        endpoint::connect(&endpoint).await
-    };
-    let joined = timeout(launch::PATIENCE, joined).await.unwrap_or_else(|_| {
-        let why = "it does not answer";
-        Err(io::Error::new(io::ErrorKind::TimedOut, why))
-    });
-    match joined {
-        Ok(stream) => Some(stream),
-        Err(e) => {
-            use io::ErrorKind::{ConnectionRefused, NotFound};
-            if !matches!(e.kind(), NotFound | ConnectionRefused) {
-                host::tell(format_args!(
-                    "cannot join the open app, so this session is private: {e}"
-                ));
+/// The session of the app on `dirs`, which answered `opening`. Has `start`
+/// start the app when there is none. An error says why there is no app to work
+/// in.
+async fn join(
+    dirs: &Dirs,
+    start: &(impl Fn() -> Result<(), String> + Clone + Send + 'static),
+    opening: &[u8],
+) -> Result<Session<Stream>, String> {
+    let endpoint = endpoint::path(dirs).map_err(|e| e.to_string())?;
+    let mut started = None;
+    let mut until = Instant::now() + PATIENCE;
+    loop {
+        let answered = async { Session::open(endpoint::connect(&endpoint).await?, opening).await };
+        let failed = match timeout_at(until, answered).await {
+            Ok(Ok(session)) => return Ok(session),
+            Ok(Err(e)) => e,
+            Err(_) => io::Error::new(ErrorKind::TimedOut, "it does not answer"),
+        };
+        match (&started, failed.kind()) {
+            (None, ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+                let starting = tokio::task::spawn_blocking(start.clone()).await;
+                started = Some(starting.unwrap_or_else(|e| Err(e.to_string())));
+                until = Instant::now() + PATIENCE;
             }
-            None
+            // That was one more try: a slow launcher, or another agent, may
+            // have brought the app after all.
+            (Some(Err(why)), _) => return Err(why.clone()),
+            // An app that is starting or ending does not answer, or hangs up.
+            (_, kind) if kind != ErrorKind::PermissionDenied && Instant::now() < until => {
+                tokio::time::sleep(RETRY).await;
+            }
+            _ => return Err(format!("cannot join the app: {failed}")),
         }
     }
 }
@@ -108,7 +132,7 @@ struct Agent {
 }
 
 impl Agent {
-    /// Waits for the agent's first message, which [`Agent::relay`] sends on.
+    /// Waits for the agent's next message, which [`Agent::relay`] sends on.
     /// What comes before it goes nowhere: the app would take a line such as
     /// `SHOW` for another launch's.
     async fn speaks(&mut self) -> bool {
@@ -206,21 +230,16 @@ struct Session<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite> Session<S> {
-    fn new(stream: S) -> Self {
-        let (read, requests) = tokio::io::split(stream);
-        Self {
-            replies: Lines::new(read),
-            requests,
+    /// Says `opening`, and waits for its one answer, which is not the agent's.
+    async fn open(stream: S, opening: &[u8]) -> io::Result<Self> {
+        let (read, mut requests) = tokio::io::split(stream);
+        let mut replies = Lines::new(read);
+        send(&mut requests, opening).await?;
+        if !replies.fill().await {
+            return Err(ErrorKind::UnexpectedEof.into());
         }
-    }
-
-    /// Says `greeting`, whose one answer the agent has already.
-    async fn greet(&mut self, greeting: &[u8]) {
-        // The relay finds a session that ended.
-        if !greeting.is_empty() && send(&mut self.requests, greeting).await.is_ok() {
-            self.replies.fill().await;
-            self.replies.line.clear();
-        }
+        replies.line.clear();
+        Ok(Self { replies, requests })
     }
 }
 
@@ -236,6 +255,13 @@ struct Talk {
 }
 
 impl Talk {
+    /// What a new session is told first: the agent's greeting, whose answer it
+    /// has already, or a ping when there is none.
+    fn opening(&self) -> Vec<u8> {
+        let greeted = Some(&self.greeting[..]).filter(|greeting| !greeting.is_empty());
+        greeted.unwrap_or(PING).to_owned()
+    }
+
     /// Takes note of a line of the agent's.
     fn asked(&mut self, line: &[u8]) {
         let Some(message) = message(line) else { return };

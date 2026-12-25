@@ -244,7 +244,7 @@ fn fixture_papers() {
     let cx = Service::new(ServiceConfig {
         dirs: Dirs::new(&data, &cache),
         engine: EngineCfg::from_env(),
-        hosted: false,
+        private: Some("it is a test's".to_owned()),
         log: mfw_service::log::LogSink::Memory,
     });
     // The cache may be shared: a run never reads an earlier run's outputs.

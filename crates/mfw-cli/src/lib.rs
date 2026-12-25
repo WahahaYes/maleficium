@@ -85,22 +85,26 @@ impl Options {
         dirs::resolve(self.data_dir.as_deref())
     }
 
+    /// `env` with these options over it.
+    fn engine(&self, env: EngineCfg) -> EngineCfg {
+        EngineCfg {
+            exe: self.engine.clone().or(env.exe),
+            dumps: self.dumps.clone().or(env.dumps),
+            precheck: None,
+        }
+    }
+
     /// The environment's config with these options over it, its panics logged.
-    /// A launch that shows the open window never calls it, and leaves the log
-    /// alone.
-    fn session(self, hosted: bool) -> ServiceConfig {
-        let env = EngineCfg::from_env();
+    /// `private` says why the session is not the app's. A launch that shows the
+    /// open window never calls it, and leaves the log alone.
+    fn session(&self, private: Option<String>) -> ServiceConfig {
         let dirs = self.dirs();
         let path = log::file(&dirs);
         log::install_panic_hook(path.clone());
         ServiceConfig {
             dirs,
-            engine: EngineCfg {
-                exe: self.engine.or(env.exe),
-                dumps: self.dumps.or(env.dumps),
-                precheck: None,
-            },
-            hosted,
+            engine: self.engine(EngineCfg::from_env()),
+            private,
             log: LogSink::File { path },
         }
     }
@@ -193,7 +197,7 @@ fn dispatch(
                 Ok(HandOff::BecomeHost(host)) => Ok(host),
                 Err(why) => Err(why),
             };
-            let config = options.session(true);
+            let config = options.session(None);
             let log = log::file(&config.dirs);
             let ran = app(config, host, window);
             // Nobody may see the stderr of an app without a window.
@@ -208,12 +212,20 @@ fn dispatch(
         (Ok((Mode::Background, _)), Entry::Cli) => "unknown argument: --background".to_owned(),
         (Ok((Mode::Window, _)), Entry::Cli) => "no mode given".to_owned(),
         (Ok((Mode::Mcp, options)), entry) => {
-            let app = matches!(entry, Entry::App(_)).then(|| options.dirs());
-            pipe::serve_stdio(app, || Service::new(options.session(false)))?;
+            let dirs = options.dirs();
+            let exe = match entry {
+                Entry::App(_) => launch::own_exe(),
+                Entry::Cli => Err("maleficium-cli has no app to start".to_owned()),
+            };
+            let (its, named) = (dirs.clone(), options.engine(EngineCfg::named()));
+            let start = move || launch::background(exe.as_ref()?, &its, &named);
+            let private = |why| Service::new(options.session(Some(why)));
+            pipe::serve_stdio(&dirs, start, private)?;
             return Ok(ExitCode::SUCCESS);
         }
         (Ok((Mode::Export(args), options)), _) => {
-            return export::export_cli(args.iter(), options.session(false));
+            let private = "it is one export's".to_owned();
+            return export::export_cli(args.iter(), options.session(Some(private)));
         }
         (Ok((Mode::Version, _)), _) => {
             writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?;
@@ -271,7 +283,7 @@ mod tests {
     fn the_window_opens_on_the_options() {
         let window = Entry::App(|config, host, window| {
             assert!(host.is_ok() && window);
-            assert!(config.hosted);
+            assert_eq!(config.private, None);
             assert!(config.dirs.data().ends_with("window/D"));
             assert!(config.engine.exe.is_some_and(|p| p.ends_with("E")));
             assert!(config.engine.dumps.is_some_and(|p| p.ends_with("U")));
