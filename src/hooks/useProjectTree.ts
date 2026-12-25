@@ -64,16 +64,20 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   const root = useWorkspace((s) => s.project?.root ?? null);
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
+  /** Show the files of `r`; false when they cannot be listed, or `r` is no longer open. */
   const listTree = useCallback(
     async (r: string): Promise<boolean> => {
+      const left = () => r !== workspace.get().project?.root;
       let t: TreeEntry[];
       try {
         t = await listDir1Level(r);
       } catch (e) {
+        if (left()) return false;
         setTree([]);
         workspace.setStatus(`could not list ${r}: ${errorText(e, 120)}`);
         return false;
       }
+      if (left()) return false;
       setTree(t);
       return true;
     },
@@ -114,6 +118,9 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   // Recents for File > Open Recent as state. Restored entries re-validate
   // via stat.
   const [recentProjects, setRecentProjects] = useState<string[]>(() => getRecentProjects());
+  /** The opens asked for so far, and the newest of them that was granted: older ones stop. */
+  const asked = useRef(0);
+  const newest = useRef(0);
   /** Open project `r`: the previous project's files close, the main file
    *  opens and compiles (with `compile: false`, only from a usable cache). */
   async function openRoot(r: string, opts?: { compile?: boolean; main?: string }) {
@@ -121,17 +128,20 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // roots (empty/NUL/relative/missing/non-dir), and the grant binds the
     // root for the service. A failed grant leaves the current
     // project untouched.
+    const turn = ++asked.current;
+    const late = () => turn < newest.current;
     const grant = await openProjectRoot(r);
     if (!grant.ok || !grant.path || !grant.rootId) {
       const reason = (grant.error ?? 'grant failed').slice(0, 200);
       workspace.setStatus('open refused: ' + reason);
       return;
     }
+    newest.current = Math.max(newest.current, turn);
     // The previous project's files close first (unsaved text is saved);
     // one that cannot be saved stays open and the switch is called off.
-    const unsaved = await closeAll();
-    if (unsaved !== null) {
-      workspace.setStatus('open cancelled: ' + unsaved);
+    const unsaved = late() ? null : await closeAll();
+    if (unsaved !== null || late()) {
+      if (unsaved !== null) workspace.setStatus('open cancelled: ' + unsaved);
       // Opening it dropped this window's unsaved text there, and it may be
       // the project that stays open.
       await closeProjectRoot(grant.rootId);
@@ -151,15 +161,17 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // Drop the previous root's main file now: resolveMain below is async,
     // and a compile fired mid-switch must never see the old root's target.
     clearMainFile();
-    // A freshly created project names its main file; record it under the
-    // backend's root id before resolving.
-    if (opts?.main) void setMainFile(grant.rootId, grant.path, opts.main);
     setRecentProjects(touchRecentProject(canon));
     trash.clear();
+    // A freshly created project names its main file; record it under the
+    // backend's root id before resolving.
+    const unrecorded = opts?.main ? await setMainFile(grant.rootId, canon, opts.main) : null;
+    if (late()) return;
     // A folder that cannot be listed has said so, and has no file to open.
-    if (!(await listTree(canon))) return;
+    if (!(await listTree(canon)) || late()) return;
     workspace.setStatus('opened ' + canon);
     const m = await resolveMain(canon, grant.rootId, null);
+    if (late()) return;
     workspace.setStatus(
       m ? `opened ${canon} (main: ${m})` : `opened ${canon} (no main file found)`,
     );
@@ -170,7 +182,10 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // the article are current. `compile: false` (the first-launch tour)
     // builds only from a usable cache, never starting a cold build. Open
     // never fails because the compile did.
-    if (m) void warmCompile(m, { rootId: grant.rootId, path: canon }, opts?.compile !== false);
+    const project = { rootId: grant.rootId, path: canon };
+    const built = m ? warmCompile(m, project, opts?.compile !== false) : Promise.resolve();
+    // Said last: the messages of the open and its compile would cover it.
+    if (unrecorded) void built.then(() => workspace.setStatus(unrecorded));
   }
 
   async function open() {
@@ -208,8 +223,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         if (grant.rootId) await closeProjectRoot(grant.rootId);
         return grant.path;
       });
-      // A project the user opened while the recents were checked wins.
-      if (workspace.get().project) return;
+      // A project the user asked for while the recents were checked wins.
+      if (asked.current > 0) return;
       if (target !== 'welcome') {
         await openRoot(target.open);
         return;

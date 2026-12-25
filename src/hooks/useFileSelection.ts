@@ -28,6 +28,12 @@ export function useFileSelection({
 
   const handleSelect = useCallback(
     async (path: string) => {
+      const selectToken = ++selectTokenRef.current;
+      const { project } = workspace.get();
+      /** Another file was clicked, or another project opened, since. */
+      const stale = () =>
+        selectToken !== selectTokenRef.current ||
+        project?.rootId !== workspace.get().project?.rootId;
       // Persist current buffer before switching (dirty survives switch via map).
       const leaving = workspace.get().active?.path;
       let unsaved: string | null = null;
@@ -43,10 +49,9 @@ export function useFileSelection({
       }
       // A file left with unsaved text is said in place of the switch.
       const say = (text: string) => workspace.setStatus(unsaved ?? text);
-      const selectToken = ++selectTokenRef.current;
+      if (stale()) return;
       // Non-text files never enter the editor: rich preview surface instead.
       if (isPreviewable(path)) {
-        if (selectToken !== selectTokenRef.current) return; // stale click lost the race
         workspace.activate(path, 'preview');
         say('previewing ' + path);
         return;
@@ -54,7 +59,6 @@ export function useFileSelection({
       // Reuse preserved buffer without re-reading.
       const kept = workspace.get().buffers.get(path);
       if (kept) {
-        if (selectToken !== selectTokenRef.current) return; // stale click lost the race
         workspace.activate(path, 'text');
         say('switched ' + path + (kept.dirty ? ' (unsaved changes)' : ''));
         resolveMainFor(path);
@@ -65,13 +69,13 @@ export function useFileSelection({
         const info = await fs().stat(path);
         const size = info?.size ?? 0;
         if (size > LARGE_FILE_BYTES) {
-          if (selectToken !== selectTokenRef.current) return; // stale click lost the race
+          if (stale()) return;
           workspace.activate(path, 'large');
           say(`large file (${Math.round(size / 1024)}KB) — preview only`);
           return;
         }
         const content = await loadTex(path);
-        if (selectToken !== selectTokenRef.current) return; // stale load: drop, keep newest
+        if (stale()) return;
         workspace.openBuffer(path, content);
         say('loaded ' + path);
         resolveMainFor(path);
