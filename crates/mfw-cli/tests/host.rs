@@ -191,6 +191,32 @@ fn agents_work_in_the_hosts_session() {
     assert_eq!(one.line(), None);
 }
 
+/// An agent is answered while a launch still opens the window.
+#[test]
+fn agents_are_answered_while_the_window_opens() {
+    let case = Case::new("host-opening");
+    let (opens, opening) = mpsc::channel();
+    let (answered, answer) = mpsc::channel();
+    let answer = Mutex::new(answer);
+    let show = move |_: Show| {
+        opens.send(()).unwrap();
+        let answer = answer.lock().unwrap().recv_timeout(DEADLINE * 2);
+        Ok(answer.is_ok())
+    };
+    let life = Life::new(PATIENCE);
+    let hosting = case.become_host().serve(case.service(), life, show, || ());
+    let mut agent = case.client();
+    agent.shake_hands("agent");
+    thread::scope(|s| {
+        let launch = s.spawn(|| hand_off(&case.dirs, true, PATIENCE).unwrap());
+        opening.recv_timeout(DEADLINE).unwrap();
+        agent.call(3, "session", json!({"action": "info"})).unwrap();
+        answered.send(()).unwrap();
+        assert!(matches!(launch.join().unwrap(), HandOff::Open));
+    });
+    hosting.quit();
+}
+
 /// A launch while the app is open has its window shown, and leaves the data
 /// dir as it is.
 #[test]
