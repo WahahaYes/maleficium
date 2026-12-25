@@ -90,6 +90,7 @@
 ### Fixes
 
 - **An error in a file included without `.tex` has its row in the log.** With `\input{sec/a}`, an error or warning in `sec/a.tex` had no row to click and was missing from what agents get. The same goes for the project's own `.sty` and `.cls` files.
+- **`\input{sec/a.1}` finds `sec/a.1.tex`, and `\include{sec/b.tex}` finds `sec/b.tex`.** Go to Definition on such a name found nothing, and the file was missing from the checks before a compile and from the files, references and citations agents get.
 - **The Windows installer removes the old agent server and long cached paths.** Installing over 0.5.0 closes and removes `maleficium-mcp.exe`, which an agent set up with it would keep running. An uninstall with "Delete the application data" also removes cached files with very long paths.
 - **An export of a PDF older than the last compile says so.** After a failed or cancelled compile, an export still uses the last good PDF, and it reported plain success. A warning now says that the PDF, or the one behind a web page, is older than the last compile: in the status bar for a PDF, in the export report for a web page, and for agents in `warning` or `warnings`. The app and each agent's server know only of the compiles they ran themselves since they started.
 - **The preview empties when its PDF is cleaned.** It kept showing the deleted PDF, which could no longer be exported.
