@@ -2,6 +2,7 @@
 //! and the exit code it ends with.
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -20,6 +21,13 @@ fn cli(args: &[&str]) -> Output {
         .stdin(Stdio::null())
         .output()
         .expect("maleficium-cli runs")
+}
+
+/// The entries of the log in the data folder `data`.
+fn logged(data: &Path) -> Vec<serde_json::Value> {
+    let log = std::fs::read_to_string(data.join("maleficium-log/log.jsonl")).expect("a log");
+    let entries = log.lines().map(serde_json::from_str);
+    entries.collect::<Result<_, _>>().expect("JSON lines")
 }
 
 fn stderr(out: &Output) -> String {
@@ -196,15 +204,21 @@ fn export_ends_with_the_code_of_its_outcome() {
         assert_eq!(err.starts_with("usage: "), code == 2, "{err}");
         assert!(!err.contains("note: hidden"), "{err}");
         assert!(err.matches("export failed").count() <= 1, "{err}");
-        assert!(!data.join("maleficium-log").exists(), "{args}: logged");
     }
+    let log = logged(&data("broken"));
+    let last = log.last().expect("an entry");
+    assert_eq!(last["message"], "main.tex failed: ! no such macro");
+    assert_eq!(last["actor"], "user");
     assert!(dir.join("out/index.html").is_file());
     assert!(dir.join("out.html").is_file());
 }
 
 #[test]
 fn mcp_serves_over_stdio_until_the_client_hangs_up() {
+    let data = scratch("modes-mcp");
     let mut child = Command::new(env!("CARGO_BIN_EXE_maleficium-cli"))
+        .arg("--data-dir")
+        .arg(&data)
         .arg("--mcp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -248,4 +262,14 @@ fn mcp_serves_over_stdio_until_the_client_hangs_up() {
         thread::sleep(Duration::from_millis(50));
     };
     assert!(status.success());
+    let messages: Vec<_> = logged(&data).iter().map(|e| e["message"].clone()).collect();
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        messages,
+        [
+            format!("Maleficium {version} started"),
+            "Agent connected: modes-test".to_owned(),
+            "Agent left: modes-test".to_owned(),
+        ]
+    );
 }

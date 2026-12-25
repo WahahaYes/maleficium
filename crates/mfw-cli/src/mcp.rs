@@ -5,14 +5,14 @@
 //! A refusal is a tool error (`isError: true`, the reason as text). A
 //! success carries its JSON as `structuredContent` and as text.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use mfw_service::api::{Request, RequestKind};
 use mfw_service::{Attached, ClientKind, Service};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
-    Implementation, JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
-    ServerConfig, Tool, ToolAnnotations,
+    Implementation, InitializeRequestParams, InitializeResult, JsonObject, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
@@ -85,6 +85,11 @@ const GROUPS: &[Group] = &[
                 "info",
                 RequestKind::SessionInfo,
                 "lists the projects open in this session with the `clients` that hold each, those clients, the version, the data folder, and as `updated` whether Maleficium was replaced since and needs a restart.",
+            ),
+            action(
+                "log",
+                RequestKind::LogTail,
+                "what this session did and saw, oldest first, as `result`: compiles, file changes, exports and failures, each with a `message`.",
             ),
         ],
         annotations: Annotations {
@@ -579,13 +584,36 @@ fn call(client: &Attached, group: Option<&Group>, args: JsonObject) -> Result<Va
 
 /// The tools over one service, for one client.
 struct Server {
-    client: Attached,
+    service: Service,
+    /// Attached once the agent says its name.
+    client: OnceLock<Attached>,
+}
+
+impl Server {
+    /// The agent's client, attached under the name `who` gives it if it is not yet.
+    fn client(&self, who: Option<Implementation>) -> &Attached {
+        self.client.get_or_init(|| {
+            let name = who.map_or_else(|| "unnamed".to_owned(), |who| who.name);
+            self.service.attach(ClientKind::Agent, &name)
+        })
+    }
 }
 
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("maleficium", env!("CARGO_PKG_VERSION")))
+    }
+
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        cx: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, ErrorData> {
+        let answer = self.negotiate_initialize(&request)?;
+        self.client(Some(request.client_info.clone()));
+        cx.peer.set_peer_info(request);
+        Ok(answer)
     }
 
     async fn list_tools(
@@ -599,7 +627,7 @@ impl ServerHandler for Server {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _cx: RequestContext<RoleServer>,
+        cx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let name = request.name.into_owned();
         let group = group(&name);
@@ -607,7 +635,8 @@ impl ServerHandler for Server {
             return Err(ErrorData::invalid_params(format!("no tool {name}"), None));
         }
         let args = request.arguments.unwrap_or_default();
-        let client = self.client.clone();
+        // A client may call without `initialize`, and then names itself in the call.
+        let client = self.client(cx.client_info()).clone();
         // A call blocks: a poll waits for its job.
         let outcome = tokio::task::spawn_blocking(move || call(&client, group, args))
             .await
@@ -625,8 +654,11 @@ pub async fn serve<S>(stream: S, service: &Service) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
-    let client = service.attach(ClientKind::Agent);
-    Server { client }.serve(stream).await?.waiting().await?;
+    let server = Server {
+        service: service.clone(),
+        client: OnceLock::new(),
+    };
+    server.serve(stream).await?.waiting().await?;
     Ok(())
 }
 

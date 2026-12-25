@@ -43,6 +43,9 @@ pub struct Created {
     /// Root-relative main file.
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
+    /// Whether anything was written: the welcome project may have been there.
+    #[serde(skip)]
+    pub written: bool,
 }
 
 /// Where the welcome project is kept, under a data dir.
@@ -191,6 +194,7 @@ fn instantiate(
     Ok(Created {
         root: dest.to_string_lossy().to_string(),
         main: info.main,
+        written: true,
     })
 }
 
@@ -199,12 +203,14 @@ fn instantiate(
 fn welcome(dirs: &Dirs, beside_main: &[(&str, &[u8])]) -> Result<Created, String> {
     let dir = welcome_dir(dirs.data());
     let (info, files) = load(WELCOME, beside_main)?;
-    if !dir.join(info.main.as_str()).is_file() {
+    let written = !dir.join(info.main.as_str()).is_file();
+    if written {
         write_into(&dir, &files)?;
     }
     Ok(Created {
         root: dir.to_string_lossy().to_string(),
         main: info.main,
+        written,
     })
 }
 
@@ -318,7 +324,12 @@ mod tests {
         assert!(PathBuf::from(&c.root).starts_with(dirs.data()));
         let main = PathBuf::from(&c.root).join(c.main.as_str());
         std::fs::write(&main, "edited").unwrap();
-        assert_eq!(create(dirs, WELCOME, None, None, &[]).unwrap(), c);
+        assert!(c.written);
+        let there = Created {
+            written: false,
+            ..c
+        };
+        assert_eq!(create(dirs, WELCOME, None, None, &[]).unwrap(), there);
         assert_eq!(std::fs::read_to_string(&main).unwrap(), "edited");
         // Any other project goes in a folder the caller names.
         assert!(create(dirs, "article", None, None, &[]).is_err());

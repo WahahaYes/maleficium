@@ -1,5 +1,4 @@
-use maleficium_events::Actor;
-use mfw_service::ServiceConfig;
+use mfw_service::{Actor, ServiceConfig};
 
 use super::*;
 
@@ -53,7 +52,7 @@ fn args(value: Value) -> JsonObject {
 }
 
 fn run_in(cx: &Service, tool: &str, value: Value) -> Result<Value, String> {
-    let agent = &cx.attach(ClientKind::Agent);
+    let agent = &cx.attach(ClientKind::Agent, "agent");
     call(agent, group(tool), args(value))
 }
 
@@ -97,7 +96,7 @@ fn every_operation_is_offered_once_or_withheld() {
 /// action, beside a real action, or as a field a request would carry.
 #[test]
 fn a_withheld_operation_has_no_way_in() {
-    let agent = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Agent);
+    let agent = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Agent, "agent");
     for (op, _) in NOT_FOR_AGENTS {
         let wire = serde_json::to_value(op).unwrap();
         let camel = wire.as_str().unwrap();
@@ -268,6 +267,8 @@ fn every_action_answers() {
         ask("session", "info", json!({}))["projects"][0]["rootId"],
         id
     );
+    let log = ask("session", "log", json!({"kinds": ["session"]}));
+    assert_eq!(log["result"][0]["kind"]["what"]["type"], "projectOpened");
     ask("file", "read", json!({"rel": "main.tex"}));
     ask("file", "list", json!({}));
     let found = ask("search", "search", json!({"query": query}));
@@ -411,7 +412,7 @@ async fn a_client_shakes_hands_in_one_write_and_compiles() {
 
     let script = r#"{"compile": [{"out": "hello"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;
     let (cx, root, dir) = project("mcp-duplex", script);
-    let window = cx.attach(ClientKind::Window);
+    let window = cx.attach(ClientKind::Window, "window");
     let events = window.subscribe();
     let typed = json!({"rootId": root, "rel": "main.tex", "text": "\\section{Typed}\n"});
     let typed = json!({"op": "bufferSync", "params": typed});
@@ -468,6 +469,33 @@ async fn a_client_shakes_hands_in_one_write_and_compiles() {
     assert_eq!(record["outcome"]["status"], "success", "{record}");
     let by_agent = |event| matches!(event, SessionEvent::Job { job, actor: Actor::Agent, .. } if started["job"] == job);
     assert!(events.try_iter().any(by_agent));
+
+    // The log has the session's start, the agent by its own name, and only
+    // the compile that was the agent's.
+    let log = client.call(6, "session", json!({"action": "log"})).await;
+    let entries = log["result"].as_array().unwrap();
+    let of = |kind: &str| {
+        let ours = entries.iter().filter(|e| e["kind"]["what"]["type"] == kind);
+        ours.cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(entries[0], of("started")[0], "{log}");
+    assert_eq!(entries[0]["kind"]["what"]["pid"], std::process::id());
+    let connected = of("agentConnected");
+    let name = &connected.last().unwrap()["kind"]["what"]["name"];
+    assert_eq!(name, "test", "{log}");
+    let compiles = of("started")
+        .into_iter()
+        .filter(|e| e["kind"]["type"] == "compile");
+    let compiles: Vec<_> = compiles
+        .map(|e| (e["actor"].clone(), e["kind"]["job"].clone()))
+        .collect();
+    assert_eq!(
+        compiles,
+        [
+            (json!("user"), json!(running.job)),
+            (json!("agent"), started["job"].clone())
+        ]
+    );
 
     drop(client);
     server.await.unwrap().unwrap();

@@ -123,7 +123,7 @@ fn read(p: &Path, ext: &str) -> String {
 
 /// Compile `rel`: the outcome, and every line the compile printed.
 fn compile(cx: &Service, id: RootId, rel: &str) -> (CompileOutcome, String) {
-    let client = cx.attach(ClientKind::Cli);
+    let client = cx.attach(ClientKind::Cli, "papers");
     let call = |req| {
         let req = serde_json::from_value(req).unwrap();
         client.call(req).unwrap_or_else(|e| panic!("{rel}: {e}"))
@@ -245,6 +245,8 @@ fn fixture_papers() {
         dirs: Dirs::new(&data, &cache),
         engine: EngineCfg::from_env(),
         mode: mfw_service::session::SessionMode::Private,
+        hosted: false,
+        log: mfw_service::log::LogSink::Memory,
     });
     // The cache may be shared: a run never reads an earlier run's outputs.
     for r in &roots {

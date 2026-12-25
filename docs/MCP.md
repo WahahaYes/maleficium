@@ -59,7 +59,7 @@ The server uses the same core as the editor. It has 11 tools, and each takes an 
 
 | Tool | Actions | What it does |
 | --- | --- | --- |
-| `session` | `grant`, `info` | Opens a project folder, whose `rootId` the other tools take |
+| `session` | `grant`, `info`, `log` | Opens a project folder, whose `rootId` the other tools take, and tells what the session did |
 | `file` | `read`, `list` | Reads a file, or lists one folder |
 | `file_mutate` | `delete`, `undo` | Moves a file to the app's trash, and brings it back |
 | `paper` | `start`, `poll`, `cancel`, `output` | Compiles, and reads the errors, the log and the PDF's path |

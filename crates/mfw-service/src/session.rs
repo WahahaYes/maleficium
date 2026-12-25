@@ -3,8 +3,8 @@
 
 use crate::api::BufferSyncParams;
 use crate::compile::JobOutcome;
-use crate::{ClientKind, Service};
-use maleficium_events::Actor;
+use crate::log::{FileOp, Log, LogEntry, LogKind, SessionWhat};
+use crate::{Actor, ClientKind, Service};
 use mfw_project::fs::read_bytes;
 use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
 use mfw_project::proc::Identity;
@@ -64,11 +64,13 @@ pub struct SessionProject {
 }
 
 /// An attached client.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientInfo {
     pub id: u64,
     pub kind: ClientKind,
+    /// What it calls itself.
+    pub name: String,
 }
 
 /// The session as a client sees it.
@@ -109,10 +111,13 @@ impl Open {
     }
 }
 
+/// Why a watcher ended.
+const MOVED: &str = "the project folder was moved or replaced";
+
 fn watch_of(watching: Option<&Result<Arc<Watching>, String>>) -> Watch {
     let reason = match watching {
         Some(Ok(w)) if !w.ended() => return Watch::Watching,
-        Some(Ok(_)) => "the project folder was moved or replaced",
+        Some(Ok(_)) => MOVED,
         Some(Err(reason)) => reason,
         None => "the watcher is starting",
     };
@@ -122,7 +127,7 @@ fn watch_of(watching: Option<&Result<Arc<Watching>, String>>) -> Watch {
 
 /// Start the project's watcher when it has none, or the one it has ended.
 fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
-    let _one = starting.lock().unwrap_or_else(PoisonError::into_inner);
+    let one = starting.lock().unwrap_or_else(PoisonError::into_inner);
     let root = p.id();
     let had = cx.projects().get(&root).and_then(|o| o.watching.clone());
     if had
@@ -131,21 +136,57 @@ fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
     {
         return Watch::Watching;
     }
-    let bus = cx.bus().clone();
+    // The watcher is the session's own: it must not keep the session alive.
+    let session = Arc::downgrade(&cx.0);
     let started = watch::start(p, cx.owns(), cx.indexes(), move |by, changes| {
-        let origin = by.map_or(Origin::External, Origin::Client);
-        bus.publish(&SessionEvent::FilesChanged {
-            root,
-            changes,
-            origin,
-        });
+        if let Some(session) = session.upgrade() {
+            files_changed(&Service(session), root, by, changes);
+        }
     });
     let started = Some(started.map(Arc::new));
     let watch = watch_of(started.as_ref());
     if let Some(open) = cx.projects().get_mut(&root) {
-        open.watching = started;
+        open.watching = started.clone();
+    }
+    drop(one);
+    if let Some(Err(reason)) = started {
+        unwatched(cx, root, &reason);
     }
     watch
+}
+
+/// Log that the changes to the project's files go unheard.
+fn unwatched(cx: &Service, root: RootId, reason: &str) {
+    let reason = reason.to_owned();
+    let what = SessionWhat::WatchUnavailable { reason };
+    cx.log().add(LogEntry::session(Some(root), what).warn());
+}
+
+/// Tell the clients what the project's watcher saw change by the client `by`,
+/// or from outside, and log what came from outside.
+fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<WatchEvent>) {
+    cx.bus().publish(&SessionEvent::FilesChanged {
+        root,
+        changes: changes.clone(),
+        origin: by.map_or(Origin::External, Origin::Client),
+    });
+    if by.is_some() {
+        return;
+    }
+    let watching = cx.projects().get(&root).and_then(|o| o.watching.clone());
+    if watching.is_some_and(|w| w.is_ok_and(|w| w.ended())) {
+        return unwatched(cx, root, MOVED);
+    }
+    let mut lost = cx
+        .project(root)
+        .map_or_else(|_| Vec::new(), |p| unsaved(cx, &p));
+    lost.retain(|rel| changes.iter().any(|c| c.rel == *rel));
+    cx.log().add(LogEntry::changed_on_disk(root, changes));
+    if !lost.is_empty() {
+        let kind = LogKind::file(FileOp::Conflict, lost);
+        cx.log()
+            .add(LogEntry::new(Actor::App, Some(root), kind).warn());
+    }
 }
 
 fn project(p: &Project, watch: Watch) -> ProjectInfo {
@@ -161,12 +202,14 @@ fn project(p: &Project, watch: Watch) -> ProjectInfo {
 /// only its first. The project opens with the first ref of all. An open also
 /// starts a watcher again that ended or could not start.
 pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) -> Watch {
-    let starting = {
+    let path = p.root().to_string_lossy().into_owned();
+    let (starting, opened) = {
         let mut projects = cx.projects();
+        let opened = !projects.contains_key(&p.id());
         let open = projects.entry(p.id()).or_insert_with(|| {
             cx.bus().publish(&SessionEvent::ProjectOpened {
                 root: p.id(),
-                path: p.root().to_string_lossy().into_owned(),
+                path: path.clone(),
             });
             Open::default()
         });
@@ -178,8 +221,12 @@ pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) -> Watch
         if !opens && open.watching.is_some() {
             return watch_of(open.watching.as_ref());
         }
-        open.starting.clone()
+        (open.starting.clone(), opened)
     };
+    if opened {
+        let what = SessionWhat::ProjectOpened { path };
+        cx.log().add(LogEntry::session(Some(p.id()), what));
+    }
     watch(cx, p, &starting)
 }
 
@@ -207,18 +254,25 @@ pub(crate) fn close_project(cx: &Service, root: RootId, client: u64) {
 
 /// Drop everything `client` holds.
 pub(crate) fn detach(cx: &Service, client: u64) {
-    cx.clients().remove(&client);
+    let who = cx.clients().remove(&client);
     for open in cx.projects().values_mut() {
         open.refs.remove(&client);
         open.note_unreferenced();
     }
     release(cx, client, None);
+    if let Some(ClientInfo { kind, name, .. }) = who
+        && kind == ClientKind::Agent
+    {
+        let what = SessionWhat::AgentLeft { name };
+        cx.log().add(LogEntry::session(None, what));
+    }
 }
 
 /// Close every project no client has held for [`UNREFERENCED_FOR`] at `now`:
 /// its watcher stops and its index goes. A job still running there goes on,
 /// reading the disk, and the next op that names the project opens it again.
 pub(crate) fn sweep(cx: &Service, now: Instant) {
+    let mut closed = Vec::new();
     cx.projects().retain(|root, open| {
         let since = open.unreferenced_since;
         let stays = since.is_none_or(|t| now.saturating_duration_since(t) < UNREFERENCED_FOR);
@@ -226,9 +280,14 @@ pub(crate) fn sweep(cx: &Service, now: Instant) {
             live::close(cx.indexes(), *root);
             cx.bus()
                 .publish(&SessionEvent::ProjectClosed { root: *root });
+            closed.push(*root);
         }
         stays
     });
+    for root in closed {
+        let what = SessionWhat::ProjectClosed;
+        cx.log().add(LogEntry::session(Some(root), what));
+    }
 }
 
 /// When the project's watcher, flushed, last saw a change; `None` without one.
@@ -266,10 +325,7 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
         version: env!("CARGO_PKG_VERSION").to_string(),
         data_dir: cx.dirs().data().to_string_lossy().into_owned(),
         projects,
-        clients: clients
-            .iter()
-            .map(|(&id, &kind)| ClientInfo { id, kind })
-            .collect(),
+        clients: clients.values().cloned().collect(),
         updated,
     })
 }
@@ -292,15 +348,15 @@ pub(crate) struct Updates {
     identity: Identity,
     /// The first file found replaced.
     found: OnceLock<PathBuf>,
-    bus: Bus,
+    log: Arc<Log>,
 }
 
 impl Updates {
-    pub(crate) fn new(identity: Identity, bus: Bus) -> Self {
+    pub(crate) fn new(identity: Identity, log: Arc<Log>) -> Self {
         Self {
             identity,
             found: OnceLock::new(),
-            bus,
+            log,
         }
     }
 
@@ -309,7 +365,9 @@ impl Updates {
         let changed = self.identity.changed()?;
         if self.found.set(changed.clone()).is_ok() {
             let path = changed.to_string_lossy().into_owned();
-            self.bus.publish(&SessionEvent::Updated { path });
+            self.log.bus.publish(&SessionEvent::Updated { path });
+            let what = SessionWhat::Updated;
+            self.log.add(LogEntry::session(None, what).warn());
         }
         Some(changed)
     }
@@ -367,6 +425,9 @@ pub enum SessionEvent {
         actor: Actor,
         update: JobUpdate,
     },
+    /// The log has a new entry. Two at once may come in either order: `seq`
+    /// has it.
+    Log(LogEntry),
 }
 
 /// Who changed files.
@@ -482,15 +543,10 @@ pub(crate) fn unsaved(cx: &Service, p: &Project) -> Vec<Utf8UnixPathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{Request, Response};
+    use crate::api::Response;
+    use crate::testing::{call, folder, try_call};
     use crate::{Attached, ServiceConfig};
     use serde_json::json;
-
-    fn call(by: &Attached, op: &str, params: serde_json::Value) -> Response {
-        let req = json!({"op": op, "params": params});
-        let req = serde_json::from_value::<Request>(req).unwrap();
-        by.call(req).unwrap_or_else(|e| panic!("{op}: {e}"))
-    }
 
     fn open(by: &Attached, dir: &std::path::Path) -> ProjectInfo {
         match call(by, "projectOpen", json!({"path": dir})) {
@@ -506,13 +562,15 @@ mod tests {
     #[test]
     fn a_session_holds_its_projects_and_its_clients_unsaved_texts() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let dir = mfw_project::test_scratch::dir("session-info");
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = folder("session-info");
         for name in ["empty", "paper"] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
         }
         std::fs::write(dir.join("paper/main.tex"), "\\documentclass{article}").unwrap();
-        let (a, b) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Agent));
+        let (a, b) = (
+            cx.attach(ClientKind::Window, "window"),
+            cx.attach(ClientKind::Agent, "agent"),
+        );
         let (paper, empty) = (open(&a, &dir.join("paper")), open(&b, &dir.join("empty")));
         assert_eq!(paper.main, Some("main.tex".into()));
         assert_eq!(empty.main, None);
@@ -566,7 +624,7 @@ mod tests {
         assert!(unsaved().is_empty(), "the same as the disk");
         lay(&a, "new.tex", Some(""));
         lay(&a, "main.tex", Some("a"));
-        let c = cx.attach(ClientKind::Window);
+        let c = cx.attach(ClientKind::Window, "window");
         lay(&c, "main.tex", Some(disk));
         assert_eq!(unsaved(), ["main.tex", "new.tex"], "a's, under c's");
         std::fs::write(dir.join("paper/main.tex"), "a\r\n").unwrap();
@@ -584,11 +642,12 @@ mod tests {
     #[test]
     fn a_project_is_open_while_held_and_its_clients_hear_of_its_files() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let dir = &mfw_project::test_scratch::dir("session-held");
-        let _ = std::fs::remove_dir_all(dir);
-        std::fs::create_dir_all(dir).unwrap();
+        let dir = &folder("session-held");
         std::fs::write(dir.join("main.tex"), "x").unwrap();
-        let (a, b) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Agent));
+        let (a, b) = (
+            cx.attach(ClientKind::Window, "window"),
+            cx.attach(ClientKind::Agent, "agent"),
+        );
         let (to_a, to_b) = (a.subscribe(), b.subscribe());
         let id = open(&a, dir).root_id;
         open(&a, dir);
@@ -623,9 +682,10 @@ mod tests {
         assert_eq!(changes(&to_a, "outside.tex"), outside, "not a's own save");
         assert_eq!(changes(&to_b, "outside.tex"), outside);
         call(&b, "mainSet", json!({"rootId": id, "rel": "main.tex"}));
-        let heard = to_a.recv_timeout(Duration::from_secs(20)).unwrap();
+        let heard = std::iter::from_fn(|| to_a.recv_timeout(Duration::from_secs(20)).ok())
+            .find(|event| !matches!(event, SessionEvent::Log(_)));
         assert!(
-            matches!(heard, SessionEvent::MainChanged { root, main } if root == id && main == "main.tex")
+            matches!(heard, Some(SessionEvent::MainChanged { root, main }) if root == id && main == "main.tex")
         );
 
         // Another folder took the project's place: the next open watches that one.
@@ -662,7 +722,8 @@ mod tests {
         assert_eq!(holders(), Some(vec![]));
         sweep(cx, in_minutes(11));
         assert_eq!(holders(), None);
-        let heard = to_a.try_iter().last();
+        let told = |event: &SessionEvent| !matches!(event, SessionEvent::Log(_));
+        let heard = to_a.try_iter().filter(told).last();
         assert!(matches!(heard, Some(SessionEvent::ProjectClosed { root }) if root == id));
         close(&a);
         assert_eq!(holders(), None, "a close opens nothing");
@@ -686,8 +747,7 @@ mod tests {
     #[test]
     fn clients_hear_which_pdf_a_compile_or_a_clean_left() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let dir = &mfw_project::test_scratch::dir("session-output");
-        let _ = std::fs::remove_dir_all(dir);
+        let dir = &folder("session-output");
         std::fs::create_dir_all(dir.join("ch")).unwrap();
         let writes = |pdf: &str| json!({"compile": [{"write": {"path": format!("{{outdir}}/{pdf}"), "text": "%PDF"}}]});
         let fails = r#"{"compile": [{"exit": 1}]}"#;
@@ -698,7 +758,10 @@ mod tests {
         for main in ["main.tex", "other.tex", "ch/deep.tex"] {
             std::fs::write(dir.join(main), "x").unwrap();
         }
-        let (window, agent) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Agent));
+        let (window, agent) = (
+            cx.attach(ClientKind::Window, "window"),
+            cx.attach(ClientKind::Agent, "agent"),
+        );
         let id = open(&window, dir).root_id;
         let events = window.subscribe();
         // The pdfs heard of up to the end of the agent's compile.
@@ -759,9 +822,7 @@ mod tests {
     /// once, and one that comes later is told.
     #[test]
     fn a_replaced_engine_makes_the_session_stale() {
-        let dir = &mfw_project::test_scratch::dir("session-updated");
-        let _ = std::fs::remove_dir_all(dir);
-        std::fs::create_dir_all(dir).unwrap();
+        let dir = &folder("session-updated");
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         let mut config = ServiceConfig::scratch();
         let fake = config.engine.exe.take().unwrap();
@@ -769,7 +830,7 @@ mod tests {
         std::fs::copy(&fake, &engine).unwrap();
         config.engine.exe = Some(engine.clone());
         let cx = &Service::new(config);
-        let window = cx.attach(ClientKind::Window);
+        let window = cx.attach(ClientKind::Window, "window");
         let events = window.subscribe();
         let id = open(&window, dir).root_id;
         assert_eq!(cx.stale(), None);
@@ -782,18 +843,9 @@ mod tests {
         std::fs::write(&new, bytes).unwrap();
         std::fs::rename(&new, &engine).unwrap();
         for _ in 0..2 {
-            let started = call(&window, "compileStart", json!({"rootId": id}));
-            let Response::CompileStart(started) = started else {
-                panic!("{started:?}");
-            };
-            let poll = json!({"job": started.job, "waitMs": 30_000});
-            let Response::JobPoll(ended) = call(&window, "jobPoll", poll) else {
-                panic!("no record");
-            };
-            let Some(JobOutcome::Compile(ended)) = ended.outcome else {
-                panic!("{ended:?}");
-            };
-            assert!(ended.message.contains("was updated"), "{ended:?}");
+            let refused = try_call(&window, "compileStart", json!({"rootId": id}));
+            let why = refused.unwrap_err();
+            assert!(why.contains("was updated"), "{why}");
         }
         assert_eq!(cx.stale(), Some(engine.clone()));
         assert!(info(cx).unwrap().updated);
@@ -810,7 +862,10 @@ mod tests {
     #[test]
     fn a_subscriber_that_subscribes_again_ends_its_earlier_channel() {
         let cx = Service::new(ServiceConfig::scratch());
-        let (window, other) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Window));
+        let (window, other) = (
+            cx.attach(ClientKind::Window, "window"),
+            cx.attach(ClientKind::Window, "window"),
+        );
         let (old, _others) = (window.subscribe(), other.subscribe());
         let _new = window.subscribe();
         assert!(old.recv().is_err(), "the old channel ends");

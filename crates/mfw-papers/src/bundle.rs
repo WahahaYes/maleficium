@@ -73,13 +73,6 @@ pub enum Export {
 }
 
 impl Export {
-    pub fn profile(&self) -> BundleProfile {
-        match self {
-            Export::Bundle(dest) => dest.profile,
-            Export::Preview { .. } => BundleProfile::SingleFile,
-        }
-    }
-
     /// Where the export writes (checked).
     pub fn dest(&self, p: &Project) -> Result<PathBuf, String> {
         match self {

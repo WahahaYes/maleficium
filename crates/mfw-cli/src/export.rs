@@ -64,7 +64,7 @@ pub(crate) fn export_cli<'a>(
     let path = std::path::absolute(project_dir)?;
     let dest = std::path::absolute(out)?.to_string_lossy().into_owned();
 
-    let client = &Service::new(config).attach(ClientKind::Cli);
+    let client = &Service::new(config).attach(ClientKind::Cli, "export");
     let open = Request::ProjectOpen(ProjectOpenParams {
         path: path.to_string_lossy().into_owned(),
     });

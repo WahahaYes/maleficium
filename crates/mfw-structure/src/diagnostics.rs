@@ -19,20 +19,17 @@ use typed_path::{Utf8TypedPath, Utf8TypedPathBuf, Utf8UnixPathBuf};
 
 use crate::patterns;
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema, TS,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     Error,
     Warning,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Diagnostic {
     /// Root-relative source path; `None` when `external`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<String>")]
     #[ts(as = "Option<String>", optional)]
     pub path: Option<Utf8UnixPathBuf>,
     pub line: u32,

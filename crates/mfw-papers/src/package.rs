@@ -4,7 +4,7 @@
 use mfw_project::templates::{self, Created};
 use mfw_project::watch::OwnWrites;
 use mfw_project::{Dirs, Project};
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 const PACKAGE: &str = "maleficium-interactive.sty";
 const STY: &[u8] = include_bytes!("../../../embed-runtime/tex/maleficium-interactive.sty");
@@ -20,11 +20,16 @@ pub fn create_project(
     templates::create(dirs, template, parent, name, &[(PACKAGE, STY)])
 }
 
+/// Where the package of `main_rel` goes, root-relative.
+pub fn beside(main_rel: &Utf8UnixPath) -> Utf8UnixPathBuf {
+    mfw_project::fs::main_dir(main_rel).join(PACKAGE)
+}
+
 /// Writes the package beside `main_rel` and returns its root-relative path;
 /// `own` remembers the write for the project's watcher. Refused when a file of
 /// that name is already there: the project's own copy is never replaced.
 pub fn add(p: &Project, own: &OwnWrites, main_rel: &Utf8UnixPath) -> Result<String, String> {
-    let rel = mfw_project::fs::main_dir(main_rel).join(PACKAGE);
+    let rel = beside(main_rel);
     let abs = mfw_project::fs::resolve_write(p, rel.as_str())?;
     let mut f = match std::fs::OpenOptions::new()
         .write(true)

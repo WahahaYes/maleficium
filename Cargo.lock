@@ -2130,20 +2130,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "maleficium-events"
-version = "0.1.0"
-dependencies = [
- "mfw-papers",
- "mfw-project",
- "mfw-structure",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "ts-rs",
- "typed-path",
-]
-
-[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2175,7 +2161,6 @@ version = "0.5.0"
 dependencies = [
  "anyhow",
  "dirs",
- "maleficium-events",
  "mfw-papers",
  "mfw-project",
  "mfw-service",
@@ -2229,7 +2214,6 @@ dependencies = [
  "dom_query",
  "dunce",
  "hayro",
- "maleficium-events",
  "mfw-papers",
  "mfw-project",
  "mfw-structure",

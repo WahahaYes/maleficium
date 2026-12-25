@@ -24,14 +24,14 @@ use typed_path::Utf8UnixPathBuf;
 
 use notify::event::{ModifyKind, RenameMode};
 use notify::{Config, Event, EventKind, EventKindMask, RecommendedWatcher, Watcher};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use crate::live::{self, Indexes};
 use crate::{Project, guard};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum WatchChange {
     Create,
@@ -40,7 +40,7 @@ pub enum WatchChange {
 }
 
 /// One change: the root-relative path and what happened to it.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchEvent {
     #[ts(as = "String")]
@@ -342,6 +342,9 @@ fn process_batch(
     // Collapse the burst to the latest change per path (order: first seen).
     let mut order: Vec<String> = Vec::new();
     let mut kinds: HashMap<String, WatchChange> = HashMap::new();
+    // Folders that changed only in what they hold, which has its own events. The
+    // index still looks at them, but they are not shown.
+    let mut folders: Vec<String> = Vec::new();
     let mut note = |rel: String, change: WatchChange| {
         if !kinds.contains_key(&rel) {
             order.push(rel.clone());
@@ -371,7 +374,14 @@ fn process_batch(
         let Some(change) = change_of(&ev.kind) else {
             continue;
         };
+        let renames = matches!(ev.kind, EventKind::Modify(ModifyKind::Name(_)));
+        let modifies = matches!(ev.kind, EventKind::Modify(_)) && !renames;
         for rel in ev.paths.iter().filter_map(|p| live::rel_of(root, p)) {
+            let is_dir = |m: std::fs::Metadata| m.is_dir();
+            if modifies && root.join(&rel).symlink_metadata().is_ok_and(is_dir) {
+                folders.push(rel);
+                continue;
+            }
             // A lone rename side still reads as what it is: a source that
             // no longer resolves, or a target that just appeared.
             let change = match (&ev.kind, &change) {
@@ -382,12 +392,13 @@ fn process_batch(
             note(rel, change);
         }
     }
-    if order.is_empty() {
+    if order.is_empty() && folders.is_empty() {
         return missed;
     }
     // Every change, hidden ones included, is what the disk now holds.
     let abs: Vec<String> = order
         .iter()
+        .chain(&folders)
         .map(|rel| root.join(rel).to_string_lossy().into_owned())
         .collect();
     if let Err(e) = live::touch(p, indexes, &abs) {
@@ -574,6 +585,20 @@ mod tests {
         let removed = Event::new(EventKind::Remove(notify::event::RemoveKind::File));
         let last = Mutex::new(Vec::new());
         let on_change = |_, changes| last.lock().unwrap().extend::<Vec<WatchEvent>>(changes);
+        // A folder is reported when it comes, not when what it holds changes.
+        std::fs::create_dir(dir.join("ch")).unwrap();
+        let ch = |kind| Ok(Event::new(kind).add_path(p.root.join("ch")));
+        let came = || ch(EventKind::Create(notify::event::CreateKind::Folder));
+        let held = || ch(EventKind::Modify(ModifyKind::Any));
+        for (events, shown) in [(vec![came(), held()], 1), (vec![held()], 0)] {
+            assert_eq!(
+                process_batch(p, &s.own, &s.indexes, &on_change, events),
+                shown > 0
+            );
+            let changes = std::mem::take(&mut *last.lock().unwrap());
+            assert_eq!(changes.len(), shown);
+            assert!(changes.iter().all(|c| c.change == WatchChange::Create));
+        }
         for want in [WatchChange::Modify, WatchChange::Delete] {
             let events = vec![Ok(removed.clone().add_path(p.root.join("a.tex")))];
             process_batch(p, &s.own, &s.indexes, &on_change, events);

@@ -226,6 +226,9 @@ impl Compiled {
     }
 }
 
+/// What a failure message starts with when the engine's stderr follows.
+pub const FAILED: &str = "bundled tectonic failed: ";
+
 /// The failure message: the first 500 bytes of the last run's stderr, or
 /// the flow's own account when it stopped before spawning. A missing
 /// external tool is named instead: the engine's own "No such file or
@@ -270,7 +273,7 @@ pub fn failure_text(c: &Compiled) -> String {
     while !tail.is_char_boundary(end) {
         end -= 1;
     }
-    format!("bundled tectonic failed: {}", &tail[..end])
+    format!("{FAILED}{}", &tail[..end])
 }
 
 fn status_line(text: String) -> CompileLine {

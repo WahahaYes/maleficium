@@ -11,7 +11,7 @@ use ts_rs::TS;
 
 use crate::patterns;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum FetchOutcome {
     Fetched,
@@ -19,7 +19,7 @@ pub enum FetchOutcome {
 }
 
 /// Why a compile could not get a dependency.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum MissingReason {
     /// In the bundle but not cached, and the run could not fetch.
@@ -55,7 +55,7 @@ pub struct MissingDependency {
 }
 
 /// Where a running compile is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum CompilePhase {
     /// Trying the network for files the cache lacks.
@@ -92,7 +92,7 @@ pub enum LineSignal {
 
 /// Where a compile line came from: the engine's two streams, or the app's
 /// own status line about the run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum CompileStream {
     Stdout,

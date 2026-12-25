@@ -32,6 +32,11 @@ pub struct Exported {
 /// How the refusal of an export that `overwrite` would let through ends.
 pub const PASS_OVERWRITE: &str = "pass overwrite: true to replace it";
 
+/// Whether `error` is the refusal of [`check_overwrite`], which only asks.
+pub fn asks_to_overwrite(error: &str) -> bool {
+    error.ends_with(PASS_OVERWRITE)
+}
+
 /// An absolute destination whose directory exists, outside the root, and that
 /// is not a link, which a write would follow. Its name ends in `ext`, in any
 /// letter case, when the export writes one file. The destination itself may

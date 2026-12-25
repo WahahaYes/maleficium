@@ -13,7 +13,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 /// What a job that hit [`Ended::Updated`] tells the user.
-pub(crate) const UPDATED: &str = "Maleficium was updated while running: restart it";
+pub const UPDATED: &str = "Maleficium was updated while running: restart it";
 
 /// How often the runner checks for exit, the deadline and cancel.
 const POLL: Duration = Duration::from_millis(50);
