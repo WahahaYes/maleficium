@@ -25,6 +25,7 @@ import { saveOpen } from '../lib/saveOpen';
 import { sourceFor, type PreviewSource, type SessionRoot } from '../lib/preview-bus';
 import { relUnder } from '../lib/paths';
 import { workspace } from '../lib/workspace';
+import { useLatest } from './useLatest';
 import { useWorkspace } from './useWorkspace';
 
 /** How long a compile waits for the index to have the saved text. */
@@ -73,14 +74,16 @@ export function useCompile(deps: UseCompileDeps) {
   const jobRef = useRef<string | null>(null);
   /** A cancel asked before the running compile's start answered. */
   const cancelAskedRef = useRef(false);
-  /** Stop the running compile, now or as soon as its start answers. */
+  /** Stop the running compile, now or as soon as its start answers, and the one waiting for it. */
   const cancel = async () => {
+    wantedRef.current = null;
     if (jobRef.current) await cancelJob(jobRef.current);
     else if (phaseRef.current === 'compiling') cancelAskedRef.current = true;
   };
 
   /** What Compile builds: the main file, else the document showing. */
-  const compileTarget = () => mainFile ?? workspace.get().active?.path ?? null;
+  const mainRef = useLatest(mainFile);
+  const compileTarget = () => mainRef.current ?? workspace.get().active?.path ?? null;
 
   // Auto-compile on save: the scheduler folds saves and every run's start
   // and finish; a timer wakes it when an armed run falls due.
@@ -120,17 +123,23 @@ export function useCompile(deps: UseCompileDeps) {
   }, []);
 
   // Every compile goes through here. Only warm-open sets `skipPersist` (the
-  // target was just read from disk). A call while one is running returns
-  // false, so warm-open and a double Ctrl+R never start two engines; the
-  // gate is a ref so two calls in the same tick still collapse.
+  // target was just read from disk). A call while one is running waits, so
+  // warm-open and a double Ctrl+R never start two engines; the gate is a ref
+  // so two calls in the same tick still collapse. `targetOf` is asked as the
+  // compile starts: the main file can change while it waits.
   const phaseRef = useRef<CompilePhase>('idle');
-  /** The compile the last project to open waits for, while another's runs. */
-  const wantedRef = useRef<{ target: string; project: SessionRoot } | null>(null);
+  /** The compile last asked for while another ran. */
+  const wantedRef = useRef<{ rootId?: string; start: () => void } | null>(null);
   async function runCompile(
-    target: string | null,
+    targetOf: () => string | null,
     opts?: { skipPersist?: boolean; root?: SessionRoot; popup?: boolean },
-  ): Promise<boolean> {
-    if (phaseRef.current === 'compiling') return false;
+  ): Promise<void> {
+    if (phaseRef.current === 'compiling') {
+      const start = () => void runCompile(targetOf, opts);
+      wantedRef.current = { rootId: workspace.get().project?.rootId, start };
+      return;
+    }
+    const target = targetOf();
     phaseRef.current = 'compiling';
     cancelAskedRef.current = false;
     const finish = (phase: CompilePhase) => {
@@ -151,7 +160,7 @@ export function useCompile(deps: UseCompileDeps) {
     if (noText || !target) {
       finish('failure');
       conclude(NO_TEX_FILE);
-      return false;
+      return;
     }
     feedAuto.current({ kind: 'start' });
     setProgress(IDLE_PROGRESS);
@@ -233,15 +242,12 @@ export function useCompile(deps: UseCompileDeps) {
     const wanted = wantedRef.current;
     wantedRef.current = null;
     const now = workspace.get().project;
-    // One asked for in the project this run began in is answered by it.
-    if (wanted && now !== doc.project && now?.rootId === wanted.project.rootId) {
-      void runCompile(wanted.target, { skipPersist: true, root: wanted.project });
-    }
-    return true;
+    // One asked for in the project this run began in is dropped, for another file too.
+    if (wanted && now !== doc.project && now?.rootId === wanted.rootId) wanted.start();
   }
 
   async function compile(popup = true) {
-    await runCompile(compileTarget(), { popup });
+    await runCompile(compileTarget, { popup });
   }
 
   useLayoutEffect(() => {
@@ -318,8 +324,7 @@ export function useCompile(deps: UseCompileDeps) {
       workspace.setStatus('preview will build on first Compile (no cached output)');
       return;
     }
-    if (phaseRef.current === 'compiling') wantedRef.current = { target: mainAbsPath, project };
-    else await runCompile(mainAbsPath, { skipPersist: true, root: project });
+    await runCompile(() => mainRef.current ?? mainAbsPath, { skipPersist: true, root: project });
   }
 
   async function handleCompileFile(path: string) {
@@ -327,7 +332,7 @@ export function useCompile(deps: UseCompileDeps) {
       workspace.setStatus(NO_TEX_FILE);
       return;
     }
-    await runCompile(path);
+    await runCompile(() => path);
   }
 
   useEffect(() => {
