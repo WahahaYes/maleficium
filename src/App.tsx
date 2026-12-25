@@ -155,7 +155,7 @@ export default function App({
     closePrecheck,
     precheckPopup,
     setPrecheckPopup,
-  } = useCompile({ mainFile, setLogCollapsed });
+  } = useCompile({ mainFile, setLogCollapsed, syncOverlays });
   const save = useSaveFile({
     refreshRevisionCount: history.refreshRevisionCount,
     compileAfterSave,
