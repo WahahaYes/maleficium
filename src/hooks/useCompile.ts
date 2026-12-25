@@ -44,13 +44,12 @@ export interface PrecheckFindings {
 
 export interface UseCompileDeps {
   mainFile: string | null;
-  setLogCollapsed: (v: boolean) => void;
   /** Gives the index the unsaved buffers as they are now. */
   syncOverlays: () => Promise<void>;
 }
 
 export function useCompile(deps: UseCompileDeps) {
-  const { mainFile, setLogCollapsed, syncOverlays } = deps;
+  const { mainFile, syncOverlays } = deps;
 
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
@@ -234,7 +233,6 @@ export function useCompile(deps: UseCompileDeps) {
       conclude(spawnFailed ? r.message + ' (engine sidecar failed to start)' : logText);
       setCompiled(pdf ? { text: logText, pdfUrl: pdf } : null);
       if (pdf && src && mainRel) setBuilt({ ...src, mainRel });
-      setLogCollapsed(false);
     }
     // Every start gets its finish: the auto-run counts on it.
     // eslint-disable-next-line react-hooks/purity -- not called during render (above)

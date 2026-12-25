@@ -107,7 +107,6 @@ export function useShellLayout() {
     preset: presetOf({ tree: treeVisible, editor: editorVisible, preview: previewOpen }),
     view: { tree: treeVisible, editor: editorVisible, preview: previewOpen },
     setTreeVisible,
-    setLogCollapsed,
     setPreset,
     showPreview,
     togglePreview,

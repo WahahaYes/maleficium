@@ -136,7 +136,7 @@ export default function App({
     return (root ? relUnder(root, abs) : null) ?? abs;
   };
 
-  const { logCollapsed, setLogCollapsed } = shell;
+  const { logCollapsed } = shell;
   const {
     compile,
     cancel,
@@ -157,7 +157,7 @@ export default function App({
     closePrecheck,
     precheckPopup,
     setPrecheckPopup,
-  } = useCompile({ mainFile, setLogCollapsed, syncOverlays });
+  } = useCompile({ mainFile, syncOverlays });
   const save = useSaveFile({
     refreshRevisionCount: history.refreshRevisionCount,
     compileAfterSave,
