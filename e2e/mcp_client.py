@@ -15,7 +15,7 @@ class McpClient:
 
     def __init__(self, argv, name, env=None, stderr=None, capabilities=None, popen=subprocess.Popen):
         self.p = popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
-                       text=True, bufsize=1, env=env)
+                       text=True, encoding="utf-8", bufsize=1, env=env)
         self.n = 0
         self.server_info = self.request("initialize", {
             "protocolVersion": PROTOCOL_VERSION, "capabilities": capabilities or {},
