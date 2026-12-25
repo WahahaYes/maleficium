@@ -70,7 +70,7 @@ A full example, what a widget may load, styling, and limits: [docs/INTERACTIVE-P
 
 ## Use with an AI agent
 
-Keep the app open and its preview reloads each time the agent compiles. To add the server to Claude Code with the `.deb` install:
+Open the app before your agent starts, and the agent works in its session: the preview reloads each time the agent compiles. To add the server to Claude Code with the `.deb` install:
 
 ```sh
 claude mcp add maleficium -- /usr/bin/maleficium --mcp

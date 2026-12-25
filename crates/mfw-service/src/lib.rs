@@ -145,16 +145,17 @@ impl Service {
         let updates = Arc::new(session::Updates::new(identity, log.clone()));
         let check = updates.clone();
         config.engine.precheck = Some(Arc::new(move || check.check()));
+        let indexes = Indexes::default();
         Self(Arc::new(State {
             roots: Roots::new(config.dirs.clone()),
             config,
             jobs: Default::default(),
             log,
             projects: Default::default(),
-            indexes: Default::default(),
+            owns: OwnWrites::new(&indexes),
+            indexes,
             overlays: Default::default(),
             plans: Default::default(),
-            owns: Default::default(),
             exit: Default::default(),
             clients: Default::default(),
             attached: Default::default(),

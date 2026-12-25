@@ -17,10 +17,13 @@ vi.mock('./useWorkspace', () => ({
 }));
 
 import { invoke, type Channel } from '@tauri-apps/api/core';
+import { useBufferSync } from './useBufferSync';
 import { useCompile } from './useCompile';
 import { stepAuto } from '../lib/autoCompile';
+import { bindProjectRoot } from '../lib/fs-provider';
 import type { Request, SessionEvent } from '../lib/generated/api';
-import { workspace, type WorkspaceState } from '../lib/workspace';
+import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
+import { relInProject, workspace, type WorkspaceState } from '../lib/workspace';
 
 /** The compiles the service was asked for, by project. */
 let started: string[] = [];
@@ -32,6 +35,7 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
     return null;
   }
   const { op, params } = (args as { req: Request }).req;
+  if (op === 'fileSave') return { op, result: { stored: false, reason: 'unchanged' } };
   if (op !== 'compileStart') throw new Error(op);
   started.push(params.rootId);
   const job = `j${started.length}`;
@@ -77,7 +81,7 @@ it.each([
   started = [];
   let hook!: ReturnType<typeof useCompile>;
   const Host = () => {
-    hook = useCompile({ mainFile: null, setLogCollapsed: () => {} });
+    hook = useCompile({ mainFile: null, setLogCollapsed: () => {}, syncOverlays: async () => {} });
     return null;
   };
   renderToString(createElement(Host));
@@ -97,4 +101,45 @@ it.each([
   expect(started).toEqual(compiled);
   expect(auto().running).toBe(false);
   expect(auto().dueAt !== null).toBe(compiled.length === 1);
+});
+
+it.each([
+  ['once the index has the saved text', () => settle(), null],
+  ['though the index refuses it', () => Promise.reject(new Error('no index')), 'unsaved'],
+  ['though the index never answers', () => new Promise(() => {}), 'unsaved'],
+])('a compile starts %s', async (_, answer, shown) => {
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  started = [];
+  const laid = new Map<string, string | null>();
+  let slow = false;
+  const index: Partial<ProjectIndexProvider> = {
+    bufferSync: async (_root, rel, text) => {
+      if (slow) await answer();
+      laid.set(rel, text);
+    },
+  };
+  setProjectIndex(index as ProjectIndexProvider);
+  bindProjectRoot('s', '/s');
+  workspace.setProject({ root: '/s', rootId: 's', watched: true });
+  workspace.openBuffer('/s/main.tex', 'on disk');
+  workspace.setText('/s/main.tex', 'unsaved');
+  let hook!: ReturnType<typeof useCompile>;
+  let sync!: ReturnType<typeof useBufferSync>;
+  const Host = () => {
+    const rel = (path: string) => relInProject(workspace.get(), path);
+    sync = useBufferSync('s', workspace.get().buffers, rel);
+    hook = useCompile({ mainFile: '/s/main.tex', setLogCollapsed: () => {}, syncOverlays: sync });
+    return null;
+  };
+  renderToString(createElement(Host));
+  await sync();
+  expect(laid.get('main.tex')).toBe('unsaved');
+
+  slow = true;
+  workspace.setText('/s/main.tex', 'saved by the compile');
+  const compiled = hook.compile();
+  await vi.waitFor(() => expect(started).toEqual(['s']), 3000);
+  expect(laid.get('main.tex')).toBe(shown);
+  await end();
+  await compiled;
 });

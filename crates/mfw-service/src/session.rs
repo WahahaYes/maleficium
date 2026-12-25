@@ -919,6 +919,67 @@ mod tests {
         assert_eq!(heard, [engine]);
     }
 
+    /// What a client asks right after a write of the service sees it, before the
+    /// watcher tells of it.
+    #[test]
+    fn a_read_right_after_a_write_sees_it() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let dir = &folder("session-own-writes");
+        std::fs::write(dir.join("main.tex"), "\\ref{old}").unwrap();
+        let by = &cx.attach(ClientKind::Agent, "agent");
+        let id = open(by, dir).root_id;
+        last_change(cx, id).expect("it is watched");
+        // The keys that main.tex refers to, and the files.
+        let seen = || {
+            let main = json!({"rootId": id, "mainRel": "main.tex"});
+            let Response::LabelsRefs(found) = call(by, "labelsRefs", main) else {
+                panic!("no references");
+            };
+            let p = &cx.project(id).unwrap();
+            let files = |l: &live::Live| l.index.iter().map(|f| f.rel.to_string()).collect();
+            let files: Vec<String> = live::with(p, cx.indexes(), files).unwrap();
+            let refs: Vec<_> = found.refs.into_iter().map(|r| r.key).collect();
+            format!("{} in {}", refs.join(" "), files.join(" "))
+        };
+        assert_eq!(seen(), "old in main.tex");
+        let mut after = Vec::new();
+        let mut run = |op: &str, mut params: serde_json::Value| {
+            params["rootId"] = json!(id);
+            let answer = call(by, op, params);
+            after.push(format!("{op}: {}", seen()));
+            answer
+        };
+        let save = json!({"rel": "main.tex", "text": "\\ref{newer}", "base": "\\ref{old}"});
+        run("fileSave", save);
+        run(
+            "fileSave",
+            json!({"rel": "a.tex", "text": "a", "base": null}),
+        );
+        run("fileRename", json!({"oldRel": "a.tex", "newRel": "b.tex"}));
+        let trash = json!({"rel": "b.tex", "confirm": "b.tex"});
+        let Response::FileTrash(trashed) = run("fileTrash", trash) else {
+            panic!("no token");
+        };
+        run("fileUndoTrash", json!({"token": trashed.token}));
+        run("packageAddInteractive", json!({"mainRel": "main.tex"}));
+        let restore = json!({"rootId": id, "rel": "main.tex", "rev": "1"});
+        let restore = json!({"op": "historyRestore", "params": restore});
+        by.blob(serde_json::from_value(restore).unwrap()).unwrap();
+        after.push(format!("historyRestore: {}", seen()));
+        assert_eq!(
+            after,
+            [
+                "fileSave: newer in main.tex",
+                "fileSave: newer in a.tex main.tex",
+                "fileRename: newer in b.tex main.tex",
+                "fileTrash: newer in main.tex",
+                "fileUndoTrash: newer in b.tex main.tex",
+                "packageAddInteractive: newer in b.tex main.tex maleficium-interactive.sty",
+                "historyRestore: old in b.tex main.tex maleficium-interactive.sty",
+            ]
+        );
+    }
+
     #[test]
     fn a_subscriber_that_subscribes_again_ends_its_earlier_channel() {
         let cx = Service::new(ServiceConfig::scratch());
