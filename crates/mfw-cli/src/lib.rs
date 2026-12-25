@@ -27,8 +27,9 @@ use host::Host;
 pub enum Entry {
     /// `maleficium`, the desktop app, with what runs it as the host, or says
     /// why this process cannot be it. The flag says whether it starts with a
-    /// window.
-    App(fn(ServiceConfig, io::Result<Host>, bool) -> anyhow::Result<()>),
+    /// window, and the arguments start the app again on the same folders and
+    /// engine.
+    App(fn(ServiceConfig, io::Result<Host>, bool, Vec<OsString>) -> anyhow::Result<()>),
     /// `maleficium-cli`, the command-line binary with no Tauri.
     Cli,
 }
@@ -42,9 +43,10 @@ usage: maleficium [options]                open the editor
        maleficium --version                print the version
        maleficium --help                   print this help
 options (before or after the mode):
-       --data-dir <dir>  keep state in <dir> and the cache in <dir>/cache
-       --engine <path>   run this engine binary
-       --dumps <dir>     hand the engine these format dumps
+       --data-dir <dir>   keep state in <dir> and the cache in <dir>/cache
+       --cache-dir <dir>  keep the cache in <dir>
+       --engine <path>    run this engine binary
+       --dumps <dir>      hand the engine these format dumps
 ";
 
 /// One line per mode, then the options.
@@ -54,9 +56,10 @@ usage: maleficium-cli [options] --mcp          serve MCP over stdio
        maleficium-cli --version                print the version
        maleficium-cli --help                   print this help
 options (before or after the mode):
-       --data-dir <dir>  keep state in <dir> and the cache in <dir>/cache
-       --engine <path>   run this engine binary
-       --dumps <dir>     hand the engine these format dumps
+       --data-dir <dir>   keep state in <dir> and the cache in <dir>/cache
+       --cache-dir <dir>  keep the cache in <dir>
+       --engine <path>    run this engine binary
+       --dumps <dir>      hand the engine these format dumps
 ";
 
 /// What a command line asks for.
@@ -72,17 +75,37 @@ enum Mode {
     Help,
 }
 
-/// `--data-dir`, `--engine` and `--dumps`, as absolute paths.
+/// `--data-dir`, `--cache-dir`, `--engine` and `--dumps`, as absolute paths.
 #[derive(Debug, Default, PartialEq)]
 struct Options {
     data_dir: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
     engine: Option<PathBuf>,
     dumps: Option<PathBuf>,
 }
 
 impl Options {
     fn dirs(&self) -> Dirs {
-        dirs::resolve(self.data_dir.as_deref())
+        dirs::resolve(self.data_dir.as_deref(), self.cache_dir.as_deref())
+    }
+
+    /// The arguments of an app on the same folders and engine, whatever its
+    /// environment. An engine found beside this executable is not among them:
+    /// in an AppImage it is gone once this process ends, and the app finds its
+    /// own.
+    fn args(&self) -> Vec<OsString> {
+        let dirs = self.dirs();
+        let engine = self.engine(EngineCfg::named());
+        let named = [
+            ("--data-dir", Some(dirs.data())),
+            ("--cache-dir", Some(dirs.cache())),
+            ("--engine", engine.exe.as_deref()),
+            ("--dumps", engine.dumps.as_deref()),
+        ];
+        let named = named
+            .into_iter()
+            .filter_map(|(option, path)| Some([option.into(), path?.into()]));
+        named.flatten().collect()
     }
 
     /// `env` with these options over it.
@@ -119,6 +142,7 @@ fn parse(args: Vec<OsString>) -> Result<(Mode, Options), String> {
     while let Some(arg) = args.next() {
         let slot = match arg.to_str() {
             Some("--data-dir") => &mut options.data_dir,
+            Some("--cache-dir") => &mut options.cache_dir,
             Some("--engine") => &mut options.engine,
             Some("--dumps") => &mut options.dumps,
             _ => {
@@ -198,7 +222,7 @@ fn dispatch(
             };
             let config = options.session(None);
             let log = log::file(&config.dirs);
-            let ran = app(config, host, window);
+            let ran = app(config, host, window, options.args());
             // Nobody may see the stderr of an app without a window.
             if let Err(why) = &ran
                 && !window
@@ -211,17 +235,16 @@ fn dispatch(
         (Ok((Mode::Background, _)), Entry::Cli) => "unknown argument: --background".to_owned(),
         (Ok((Mode::Window, _)), Entry::Cli) => "no mode given".to_owned(),
         (Ok((Mode::Mcp, options)), entry) => {
-            let dirs = options.dirs();
             let exe = match entry {
                 Entry::App(_) => {
                     proc::own_program().map_err(|e| format!("cannot find the app: {e}"))
                 }
                 Entry::Cli => Err("maleficium-cli has no app to start".to_owned()),
             };
-            let (its, named) = (dirs.clone(), options.engine(EngineCfg::named()));
-            let start = move || launch::background(exe.as_ref()?, &its, &named);
+            let args = options.args();
+            let start = move || launch::background(exe.as_ref()?, &args);
             let private = |why| Service::new(options.session(Some(why)));
-            pipe::serve_stdio(&dirs, start, private)?;
+            pipe::serve_stdio(&options.dirs(), start, private)?;
             return Ok(ExitCode::SUCCESS);
         }
         (Ok((Mode::Export(args), options)), _) => {
@@ -250,7 +273,7 @@ mod tests {
     fn app(line: &str) -> (ExitCode, String, String) {
         let args = line.split_whitespace().map(OsString::from).collect();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let window = Entry::App(|_, _, _| anyhow::bail!("the window opened"));
+        let window = Entry::App(|_, _, _, _| anyhow::bail!("the window opened"));
         let code = dispatch(args, window, &mut out, &mut err).expect("no window");
         (
             code,
@@ -282,12 +305,19 @@ mod tests {
 
     #[test]
     fn the_window_opens_on_the_options() {
-        let window = Entry::App(|config, host, window| {
+        let window = Entry::App(|config, host, window, args| {
             assert!(host.is_ok() && window);
             assert_eq!(config.private, None);
             assert!(config.dirs.data().ends_with("window/D"));
-            assert!(config.engine.exe.is_some_and(|p| p.ends_with("E")));
-            assert!(config.engine.dumps.is_some_and(|p| p.ends_with("U")));
+            // Its restart has a window too, and names every folder.
+            let again = Options {
+                data_dir: Some(config.dirs.data().into()),
+                cache_dir: Some(config.dirs.cache().into()),
+                engine: config.engine.exe.filter(|p| p.ends_with("E")),
+                dumps: config.engine.dumps.filter(|p| p.ends_with("U")),
+            };
+            assert!(again.engine.is_some() && again.dumps.is_some());
+            assert_eq!(parse(args), Ok((Mode::Window, again)));
             Ok(())
         });
         let data = mfw_project::test_scratch::dir("window").join("D");
@@ -315,6 +345,7 @@ mod tests {
             ..Options::default()
         };
         let all = || Options {
+            cache_dir: path("C"),
             engine: path("E"),
             dumps: path("U"),
             ..on_d()
@@ -327,12 +358,12 @@ mod tests {
             ("--data-dir D --mcp", Mode::Mcp, on_d()),
             ("--mcp --data-dir D", Mode::Mcp, on_d()),
             (
-                "--dumps U --data-dir D --engine E export p --out o",
+                "--dumps U --data-dir D --cache-dir C --engine E export p --out o",
                 export(),
                 all(),
             ),
             (
-                "export p --engine E --out o --data-dir D --dumps U",
+                "export p --engine E --cache-dir C --out o --data-dir D --dumps U",
                 export(),
                 all(),
             ),

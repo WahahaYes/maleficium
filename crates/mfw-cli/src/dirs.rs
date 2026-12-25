@@ -27,21 +27,23 @@ fn app_folder(debug_root: Option<&Path>) -> PathBuf {
 }
 
 /// `data_dir` (`--data-dir`), else `MFW_DATA_DIR`, as [`Dirs::under`]; else
-/// the app's folders. `MFW_CACHE_DIR` then replaces the cache alone.
-pub(crate) fn resolve(data_dir: Option<&Path>) -> Dirs {
+/// the app's folders. `cache_dir` (`--cache-dir`), else `MFW_CACHE_DIR`, then
+/// replaces the cache alone.
+pub(crate) fn resolve(data_dir: Option<&Path>, cache_dir: Option<&Path>) -> Dirs {
     let checkout = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let debug_root = cfg!(debug_assertions).then_some(checkout);
-    resolve_from(data_dir, env_path, debug_root)
+    resolve_from(data_dir, cache_dir, env_path, debug_root)
 }
 
 /// [`resolve`] with the environment and a debug build's checkout given.
 fn resolve_from(
     data_dir: Option<&Path>,
+    cache_dir: Option<&Path>,
     env: impl Fn(&str) -> Option<PathBuf>,
     debug_root: Option<&Path>,
 ) -> Dirs {
-    let named = data_dir.map(Path::to_path_buf);
-    let dirs = match named.or_else(|| env("MFW_DATA_DIR")) {
+    let named = |option: Option<&Path>, name| option.map(Path::to_path_buf).or_else(|| env(name));
+    let dirs = match named(data_dir, "MFW_DATA_DIR") {
         Some(d) => Dirs::under(&d),
         None => {
             let folder = app_folder(debug_root);
@@ -49,7 +51,7 @@ fn resolve_from(
             Dirs::new(&data, &app_dir(::dirs::cache_dir(), &folder))
         }
     };
-    match env("MFW_CACHE_DIR") {
+    match named(cache_dir, "MFW_CACHE_DIR") {
         Some(cache) => Dirs::new(dirs.data(), &cache),
         None => dirs,
     }
@@ -70,35 +72,39 @@ mod tests {
             )
         };
         let release = app(Path::new(APP_ID));
-        for (argv, data, cache, expected) in [
-            (None, None, None, release.clone()),
-            (None, Some("env"), None, Dirs::under(&at("env"))),
-            (Some("argv"), Some("env"), None, Dirs::under(&at("argv"))),
+        // The data and the cache folder, each by its option and its variable.
+        for (data, cache, expected) in [
+            ((None, None), (None, None), release.clone()),
+            ((None, Some("env")), (None, None), Dirs::under(&at("env"))),
             (
-                Some("argv"),
-                None,
-                Some("cache"),
+                (Some("argv"), Some("env")),
+                (None, None),
+                Dirs::under(&at("argv")),
+            ),
+            (
+                (Some("argv"), None),
+                (None, Some("cache")),
                 Dirs::new(&at("argv"), &at("cache")),
             ),
             (
-                None,
-                None,
-                Some("cache"),
-                Dirs::new(release.data(), &at("cache")),
+                (None, None),
+                (Some("argv"), Some("cache")),
+                Dirs::new(release.data(), &at("argv")),
             ),
         ] {
             let env = |key: &str| match key {
-                "MFW_DATA_DIR" => data.map(at),
-                "MFW_CACHE_DIR" => cache.map(at),
+                "MFW_DATA_DIR" => data.1.map(at),
+                "MFW_CACHE_DIR" => cache.1.map(at),
                 _ => None,
             };
-            let argv = argv.map(at);
-            let dirs = resolve_from(argv.as_deref(), env, None);
-            assert_eq!(dirs, expected, "{argv:?} {data:?} {cache:?}");
+            let options = [data.0, cache.0].map(|name| name.map(at));
+            let [data_dir, cache_dir] = options.each_ref().map(Option::as_deref);
+            let dirs = resolve_from(data_dir, cache_dir, env, None);
+            assert_eq!(dirs, expected, "{data:?} {cache:?}");
         }
 
         // Each checkout has its own, however its root is spelled.
-        let debug = |root: &str| resolve_from(None, |_| None, Some(&at(root)));
+        let debug = |root: &str| resolve_from(None, None, |_| None, Some(&at(root)));
         let one = debug("one");
         assert_ne!(one, debug("two"));
         assert_eq!(one, debug("one/crates/mfw-cli/../.."));

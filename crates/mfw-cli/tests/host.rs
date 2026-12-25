@@ -242,7 +242,7 @@ fn a_second_launch_shows_the_window_and_writes_nothing() {
     let before = case.files();
     assert_eq!(before.len(), 1, "the log");
     let args = [OsString::from("--data-dir"), case.dirs.data().into()];
-    let window = Entry::App(|_, _, _| panic!("a second app started"));
+    let window = Entry::App(|_, _, _, _| panic!("a second app started"));
     let code = mfw_cli::run(args.to_vec(), window);
     assert_eq!(code, ExitCode::SUCCESS);
     // With the token of the shell that runs this, if it has one.
@@ -480,7 +480,7 @@ fn an_updated_app_without_a_window_ends() {
 #[test]
 fn an_app_without_a_window_logs_why_it_cannot_start() {
     let case = Case::new("host-cannot");
-    let refuses = Entry::App(|_, host, window| {
+    let refuses = Entry::App(|_, host, window, _| {
         assert!(host.is_ok() && !window);
         anyhow::bail!("no room")
     });

@@ -4,10 +4,11 @@ use closing::Next;
 use mfw_cli::host::Host;
 use mfw_cli::life::{Life, WAIT};
 use mfw_service::{Service, ServiceConfig};
+use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::PageLoadEvent;
-use tauri::{Manager, RunEvent};
+use tauri::{AppHandle, Manager, RunEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 mod article;
@@ -19,9 +20,15 @@ mod window;
 
 /// Runs the app on `config`, at first with its window or without one, until it
 /// quits or nobody uses it. Agents share its session through `host`, and
-/// another launch shows the window. Without a host, or a data folder it can
-/// use, it says why and does not run.
-pub fn run(config: ServiceConfig, host: std::io::Result<Host>, window: bool) -> anyhow::Result<()> {
+/// another launch shows the window. `args` start the app again on the same
+/// folders and engine. Without a host, or a data folder it can use, it says why
+/// and does not run.
+pub fn run(
+    config: ServiceConfig,
+    host: std::io::Result<Host>,
+    window: bool,
+    args: Vec<OsString>,
+) -> anyhow::Result<()> {
     // A host without a data folder ends here: the dialog may stay up for long,
     // and the next launch gets the endpoint now.
     let host = host
@@ -125,7 +132,7 @@ pub fn run(config: ServiceConfig, host: std::io::Result<Host>, window: bool) -> 
                 hosting.quit();
             }
             if restarts {
-                restart(app);
+                restart(app, &args);
             }
         }
         _ => {}
@@ -133,12 +140,12 @@ pub fn run(config: ServiceConfig, host: std::io::Result<Host>, window: bool) -> 
     Ok(())
 }
 
-/// Starts the app that is installed now with this one's arguments, and with a
-/// window, since this one had one.
-fn restart(app: &tauri::AppHandle) -> ! {
+/// Starts the app that is installed now with `args`.
+fn restart(app: &AppHandle, args: &[OsString]) -> ! {
     app.cleanup_before_exit();
     let mut env = app.env();
-    env.args_os.retain(|arg| arg != "--background");
+    env.args_os.truncate(1);
+    env.args_os.extend_from_slice(args);
     tauri::process::restart(&env)
 }
 

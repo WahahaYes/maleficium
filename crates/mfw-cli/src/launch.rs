@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use mfw_project::Dirs;
 use mfw_project::endpoint::{self, Bound, Endpoint};
-use mfw_project::engine::EngineCfg;
 use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use tokio::io::AsyncWriteExt;
 
@@ -57,21 +56,18 @@ pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<Opt
     Ok(found?.map(|listener| Host::new(runtime, listener)))
 }
 
-/// Starts the app on `dirs` with no window, so that it outlives this process
+/// Starts the app with `args` and no window, so that it outlives this process
 /// and the program this process serves. An error says why it cannot: there is
 /// no display, or the system does not allow it. After an error about time, the
 /// app may still come. The app is started, not yet reachable, when this
 /// returns.
 ///
-/// `exe` is absolute: the app's executable, or its AppImage. `named` is the
-/// engine an option or the environment names. One found beside this executable
-/// is not passed: in an AppImage it is gone once this process ends, and the app
-/// finds its own.
-pub(crate) fn background(exe: &Path, dirs: &Dirs, named: &EngineCfg) -> Result<(), String> {
+/// `exe` is absolute: the app's executable, or its AppImage.
+pub(crate) fn background(exe: &Path, args: &[OsString]) -> Result<(), String> {
     if !display() {
         return Err("there is no display to open the app on".to_owned());
     }
-    let app = app(exe, dirs, named);
+    let app = app(exe, args);
     // systemd ends a service or a scope with all that is in its cgroup, which
     // a new session does not leave.
     if cfg!(target_os = "linux") && Path::new("/run/systemd/system").exists() {
@@ -87,17 +83,9 @@ pub(crate) fn background(exe: &Path, dirs: &Dirs, named: &EngineCfg) -> Result<(
 
 /// The app itself. It does not run in the launcher's folder, which may be a
 /// project that Windows would then not let anyone delete.
-fn app(exe: &Path, dirs: &Dirs, named: &EngineCfg) -> ChildSpec {
+fn app(exe: &Path, args: &[OsString]) -> ChildSpec {
     let mut app = ChildSpec::new(exe, exe.parent().unwrap_or(exe));
-    app.args = vec!["--data-dir".into(), dirs.data().into()];
-    for (option, path) in [("--engine", &named.exe), ("--dumps", &named.dumps)] {
-        if let Some(path) = path {
-            app.args.extend([option.into(), path.into()]);
-        }
-    }
-    app.args.push("--background".into());
-    // No option names it, and `--data-dir` alone would move it.
-    app.env = vec![("MFW_CACHE_DIR".into(), dirs.cache().into())];
+    app.args = [args, &["--background".into()]].concat();
     app
 }
 
@@ -193,8 +181,6 @@ fn own_unit(app: &ChildSpec, var: impl Fn(&str) -> Option<OsString>) -> ChildSpe
             None => join(["--property=UnsetEnvironment=".into(), name.into()]),
         });
     }
-    let own = app.env.iter().cloned();
-    run.args.extend(own.map(|(name, value)| set(name, value)));
     run.args.extend(["--".into(), app.program.clone().into()]);
     // systemd reads `$NAME` in an argument as a variable, and `$$` as `$`.
     run.args
@@ -220,10 +206,6 @@ fn opened(app: &ChildSpec, bundle: &Path) -> ChildSpec {
     let mut open = ChildSpec::new("/usr/bin/open", &app.cwd);
     open.args = ["-n", "-g", "-a"].map(OsString::from).to_vec();
     open.args.push(bundle.into());
-    for (name, value) in &app.env {
-        let set = join([name.clone(), "=".into(), value.clone()]);
-        open.args.extend(["--env".into(), set]);
-    }
     open.args.push("--args".into());
     open.args.extend_from_slice(&app.args);
     open
@@ -370,45 +352,11 @@ async fn ask(endpoint: &Endpoint, line: &str) -> io::Result<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_app_gets_its_dirs_and_its_engine_and_runs_in_its_own_folder() {
-        let at = mfw_project::test_scratch::dir("app");
-        let dirs = Dirs::new(&at.join("data"), &at.join("cache"));
-        let mut engine = EngineCfg::default();
-        let expected: [OsString; 3] = [
-            "--data-dir".into(),
-            dirs.data().into(),
-            "--background".into(),
-        ];
-        assert_eq!(app(&at.join("exe"), &dirs, &engine).args, expected);
-
-        engine.exe = Some(at.join("engine"));
-        engine.dumps = Some(at.join("dumps"));
-        let app = app(&at.join("exe"), &dirs, &engine);
-        assert_eq!(app.program, at.join("exe"));
-        assert_eq!(app.cwd, at);
-        assert_eq!(app.env, [("MFW_CACHE_DIR".into(), dirs.cache().into())]);
-        let expected: [OsString; 7] = [
-            "--data-dir".into(),
-            dirs.data().into(),
-            "--engine".into(),
-            at.join("engine").into(),
-            "--dumps".into(),
-            at.join("dumps").into(),
-            "--background".into(),
-        ];
-        assert_eq!(app.args, expected);
-    }
-
-    /// The app of `exe` on `/d`, with an engine and no dumps.
+    /// The app of `exe` on `/d`, with an engine.
     #[cfg(unix)]
     fn app_of(exe: &str) -> ChildSpec {
-        let dirs = Dirs::new(Path::new("/d"), Path::new("/c"));
-        let engine = EngineCfg {
-            exe: Some("/$HOME/engine".into()),
-            ..EngineCfg::default()
-        };
-        app(Path::new(exe), &dirs, &engine)
+        let args = ["--data-dir", "/d", "--engine", "/$HOME/engine"];
+        app(Path::new(exe), &args.map(OsString::from))
     }
 
     #[cfg(unix)]
@@ -434,7 +382,6 @@ mod tests {
             "--property=UnsetEnvironment=XDG_RUNTIME_DIR",
             "--setenv=GDK_BACKEND=",
             "--property=UnsetEnvironment=APPIMAGE_EXTRACT_AND_RUN",
-            "--setenv=MFW_CACHE_DIR=/c",
             "--",
             "/opt/$x/maleficium",
             "--data-dir",
@@ -466,7 +413,6 @@ mod tests {
             [
                 "--setenv=XDG_RUNTIME_DIR=/run/user/7",
                 "--property=UnsetEnvironment=APPIMAGE_EXTRACT_AND_RUN",
-                "--setenv=MFW_CACHE_DIR=/c",
             ]
         );
     }
@@ -483,8 +429,6 @@ mod tests {
             "-g",
             "-a",
             "/Applications/Maleficium.app",
-            "--env",
-            "MFW_CACHE_DIR=/c",
             "--args",
             "--data-dir",
             "/d",
