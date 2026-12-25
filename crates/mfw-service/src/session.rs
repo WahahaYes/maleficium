@@ -684,6 +684,40 @@ mod tests {
         // The system may tell of the save again.
         heard.retain(|change| *change != saved);
         assert_eq!(heard, outside);
+        // So are a's replace, its undo and a restore, each heard before the next.
+        let b_hears = |what: &str| {
+            let after = format!("after-{what}.tex");
+            std::fs::write(dir.join(&after), "x").unwrap();
+            let mut heard = changes(&to_b, &after);
+            if !heard.iter().any(|(_, rel)| rel == "saved.tex") {
+                heard.extend(changes(&to_b, "saved.tex"));
+            }
+            heard.retain(|(_, rel)| rel == "saved.tex");
+            heard.dedup();
+            assert_eq!(heard, std::slice::from_ref(&saved), "{what}");
+        };
+        let plan = json!({"rootId": id, "query": {"pattern": "a's"}, "replacement": "replaced"});
+        let Response::ReplacePreview(plan) = call(&a, "replacePreview", plan) else {
+            panic!("no plan");
+        };
+        let apply = json!({"rootId": id, "token": plan.token});
+        let Response::ReplaceApply(done) = call(&a, "replaceApply", apply) else {
+            panic!("not replaced");
+        };
+        b_hears("replace");
+        call(
+            &a,
+            "replaceUndo",
+            json!({"rootId": id, "batch": done.batch}),
+        );
+        b_hears("undo");
+        // The undo kept the replaced text.
+        let restore = json!({"rootId": id, "rel": "saved.tex", "rev": "2"});
+        let restore = json!({"op": "historyRestore", "params": restore});
+        a.blob(serde_json::from_value(restore).unwrap()).unwrap();
+        let text = std::fs::read_to_string(dir.join("saved.tex")).unwrap();
+        assert_eq!(text, "replaced");
+        b_hears("restore");
         // What a client hears besides the log and the files, of which the
         // system may tell late or again.
         let told = |event: &SessionEvent| {

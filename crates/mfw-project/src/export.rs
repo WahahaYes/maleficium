@@ -4,8 +4,10 @@
 
 use crate::{Project, fs, guard, outputs};
 
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use serde::Serialize;
@@ -94,21 +96,84 @@ pub fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The file at `out`, open to be written: a new one, or an emptied one when
-/// `overwrite`.
-fn create(out: &Path, overwrite: bool) -> Result<std::fs::File, String> {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .create_new(!overwrite)
-        .open(out)
-        .map_err(|e| format!("cannot write {}: {e}", out.display()))
+/// A free hidden name beside `out`, for what becomes or was `out`.
+pub fn hidden_beside(out: &Path, what: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let hidden = format!(".{name}.mfw-{what}-{}-{n}", std::process::id());
+        let path = out.with_file_name(hidden);
+        if std::fs::symlink_metadata(&path).is_err() {
+            return path;
+        }
+    }
+}
+
+/// Writes `bytes` to `out` whole or not at all: they go to a file beside it,
+/// which then takes its place, so a failed export leaves what was there. The new
+/// file has the permissions of the one it replaces, where the disk keeps any;
+/// they must let it be written.
+fn write(out: &Path, overwrite: bool, bytes: &[u8]) -> Result<(), String> {
+    let stage = hidden_beside(out, "partial");
+    let failed = |e| format!("cannot write {}: {e}", out.display());
+    let held = match File::options().write(true).open(out) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        held => Some(
+            held.and_then(|f| f.metadata())
+                .map_err(failed)?
+                .permissions(),
+        ),
+    };
+    let mut file = File::create_new(&stage)
+        .map_err(|e| format!("cannot make a file beside {}: {e}", out.display()))?;
+    if let Some(held) = held {
+        // necro-allow rust/swallowed-error: a disk that keeps no permissions has none to lose
+        let _ = file.set_permissions(held);
+    }
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| fs::sync(&file))
+        .map_err(failed);
+    // Closed before it is renamed.
+    drop(file);
+    let written = written.and_then(|()| {
+        // It may have appeared since the export began.
+        check_overwrite(out, overwrite)?;
+        std::fs::rename(&stage, out).map_err(failed)
+    });
+    if written.is_err() {
+        // necro-allow rust/swallowed-error: the caller gets the first error; a failure leaves the hidden file beside the destination
+        let _ = std::fs::remove_file(&stage);
+    }
+    written
+}
+
+/// The compiled pdf of `main_rel` at `pdf`, and when it was written, where the
+/// platform tells. Refused while the engine writes it, or when it was stopped in
+/// the middle of it.
+pub fn whole_pdf(
+    pdf: &Path,
+    main_rel: &Utf8UnixPath,
+) -> Result<(Vec<u8>, Option<SystemTime>), String> {
+    let modified = || std::fs::metadata(pdf).and_then(|m| m.modified()).ok();
+    let written = modified();
+    let bytes = std::fs::read(pdf).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => outputs::no_pdf(main_rel),
+        _ => format!("cannot read the compiled pdf of {main_rel}: {e}"),
+    })?;
+    // The engine writes the pdf in place, from its start to this mark.
+    if !bytes.trim_ascii_end().ends_with(b"%%EOF") || modified() != written {
+        return Err(format!(
+            "the compiled pdf of {main_rel} is not whole: wait for a running compile to end, or compile again"
+        ));
+    }
+    Ok((bytes, written))
 }
 
 /// Copy main_rel's compiled pdf to `dest`, over what is there only when
-/// `overwrite`. Returns when the pdf copied was written too, where
-/// the platform tells.
+/// `overwrite`. Refused when that pdf is not whole ([`whole_pdf`]). Returns when
+/// the pdf copied was written too, where the platform tells.
 pub fn pdf(
     p: &Project,
     main_rel: &Utf8UnixPath,
@@ -128,13 +193,11 @@ pub fn pdf(
         ));
     }
     check_overwrite(&out, overwrite)?;
-    let failed = |e: std::io::Error| format!("export failed: {e}");
-    let mut file = std::fs::File::open(&pdf).map_err(failed)?;
-    let written = file.metadata().and_then(|m| m.modified()).ok();
-    let bytes = std::io::copy(&mut file, &mut create(&out, overwrite)?).map_err(failed)?;
+    let (bytes, written) = whole_pdf(&pdf, main_rel)?;
+    write(&out, overwrite, &bytes)?;
     let exported = Exported {
         path: out.to_string_lossy().to_string(),
-        bytes,
+        bytes: bytes.len() as u64,
         files: Vec::new(),
         warning: None,
     };
@@ -181,9 +244,7 @@ pub fn zip(p: &Project, dest: &str, overwrite: bool) -> Result<Exported, String>
         entries.push((rel.clone(), data));
     }
     let zip = zip_stored(&entries)?;
-    create(&out, overwrite)?
-        .write_all(&zip)
-        .map_err(|e| format!("export failed: {e}"))?;
+    write(&out, overwrite, &zip)?;
     Ok(Exported {
         path: out.to_string_lossy().to_string(),
         bytes: zip.len() as u64,
@@ -332,6 +393,25 @@ mod tests {
             assert!(e.contains("is a symlink"), "{e}");
             assert_eq!(std::fs::read(root.join("main.tex")).unwrap(), b"x");
         }
+        // An earlier export keeps its permissions, and one that is protected is
+        // not replaced.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = || std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+            let set = |m| std::fs::set_permissions(&out, PermissionsExt::from_mode(m)).unwrap();
+            set(0o600);
+            zip(true).unwrap();
+            assert_eq!(mode(), 0o600);
+            set(0o400);
+            assert!(zip(true).unwrap_err().contains("cannot write"));
+            assert_eq!(mode(), 0o400);
+        }
+        // A second name of a project file becomes a file of its own.
+        std::fs::remove_file(&out).unwrap();
+        std::fs::hard_link(root.join("main.tex"), &out).unwrap();
+        zip(true).unwrap();
+        assert_eq!(std::fs::read(root.join("main.tex")).unwrap(), b"x");
         let _ = std::fs::remove_file(out);
     }
 
@@ -345,14 +425,14 @@ mod tests {
         assert!(pdf(false).unwrap_err().contains("no compiled pdf"));
         let o = outputs::outputs_of(p, main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
-        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 test").unwrap();
-        assert_eq!(pdf(false).unwrap().0.bytes, 13);
-        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
-        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-2").unwrap();
+        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 %%EOF").unwrap();
+        assert_eq!(pdf(false).unwrap().0.bytes, 14);
+        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 %%EOF");
+        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-2%%EOF\n").unwrap();
         assert!(pdf(false).unwrap_err().contains("already exists"));
-        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
-        assert_eq!(pdf(true).unwrap().0.bytes, 6);
-        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-2");
+        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 %%EOF");
+        assert_eq!(pdf(true).unwrap().0.bytes, 12);
+        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-2%%EOF\n");
         // Only a name of its type is taken, in any letter case.
         let named = |name| {
             let dest = out.with_file_name(name);
@@ -386,7 +466,7 @@ mod tests {
         let pdf = o.outdir.join(&o.pdf_name);
         let e = pdf_to(&pdf, true).unwrap_err();
         assert!(e.contains("is the compiled pdf itself"), "{e}");
-        assert_eq!(std::fs::read(&pdf).unwrap(), b"%PDF-2");
+        assert_eq!(std::fs::read(&pdf).unwrap(), b"%PDF-2%%EOF\n");
         let _ = std::fs::remove_file(out);
         let _ = std::fs::remove_dir_all(&o.outdir);
     }

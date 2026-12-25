@@ -31,6 +31,12 @@ function placeAt(doc: Text, pos: number): EditorPlace {
   return { line: line.number, col: pos - line.from, text: doc.toString() };
 }
 
+/**
+ * The line jump and the search hit last shown. The editor unmounts for an image
+ * or a large file, and does not show them again when it comes back.
+ */
+const revealed: { line?: number; flashKey: number; select?: number } = { flashKey: 0 };
+
 /** Moves the keyboard to the editor, with its selection. */
 function focusEditor(view: EditorView) {
   // WebKit drops the page's selection as focus goes to a menu's button, and says
@@ -207,7 +213,9 @@ function EditorViewport({
     const state = editorStates.show(filePath, value, extensionsRef.current);
     shownRef.current = { path: filePath, buffer };
     lastSentRef.current = value;
-    const view = new EditorView({ state, parent: hostRef.current });
+    // Where the caret was left.
+    const scrollTo = EditorView.scrollIntoView(state.selection.main.head, { y: 'center' });
+    const view = new EditorView({ state, scrollTo, parent: hostRef.current });
     viewRef.current = view;
     const dt = Math.round(performance.now() - t0);
     if (value.length > 1_000_000) {
@@ -266,11 +274,10 @@ function EditorViewport({
 
   // Range reveal (a search hit): applied once per key, after the value sync
   // above has loaded the file it belongs to.
-  const selectKeyRef = useRef<number | null>(null);
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || !select || selectKeyRef.current === select.key) return;
-    selectKeyRef.current = select.key;
+    if (!view || !select || revealed.select === select.key) return;
+    revealed.select = select.key;
     try {
       const ln = view.state.doc.line(Math.min(Math.max(1, select.line), view.state.doc.lines));
       const from = Math.min(ln.from + select.col, ln.to);
@@ -283,10 +290,12 @@ function EditorViewport({
   }, [select, value]);
 
   // Line reveal + amber flash on flashKey.
-  const flashKeyRef = useRef(flashKey);
   useEffect(() => {
     const view = viewRef.current;
     if (!view || line == null || line < 1) return;
+    const flash = flashKey !== undefined && flashKey !== revealed.flashKey;
+    if (line === revealed.line && !flash) return;
+    revealed.line = line;
     try {
       const ln = view.state.doc.line(Math.min(line, view.state.doc.lines));
       view.dispatch({ selection: { anchor: ln.from }, scrollIntoView: true });
@@ -294,8 +303,8 @@ function EditorViewport({
     } catch {
       /* line out of range — ignore */
     }
-    if (flashKeyRef.current !== flashKey) {
-      flashKeyRef.current = flashKey;
+    if (flash) {
+      revealed.flashKey = flashKey;
       const dom = view.domAtPos(
         Math.min(line, view.state.doc.lines) >= 1
           ? (() => {

@@ -1,10 +1,10 @@
 // FileTree.tsx — project tree: 1-level root, expand-on-demand, search, CRUD.
 //
-// Folders load on expand; long listings page in 200 rows at a time ("show
-// more"). Build artifacts, .git and the trash are hidden. Search filters the
-// loaded rows by substring.
+// Folders load on expand, and open ones again when the tree reloads; long
+// listings page in 200 rows at a time ("show more"). Build artifacts, .git and
+// the trash are hidden. Search filters the project folder's own rows by substring.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -39,13 +39,10 @@ export interface FileTreeProps {
   onCompileFile?: (path: string) => void;
   onCreate?: (dirPath: string, name: string) => void;
   onRename?: (path: string, newName: string) => void;
-  onExpandDir?: (dirPath: string) => Promise<TreeEntry[]>;
+  onExpandDir?: (dirPath: string, asked: boolean) => Promise<TreeEntry[]>;
   /** Project root dir (enables root-level New when tree is empty/filtered). */
   rootDir?: string | null;
   mainFile?: string | null;
-  lazy?: boolean;
-  maxDepth?: number;
-  filterHidden?: boolean;
 }
 
 const ROW_PAGE = 200;
@@ -63,7 +60,6 @@ function FileNode({
   onRename,
   onExpandDir,
   mainFile,
-  maxDepth,
 }: {
   node: TreeEntry;
   depth: number;
@@ -75,16 +71,31 @@ function FileNode({
   onCompileFile?: (path: string) => void;
   onCreate?: (dirPath: string, name: string) => void;
   onRename?: (path: string, newName: string) => void;
-  onExpandDir?: (dirPath: string) => Promise<TreeEntry[]>;
+  onExpandDir?: (dirPath: string, asked: boolean) => Promise<TreeEntry[]>;
   mainFile?: string | null;
-  maxDepth: number;
 }) {
-  const [open, setOpen] = useState(depth === 0 && depth < maxDepth);
-  const [lazyChildren, setLazyChildren] = useState<TreeEntry[] | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [children, setChildren] = useState<TreeEntry[] | null>(null);
+  // Set by a click that opens the folder, until its listing starts.
+  const asked = useRef(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [naming, setNaming] = useState(false);
+
+  // Each listing of the folder around it makes a new `node`, so an open folder
+  // is listed again after every change.
+  useEffect(() => {
+    if (!open || !onExpandDir) return;
+    let stale = false;
+    const listing = onExpandDir(node.path, asked.current);
+    asked.current = false;
+    void listing.then((kids) => {
+      if (!stale) setChildren(kids);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [open, node, onExpandDir]);
 
   if (node.type === 'file') {
     const isMain = mainFile != null && node.path === mainFile;
@@ -190,30 +201,14 @@ function FileNode({
     );
   }
 
-  const preloaded = node.children ?? lazyChildren;
-  const expandable = depth < maxDepth;
-  const toggle = async () => {
-    if (open) {
-      setOpen(false);
-      return;
-    }
-    if (!preloaded && onExpandDir) {
-      setLoading(true);
-      try {
-        const kids = await onExpandDir(node.path);
-        setLazyChildren(kids);
-      } finally {
-        setLoading(false);
-      }
-    }
-    setOpen(true);
-  };
-
   return (
     <>
       <ListItemButton
         data-path={node.path}
-        onClick={() => void toggle()}
+        onClick={() => {
+          asked.current = !open;
+          setOpen(!open);
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
@@ -230,11 +225,10 @@ function FileNode({
         <Typography variant="body2" noWrap sx={{ flex: 1 }}>
           {node.name}
         </Typography>
-        {loading ? <Typography variant="caption">…</Typography> : null}
+        {open && !children ? <Typography variant="caption">…</Typography> : null}
       </ListItemButton>
       {open &&
-        expandable &&
-        (preloaded ?? []).map((child) => (
+        children?.map((child) => (
           <FileNode
             key={child.path}
             node={child}
@@ -249,7 +243,6 @@ function FileNode({
             onRename={onRename}
             onExpandDir={onExpandDir}
             mainFile={mainFile}
-            maxDepth={maxDepth}
           />
         ))}
       <Menu
@@ -277,7 +270,10 @@ function FileNode({
         initial={() => ''}
         action="Create"
         onClose={() => setNaming(false)}
-        onSubmit={(name) => onCreate?.(node.path, name)}
+        onSubmit={(name) => {
+          setOpen(true);
+          onCreate?.(node.path, name);
+        }}
       />
     </>
   );
@@ -296,14 +292,7 @@ export default function FileTree({
   onExpandDir,
   rootDir,
   mainFile,
-  lazy = true,
-  maxDepth = 2,
-  filterHidden = true,
 }: FileTreeProps) {
-  // `lazy`/`filterHidden` are honored by the data layer: 1-level root,
-  // expand-on-demand, filtering at read time.
-  void lazy;
-  void filterHidden;
   const [limit, setLimit] = useState(ROW_PAGE);
   const [focusIdx, setFocusIdx] = useState(0);
   const [query, setQuery] = useState('');
@@ -312,34 +301,15 @@ export default function FileTree({
 
   const topLevel = useMemo(() => tree.slice(0, limit), [tree, limit]);
 
-  // Substring search over loaded rows.
+  // Substring search over the project folder's own rows.
   const searched = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return topLevel;
-    const match = (n: TreeEntry): TreeEntry | null => {
-      if (n.name.toLowerCase().includes(q)) return n;
-      if (n.type === 'dir' && n.children) {
-        const kids = n.children.map(match).filter((k): k is TreeEntry => k != null);
-        if (kids.length > 0) return { ...n, children: kids };
-      }
-      return null;
-    };
-    return topLevel.map(match).filter((n): n is TreeEntry => n != null);
+    return topLevel.filter((n) => n.name.toLowerCase().includes(q));
   }, [topLevel, query]);
 
-  // Flat file list for keyboard nav - pure derivation, no render side effects.
-  // Walks rendered rows (incl. lazily expanded); collapsed subtrees excluded.
-  const navPaths = useMemo(() => {
-    const out: string[] = [];
-    const walk = (nodes: TreeEntry[], depth: number) => {
-      for (const n of nodes) {
-        if (n.type === 'file') out.push(n.path);
-        else if (depth < maxDepth && n.children) walk(n.children, depth + 1);
-      }
-    };
-    walk(searched, 0);
-    return out;
-  }, [searched, maxDepth]);
+  // The files the arrow keys go through: those of the project folder itself.
+  const navPaths = searched.filter((n) => n.type === 'file').map((n) => n.path);
   return (
     <Box
       onKeyDown={(e) => {
@@ -400,7 +370,6 @@ export default function FileTree({
             onRename={onRename}
             onExpandDir={onExpandDir}
             mainFile={mainFile}
-            maxDepth={maxDepth}
           />
         ))}
       </List>
