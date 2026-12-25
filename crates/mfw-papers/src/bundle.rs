@@ -919,17 +919,16 @@ fn export_with(
     let profile = dest.profile;
 
     // The compiled paper and its pdf; reading them fails when the main file
-    // was never compiled. Both are read under the outputs flock, so a compile
-    // of the same main cannot write them mid-read.
+    // was never compiled, or its compile was stopped in the pdf. Both are read
+    // under the outputs flock, so a compile of the same main cannot write them
+    // mid-read.
     let o = outputs::outputs_of(p, main_rel)?;
-    let (compiled, pdf_bytes, pdf_written) = {
+    let (compiled, (pdf_bytes, pdf_written)) = {
         let _lock = outputs::lock(&o, cancel, &mut || {})?
             .ok_or_else(|| String::from("export cancelled"))?;
         let compiled = crate::widgets::read(p, main_rel)?;
-        let pdf = o.outdir.join(&o.pdf_name);
-        let written = std::fs::metadata(&pdf).and_then(|m| m.modified()).ok();
-        let pdf_bytes = std::fs::read(&pdf).map_err(|_| outputs::no_pdf(main_rel))?;
-        (compiled, pdf_bytes, written)
+        let pdf = export::whole_pdf(&o.outdir.join(&o.pdf_name), main_rel)?;
+        (compiled, pdf)
     };
     let (mut widgets, theme) = (compiled.widgets.clone(), &compiled.theme);
     // The theme's values are checked again as the CSS is written.
