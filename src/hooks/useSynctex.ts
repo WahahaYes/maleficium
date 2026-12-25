@@ -89,6 +89,8 @@ export function useSynctex(deps: UseSynctexDeps) {
       return;
     }
     const result = await inverse_sync(source.rootId, source.mainRel, page, x, y);
+    // Another project was opened meanwhile.
+    if (source.rootId !== workspace.get().project?.rootId) return;
     if (!result.ok) {
       workspace.setStatus(`SyncTeX query failed (${errorText(result.error)})`);
       return;

@@ -67,9 +67,10 @@ export function useFileSelection({
       say('loading ' + path);
       try {
         const info = await fs().stat(path);
+        // A read would open a project that has closed again.
+        if (stale()) return;
         const size = info?.size ?? 0;
         if (size > LARGE_FILE_BYTES) {
-          if (stale()) return;
           workspace.activate(path, 'large');
           say(`large file (${Math.round(size / 1024)}KB) — preview only`);
           return;
@@ -80,6 +81,7 @@ export function useFileSelection({
         say('loaded ' + path);
         resolveMainFor(path);
       } catch (e) {
+        if (stale()) return;
         const failed = 'load failed: ' + errorText(e, 120);
         workspace.setStatus(unsaved ? `${unsaved}; ${failed}` : failed);
       }
