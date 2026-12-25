@@ -1666,7 +1666,8 @@ mod tests {
     /// through its conversion. An export reads the compiled outputs under the
     /// outputs flock, waiting (cancellably) for a compile holding it, and
     /// converts without it. An export of a pdf older than the last
-    /// compile says so.
+    /// compile says so, and one of a pdf the engine is still writing, or was
+    /// stopped in, is refused.
     #[test]
     fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1681,7 +1682,7 @@ mod tests {
         let root = cx.roots().get(id).unwrap();
         let o = outputs::outputs_of(&cx.project(id).unwrap(), main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
-        std::fs::write(o.outdir.join("main.pdf"), "%PDF").unwrap();
+        std::fs::write(o.outdir.join("main.pdf"), "%PDF%%EOF").unwrap();
         let out = mfw_project::test_scratch::dir("exports-out");
         std::fs::create_dir_all(&out).unwrap();
         let path = out.join("job.html").to_string_lossy().into_owned();
@@ -1733,25 +1734,30 @@ mod tests {
                 .filter(|w| w.kind == BundleWarningKind::EarlierCompile);
             of_compile.next().map(|w| w.message)
         };
-        // Each kind of export of the pdf there is says it is old, or none does.
-        let expect = |old: bool, when: &str| {
+        let export_pdf = || {
             let pdf = Request::ExportPdf(ExportPdfParams {
                 root_id: id,
                 main_rel: serde_json::from_value("main.tex".into()).unwrap(),
                 dest: out.join("job.pdf").to_string_lossy().into_owned(),
                 overwrite: true,
             });
-            let Ok(Response::ExportPdf(pdf)) = cx.attach(ClientKind::Window, "window").call(pdf)
-            else {
-                panic!("{when}: no pdf exported");
-            };
-            let folder = Export::Bundle(BundleDest {
+            match cx.attach(ClientKind::Window, "window").call(pdf)? {
+                Response::ExportPdf(pdf) => Ok(pdf),
+                other => panic!("{other:?}"),
+            }
+        };
+        let folder = || {
+            Export::Bundle(BundleDest {
                 path: out.join("job").to_string_lossy().into_owned(),
                 profile: BundleProfile::Folder,
                 overwrite: true,
-            });
+            })
+        };
+        // Each kind of export of the pdf there is says it is old, or none does.
+        let expect = |old: bool, when: &str| {
+            let pdf = export_pdf().unwrap_or_else(|e: String| panic!("{when}: {e}"));
             let mut said = vec![pdf.warning];
-            for page in [folder, bundle(), Export::Preview { open: false }] {
+            for page in [folder(), bundle(), Export::Preview { open: false }] {
                 said.push(warned(&start(page).job));
             }
             let older = |s: &Option<String>| {
@@ -1765,7 +1771,7 @@ mod tests {
         };
         let pdf = o.outdir.join("main.pdf");
         let good =
-            r#"{"compile": [{"write": {"path": "{outdir}/main.pdf", "text": "%PDF good"}}]}"#;
+            r#"{"compile": [{"write": {"path": "{outdir}/main.pdf", "text": "%PDF good%%EOF"}}]}"#;
         let fails = r#"{"compile": [{"exit": 1}]}"#;
         let line = |job: &str, start: &str| {
             let rec = poll_until(cx, job, |r| r.lines.iter().any(|l| l.starts_with(start)));
@@ -1778,7 +1784,7 @@ mod tests {
         play(fails, 0);
         assert_eq!(compile(cx, id).status(), JobStatus::Failed);
         expect(true, "failed");
-        std::fs::write(&pdf, "%PDF other").unwrap();
+        std::fs::write(&pdf, "%PDF other%%EOF").unwrap();
         expect(false, "another process compiled after the failure");
         play(HANG, 0);
         let job = run(cx, id, 60).job;
@@ -1786,6 +1792,37 @@ mod tests {
         cancel(cx, &job).unwrap();
         assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
         expect(true, "cancelled while it ran");
+        // The engine is in the middle of the pdf, then stopped there: the
+        // earlier export stays. One it has written whole exports while it runs.
+        let writes = |step: &str| {
+            let write = serde_json::json!({"path": "{outdir}/main.pdf", "text": "%PDF next%%EOF"});
+            serde_json::json!({"compile": [{step: write}, {"out": "started"}, {"hang": "pipes-open"}]})
+                .to_string()
+        };
+        let copied = |file: &str| std::fs::read(out.join(file)).unwrap();
+        for (step, holds) in [
+            ("write_partial", "%PDF other%%EOF"),
+            ("write", "%PDF next%%EOF"),
+        ] {
+            play(&writes(step), 0);
+            let job = run(cx, id, 60).job;
+            line(&job, "started");
+            let refused = || export_pdf().is_err_and(|e| e.contains("main.tex is not whole"));
+            let partial = step == "write_partial";
+            assert_eq!(refused(), partial, "{step}, running");
+            cancel(cx, &job).unwrap();
+            assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
+            assert_eq!(refused(), partial, "{step}, stopped");
+            for page in [folder(), bundle()] {
+                let done = exported(&start(page).job);
+                let refused = done.message.contains("main.tex is not whole");
+                assert_eq!(refused, partial, "{step}: {done:?}");
+                assert_eq!(done.exported.is_none(), partial, "{step}");
+            }
+            for file in ["job.pdf", "job/paper.pdf"] {
+                assert_eq!(copied(file), holds.as_bytes(), "{step}: {file}");
+            }
+        }
         play(good, 0);
         assert_eq!(compile(cx, id).status(), JobStatus::Success);
         // One cancelled while another process's compile holds the lock never ran.

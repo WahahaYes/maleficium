@@ -1,11 +1,11 @@
-//! Saves and replaces on a disk that takes no more: the cap on file size
+//! Saves, replaces and exports on a disk that takes no more: the cap on file size
 //! stands in for it, and holds for the whole process, so this is one test.
 #![cfg(unix)]
 
 use mfw_project::live::Indexes;
 use mfw_project::replace::{self, Plans};
 use mfw_project::watch::OwnWrites;
-use mfw_project::{Dirs, Roots, fs, history};
+use mfw_project::{Dirs, Roots, export, fs, history, outputs};
 use mfw_structure::search::Query;
 use std::path::Path;
 use typed_path::Utf8UnixPath;
@@ -26,7 +26,7 @@ fn cap(bytes: libc::rlim_t) {
 }
 
 #[test]
-fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
+fn a_failed_write_keeps_the_old_text() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("full-disk");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("proj")).unwrap();
@@ -111,4 +111,29 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     );
     assert_eq!(read("a.tex"), b"x");
     assert_eq!(revisions("b.tex")[0], held.as_bytes());
+
+    // An export over an earlier one, which stays, with nothing beside it.
+    let o = outputs::outputs_of(p, rel("s.txt")).unwrap();
+    std::fs::create_dir_all(&o.outdir).unwrap();
+    let whole = [&new[..], b"%%EOF"].concat();
+    std::fs::write(o.outdir.join(&o.pdf_name), whole).unwrap();
+    let out = dir.join("exports");
+    std::fs::create_dir_all(&out).unwrap();
+    let to = |name: &str| {
+        let path = out.join(name);
+        std::fs::write(&path, "earlier").unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let (pdf, zip) = (to("p.pdf"), to("p.zip"));
+    cap(100_000);
+    let failed = [
+        export::pdf(p, rel("s.txt"), &pdf, true).map(|_| ()),
+        export::zip(p, &zip, true).map(|_| ()),
+    ];
+    cap(libc::RLIM_INFINITY);
+    for (path, e) in [&pdf, &zip].into_iter().zip(failed) {
+        assert!(e.unwrap_err().contains("cannot write"));
+        assert_eq!(std::fs::read(path).unwrap(), b"earlier");
+    }
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
 }

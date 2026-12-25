@@ -797,7 +797,7 @@ fn place(
             .map_err(not_placed);
     }
     let used: Vec<_> = used.iter().filter(|path| path.exists()).collect();
-    let aside = hidden_beside(out, "old");
+    let aside = export::hidden_beside(out, "old");
     std::fs::rename(out, &aside).map_err(|e| format!("cannot replace {}: {e}", out.display()))?;
     let placed = match used.iter().find(|path| !path.exists()) {
         Some(path) => Err(format!(
@@ -813,20 +813,6 @@ fn place(
         });
     }
     Ok(std::fs::remove_dir_all(&aside).err().map(|_| aside))
-}
-
-/// A free hidden name beside `out`, for what becomes or was `out`.
-fn hidden_beside(out: &Path, what: &str) -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let name = out.file_name().unwrap_or_default().to_string_lossy();
-    loop {
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let hidden = format!(".{name}.mfw-{what}-{}-{n}", std::process::id());
-        let path = out.with_file_name(hidden);
-        if std::fs::symlink_metadata(&path).is_err() {
-            return path;
-        }
-    }
 }
 
 /// Removes whatever sits at `stage`, folder or file; nothing there is fine.
@@ -933,17 +919,16 @@ fn export_with(
     let profile = dest.profile;
 
     // The compiled paper and its pdf; reading them fails when the main file
-    // was never compiled. Both are read under the outputs flock, so a compile
-    // of the same main cannot write them mid-read.
+    // was never compiled, or its compile was stopped in the pdf. Both are read
+    // under the outputs flock, so a compile of the same main cannot write them
+    // mid-read.
     let o = outputs::outputs_of(p, main_rel)?;
-    let (compiled, pdf_bytes, pdf_written) = {
+    let (compiled, (pdf_bytes, pdf_written)) = {
         let _lock = outputs::lock(&o, cancel, &mut || {})?
             .ok_or_else(|| String::from("export cancelled"))?;
         let compiled = crate::widgets::read(p, main_rel)?;
-        let pdf = o.outdir.join(&o.pdf_name);
-        let written = std::fs::metadata(&pdf).and_then(|m| m.modified()).ok();
-        let pdf_bytes = std::fs::read(&pdf).map_err(|_| outputs::no_pdf(main_rel))?;
-        (compiled, pdf_bytes, written)
+        let pdf = export::whole_pdf(&o.outdir.join(&o.pdf_name), main_rel)?;
+        (compiled, pdf)
     };
     let (mut widgets, theme) = (compiled.widgets.clone(), &compiled.theme);
     // The theme's values are checked again as the CSS is written.
@@ -1040,7 +1025,7 @@ fn export_with(
     check_sources(&out, &plan.files)?;
 
     // Writing starts only now: every read, hash and check above has passed.
-    let stage = hidden_beside(&out, "partial");
+    let stage = export::hidden_beside(&out, "partial");
     let mut total = 0u64;
 
     // The reader page: a single file carries the pdf, a folder links it.

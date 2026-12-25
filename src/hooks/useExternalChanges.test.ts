@@ -2,12 +2,21 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('./useWorkspace', () => ({
   useWorkspace: (select: (s: WorkspaceState) => unknown) => select(workspace.get()),
 }));
 
+import { invoke } from '@tauri-apps/api/core';
 import { useExternalChanges } from './useExternalChanges';
-import { setProviders, type DialogProvider, type FsProvider } from '../lib/fs-provider';
+import { writesHeld } from '../lib/externalChange';
+import {
+  bindProjectRoot,
+  setProviders,
+  type DialogProvider,
+  type FsProvider,
+} from '../lib/fs-provider';
+import { saveOpen } from '../lib/saveOpen';
 import { workspace, type WorkspaceState } from '../lib/workspace';
 
 it('reloads a changed file and says when the showing one is gone, not when it cannot be read', async () => {
@@ -34,4 +43,29 @@ it('reloads a changed file and says when the showing one is gone, not when it ca
   there = false;
   await check(['/p/ch/a.tex', '/p/ch/b.tex']);
   expect(workspace.get().status).toBe('deleted on disk: /p/ch/a.tex');
+
+  // The app's own save, on disk before its answer is back, is no change from outside.
+  bindProjectRoot('p1', '/p');
+  let answer = () => {};
+  vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+    const { rel, text } = (args as { req: { params: { rel: string; text: string } } }).req.params;
+    disk.set(`/p/${rel}`, text);
+    await new Promise<void>((resolve) => (answer = resolve));
+    return { op: 'fileSave', result: { status: 'unchanged' } };
+  });
+  workspace.activate('/p/ch/b.tex');
+  workspace.edit('mine');
+  const saved = saveOpen('/p/ch/b.tex');
+  workspace.edit('mine, and more');
+  const checked = check(['/p/ch/b.tex']);
+  await vi.waitFor(() => expect(disk.get('/p/ch/b.tex')).toBe('mine'));
+  await new Promise((resolve) => setTimeout(resolve));
+  answer();
+  await Promise.all([saved, checked]);
+  expect(writesHeld('/p/ch/b.tex')).toBe(false);
+  expect(workspace.get().buffers.get('/p/ch/b.tex')).toMatchObject({
+    value: 'mine, and more',
+    disk: 'mine',
+    dirty: true,
+  });
 });

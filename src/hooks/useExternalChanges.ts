@@ -11,6 +11,7 @@ import { errorText } from '../lib/errorText';
 import { decideExternal, holdWrites, onSaveRefused, restamped } from '../lib/externalChange';
 import { loadTex } from '../lib/files';
 import { fs } from '../lib/fs-provider';
+import { inTurn } from '../lib/saveOpen';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -20,39 +21,43 @@ export function useExternalChanges() {
   const buffers = useWorkspace((s) => s.buffers);
   const [conflicts, setConflicts] = useState<string[]>([]);
 
-  const check = useCallback(async (paths: readonly string[]) => {
-    for (const path of paths) {
-      const buf = workspace.get().buffers.get(path);
-      if (!buf) continue;
-      let onDisk: string;
-      try {
-        onDisk = await loadTex(path);
-      } catch {
-        const shows = path === workspace.get().active?.path;
-        if (
-          shows &&
-          (await fs()
-            .stat(path)
-            .catch(() => undefined)) === null
-        ) {
-          workspace.setStatus('deleted on disk: ' + path);
-        }
-        continue;
+  const checkOne = useCallback(async (path: string) => {
+    if (!workspace.get().buffers.has(path)) return;
+    let onDisk: string;
+    try {
+      onDisk = await loadTex(path);
+    } catch {
+      const shows = path === workspace.get().active?.path;
+      if (
+        shows &&
+        (await fs()
+          .stat(path)
+          .catch(() => undefined)) === null
+      ) {
+        workspace.setStatus('deleted on disk: ' + path);
       }
-      const now = workspace.get().buffers.get(path);
-      if (!now) continue;
-      const action = decideExternal(now, onDisk);
-      if (action === 'none') continue;
-      if (action === 'sync') {
-        workspace.acknowledgeDisk(path, onDisk);
-      } else if (action === 'reload') {
-        workspace.reload(path, onDisk);
-      } else {
-        holdWrites(path, true);
-        setConflicts((c) => (c.includes(path) ? c : [...c, path]));
-      }
+      return;
+    }
+    const now = workspace.get().buffers.get(path);
+    if (!now) return;
+    const action = decideExternal(now, onDisk);
+    if (action === 'none') return;
+    if (action === 'sync') {
+      workspace.acknowledgeDisk(path, onDisk);
+    } else if (action === 'reload') {
+      workspace.reload(path, onDisk);
+    } else {
+      holdWrites(path, true);
+      setConflicts((c) => (c.includes(path) ? c : [...c, path]));
     }
   }, []);
+
+  const check = useCallback(
+    async (paths: readonly string[]) => {
+      await Promise.all(paths.map((path) => inTurn(path, () => checkOne(path))));
+    },
+    [checkOne],
+  );
 
   useEffect(() => onSaveRefused((path) => void check([path])), [check]);
 
@@ -89,22 +94,24 @@ export function useExternalChanges() {
     async (choice: 'reload' | 'keep') => {
       const path = conflicts[0];
       if (!path) return;
-      let onDisk: string;
-      try {
-        onDisk = await loadTex(path);
-      } catch (e) {
-        workspace.setStatus('reload failed: ' + errorText(e, 120));
-        return;
-      }
-      holdWrites(path, false);
-      setConflicts((c) => c.filter((p) => p !== path));
-      if (choice === 'reload') {
-        workspace.reload(path, onDisk);
-        workspace.setStatus('reloaded ' + path);
-      } else {
-        workspace.acknowledgeDisk(path, onDisk);
-        workspace.setStatus(`kept your edits to ${path}; saving will replace the disk version`);
-      }
+      await inTurn(path, async () => {
+        let onDisk: string;
+        try {
+          onDisk = await loadTex(path);
+        } catch (e) {
+          workspace.setStatus('reload failed: ' + errorText(e, 120));
+          return;
+        }
+        holdWrites(path, false);
+        setConflicts((c) => c.filter((p) => p !== path));
+        if (choice === 'reload') {
+          workspace.reload(path, onDisk);
+          workspace.setStatus('reloaded ' + path);
+        } else {
+          workspace.acknowledgeDisk(path, onDisk);
+          workspace.setStatus(`kept your edits to ${path}; saving will replace the disk version`);
+        }
+      });
     },
     [conflicts],
   );

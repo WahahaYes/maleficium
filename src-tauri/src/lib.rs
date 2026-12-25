@@ -1,7 +1,9 @@
 use mfw_cli::host::Host;
 use mfw_service::{ClientKind, Service, ServiceConfig};
+use std::io::{IsTerminal, Write};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::PageLoadEvent;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 mod article;
 mod closing;
@@ -14,6 +16,14 @@ mod window;
 /// session through `host`, and another launch shows it.
 pub fn run(config: ServiceConfig, host: Host) -> anyhow::Result<()> {
     let dirs = config.dirs.clone();
+    if let Err(why) = dirs.make_data() {
+        if std::io::stderr().is_terminal() {
+            anyhow::bail!(why);
+        }
+        // The dialog may stay up for long: the next launch gets the endpoint now.
+        drop(host);
+        return refuse(why);
+    }
     let service = Service::new(config);
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -43,7 +53,7 @@ pub fn run(config: ServiceConfig, host: Host) -> anyhow::Result<()> {
             eprintln!("cannot load the page again: {e}");
         }
     });
-    let app = builder.build(tauri::generate_context!())?;
+    let app = builder.build(context())?;
     let handle = app.handle().clone();
     let hosting = host.serve(service, move |_| window::show_main(&handle));
     let mut hosting = Some(hosting);
@@ -55,6 +65,31 @@ pub fn run(config: ServiceConfig, host: Host) -> anyhow::Result<()> {
             hosting.quit();
         }
     });
+    Ok(())
+}
+
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+/// Says on stderr and in a dialog why the window cannot open, and exits with 1
+/// once the dialog is closed.
+fn refuse(why: String) -> anyhow::Result<()> {
+    // The dialog says it too.
+    let _ = writeln!(std::io::stderr(), "Error: {why}");
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            app.dialog()
+                .message(why)
+                .title("Maleficium Cannot Start")
+                .kind(MessageDialogKind::Error)
+                .show(move |_| handle.exit(1));
+            Ok(())
+        })
+        .build(context())?;
+    app.run(|_, _| {});
     Ok(())
 }
 
