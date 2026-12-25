@@ -11,7 +11,7 @@ use serde::Serialize;
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -34,6 +34,10 @@ use mfw_project::{Project, RootId};
 
 /// The longest a [`poll`] waits for a running job to finish.
 pub(crate) const MAX_POLL_WAIT_MS: u64 = 60_000;
+
+/// How many finished jobs a slot keeps: another client's later runs leave the
+/// earlier ones to those who still poll them.
+const FINISHED_KEPT: usize = 8;
 
 /// How a compile job resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -383,15 +387,15 @@ impl Job {
     }
 }
 
-/// One slot's jobs: the running one, the one queued behind it,
-/// and the last finished one (the only finished job kept). A compile slot
+/// One slot's jobs: the running one, the one queued behind it, and the last
+/// [`FINISHED_KEPT`] that finished, oldest first. A compile slot
 /// keeps when the pdf its last compile that ran left was written, and whether
 /// that compile succeeded.
 #[derive(Default)]
 struct Slot {
     running: Option<String>,
     queued: Option<String>,
-    last: Option<String>,
+    finished: VecDeque<String>,
     left: Option<(SystemTime, bool)>,
 }
 
@@ -403,8 +407,7 @@ struct Registry {
 
 impl Registry {
     /// Settle `id` with `outcome`, published on `bus`: it leaves its slot's
-    /// running or queued place and becomes the slot's last job, dropping
-    /// the one before.
+    /// running or queued place and becomes the slot's last job.
     fn finish(&mut self, id: &str, outcome: JobOutcome, bus: &Bus) {
         let Some(job) = self.jobs.get_mut(id) else {
             return;
@@ -419,7 +422,10 @@ impl Registry {
                 *place = None;
             }
         }
-        if let Some(old) = slot.last.replace(id.to_string()) {
+        slot.finished.push_back(id.to_string());
+        if slot.finished.len() > FINISHED_KEPT
+            && let Some(old) = slot.finished.pop_front()
+        {
             self.jobs.remove(&old);
         }
     }
@@ -1047,7 +1053,7 @@ pub(crate) fn last_outcome(
     let main = structure::main_of(&cx.project(root_id)?, main_rel)?;
     let reg = cx.jobs().reg();
     let slot = reg.slots.get(&SlotKey::Compile(root_id, main));
-    let last = slot.and_then(|s| reg.jobs.get(s.last.as_ref()?));
+    let last = slot.and_then(|s| reg.jobs.get(s.finished.back()?));
     Ok(match last.and_then(|j| j.outcome.as_ref()) {
         Some(JobOutcome::Compile(o)) => Some(o.clone()),
         _ => None,
@@ -1644,6 +1650,14 @@ mod tests {
         drop(lock);
         assert_eq!(compile_status(cx, &c.job), JobStatus::Success);
         assert_eq!(runs(&root, "compile"), 4, "e, f, a, then the queued c");
+        // Whoever started a may ask how it ended after later compiles, but not
+        // after ever so many.
+        for _ in 2..FINISHED_KEPT {
+            compile(cx, id);
+        }
+        assert_eq!(compile_status(cx, &a.job), JobStatus::Success);
+        compile(cx, id);
+        assert!(poll(cx, &a.job, 0, 0).is_err());
 
         let (cancelled, _) = settled(cx, "join-cancelled");
         crate::session::hold(cx, &cx.project(cancelled).unwrap(), clients[0].id(), true);
@@ -1940,9 +1954,11 @@ mod tests {
         let superseded = exported(&queued.job);
         assert_eq!(superseded.status, JobStatus::Cancelled);
         assert_eq!(superseded.message, "export superseded");
-        // The slot keeps only its last finished job: `other`, as there is no
-        // other.tex.
         cancel(cx, &running.job).unwrap();
-        assert_eq!(exported(&other.job).status, JobStatus::Failed);
+        assert_eq!(
+            exported(&other.job).status,
+            JobStatus::Failed,
+            "no other.tex"
+        );
     }
 }
