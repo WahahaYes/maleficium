@@ -563,7 +563,8 @@ mod tests {
 
     #[test]
     fn the_app_image_is_the_one_the_executable_is_in() {
-        let at = crate::test_scratch::dir("app-image");
+        // As the system names it: a temp folder may be a link or a short name.
+        let at = resolved(&crate::test_scratch::dir("app-image"));
         let var = |name: &str| match name {
             "APPDIR" => Some(at.join("mount")),
             "APPIMAGE" => Some(at.join("App.AppImage")),
