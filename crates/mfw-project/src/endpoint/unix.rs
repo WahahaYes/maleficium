@@ -8,10 +8,15 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tokio::net::{UnixListener, UnixStream};
 
 use super::{Bound, Stream, refused};
+
+/// How often to try the folder's lock. A cleaner holds it briefly.
+const DIR_LOCK_TRIES: u32 = 10;
+const DIR_LOCK_RETRY: Duration = Duration::from_millis(20);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
@@ -73,8 +78,9 @@ pub struct Listener {
     endpoint: Endpoint,
     /// Exclusive: whoever holds it is the host.
     _lock: File,
-    /// Shared: systemd-tmpfiles leaves a locked folder alone.
-    _dir_lock: File,
+    /// Locked too, shared, unless another program had it: systemd-tmpfiles
+    /// leaves a locked folder alone.
+    _dir: File,
 }
 
 impl Listener {
@@ -106,29 +112,17 @@ impl Drop for Listener {
 }
 
 pub async fn bind(endpoint: &Endpoint) -> io::Result<Bound> {
-    match DirBuilder::new().mode(0o700).create(&endpoint.dir) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-        _ => {}
-    }
-    let (dir_lock, lock) = loop {
-        let dir_lock = open_dir(&endpoint.dir, uid())?;
-        dir_lock.lock_shared()?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(endpoint.lock())?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Ok(Bound::Taken),
-            Err(TryLockError::Error(e)) => return Err(e),
+    let (dir, lock) = loop {
+        match DirBuilder::new().mode(0o700).create(&endpoint.dir) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
         }
-        // A cleaner may delete either one between its opening and its lock,
-        // and a lock on a deleted file keeps nobody out.
-        if in_place(&dir_lock, &endpoint.dir)? && in_place(&lock, &endpoint.lock())? {
-            break (dir_lock, lock);
+        match hold(endpoint).await {
+            Ok(Some(held)) => break held,
+            Ok(None) => return Ok(Bound::Taken),
+            // A cleaner deleted the folder or the lock file meanwhile.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
     };
     // The lock is ours, so a socket here is a dead host's.
@@ -140,11 +134,43 @@ pub async fn bind(endpoint: &Endpoint) -> io::Result<Bound> {
         inner: UnixListener::bind(endpoint.socket())?,
         endpoint: endpoint.clone(),
         _lock: lock,
-        _dir_lock: dir_lock,
+        _dir: dir,
     };
     // The lock file may be an old one.
     listener.touch()?;
     Ok(Bound::Host(listener))
+}
+
+/// Opens the folder and locks the lock file in it: none when another process
+/// has it, `NotFound` when either was deleted before its lock.
+async fn hold(endpoint: &Endpoint) -> io::Result<Option<(File, File)>> {
+    let dir = open_dir(&endpoint.dir, uid())?;
+    // The lock only keeps a cleaner away, so the app hosts without it when
+    // another program keeps the folder locked.
+    for _ in 0..DIR_LOCK_TRIES {
+        if dir.try_lock_shared().is_ok() {
+            break;
+        }
+        tokio::time::sleep(DIR_LOCK_RETRY).await;
+    }
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(endpoint.lock())?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(None),
+        Err(TryLockError::Error(e)) => return Err(e),
+    }
+    // A lock on a deleted file keeps nobody out.
+    if in_place(&dir, &endpoint.dir)? && in_place(&lock, &endpoint.lock())? {
+        Ok(Some((dir, lock)))
+    } else {
+        Err(io::ErrorKind::NotFound.into())
+    }
 }
 
 pub async fn connect(endpoint: &Endpoint) -> io::Result<Stream> {
@@ -239,6 +265,10 @@ mod tests {
             name: dir.into(),
         };
         let private = at("ok");
+        assert!(matches!(bind(&private).await, Ok(Bound::Host(_))));
+        // Another program's lock on the folder does not keep the app out.
+        let locked = File::open(&private.dir).unwrap();
+        locked.lock().unwrap();
         assert!(matches!(bind(&private).await, Ok(Bound::Host(_))));
         assert!(open_dir(&private.dir, uid()).is_ok());
         assert!(open_dir(&private.dir, uid() + 1).is_err());
