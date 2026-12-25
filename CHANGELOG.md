@@ -51,7 +51,7 @@
   - `session` `log` is new. It returns what the session did, newest last, and takes `since`, `kinds`, `minLevel`, `rootId` and `max`.
   - `paper` `start` returns `job`, `mainRel`, `joined`, `prechecks` and `unsaved`. `prechecks` is the list of findings alone: `bundleChecked` and `fontsChecked` are gone. `unsaved`, which `export_write` `bundle` and `preview` return too, lists the files with text in the editor that is not saved, which the job does not read. `poll` and `cancel` take `job`, and `poll` takes `tail` and `waitMs`.
   - `paper` `poll` returns `outcome`: null while the job runs, then its `status`, `message` and, for a compile, `missing`, `diagnostics` and `pdfPath`, or for an export `exported`.
-  - `paper` `poll` and `cancel` tell a job that Maleficium lost in a restart from one that never was.
+  - `paper` `poll` and `cancel` tell a job of another session, or from before a restart, from one that never was.
   - `paper` `output` returns the last compile's `diagnostics`, `stamp`, `fresh` and `pdfPath`, and the end of the log with `logTail`. They come from disk, whichever session compiled. `last` tells how this session's last compile ended, and is absent before one has. The diagnostics stop at 100, and their `max` is gone. It takes the place of `paper` `diagnostics` and `log` and of the `export_read` tool. `prechecks` come with `start`.
   - `sync_view` is `sync`. `forward` takes `texRel`, and `inverse` needs `x` and `y`.
   - `search` and `replace` take a `query` that holds `pattern`, `regex`, `caseSensitive` and `wholeWord`. `find_files` takes `name`.
@@ -87,7 +87,7 @@
 - **The status bar says what the app did.** Saves that fail, exports, changes to files, SyncTeX misses, the preview's zoom and a command that cannot run are each named there. A compile's outcome is in the status bar too.
 - **The log says what happened, by whom.** `log.jsonl` takes the place of `events.jsonl` in the app's data folder, and nothing reads the old file. It has a line for each file saved, created, renamed, deleted or restored, each replace, compile and export, each project opened or closed, and each crash, with whether you, an agent or the app did it and, when it failed, why. It also says which file the window shows, whether the preview could show a PDF, when a file changed on disk, when changes on disk go unnoticed, and when history could not keep a save. The app, the MCP server and `export` on the command line all write to it.
 - **One window for each data folder.** Starting Maleficium while it is open shows the open window. With another `--data-dir` it opens a window of its own.
-- **A bar offers a restart once Maleficium was updated.** While it is open nothing compiles after an update, and only the failed compile said why. The bar under the menus stays until you restart. Restart saves every open file first, as quitting does, and opens the app on the same data folder.
+- **A bar offers a restart once Maleficium was updated.** Nothing compiles after an update while it is open, and only the failed compile said why. The bar comes up under the menus the next time something compiles, and stays until you restart. Restart saves every open file first, as quitting does, and opens the app on the same data folder.
 - **The log takes about 10 MB at most.** Once `log.jsonl` passes 5 MB it becomes `log.1.jsonl`, in place of the one before, and a new file is started.
 - **Project ids are longer.** History, trash and main-file choices kept under the old ids are no longer reachable, though the old folders stay in the app's data folder.
 

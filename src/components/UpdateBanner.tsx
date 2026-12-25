@@ -8,27 +8,30 @@ import { useUpdated } from '../hooks/useSession';
 import { restart } from '../lib/quit.tauri';
 
 export default function UpdateBanner() {
-  if (!useUpdated()) return null;
+  const updated = useUpdated();
+  // The region stays, or a screen reader would not announce the text.
   return (
-    <Box
-      role="status"
-      data-testid="update-banner"
-      sx={{
-        flexShrink: 0,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 1.5,
-        px: 1.5,
-        py: 0.5,
-        bgcolor: 'background.paper',
-        borderBottom: 1,
-        borderColor: 'divider',
-      }}
-    >
-      <Typography variant="body2">Maleficium was updated.</Typography>
-      <Button variant="contained" onClick={() => void restart()}>
-        Restart
-      </Button>
+    <Box role="status" sx={{ flexShrink: 0 }}>
+      {updated && (
+        <Box
+          data-testid="update-banner"
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1.5,
+            px: 1.5,
+            py: 0.5,
+            bgcolor: 'background.paper',
+            borderBottom: 1,
+            borderColor: 'divider',
+          }}
+        >
+          <Typography variant="body2">Maleficium was updated.</Typography>
+          <Button variant="contained" onClick={() => void restart()}>
+            Restart
+          </Button>
+        </Box>
+      )}
     </Box>
   );
 }
