@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
+use tauri::{Manager, Runtime, Window, WindowEvent};
 use tauri_plugin_dialog::{
     DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
 };
@@ -29,8 +29,12 @@ pub fn close_heard() {
 /// Quits, then starts the app that is installed now with this one's arguments.
 /// `AppHandle::restart` would skip `RunEvent::Exit`, which ends the hosting.
 #[tauri::command]
-pub fn restart<R: Runtime>(app: AppHandle<R>) {
-    app.request_restart();
+pub fn restart<R: Runtime>(window: Window<R>) {
+    // Nothing typed while the hosting ends would be saved.
+    if let Err(e) = window.hide() {
+        eprintln!("cannot hide the window: {e}");
+    }
+    window.app_handle().request_restart();
 }
 
 /// Asks whether to quit when the page does not answer a request to close. It
