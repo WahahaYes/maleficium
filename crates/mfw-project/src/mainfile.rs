@@ -343,7 +343,11 @@ mod tests {
         assert_eq!(r.source, MainSource::Scan);
         // One that names a file that is gone names none.
         std::fs::remove_file(root.join("main.tex")).unwrap();
-        let ch = root.join("sub/ch.tex").to_string_lossy().to_string();
+        let ch = root
+            .join("sub")
+            .join("ch.tex")
+            .to_string_lossy()
+            .to_string();
         let r = resolve_with(&root, None, Some(&ch));
         assert_eq!((r.source, r.main), (MainSource::Single, Some(ch)));
     }
