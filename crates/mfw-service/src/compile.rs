@@ -32,10 +32,6 @@ use mfw_project::proc::CancelToken;
 use mfw_project::structure::{self, Diagnostics};
 use mfw_project::{Project, RootId};
 
-/// One compile timeout for every caller: a job and the CLI export both
-/// give the engine this long before killing it.
-pub(crate) const COMPILE_TIMEOUT_SECS: u64 = 120;
-
 /// The longest a [`poll`] waits for a running job to finish.
 pub(crate) const MAX_POLL_WAIT_MS: u64 = 60_000;
 
@@ -249,14 +245,14 @@ impl SlotKey {
 /// What a job runs.
 #[derive(Clone, PartialEq)]
 enum Task {
-    Compile { out: MainOutputs, timeout_secs: u64 },
+    Compile(MainOutputs),
     Export(Export),
 }
 
 impl Task {
     fn kind(&self) -> JobKind {
         match self {
-            Task::Compile { .. } => JobKind::Compile,
+            Task::Compile(_) => JobKind::Compile,
             Task::Export(Export::Bundle(_)) => JobKind::Bundle,
             Task::Export(Export::Preview { .. }) => JobKind::Preview,
         }
@@ -266,7 +262,7 @@ impl Task {
     fn log_kind(&self, id: &str, main: &Utf8UnixPath, prechecks: &[Finding]) -> LogKind {
         let (job, main) = (Some(id.to_owned()), Some(main.to_owned()));
         match self {
-            Task::Compile { .. } => {
+            Task::Compile(_) => {
                 let prechecks = prechecks.to_vec();
                 let what = CompileWhat::Started { prechecks };
                 LogKind::Compile { job, main, what }
@@ -287,7 +283,7 @@ impl Task {
             _ => CompileFailure::Cancelled,
         };
         match self {
-            Task::Compile { .. } => JobOutcome::Compile(CompileOutcome::ended(
+            Task::Compile(_) => JobOutcome::Compile(CompileOutcome::ended(
                 status,
                 Some(failure),
                 format!("compile {why}"),
@@ -524,11 +520,7 @@ fn settle(out: &MainOutputs, c: &engine::Compiled) {
 
 /// The outcome of the engine's run, before diagnostics: the pdf on success,
 /// otherwise why there is none.
-fn outcome_of(
-    out: &MainOutputs,
-    compiled: Result<&engine::Compiled, String>,
-    timeout_secs: u64,
-) -> CompileOutcome {
+fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) -> CompileOutcome {
     let c = match compiled {
         Ok(c) => c,
         Err(message) => return CompileOutcome::failed(CompileFailure::SpawnFailed, message),
@@ -541,7 +533,10 @@ fn outcome_of(
         Ending::Failed => (Some(CompileFailure::EngineError), failure_text(c)),
         Ending::TimedOut => (
             Some(CompileFailure::EngineError),
-            format!("compile timed out after {timeout_secs}s (engine produced no exit — killed)"),
+            format!(
+                "compile timed out after {}s (engine produced no exit — killed)",
+                engine::TIMEOUT.as_secs()
+            ),
         ),
         Ending::Cancelled => (
             Some(CompileFailure::Cancelled),
@@ -586,7 +581,6 @@ fn run_engine(
     cx: &Service,
     out: &MainOutputs,
     cancel: &CancelToken,
-    timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<engine::Compiled, String> {
     cx.engine().require_exe()?;
@@ -595,7 +589,7 @@ fn run_engine(
         outputs::clear(&sidecar);
     }
     let backdated = backdate(&sidecar);
-    let compiled = engine::compile(out, cx.dirs(), cx.engine(), cancel, timeout_secs, on_line)?;
+    let compiled = engine::compile(out, cx.dirs(), cx.engine(), cancel, on_line)?;
     // A good run that wrote no sidecar: the document does not load the
     // package, so the paper has no widgets.
     let untouched = std::fs::metadata(&sidecar).and_then(|m| m.modified()).ok() == backdated;
@@ -613,17 +607,16 @@ fn sequence(
     main_rel: &Utf8UnixPath,
     out: &MainOutputs,
     cancel: &CancelToken,
-    timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> CompileOutcome {
-    let mut compiled = run_engine(cx, out, cancel, timeout_secs, on_line);
+    let mut compiled = run_engine(cx, out, cancel, on_line);
     if cancel.is_cancelled() {
         compiled = Ok(cancelled_compile());
     }
     if let Ok(c) = &compiled {
         settle(out, c);
     }
-    let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone), timeout_secs);
+    let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone));
     match diagnostics(cx, root_id, main_rel, usize::MAX) {
         Ok(d) => outcome.diagnostics = d.diagnostics,
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
@@ -768,7 +761,6 @@ pub(crate) fn start(
     cx: &Service,
     root_id: RootId,
     rel: &Utf8UnixPath,
-    timeout_secs: u64,
     actor: Actor,
 ) -> Result<JobStarted, String> {
     if cx.stale().is_some() {
@@ -791,8 +783,13 @@ pub(crate) fn start(
     let fresh = running
         .filter(|(t, _)| joinable(cx, root_id, &main, *t))
         .map(|(_, id)| id);
-    let task = Task::Compile { out, timeout_secs };
-    let new = Job::new(key, task, main.clone(), actor, prechecks.clone());
+    let new = Job::new(
+        key,
+        Task::Compile(out),
+        main.clone(),
+        actor,
+        prechecks.clone(),
+    );
     let (job, joined) = enqueue(cx, fresh, new)?;
     Ok(JobStarted {
         job,
@@ -892,15 +889,7 @@ fn run_task(
         cancel, task, main, ..
     } = run;
     match task {
-        Task::Compile { out, timeout_secs } => JobOutcome::Compile(locked(
-            cx,
-            root_id,
-            main,
-            out,
-            cancel,
-            *timeout_secs,
-            on_line,
-        )),
+        Task::Compile(out) => JobOutcome::Compile(locked(cx, root_id, main, out, cancel, on_line)),
         Task::Export(export) => {
             let r = cx.project(root_id).and_then(|p| {
                 let main = &structure::main_of(&p, main)?;
@@ -969,7 +958,6 @@ fn locked(
     main: &Utf8UnixPath,
     out: &MainOutputs,
     cancel: &CancelToken,
-    timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> CompileOutcome {
     let wait = &mut || {
@@ -983,7 +971,7 @@ fn locked(
         Ok(None) => return CompileOutcome::cancelled(),
         Err(e) => return CompileOutcome::failed(CompileFailure::SpawnFailed, e),
     };
-    let outcome = sequence(cx, root_id, main, out, cancel, timeout_secs, on_line);
+    let outcome = sequence(cx, root_id, main, out, cancel, on_line);
     let pdf = out.outdir.join(&out.pdf_name);
     let left = std::fs::metadata(&pdf).and_then(|m| m.modified());
     let key = SlotKey::Compile(root_id, main.to_owned());
@@ -1220,10 +1208,10 @@ mod tests {
         let dir = crate::testing::folder("job");
         let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
         let unknown = "0".repeat(32).parse().unwrap();
-        assert!(start(cx, unknown, Utf8UnixPath::new("main.tex"), 5, Actor::User).is_err());
+        assert!(start(cx, unknown, Utf8UnixPath::new("main.tex"), Actor::User).is_err());
         for bad in mfw_project::test_scratch::escapes() {
             assert!(
-                start(cx, id, Utf8UnixPath::new(bad), 5, Actor::User).is_err(),
+                start(cx, id, Utf8UnixPath::new(bad), Actor::User).is_err(),
                 "{bad}"
             );
         }
@@ -1249,23 +1237,23 @@ mod tests {
     #[test]
     fn an_outcome_carries_the_pdf_path_or_says_why_there_is_none() {
         let o = outputs_at(std::path::Path::new("/tmp/paper"));
-        let r = outcome_of(&o, Ok(&compiled(Ending::Success)), 120);
+        let r = outcome_of(&o, Ok(&compiled(Ending::Success)));
         let pdf = std::path::Path::new("/tmp/paper")
             .join("out")
             .join("main.pdf");
         assert_eq!(r.pdf_path, Some(pdf.to_string_lossy().into_owned()));
         assert!(r.failure.is_none() && r.message.is_empty());
-        let r = outcome_of(&o, Ok(&compiled(Ending::TimedOut)), 120);
+        let r = outcome_of(&o, Ok(&compiled(Ending::TimedOut)));
         assert!(r.pdf_path.is_none());
         assert_eq!(r.failure, Some(CompileFailure::EngineError));
-        assert!(r.message.contains("120s"));
-        let r = outcome_of(&o, Ok(&compiled(Ending::Cancelled)), 120);
+        assert!(r.message.contains("after 120s"));
+        let r = outcome_of(&o, Ok(&compiled(Ending::Cancelled)));
         assert_eq!(
             (r.status, r.failure),
             (JobStatus::Cancelled, Some(CompileFailure::Cancelled))
         );
         assert_eq!(r.message, "compile cancelled");
-        let r = outcome_of(&o, Err(String::from("no engine")), 120);
+        let r = outcome_of(&o, Err(String::from("no engine")));
         assert_eq!(r.failure, Some(CompileFailure::SpawnFailed));
         assert_eq!(r.message, "no engine");
     }
@@ -1290,7 +1278,7 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "closing", r#"{"compile": []}"#);
         cx.shutdown();
-        let refused = start(cx, id, Utf8UnixPath::new("main.tex"), 5, Actor::User);
+        let refused = start(cx, id, Utf8UnixPath::new("main.tex"), Actor::User);
         assert_eq!(refused.unwrap_err(), "Maleficium is closing");
     }
 
@@ -1313,20 +1301,13 @@ mod tests {
     }
 
     /// Starts a compile of `main.tex` of `id`.
-    fn run(cx: &Service, id: RootId, timeout_secs: u64) -> JobStarted {
-        start(
-            cx,
-            id,
-            Utf8UnixPath::new("main.tex"),
-            timeout_secs,
-            Actor::User,
-        )
-        .unwrap()
+    fn run(cx: &Service, id: RootId) -> JobStarted {
+        start(cx, id, Utf8UnixPath::new("main.tex"), Actor::User).unwrap()
     }
 
     /// Compiles `main.tex` of `id` to the end.
     fn compile(cx: &Service, id: RootId) -> JobRecord {
-        poll(cx, &run(cx, id, 60).job, 30_000, 50).unwrap()
+        poll(cx, &run(cx, id).job, 30_000, 50).unwrap()
     }
 
     /// A project of one main file whose engine runs play `script`.
@@ -1460,7 +1441,7 @@ mod tests {
             "stream",
             r#"{"compile": [{"out": "first"}, {"err": "second"}, {"sleep_ms": 1500}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#,
         );
-        let job = run(cx, id, 60).job;
+        let job = run(cx, id).job;
         let live = poll_until(cx, &job, |r| {
             // Two pipes, so in either order.
             ["first", "second"]
@@ -1532,29 +1513,12 @@ mod tests {
         }
     }
 
-    /// The deadline runs from the spawn: an engine that hangs with its
-    /// output open still times out.
-    #[test]
-    fn an_engine_hanging_with_its_output_open_times_out() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        let id = scripted(cx, "hang", HANG);
-        let t0 = std::time::Instant::now();
-        let job = run(cx, id, 1).job;
-        let rec = poll_until(cx, &job, |_| false);
-        assert_eq!(rec.status(), JobStatus::TimedOut, "{rec:?}");
-        assert!(
-            t0.elapsed() < std::time::Duration::from_secs(5),
-            "{:?}",
-            t0.elapsed()
-        );
-    }
-
     #[test]
     fn a_cancel_mid_run_kills_the_engine() {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "cancel", HANG);
         let t0 = std::time::Instant::now();
-        let job = run(cx, id, 60).job;
+        let job = run(cx, id).job;
         poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "started"));
         cancel(cx, &job).unwrap();
         let rec = poll_until(cx, &job, |_| false).compiled();
@@ -1642,8 +1606,8 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch());
         let (id, root) = settled(cx, "join");
         let lock = hold_lock(cx, id);
-        let e = run(cx, id, 60);
-        let f = run(cx, id, 60);
+        let e = run(cx, id);
+        let f = run(cx, id);
         assert!(!f.joined && f.job != e.job, "no watcher: {f:?}");
         drop(lock);
         assert_eq!(compile_status(cx, &f.job), JobStatus::Success);
@@ -1679,9 +1643,9 @@ mod tests {
         assert!(!a.joined, "{a:?}");
         assert!(b.joined && b.job == a.job, "nothing changed: {b:?}");
         std::fs::write(root.join("main.tex"), "y").unwrap();
-        let c = run(cx, id, 60);
+        let c = run(cx, id);
         assert!(!c.joined && c.job != a.job, "edited since a started: {c:?}");
-        let d = run(cx, id, 60);
+        let d = run(cx, id);
         assert!(
             d.joined && d.job == c.job,
             "the queued run takes later starts: {d:?}"
@@ -1693,9 +1657,9 @@ mod tests {
         let (cancelled, _) = settled(cx, "join-cancelled");
         crate::session::hold(cx, &cx.project(cancelled).unwrap(), clients[0].id(), true);
         let lock = hold_lock(cx, cancelled);
-        let g = run(cx, cancelled, 60);
+        let g = run(cx, cancelled);
         cancel(cx, &g.job).unwrap();
-        let h = run(cx, cancelled, 60);
+        let h = run(cx, cancelled);
         assert!(!h.joined && h.job != g.job, "g was cancelled: {h:?}");
         drop(lock);
         assert_eq!(compile_status(cx, &h.job), JobStatus::Success);
@@ -1712,9 +1676,9 @@ mod tests {
         );
         let root = cx.roots().get(id).unwrap();
         other.roots().open(&root.to_string_lossy()).unwrap();
-        let first = run(cx, id, 60).job;
+        let first = run(cx, id).job;
         poll_until(cx, &first, |r| r.lines.iter().any(|l| l == "started"));
-        let second = run(other, id, 60).job;
+        let second = run(other, id).job;
         let waiting = poll_until(other, &second, |r| {
             r.lines
                 .iter()
@@ -1864,7 +1828,7 @@ mod tests {
         std::fs::write(&pdf, "%PDF other%%EOF").unwrap();
         expect(false, "another process compiled after the failure");
         play(HANG, 0);
-        let job = run(cx, id, 60).job;
+        let job = run(cx, id).job;
         line(&job, "started");
         cancel(cx, &job).unwrap();
         assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
@@ -1882,7 +1846,7 @@ mod tests {
             ("write", "%PDF next%%EOF"),
         ] {
             play(&writes(step), 0);
-            let job = run(cx, id, 60).job;
+            let job = run(cx, id).job;
             line(&job, "started");
             let refused = || export_pdf().is_err_and(|e| e.contains("main.tex is not whole"));
             let partial = step == "write_partial";
@@ -1904,7 +1868,7 @@ mod tests {
         assert_eq!(compile(cx, id).status(), JobStatus::Success);
         // One cancelled while another process's compile holds the lock never ran.
         let lock = hold_lock(cx, id);
-        let job = run(cx, id, 60).job;
+        let job = run(cx, id).job;
         line(&job, "waiting for another compile");
         cancel(cx, &job).unwrap();
         assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);

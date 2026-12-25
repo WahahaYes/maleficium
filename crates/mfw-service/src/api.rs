@@ -547,13 +547,7 @@ fn session_info(cx: &Service, _p: SessionInfoParams) -> Result<SessionInfo, Stri
 
 fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
     let main = mainfile::given_or_resolved(&cx.project(p.root_id)?, p.main_rel.map(Into::into))?;
-    crate::compile::start(
-        cx,
-        p.root_id,
-        &main,
-        crate::compile::COMPILE_TIMEOUT_SECS,
-        actor,
-    )
+    crate::compile::start(cx, p.root_id, &main, actor)
 }
 
 /// Blocks up to `wait_ms` for a running job: adapters call it off their

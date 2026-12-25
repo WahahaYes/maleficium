@@ -84,6 +84,9 @@ fn dev_dumps() -> Option<PathBuf> {
     crate::guard::canonicalize(&tree.join("resources").join("dumps")).ok()
 }
 
+/// How long one engine run of a compile may take before it is killed.
+pub const TIMEOUT: Duration = Duration::from_secs(120);
+
 /// The bundle every compile resolves against, pinned in `pins.toml`.
 pub const BUNDLE_URL: &str = env!("MFW_BUNDLE_URL");
 
@@ -312,7 +315,6 @@ pub fn compile(
     dirs: &Dirs,
     engine: &EngineCfg,
     cancel: &CancelToken,
-    timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<Compiled, String> {
     let exe = engine.require_exe()?;
@@ -325,8 +327,8 @@ pub fn compile(
     compile_with(&cache, on_line, &mut |mode, emit| {
         run(
             &spec(out, &cache, mode, exe, engine),
+            TIMEOUT,
             cancel,
-            timeout_secs,
             &mut *emit,
         )
     })
@@ -442,32 +444,27 @@ fn compile_with(
     }
 }
 
-/// Run the engine until it exits, `timeout_secs` pass or `cancel` fires,
+/// Run the engine until it exits, `deadline` passes or `cancel` fires,
 /// handing each line to `on_line` as it arrives.
 fn run(
     spec: &ChildSpec,
+    deadline: Duration,
     cancel: &CancelToken,
-    timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<(Ending, Vec<CompileLine>), String> {
     let mut lines = Vec::new();
-    let ended = proc::run(
-        spec,
-        Duration::from_secs(timeout_secs),
-        cancel,
-        &mut |stream, text| {
-            let line = CompileLine {
-                stream: match stream {
-                    Stream::Stdout => CompileStream::Stdout,
-                    Stream::Stderr => CompileStream::Stderr,
-                },
-                text: text.to_string(),
-                signal: ms::line_signal(text),
-            };
-            on_line(&line);
-            lines.push(line);
-        },
-    );
+    let ended = proc::run(spec, deadline, cancel, &mut |stream, text| {
+        let line = CompileLine {
+            stream: match stream {
+                Stream::Stdout => CompileStream::Stdout,
+                Stream::Stderr => CompileStream::Stderr,
+            },
+            text: text.to_string(),
+            signal: ms::line_signal(text),
+        };
+        on_line(&line);
+        lines.push(line);
+    });
     let status = match ended {
         Ended::Exited(s) if s.success() => Ending::Success,
         Ended::Exited(s) => {
@@ -525,6 +522,23 @@ mod tests {
             text,
             "the engine exited with 0xC0000135 and printed nothing: a DLL it needs is missing"
         );
+    }
+
+    /// The deadline runs from the spawn: an engine that hangs with its output
+    /// open is killed too.
+    #[test]
+    fn an_engine_hanging_with_its_output_open_times_out() {
+        let dir = scratch_cache("hang");
+        let script = r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#;
+        std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
+        let out = crate::outputs::main_outputs(&dir, &dir.join("main.tex")).unwrap();
+        let (engine, t) = (crate::testing::fake_engine_cfg(), std::time::Instant::now());
+        let exe = engine.require_exe().unwrap();
+        let spec = spec(&out, &dir, CacheMode::CachedOnly, exe, &engine);
+        let deadline = Duration::from_secs(1);
+        let (ending, lines) = run(&spec, deadline, &CancelToken::new(), &mut |_| {}).unwrap();
+        assert_eq!((ending, lines.len()), (Ending::TimedOut, 1));
+        assert!(t.elapsed().as_secs() < 5);
     }
 
     #[test]
