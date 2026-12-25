@@ -460,7 +460,8 @@ fn page_background(article: &dom_query::NodeRef) {
 /// Shows math in the colour of the paper's text as the page shows that text.
 /// The colour most of the text has (a `\color` that holds for the whole paper)
 /// is only a `--ltx-fg-color` there, which no reader rule uses, but on math it
-/// is a `mathcolor` too, which goes. Math in any other colour keeps it.
+/// is a `mathcolor` too, which goes. Math in any other colour keeps it, and so
+/// does math on a background of its own.
 fn text_colour(article: &dom_query::NodeRef) {
     let mut letters: BTreeMap<Option<String>, usize> = BTreeMap::new();
     for text in article.descendants().iter().filter(|n| n.is_text()) {
@@ -474,8 +475,9 @@ fn text_colour(article: &dom_query::NodeRef) {
         return;
     };
     for n in article.descendants() {
-        if n.attr("mathcolor")
-            .is_some_and(|c| c.eq_ignore_ascii_case(&most))
+        if !n.has_attr("mathbackground")
+            && n.attr("mathcolor")
+                .is_some_and(|c| c.eq_ignore_ascii_case(&most))
         {
             n.remove_attr("mathcolor");
         }

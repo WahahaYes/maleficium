@@ -491,10 +491,12 @@ fn the_page_and_text_colours_leave_the_math_and_any_other_stays() {
     );
     assert!(a.html.contains("mathbackground=\"#FFFF00\""));
 
-    // `\color{ink}` for the whole paper, and one symbol in red.
+    // `\color{ink}` for the whole paper, one symbol in red and one on yellow.
     let html = "<article class=\"ltx_document\"><p><span style=\"--ltx-fg-color:#1E1B24;\">The text\
         </span><math><mi style=\"--ltx-fg-color:#1E1B24;\" mathcolor=\"#1E1B24\">E</mi>\
-        <mi style=\"--ltx-fg-color:#FF0000;\" mathcolor=\"#FF0000\">m</mi></math></p></article>";
+        <mi style=\"--ltx-fg-color:#FF0000;\" mathcolor=\"#FF0000\">m</mi>\
+        <mi mathbackground=\"#FFFF00\" mathcolor=\"#1E1B24\">c</mi></math></p></article>";
     let h = build_with(html, "mfw 2\n", figures::Mode::SingleFile).html;
-    assert!(!h.contains("mathcolor=\"#1E1B24\"") && h.contains("mathcolor=\"#FF0000\""));
+    assert_eq!(h.matches("mathcolor=\"#1E1B24\"").count(), 1);
+    assert!(h.contains("mathcolor=\"#1E1B24\">c<") && h.contains("mathcolor=\"#FF0000\""));
 }
