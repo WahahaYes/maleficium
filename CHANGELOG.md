@@ -51,6 +51,7 @@
   - `session` `log` is new. It returns what the session did, newest last, and takes `since`, `kinds`, `minLevel`, `rootId` and `max`.
   - `paper` `start` returns `job`, `mainRel`, `joined`, `prechecks` and `unsaved`. `prechecks` is the list of findings alone: `bundleChecked` and `fontsChecked` are gone. `unsaved`, which `export_write` `bundle` and `preview` return too, lists the files with text in the editor that is not saved, which the job does not read. `poll` and `cancel` take `job`, and `poll` takes `tail` and `waitMs`.
   - `paper` `poll` returns `outcome`: null while the job runs, then its `status`, `message` and, for a compile, `missing`, `diagnostics` and `pdfPath`, or for an export `exported`.
+  - `paper` `poll` and `cancel` tell a job that Maleficium lost in a restart from one that never was.
   - `paper` `output` returns the last compile's `diagnostics`, `stamp`, `fresh` and `pdfPath`, and the end of the log with `logTail`. They come from disk, whichever session compiled. `last` tells how this session's last compile ended, and is absent before one has. The diagnostics stop at 100, and their `max` is gone. It takes the place of `paper` `diagnostics` and `log` and of the `export_read` tool. `prechecks` come with `start`.
   - `sync_view` is `sync`. `forward` takes `texRel`, and `inverse` needs `x` and `y`.
   - `search` and `replace` take a `query` that holds `pattern`, `regex`, `caseSensitive` and `wholeWord`. `find_files` takes `name`.
