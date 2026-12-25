@@ -696,10 +696,9 @@ fn of_widgets(
 impl Service {
     /// Fire the exit token (conversions outside jobs stop), cancel every
     /// unfinished job and give the workers a second to kill their children:
-    /// the process exit hook calls this. Only jobs are waited for: an in-app
-    /// article or document-structure conversion whose thread has not yet seen
-    /// the token when the process exits leaves its converter, in its own
-    /// process group, running until the converter's timeout.
+    /// the process exit hook calls this. Only jobs are waited for: the converter
+    /// of an in-app article or a document structure whose thread has not yet
+    /// seen the token ends with this process.
     pub fn shutdown(&self) {
         self.exit_token().cancel();
         let jobs = self.jobs();

@@ -1,6 +1,6 @@
-//! One typed operation contract, which the desktop's Tauri commands serve. A
-//! small `macro_rules!` list names each
-//! operation once; it generates the `Request` and `Response` enums,
+//! One typed operation contract, which every client calls: the window, agents
+//! and the command line. A small `macro_rules!` list names each operation once;
+//! it generates the `Request` and `Response` enums,
 //! `RequestKind` and [`Attached::call`]. Per operation, hand-written: its params
 //! struct and its thin handler into the domain modules.
 //!
