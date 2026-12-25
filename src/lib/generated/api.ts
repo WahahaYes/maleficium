@@ -32,7 +32,11 @@ export type ClientInfo = { id: number, kind: ClientKind,
  */
 name: string, };
 
-export type SessionInfo = { pid: number, mode: SessionMode, version: string, dataDir: string, projects: Array<SessionProject>, clients: Array<ClientInfo>, 
+export type SessionInfo = { pid: number, mode: SessionMode, 
+/**
+ * Why the session is private.
+ */
+reason: string | null, version: string, dataDir: string, projects: Array<SessionProject>, clients: Array<ClientInfo>, 
 /**
  * Maleficium or its engine was replaced since the session began.
  */

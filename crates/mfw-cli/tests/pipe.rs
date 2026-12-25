@@ -1,59 +1,35 @@
 //! `maleficium --mcp` as an agent runs it: a child process with stdio pipes,
-//! beside an open app that is a process of its own. This test's own binary is
-//! that app, with no window: see [`the_app`].
+//! beside an app that is a process of its own. The app is `fake-app`.
+//!
+//! On Linux `tests/bin/systemd-run` starts it, so that no test asks the user's
+//! own systemd for anything.
 
 mod common;
 
-use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mfw_cli::Entry;
-use mfw_cli::host::HELLO;
-use mfw_cli::life::{Life, WAIT};
 use mfw_project::endpoint::{self, Bound, Listener, Stream};
 use mfw_project::test_scratch::dir as scratch;
 use mfw_project::testing::fake_engine;
-use mfw_service::Service;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 use common::{Case, Client, DEADLINE};
 
-/// Holds the command line of [`the_app`], as JSON.
-const ARGS: &str = "MFW_TEST_APP_ARGS";
-/// What the app says once it lets agents in.
-const OPEN: &str = "{\"open\":true}";
 /// The start of a handshake, for an app that does not answer it.
 const INITIALIZE: &str = "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\"}\n";
 
-/// Runs `maleficium` when the test's own process was started as it.
-#[test]
-fn the_app() {
-    let Some(args) = std::env::var_os(ARGS) else {
-        return;
-    };
-    let args: Vec<String> = serde_json::from_str(args.to_str().unwrap()).unwrap();
-    let window = Entry::App(|config, host, _| {
-        let life = Life::new(WAIT);
-        let _window = life.stay();
-        let show = |_| panic!("asked for the window");
-        let hosting = host?.serve(Service::new(config), life, show, || ());
-        println!("{OPEN}");
-        std::io::stdin().read_to_end(&mut Vec::new())?;
-        hosting.quit();
-        Ok(())
-    });
-    let code = mfw_cli::run(args.into_iter().map(OsString::from).collect(), window);
-    // The harness would go on to write to a stdout that may be closed.
-    std::process::exit(i32::from(code != ExitCode::SUCCESS));
-}
+const MALEFICIUM: &str = env!("CARGO_BIN_EXE_fake-app");
+/// Has no app to start.
+const CLI: &str = env!("CARGO_BIN_EXE_maleficium-cli");
 
-/// A running `maleficium`. It is killed when dropped.
+/// A process of `maleficium`. It is killed when dropped, but not the app it
+/// started, which ends once its agents are gone.
 struct App {
     process: Child,
     stdin: Option<ChildStdin>,
@@ -62,13 +38,21 @@ struct App {
 }
 
 impl App {
-    fn start(case: &Case, mode: &[&str]) -> Self {
-        let data = case.dirs.data().to_str().unwrap();
-        let engine = fake_engine();
-        let options = ["--data-dir", data, "--engine", engine.to_str().unwrap()];
-        let mut process = Command::new(std::env::current_exe().unwrap())
-            .args(["the_app", "--exact", "--nocapture", "--test-threads=2"])
-            .env(ARGS, json!([&options, mode].concat()).to_string())
+    /// `display` is what Linux finds the desktop with.
+    fn start(case: &Case, program: &str, display: &str, mode: &[&str]) -> Self {
+        let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bin");
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = [own].into_iter().chain(std::env::split_paths(&path));
+        let mut process = Command::new(program)
+            .arg("--data-dir")
+            .arg(case.dirs.data())
+            .arg("--engine")
+            .arg(fake_engine())
+            .args(mode)
+            .env("PATH", std::env::join_paths(path).unwrap())
+            .env("DISPLAY", display)
+            .env("WAYLAND_DISPLAY", "")
+            .env_remove("MFW_CACHE_DIR")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -77,9 +61,7 @@ impl App {
         let stdout = BufReader::new(process.stdout.take().unwrap());
         let (tell, lines) = mpsc::channel();
         thread::spawn(move || {
-            // The test harness writes lines of its own.
-            let lines = stdout.lines().map_while(Result::ok);
-            for line in lines.filter(|line| line.starts_with('{')) {
+            for line in stdout.lines().map_while(Result::ok) {
                 if tell.send(line).is_err() {
                     break;
                 }
@@ -92,19 +74,40 @@ impl App {
         }
     }
 
-    /// The app with its window open.
+    /// The app as a person opens it.
     fn open(case: &Case) -> Self {
-        let mut app = Self::start(case, &[]);
-        assert_eq!(app.line().as_deref(), Some(OPEN));
+        let mut app = Self::start(case, MALEFICIUM, "", &[]);
+        assert_eq!(app.line().as_deref(), Some("open"));
         app
     }
 
+    /// An agent that can start the app.
     fn agent(case: &Case) -> Self {
-        Self::start(case, &["--mcp"])
+        Self::start(case, MALEFICIUM, ":nowhere", &["--mcp"])
+    }
+
+    /// An agent that cannot.
+    fn alone(case: &Case) -> Self {
+        Self::start(case, CLI, "", &["--mcp"])
     }
 
     fn info(&mut self, id: u64) -> Value {
         self.call(id, "session", json!({"action": "info"})).unwrap()
+    }
+
+    /// Checks that `info` is of an app this agent started. On Windows cargo
+    /// keeps what it runs in a job, which lets no app out, so there it is of a
+    /// private session that says so.
+    fn started_an_app(&self, info: &Value) {
+        if cfg!(windows) {
+            assert_eq!(info["mode"], "private");
+            assert_eq!(info["pid"], self.process.id());
+            let why = info["reason"].as_str().unwrap();
+            assert!(why.contains("its job keeps it"), "{why}");
+        } else {
+            assert_eq!(info["mode"], "window");
+            assert_ne!(info["pid"], self.process.id());
+        }
     }
 
     /// The error that answers `id`.
@@ -168,19 +171,18 @@ fn poll(job: &Value) -> Value {
 }
 
 /// An agent works in the open app's session. When the app is killed it is told
-/// once for each call it waits for, and goes on in a session of its own.
+/// once for each call it waits for, and goes on in an app that it starts.
 #[test]
 fn an_agent_joins_the_app_and_outlives_it() {
     let case = Case::new("pipe-join");
     let mut app = App::open(&case);
     let mut agent = App::agent(&case);
     // No control line gets through, nor does anything else that is not MCP.
-    agent.send(&format!(
-        "\n{HELLO}\nSHOW {{\"token\": null}}\n[1]\n\u{feff} "
-    ));
+    agent.send("\nHELLO\nSHOW {\"token\": null}\n[1]\n\u{feff} ");
     agent.shake_hands("one");
     let info = agent.info(3);
     assert_eq!(info["mode"], "window");
+    assert_eq!(info["reason"], Value::Null);
     assert_eq!(info["pid"], app.process.id());
     assert_eq!(info["clients"][0]["name"], "one");
 
@@ -205,33 +207,73 @@ fn an_agent_joins_the_app_and_outlives_it() {
     // The app has them all once a later call is answered.
     agent.info(12);
     app.process.kill().unwrap();
+    app.process.wait().unwrap();
     agent.refusal(1);
     agent.refusal(11);
 
     let info = agent.info(13);
-    assert_eq!(info["mode"], "private");
-    assert_eq!(info["pid"], agent.process.id());
+    agent.started_an_app(&info);
+    assert_ne!(info["pid"], app.process.id());
     assert_eq!(info["clients"][0]["name"], "one");
     // The project's id still works.
     let job = agent.call(14, "paper", start).unwrap()["job"].clone();
     let record = agent.call(15, "paper", poll(&job)).unwrap();
     assert_eq!(record["outcome"]["status"], "success", "{record}");
-    // It stays there when an app opens.
-    let _app = App::open(&case);
-    assert_eq!(agent.info(16)["mode"], "private");
     assert_eq!(agent.hang_up(), (vec![], String::new()));
 }
 
-/// With no app an agent has a session of its own. When it and the app compile
-/// one main file at once, one waits for the other, and the pdf is whole.
+/// Agents that find no app start one between them, which outlives the one that
+/// started it.
+#[test]
+#[cfg_attr(windows, ignore = "cargo keeps what it runs in a job")]
+fn two_agents_at_once_start_one_app() {
+    let case = Case::new("pipe-start");
+    let mut agents = ["one", "two"].map(|name| (App::agent(&case), name));
+    thread::scope(|s| {
+        for (agent, name) in &mut agents {
+            s.spawn(|| agent.shake_hands(name));
+        }
+    });
+    let [(mut one, _), (mut two, _)] = agents;
+    let info = one.info(3);
+    assert_eq!(info["mode"], "window");
+    assert_ne!(info["pid"], one.process.id());
+    assert_eq!(info["clients"].as_array().unwrap().len(), 2);
+    assert_eq!(two.info(3)["pid"], info["pid"]);
+    drop(one);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(two.info(4)["pid"], info["pid"]);
+    assert_eq!(two.hang_up(), (vec![], String::new()));
+}
+
+/// Without a display there is no app to start, and the agent is told so.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_without_a_display_has_a_private_session() {
+    let case = Case::new("pipe-display");
+    let mut agent = App::start(&case, MALEFICIUM, "", &["--mcp"]);
+    agent.shake_hands("blind");
+    let info = agent.info(3);
+    assert_eq!(info["mode"], "private");
+    assert_eq!(info["reason"], "there is no display to open the app on");
+}
+
+/// An agent whose app cannot be started has a session of its own. When it and
+/// an app opened later compile one main file at once, one waits for the other,
+/// and the pdf is whole.
 #[test]
 fn a_private_session_compiles_beside_the_app() {
     let case = Case::new("pipe-beside");
-    let mut private = App::agent(&case);
+    let mut private = App::alone(&case);
     private.shake_hands("private");
-    assert_eq!(private.info(3)["mode"], "private");
+    let info = private.info(3);
+    assert_eq!(info["mode"], "private");
+    assert_eq!(info["pid"], private.process.id());
+    assert_eq!(info["reason"], "maleficium-cli has no app to start");
     let _app = App::open(&case);
-    let mut joined = App::agent(&case);
+    assert_eq!(private.info(3)["mode"], "private");
+    // One that cannot start the app still joins it.
+    let mut joined = App::alone(&case);
     joined.shake_hands("joined");
     assert_eq!(joined.info(3)["mode"], "window");
 
@@ -283,22 +325,24 @@ async fn accept(app: &mut Listener) -> (String, tokio::io::BufReader<Stream>) {
 /// Lets the next agent in, up to its `initialize`.
 async fn let_in(app: &mut Listener) -> tokio::io::BufReader<Stream> {
     let (line, mut stream) = accept(app).await;
-    assert_eq!(line.trim_end(), HELLO);
-    let hello = b"{\"pid\": 1, \"version\": \"0\"}\n";
-    stream.write_all(hello).await.unwrap();
-    drop(stream);
-    let (line, stream) = accept(app).await;
+    assert!(line.contains("ping"), "{line}");
+    let pong = b"{\"jsonrpc\": \"2.0\", \"id\": 0, \"result\": {}}\n";
+    stream.write_all(pong).await.unwrap();
+    let mut line = String::new();
+    stream.read_line(&mut line).await.unwrap();
     assert!(line.contains("initialize"), "{line}");
     stream
 }
 
 /// An app that goes while it writes an answer: the agent gets no half of it.
-/// One that goes before the handshake is over leaves the agent to start again.
+/// One that goes before the handshake is over leaves the agent to start again,
+/// and one that ends without a word has the agent try again.
 #[test]
 fn half_an_answer_is_no_answer() {
     let case = Case::new("pipe-half");
     let mut app = stand_in(&case);
     let goes = case.runtime.spawn(async move {
+        drop(accept(&mut app).await);
         drop(let_in(&mut app).await);
         let mut stream = let_in(&mut app).await;
         // One it was not asked for, with the id of a request, then two halves.
@@ -315,21 +359,22 @@ fn half_an_answer_is_no_answer() {
         }
         let half = b"{\"jsonrpc\": \"2.0\", \"id\": 3, \"resu";
         stream.write_all(half).await.unwrap();
+        drop(stream);
+        // It ends, and hangs up on the one that comes meanwhile.
+        drop(accept(&mut app).await);
     });
-    let mut early = App::agent(&case);
-    early.send(INITIALIZE);
-    early.refusal(1);
-    early.shake_hands("early");
-    assert_eq!(early.info(3)["mode"], "private");
-
     let mut agent = App::agent(&case);
+    agent.send(INITIALIZE);
+    agent.refusal(1);
     agent.shake_hands("half");
     assert!(agent.line().unwrap().contains("ping"));
     agent.send("{\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {}}\n");
     agent.ask(3, "session", json!({"action": "info"}));
     agent.refusal(3);
+    let info = agent.info(4);
     case.runtime.block_on(goes).unwrap();
-    assert_eq!(agent.info(4)["mode"], "private");
+    agent.started_an_app(&info);
+    assert_eq!(info["clients"][0]["name"], "half");
     assert_eq!(agent.hang_up(), (vec![], String::new()));
 }
 
@@ -341,11 +386,11 @@ fn an_app_that_does_not_answer_is_left_alone() {
     let _app = stand_in(&case);
     let mut agent = App::agent(&case);
     agent.shake_hands("alone");
-    assert_eq!(agent.info(3)["mode"], "private");
-    let (rest, said) = agent.hang_up();
-    assert_eq!(rest, [""; 0]);
-    let why = "cannot join the open app, so this session is private: it does not answer\n";
-    assert_eq!(said, why);
+    let info = agent.info(3);
+    assert_eq!(info["mode"], "private");
+    let why = "cannot join the app: it does not answer";
+    assert_eq!(info["reason"], why);
+    assert_eq!(agent.hang_up(), (vec![], String::new()));
 }
 
 /// The process ends with its agent, in the app's session and in its own: when
@@ -356,7 +401,7 @@ fn the_pipe_ends_with_its_agent() {
     let info = json!({"action": "info"});
     for mode in ["private", "window"] {
         let _app = (mode == "window").then(|| App::open(&case));
-        let mut agent = App::agent(&case);
+        let mut agent = App::alone(&case);
         agent.shake_hands("in");
         for id in 3..20 {
             agent.ask(id, "session", info.clone());
@@ -364,7 +409,7 @@ fn the_pipe_ends_with_its_agent() {
         let (rest, _) = agent.hang_up();
         assert_eq!(rest.len(), 17, "{mode}: {rest:?}");
 
-        let mut agent = App::agent(&case);
+        let mut agent = App::alone(&case);
         agent.shake_hands("out");
         assert_eq!(agent.info(3)["mode"], mode);
         // The next answer has the reader close its end, and one after it finds

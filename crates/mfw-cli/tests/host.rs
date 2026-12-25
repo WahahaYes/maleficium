@@ -39,7 +39,7 @@ impl Case {
     fn service(&self) -> Service {
         Service::new(ServiceConfig {
             dirs: self.dirs.clone(),
-            hosted: true,
+            private: None,
             log: LogSink::File {
                 path: log::file(&self.dirs),
             },

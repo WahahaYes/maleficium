@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in for systemd-run: runs the program with the variables it is given,
+# in a session of its own and in no unit.
+while [ "$1" != -- ]; do
+    case $1 in --setenv=*) export "${1#--setenv=}" ;; esac
+    shift
+done
+shift
+setsid "$@" </dev/null >/dev/null 2>&1 &

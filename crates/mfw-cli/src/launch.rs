@@ -3,12 +3,14 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mfw_project::Dirs;
+use mfw_project::dirs::env_path;
 use mfw_project::endpoint::{self, Bound, Endpoint};
 use mfw_project::engine::EngineCfg;
+use mfw_project::guard::resolved;
 use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use tokio::io::AsyncWriteExt;
 
@@ -18,7 +20,7 @@ use crate::host::{HELLO, Hello, Host, LONGEST_LINE, NO, OK, SHOW, Show, is_token
 /// answer.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 /// How long it waits between two tries.
-const RETRY: Duration = Duration::from_millis(50);
+pub(crate) const RETRY: Duration = Duration::from_millis(50);
 /// How long the system's own launcher may take to start the app.
 const LAUNCHER: Duration = Duration::from_secs(10);
 
@@ -68,16 +70,35 @@ pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<Han
     })
 }
 
+/// What starts the app this process is of: its AppImage, or its executable.
+/// Asked before an update can replace that, when Linux no longer names it.
+pub(crate) fn own_exe() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find the app: {e}"))?;
+    let exe = resolved(&exe);
+    Ok(app_image(&exe, env_path).unwrap_or(exe))
+}
+
+/// The AppImage that `exe` is in. An agent that is an AppImage itself passes on
+/// variables that name its own.
+fn app_image(exe: &Path, var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let unpacked = resolved(&var("APPDIR")?);
+    var("APPIMAGE").filter(|_| exe.starts_with(unpacked))
+}
+
 /// Starts the app on `dirs` with no window, so that it outlives this process
-/// and the program this process serves. An error says why the system does not
-/// allow that; after one about time, the app may still come. The app is started,
-/// not yet reachable, when this returns.
+/// and the program this process serves. An error says why it cannot: there is
+/// no display, or the system does not allow it. After an error about time, the
+/// app may still come. The app is started, not yet reachable, when this
+/// returns.
 ///
 /// `exe` is absolute: the app's executable, or its AppImage. `named` is the
 /// engine an option or the environment names. One found beside this executable
 /// is not passed: in an AppImage it is gone once this process ends, and the app
 /// finds its own.
-pub fn background(exe: &Path, dirs: &Dirs, named: &EngineCfg) -> Result<(), String> {
+pub(crate) fn background(exe: &Path, dirs: &Dirs, named: &EngineCfg) -> Result<(), String> {
+    if !display() {
+        return Err("there is no display to open the app on".to_owned());
+    }
     let app = app(exe, dirs, named);
     // systemd ends a service or a scope with all that is in its cgroup, which
     // a new session does not leave.
@@ -266,7 +287,7 @@ fn ask_system(launcher: &ChildSpec) -> Result<(), String> {
 /// Whether a display is named that the app could open a window on: this
 /// process's, or the one of the desktop the user is logged in to.
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn display() -> bool {
+fn display() -> bool {
     own_display(var).unwrap_or_else(manager_display)
 }
 
@@ -287,7 +308,7 @@ fn manager_display() -> bool {
 /// Whether this process is on a desktop that the app could open a window on:
 /// not one of an SSH session, whoever is logged in at the screen.
 #[cfg(target_os = "macos")]
-pub fn display() -> bool {
+fn display() -> bool {
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C" {
         fn SessionGetInfo(session: u32, id: *mut u32, attributes: *mut u32) -> i32;
@@ -303,7 +324,7 @@ pub fn display() -> bool {
 /// Whether this process is on a desktop that the app could open a window on:
 /// not one of a service or an SSH session.
 #[cfg(windows)]
-pub fn display() -> bool {
+fn display() -> bool {
     use windows_sys::Win32::System::StationsAndDesktops::{
         GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
     };
@@ -324,7 +345,7 @@ pub fn display() -> bool {
 }
 
 /// Who the host is.
-pub(crate) async fn hello(endpoint: &Endpoint) -> io::Result<Hello> {
+async fn hello(endpoint: &Endpoint) -> io::Result<Hello> {
     Ok(serde_json::from_str(&ask(endpoint, HELLO).await?)?)
 }
 
@@ -501,6 +522,20 @@ mod tests {
         ];
         assert_eq!(open.args, expected);
         assert_eq!(bundle(Path::new("/src/target/debug/maleficium")), None);
+    }
+
+    #[test]
+    fn the_app_image_is_the_one_the_executable_is_in() {
+        let at = mfw_project::test_scratch::dir("app-image");
+        let var = |name: &str| match name {
+            "APPDIR" => Some(at.join("mount")),
+            "APPIMAGE" => Some(at.join("App.AppImage")),
+            _ => None,
+        };
+        let inside = at.join("mount/usr/bin/maleficium");
+        assert_eq!(app_image(&inside, var), Some(at.join("App.AppImage")));
+        assert_eq!(app_image(&at.join("bin/maleficium"), var), None);
+        assert_eq!(app_image(&inside, |_| None), None);
     }
 
     #[test]
