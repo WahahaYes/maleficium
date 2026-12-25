@@ -5,24 +5,22 @@
 // the workspace store; closing one is its `drop`. Quitting saves them all and
 // closes none.
 
-import type { BufferState } from '../lib/buffers';
-import { saveFailure, saveTex } from '../lib/files';
+import { saveFailure } from '../lib/files';
+import { saveOpen } from '../lib/saveOpen';
 import { workspace } from '../lib/workspace';
 
 /** Save `path` when it has unsaved edits; how the save failed, or null. */
 async function persist(path: string): Promise<string | null> {
-  const cur: BufferState | undefined = workspace.get().buffers.get(path);
-  if (!cur?.dirty) return null;
+  if (!workspace.get().buffers.get(path)?.dirty) return null;
   try {
-    await saveTex(path, cur.value, cur.disk);
+    await saveOpen(path);
+    return null;
   } catch (e) {
     // Close never loses work: the file stays open and dirty.
     const failure = saveFailure(path, e);
     workspace.setStatus(failure);
     return failure;
   }
-  workspace.markSaved(path, cur.value);
-  return null;
 }
 
 /** Save every file until none has unsaved text, and return why each that could not be saved could not. */

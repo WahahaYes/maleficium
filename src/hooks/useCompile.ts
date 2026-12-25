@@ -21,7 +21,7 @@ import { DEVICE_PREF_KEYS, store } from '../lib/app-store';
 import type { CompileOutcome } from '../lib/generated/api';
 import type { Finding } from '../lib/generated/structure';
 import { findingsKey, loadPrecheckPopup, savePrecheckPopup, shouldPop } from '../lib/precheckPanel';
-import { saveTex } from '../lib/files';
+import { saveOpen } from '../lib/saveOpen';
 import { sourceFor, type PreviewSource, type SessionRoot } from '../lib/preview-bus';
 import { relUnder } from '../lib/paths';
 import { workspace } from '../lib/workspace';
@@ -161,8 +161,7 @@ export function useCompile(deps: UseCompileDeps) {
       for (const [p, buf] of buffers) {
         if (!buf.dirty) continue;
         try {
-          await saveTex(p, buf.value, buf.disk);
-          workspace.markSaved(p, buf.value);
+          await saveOpen(p);
         } catch {
           /* stays dirty */
         }

@@ -1,7 +1,8 @@
 import { useCallback, useRef } from 'react';
 import { errorText } from '../lib/errorText';
 import { fs } from '../lib/fs-provider';
-import { isPreviewable, LARGE_FILE_BYTES, loadTex, saveFailure, saveTex } from '../lib/files';
+import { isPreviewable, LARGE_FILE_BYTES, loadTex, saveFailure } from '../lib/files';
+import { saveOpen } from '../lib/saveOpen';
 import { workspace } from '../lib/workspace';
 
 // Switching the open file: persist the one being left, then show a preview,
@@ -31,11 +32,9 @@ export function useFileSelection({
       const leaving = workspace.get().active?.path;
       let unsaved: string | null = null;
       if (leaving && path !== leaving) {
-        const cur = workspace.get().buffers.get(leaving);
-        if (cur?.dirty) {
+        if (workspace.get().buffers.get(leaving)?.dirty) {
           try {
-            await saveTex(leaving, cur.value, cur.disk);
-            workspace.markSaved(leaving, cur.value);
+            await saveOpen(leaving);
             await refreshRevisionCount(leaving);
           } catch (e) {
             unsaved = saveFailure(leaving, e);
