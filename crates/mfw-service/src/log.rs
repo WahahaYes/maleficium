@@ -929,9 +929,23 @@ mod tests {
 
     /// The log's entries since it was last asked, as "level actor type/what: message".
     fn news(cx: &Service, seen: &Cell<u64>) -> Vec<String> {
+        news_but(cx, seen, &[])
+    }
+
+    /// The [`news`] without the entries that only say that some of `files`
+    /// changed on disk. The test itself changed those from outside, and the
+    /// system may tell of it late or more than once.
+    fn news_but(cx: &Service, seen: &Cell<u64>, files: &[&str]) -> Vec<String> {
         let asked = serde_json::from_value(json!({"since": seen.get(), "max": HELD})).unwrap();
-        let entries = cx.log().tail(&asked);
+        let mut entries = cx.log().tail(&asked);
         seen.set(entries.last().map_or(seen.get(), |e| e.seq));
+        entries.retain(|e| match &e.kind {
+            LogKind::File {
+                op: FileOp::ChangedOnDisk,
+                rels,
+            } => rels.is_empty() || rels.iter().any(|rel| !files.contains(&rel.as_str())),
+            _ => true,
+        });
         let told = entries.into_iter().map(|e| {
             let v = serde_json::to_value(&e).unwrap();
             assert!(!v.to_string().contains("SECRET"), "{v}");
@@ -978,8 +992,9 @@ mod tests {
         };
         let seen = &Cell::new(0);
         let version = env!("CARGO_PKG_VERSION");
+        let told = || news_but(cx, seen, &["a.tex", "b.tex"]);
         assert_eq!(
-            news(cx, seen),
+            told(),
             [
                 format!("info app started: Maleficium {version} started"),
                 "info app agentConnected: Agent connected: claude-code".to_owned(),
@@ -993,8 +1008,7 @@ mod tests {
                 params["rootId"] = json!(opened.root_id);
             }
             let answer = try_call(by, op, params);
-            let news = news(cx, seen);
-            (answer, news)
+            (answer, told())
         };
         let big = format!("SECRET{}", "x".repeat(2 * 1024 * 1024));
         let at = |name: &str| out.join(name).to_string_lossy().into_owned();
@@ -1050,7 +1064,10 @@ mod tests {
                 "error agent untrashed: Undo of the delete of {sty} failed: no longer in the trash: {sty}"
             ),
         ] {
-            assert_eq!(run(agent, "fileUndoTrash", undo.clone()).1, [told]);
+            let mut heard = run(agent, "fileUndoTrash", undo.clone()).1;
+            // The folder's removal may be told again until the undo makes it.
+            heard.retain(|e| !e.contains("sec (deleted)"));
+            assert_eq!(heard, [told]);
         }
         let plan =
             json!({"query": {"pattern": "SECRET"}, "replacement": "SECRET!", "mainRel": null});
@@ -1062,7 +1079,7 @@ mod tests {
         std::fs::remove_file(dir.join("a.tex")).unwrap();
         let (_, told) = run(agent, "replaceApply", json!({"token": plan.token}));
         assert!(
-            told[0].starts_with("error agent replaced: Replace failed: "),
+            told.len() == 1 && told[0].starts_with("error agent replaced: Replace failed: "),
             "{told:?}"
         );
 
@@ -1088,16 +1105,17 @@ mod tests {
         };
         let seen = &Cell::new(0);
         news(cx, seen);
+        let heard = || news_but(cx, seen, &["a.tex", "b.tex"]);
         let apply = json!({"rootId": root, "token": plan.token});
         let Response::ReplaceApply(done) = call(agent, "replaceApply", apply) else {
             panic!("not replaced");
         };
         let told = "info agent replaced: Replaced 3 matches in 2 files";
-        assert_eq!(news(cx, seen), [told]);
+        assert_eq!(heard(), [told]);
         let undo = json!({"rootId": root, "batch": done.batch});
         call(agent, "replaceUndo", undo);
         let told = "info agent replaceUndone: Undid a replace in 2 files";
-        assert_eq!(news(cx, seen), [told]);
+        assert_eq!(heard(), [told]);
         for (rev, told) in [
             (
                 "1",
@@ -1111,7 +1129,7 @@ mod tests {
             let params = json!({"rootId": root, "rel": "a.tex", "rev": rev});
             let restore = json!({"op": "historyRestore", "params": params});
             let _ = agent.blob(serde_json::from_value(restore).unwrap());
-            assert_eq!(news(cx, seen), [told]);
+            assert_eq!(heard(), [told]);
         }
     }
 
@@ -1166,6 +1184,13 @@ mod tests {
             };
             record.outcome.expect("it ended")
         };
+        // The engine counts its runs in the project.
+        let files = [
+            "main.tex",
+            "fake-engine.jsonl",
+            "fake-engine.count-compile",
+            "fake-engine.count-convert",
+        ];
         // Seconds vary.
         let told = || -> Vec<String> {
             let digits = |c: char| c.is_ascii_digit() || c == '.';
@@ -1173,7 +1198,8 @@ mod tests {
                 Some((what, rest)) => format!("{what} in N{}", rest.trim_start_matches(digits)),
                 None => e,
             };
-            news(cx, seen).into_iter().map(timeless).collect()
+            let news = news_but(cx, seen, &files);
+            news.into_iter().map(timeless).collect()
         };
 
         end(&start());
@@ -1206,12 +1232,9 @@ mod tests {
         call(agent, "jobCancel", json!({"job": hanging}));
         end(&hanging);
         end(&queued);
-        let on_disk = |e: &String| !e.contains("OnDisk");
-        let mut heard = told();
-        heard.retain(on_disk);
         let cancelled = "info agent finished: Compile of main.tex cancelled";
         let waited = "info app finished: Compiled main.tex in N s";
-        assert_eq!(heard, [started, cancelled, started, waited]);
+        assert_eq!(told(), [started, cancelled, started, waited]);
 
         let dest = dir.join("web").to_string_lossy().into_owned();
         let bundle =
@@ -1220,8 +1243,7 @@ mod tests {
             panic!("no export");
         };
         end(&job.job);
-        let mut heard = told();
-        heard.retain(on_disk);
+        let heard = told();
         let export = format!("error agent bundle: Export of main.tex to {dest} failed: ");
         assert!(
             heard.len() == 1 && heard[0].starts_with(&export),
@@ -1270,10 +1292,8 @@ mod tests {
         let until = |want: &str| until(cx, seen, |e| e == want);
         std::fs::write(dir.join("b.tex"), "y").unwrap();
         let heard = changed("b.tex");
-        assert!(
-            heard.iter().all(|e| !e.contains("conflict: b.tex")),
-            "{heard:?}"
-        );
+        let lost = |e: &String| e.contains("conflict: ") && e.contains("b.tex");
+        assert!(!heard.iter().any(lost), "{heard:?}");
         std::fs::write(dir.join("a.tex"), "y").unwrap();
         until("warn app conflict: a.tex changed on disk while you were editing it");
         std::fs::remove_file(dir.join("b.tex")).unwrap();

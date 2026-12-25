@@ -1258,10 +1258,8 @@ mod tests {
     fn poll_until(cx: &Service, job: &str, done: impl Fn(&JobRecord) -> bool) -> JobRecord {
         let t0 = std::time::Instant::now();
         let mut rec = poll(cx, job, 0, 50).unwrap();
-        while !done(&rec)
-            && rec.outcome.is_none()
-            && t0.elapsed() < std::time::Duration::from_secs(30)
-        {
+        while !done(&rec) && rec.outcome.is_none() {
+            assert!(t0.elapsed().as_secs() < 30, "it never came: {rec:?}");
             rec = poll(cx, job, 20, 50).unwrap();
         }
         rec
@@ -1566,6 +1564,21 @@ mod tests {
         assert_eq!(compile_status(cx, &f.job), JobStatus::Success);
 
         let cx = &Service::new(cx.0.config.clone());
+        // The system may tell late of what was written before the watch began.
+        // A change after that is told last, so nothing is new once it is heard.
+        let first = cx.attach(ClientKind::Window, "test");
+        let events = first.subscribe();
+        let stat = serde_json::json!({"rootId": id, "rel": "main.tex"});
+        crate::testing::call(&first, "fileStat", stat);
+        std::fs::write(root.join("last.txt"), "x").unwrap();
+        let is_last = |event| {
+            matches!(event, SessionEvent::FilesChanged { changes, .. }
+                if changes.iter().any(|c| c.rel == "last.txt"))
+        };
+        while !is_last(events.recv_timeout(Duration::from_secs(20)).unwrap()) {}
+        crate::session::last_change(cx, id).expect("it is watched");
+        drop(first);
+
         let clients = [ClientKind::Agent, ClientKind::Window].map(|kind| cx.attach(kind, "test"));
         let lock = hold_lock(cx, id);
         let [a, b] = [0, 1].map(|n: usize| {
