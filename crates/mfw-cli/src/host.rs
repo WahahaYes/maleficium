@@ -52,6 +52,12 @@ pub struct Show {
     pub token: Option<String>,
 }
 
+/// Whether `token` can be a desktop's. GTK passes any on to the desktop
+/// unchecked, and one that is too long would cost the app its connection to it.
+pub(crate) fn is_token(token: &str) -> bool {
+    (1..=1000).contains(&token.len()) && !token.contains(char::is_control)
+}
+
 /// Asks for the window to be shown, and says whether there is one.
 type ShowWindow = Arc<dyn Fn(Show) -> bool + Send + Sync>;
 
@@ -73,7 +79,9 @@ impl Line {
             return Some(Self::Hello);
         }
         let show = line.strip_prefix(SHOW)?.strip_prefix(' ')?;
-        serde_json::from_str(show).ok().map(Self::Show)
+        let Show { token } = serde_json::from_str(show).ok()?;
+        let token = token.filter(|token| is_token(token));
+        Some(Self::Show(Show { token }))
     }
 }
 

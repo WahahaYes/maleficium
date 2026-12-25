@@ -273,6 +273,12 @@ fn a_second_launch_shows_the_window_and_writes_nothing() {
     client.send(&format!("{SHOW} {{\"token\": \"t\"}}\n"));
     assert_eq!(client.line().as_deref(), Some("OK"));
     assert_eq!(launches.try_recv(), Ok(Some("t".to_owned())));
+    for odd in [String::new(), "a\0b".to_owned(), "x".repeat(5000)] {
+        let mut client = case.client();
+        client.send(&format!("{SHOW} {}\n", json!({"token": odd})));
+        assert_eq!(client.line().as_deref(), Some("OK"));
+        assert_eq!(launches.try_recv(), Ok(None), "no desktop's token");
+    }
 
     let before = case.files();
     assert_eq!(before.len(), 1, "the log");
@@ -280,7 +286,8 @@ fn a_second_launch_shows_the_window_and_writes_nothing() {
     let window = Entry::App(|_, _| panic!("a second window opened"));
     let code = mfw_cli::run(args.to_vec(), window);
     assert_eq!(code, ExitCode::SUCCESS);
-    assert_eq!(launches.try_recv(), Ok(None));
+    // With the token of the shell that runs this, if it has one.
+    assert!(launches.try_recv().is_ok());
     assert_eq!(case.files(), before);
     hosting.quit();
 }
