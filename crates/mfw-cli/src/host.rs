@@ -35,6 +35,8 @@ const FIRST_LINE: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_secs(1);
 /// How often the endpoint is marked as in use.
 const TOUCH: Duration = Duration::from_secs(60 * 60);
+/// How often an app without a window looks whether it was updated.
+const LOOK: Duration = Duration::from_secs(5);
 /// How long the connections get to end: an agent's calls have 2 s of it.
 const DRAIN: Duration = Duration::from_secs(4);
 /// How long the runtime then gets to drop what is left.
@@ -102,8 +104,8 @@ impl Host {
 
     /// Lets agents and other launches in. An agent joins `service`, and keeps
     /// `life` going while it is connected; a launch has `show` called, from
-    /// any thread. `exit` is called once nobody uses the app, and
-    /// has to lead to [`Hosting::quit`].
+    /// any thread. `exit` is called once nobody uses the app, or an update
+    /// takes its place, and has to lead to [`Hosting::quit`].
     pub fn serve(
         self,
         service: Service,
@@ -119,9 +121,16 @@ impl Host {
             stop: stop.clone(),
         };
         let accepting = self.runtime.spawn(accept(self.listener, door));
-        let (used, quits) = (life.clone(), stop.clone());
+        let (used, quits, updated) = (life.clone(), stop.clone(), service.clone());
         self.runtime.spawn(async move {
-            if quits.run_until_cancelled(used.unused()).await.is_some() {
+            let over = async {
+                tokio::select! {
+                    () = used.unused() => {}
+                    // An agent's next message starts the installed app.
+                    () = gives_way(&updated) => used.end(),
+                }
+            };
+            if quits.run_until_cancelled(over).await.is_some() {
                 exit();
             }
         });
@@ -168,6 +177,13 @@ struct Door {
     life: Life,
     show: ShowWindow,
     stop: CancellationToken,
+}
+
+/// Waits until the session should end for an update.
+async fn gives_way(service: &Service) {
+    while !service.gives_way() {
+        tokio::time::sleep(LOOK).await;
+    }
 }
 
 /// Accepts connections until the door's `stop`, each served in a task of its

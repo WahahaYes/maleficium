@@ -123,10 +123,10 @@ struct State {
 
 impl Service {
     /// A session over `config`. Records the [`proc::Identity`] of this
-    /// executable and the engine, and puts its check into the engine config,
+    /// program and the engine, and puts its check into the engine config,
     /// which every child spawn runs first ([`Service::stale`]).
     pub fn new(mut config: ServiceConfig) -> Self {
-        let exe = std::env::current_exe().ok();
+        let exe = proc::own_program().ok();
         let files: Vec<&Path> = exe
             .as_deref()
             .into_iter()
@@ -179,10 +179,22 @@ impl Service {
             id,
         }))
     }
-    /// This executable or the engine, once it was found replaced since the
+    /// This program or the engine, once it was found replaced since the
     /// session began. Looks when none was yet.
     pub fn stale(&self) -> Option<PathBuf> {
         self.0.updates.stale()
+    }
+    /// Whether this session should end for the version that is installed now:
+    /// it was found replaced, no job runs, and there is no window to offer the
+    /// user a restart.
+    pub fn gives_way(&self) -> bool {
+        !self.has_window() && self.jobs().is_idle() && self.stale().is_some()
+    }
+    pub(crate) fn has_window(&self) -> bool {
+        let clients = self.clients();
+        clients
+            .values()
+            .any(|client| client.kind == ClientKind::Window)
     }
     pub fn dirs(&self) -> &Dirs {
         &self.0.config.dirs

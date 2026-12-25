@@ -83,6 +83,8 @@ The app runs without a window while an agent is connected. Starting Maleficium o
 
 The app ends 10 seconds after the window is closed and the last agent has left. To end it at once, open the window and choose **File > Quit**. Each call still waiting for an answer then gets the error `-32000`, "Maleficium closed; retry", unless the app answered it while it ended. The agent's next message starts the app again: its `rootId`s still work, but the jobs, replace previews and session log are gone. To keep the app from starting again, disconnect the agent first.
 
+After an update, an app without a window ends in the same way once its running jobs are done, and the agent's next message starts the new version. Until then it takes no new compile. An app with a window offers you a restart instead.
+
 Where the app cannot be started, the agent has a private session in its own process. `info` then says `mode: private`, and `reason` says why:
 
 - There is no display, as on a server or in CI. On Linux, set `DISPLAY` and `WAYLAND_DISPLAY` empty to have none.

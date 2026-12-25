@@ -16,9 +16,11 @@ use mfw_cli::host::{HELLO, Hello, Host, Hosting, SHOW, Show};
 use mfw_cli::launch::{HandOff, hand_off};
 use mfw_cli::life::{Life, Stay};
 use mfw_project::endpoint::{self, Bound, Stream};
+use mfw_project::engine::EngineCfg;
 use mfw_project::test_scratch::dir as scratch;
+use mfw_project::testing::{fake_engine, fake_engine_cfg};
 use mfw_service::log::{self, LogSink};
-use mfw_service::{Service, ServiceConfig};
+use mfw_service::{ClientKind, Service, ServiceConfig};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::runtime::Runtime;
@@ -37,13 +39,17 @@ impl Case {
 
     /// A session that logs to the data dir, on the fake engine.
     fn service(&self) -> Service {
+        self.service_of(fake_engine_cfg())
+    }
+
+    fn service_of(&self, engine: EngineCfg) -> Service {
         Service::new(ServiceConfig {
             dirs: self.dirs.clone(),
+            engine,
             private: None,
             log: LogSink::File {
                 path: log::file(&self.dirs),
             },
-            ..ServiceConfig::scratch()
         })
     }
 
@@ -391,6 +397,52 @@ fn the_app_ends_once_nobody_uses_it() {
     drop(window.lock().unwrap().take());
     ended.recv_timeout(DEADLINE).unwrap();
     assert!(closed.elapsed() >= WAIT);
+    hosting.quit();
+}
+
+/// An app whose files are replaced goes on while it has a window, or a job that
+/// runs. Then it ends, though an agent is connected.
+#[test]
+fn an_updated_app_without_a_window_ends() {
+    let case = Case::new("host-updated");
+    let dir = scratch("host-updated-engine");
+    std::fs::create_dir_all(&dir).unwrap();
+    let engine = dir.join("engine");
+    std::fs::copy(fake_engine(), &engine).unwrap();
+    let service = case.service_of(EngineCfg {
+        exe: Some(engine.clone()),
+        ..fake_engine_cfg()
+    });
+    let window = service.attach(ClientKind::Window, "window");
+    let (exit, ended) = mpsc::channel();
+    let exit = move || exit.send(()).unwrap();
+    let show = |_: Show| Ok(false);
+    let hosting = case
+        .become_host()
+        .serve(service, Life::new(PATIENCE), show, exit);
+    let mut agent = case.client();
+    agent.shake_hands("agent");
+    let root = agent.grant(3, "host-updated-project", json!([{"sleep_ms": 60_000}]));
+    let start = json!({"action": "start", "rootId": root});
+    let job = agent.call(4, "paper", start.clone()).unwrap()["job"].clone();
+
+    // The one that runs can be moved on every system, and not written to.
+    // Longer by a byte: a copy keeps the modification time on Windows.
+    let mut new = std::fs::read(&engine).unwrap();
+    new.push(0);
+    std::fs::rename(&engine, dir.join("engine.old")).unwrap();
+    std::fs::write(&engine, new).unwrap();
+    let refused = agent.call(5, "paper", start.clone()).unwrap_err();
+    assert!(refused.contains("restart it"), "{refused}");
+    drop(window);
+    let refused = agent.call(6, "paper", start).unwrap_err();
+    assert!(refused.contains("retry in a few seconds"), "{refused}");
+    let looks = Duration::from_secs(6);
+    assert!(ended.recv_timeout(looks).is_err(), "a job runs");
+
+    let cancel = json!({"action": "cancel", "job": job});
+    agent.call(7, "paper", cancel).unwrap();
+    ended.recv_timeout(DEADLINE).unwrap();
     hosting.quit();
 }
 
