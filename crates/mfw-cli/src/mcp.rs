@@ -85,7 +85,7 @@ const GROUPS: &[Group] = &[
             action(
                 "info",
                 RequestKind::SessionInfo,
-                "lists the projects open in this session with the `clients` that hold each, those clients, the version, the data folder, and as `updated` whether Maleficium was replaced since and needs a restart.",
+                "lists the projects open in this session with the `clients` that hold each, those clients, the version, the data folder, as `reason` why the session is private, null in the open app's, and as `updated` whether Maleficium was replaced since and needs a restart.",
             ),
             action(
                 "log",

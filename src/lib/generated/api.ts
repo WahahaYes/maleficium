@@ -12,8 +12,6 @@ export type Rel = string;
 
 export type RootId = string;
 
-export type SessionMode = "window" | "private";
-
 export type Watch = { "state": "watching" } | { "state": "unavailable", reason: string, };
 
 export type ProjectInfo = { rootId: RootId, path: string, main: string | null, watch: Watch, };
@@ -32,9 +30,10 @@ export type ClientInfo = { id: number, kind: ClientKind,
  */
 name: string, };
 
-export type SessionInfo = { pid: number, mode: SessionMode, 
+export type SessionInfo = { pid: number, 
 /**
- * Why the session is private.
+ * Why the session is private, one process's own that nothing else can
+ * join. `None` in the app's.
  */
 reason: string | null, version: string, dataDir: string, projects: Array<SessionProject>, clients: Array<ClientInfo>, 
 /**

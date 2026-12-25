@@ -154,7 +154,7 @@ fn agents_work_in_the_hosts_session() {
     assert_eq!(record["outcome"]["status"], "success", "{record}");
 
     let info = one.call(5, "session", json!({"action": "info"})).unwrap();
-    assert_eq!(info["mode"], "window");
+    assert_eq!(info["reason"], serde_json::Value::Null);
     assert_eq!(info["pid"], std::process::id());
     let clients = info["clients"].as_array().unwrap();
     let names: Vec<_> = clients.iter().map(|c| &c["name"]).collect();

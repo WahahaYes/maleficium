@@ -871,7 +871,6 @@ pub fn typescript() -> String {
     let mut decls = vec![
         fs::Rel::decl(&cfg),
         RootId::decl(&cfg),
-        crate::session::SessionMode::decl(&cfg),
         crate::session::Watch::decl(&cfg),
         ProjectInfo::decl(&cfg),
         crate::session::SessionProject::decl(&cfg),

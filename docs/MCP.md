@@ -77,7 +77,7 @@ Agents write text with their own file tools.
 
 ### The app and its agents
 
-An agent works in the session of the app on the same data folder. When no app is open, its first message starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then says `mode: window`. The engine is the app's: `--engine` and `--dumps` count only for an app that the agent starts.
+An agent works in the session of the app on the same data folder. When no app is open, its first message starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then gives no `reason`. The engine is the app's: `--engine` and `--dumps` count only for an app that the agent starts.
 
 The app runs without a window while an agent is connected. Starting Maleficium opens the window in the same session, with the agents' running compiles and their log. Closing the window saves the open files, and your agents and their compiles go on.
 
@@ -85,7 +85,7 @@ The app ends 10 seconds after the window is closed and the last agent has left. 
 
 After an update, an app without a window ends in the same way once its running jobs are done, and the agent's next message starts the new version. Until then it takes no new compile. An app with a window offers you a restart instead.
 
-Where the app cannot be started, the agent has a private session in its own process. `info` then says `mode: private`, and `reason` says why:
+Where the app cannot be started, the agent has a private session in its own process. The `reason` in `info` then says why:
 
 - There is no display, as on a server or in CI. On Linux, set `DISPLAY` and `WAYLAND_DISPLAY` empty to have none.
 - The system does not let the app outlive the agent's program.

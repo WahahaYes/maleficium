@@ -20,16 +20,6 @@ use std::time::{Duration, Instant, SystemTime};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-/// Who can reach a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum SessionMode {
-    /// The app's.
-    Window,
-    /// One process's own: nothing else can join it.
-    Private,
-}
-
 /// An open project: the id the other operations take, its canonical path and
 /// its main file (root-relative), when it has one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -78,8 +68,8 @@ pub struct ClientInfo {
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub pid: u32,
-    pub mode: SessionMode,
-    /// Why the session is private.
+    /// Why the session is private, one process's own that nothing else can
+    /// join. `None` in the app's.
     pub reason: Option<String>,
     pub version: String,
     pub data_dir: String,
@@ -318,10 +308,6 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
     let clients = cx.clients();
     Ok(SessionInfo {
         pid: std::process::id(),
-        mode: match cx.private() {
-            Some(_) => SessionMode::Private,
-            None => SessionMode::Window,
-        },
         reason: cx.private().map(str::to_owned),
         version: env!("CARGO_PKG_VERSION").to_string(),
         data_dir: cx.dirs().data().to_string_lossy().into_owned(),
@@ -579,7 +565,7 @@ mod tests {
         assert_eq!(paper.main, Some("main.tex".into()));
         assert_eq!(empty.main, None);
         let i = info(cx).unwrap();
-        assert_eq!((i.pid, i.mode), (std::process::id(), SessionMode::Private));
+        assert_eq!(i.pid, std::process::id());
         assert_eq!(i.reason.as_deref(), Some("it is a test's"));
         assert_eq!(i.data_dir, cx.dirs().data().to_string_lossy());
         let held = |project, by: &Attached| SessionProject {
