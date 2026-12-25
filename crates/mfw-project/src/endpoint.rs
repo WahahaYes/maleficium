@@ -69,6 +69,9 @@ pub async fn connect(endpoint: &Endpoint) -> io::Result<Stream> {
 /// Reads up to the first `\n`, and gives the line without it and a stream
 /// that starts over at the line's first byte. A stream that ends before a
 /// `\n` is an error.
+///
+/// The line may be of any length and take any time. So the caller sets a
+/// deadline, and does not await this in its accept loop.
 pub async fn read_first_line(stream: Stream) -> io::Result<(String, Prefixed<Stream>)> {
     let (read, write) = tokio::io::split(stream);
     let mut read = BufReader::new(read);
