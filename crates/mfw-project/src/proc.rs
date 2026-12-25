@@ -234,7 +234,8 @@ fn command(spec: &ChildSpec) -> Command {
 /// Windows, where a job that does not let it out is an error. It has none of
 /// this process's stdio. The precheck is not asked.
 ///
-/// A service manager that ends a whole cgroup still ends it.
+/// A service manager that ends a whole cgroup still ends it, and so does the
+/// end of a container.
 pub fn spawn_detached(spec: &ChildSpec) -> Result<(), String> {
     let mut cmd = command(spec);
     cmd.stdout(Stdio::null()).stderr(Stdio::null());
@@ -253,7 +254,8 @@ fn detach(mut cmd: Command) -> std::io::Result<()> {
     }
     let mut child = cmd.spawn()?;
     // Reaps it when it ends before this process does.
-    std::thread::spawn(move || child.wait());
+    // necro-allow rust/swallowed-error: without the thread it is reaped when this process ends
+    let _ = std::thread::Builder::new().spawn(move || child.wait());
     Ok(())
 }
 

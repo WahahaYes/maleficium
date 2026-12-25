@@ -65,16 +65,19 @@ pub fn hand_off(dirs: &Dirs, patience: Duration) -> io::Result<HandOff> {
 
 /// Starts the app on `dirs` with no window, so that it outlives this process
 /// and the program this process serves. An error says why the system does not
-/// allow that. The app is started, not yet reachable, when this returns.
+/// allow that; after one about time, the app may still come. The app is started,
+/// not yet reachable, when this returns.
 ///
-/// `exe` is absolute: the app's executable, or its AppImage. The app gets no
-/// option but these, so `engine` has what the environment names too.
-pub fn background(exe: &Path, dirs: &Dirs, engine: &EngineCfg) -> Result<(), String> {
-    let app = app(exe, dirs, engine);
+/// `exe` is absolute: the app's executable, or its AppImage. `named` is the
+/// engine an option or the environment names. One found beside this executable
+/// is not passed: in an AppImage it is gone once this process ends, and the app
+/// finds its own.
+pub fn background(exe: &Path, dirs: &Dirs, named: &EngineCfg) -> Result<(), String> {
+    let app = app(exe, dirs, named);
     // systemd ends a service or a scope with all that is in its cgroup, which
     // a new session does not leave.
     if cfg!(target_os = "linux") && Path::new("/run/systemd/system").exists() {
-        return ask_system(&own_unit(&app, |name| std::env::var_os(name)));
+        return ask_system(&own_unit(&app, var));
     }
     if cfg!(target_os = "macos")
         && let Some(bundle) = bundle(exe)
@@ -84,12 +87,12 @@ pub fn background(exe: &Path, dirs: &Dirs, engine: &EngineCfg) -> Result<(), Str
     proc::spawn_detached(&app)
 }
 
-/// The app itself. Its folder is the one it runs in: the launcher's may be a
-/// project, which Windows would not let anyone delete.
-fn app(exe: &Path, dirs: &Dirs, engine: &EngineCfg) -> ChildSpec {
+/// The app itself. It does not run in the launcher's folder, which may be a
+/// project that Windows would then not let anyone delete.
+fn app(exe: &Path, dirs: &Dirs, named: &EngineCfg) -> ChildSpec {
     let mut app = ChildSpec::new(exe, exe.parent().unwrap_or(exe));
     app.args = vec!["--data-dir".into(), dirs.data().into()];
-    for (option, path) in [("--engine", &engine.exe), ("--dumps", &engine.dumps)] {
+    for (option, path) in [("--engine", &named.exe), ("--dumps", &named.dumps)] {
         if let Some(path) = path {
             app.args.extend([option.into(), path.into()]);
         }
@@ -100,24 +103,70 @@ fn app(exe: &Path, dirs: &Dirs, engine: &EngineCfg) -> ChildSpec {
     app
 }
 
+/// This process's variable `name`. A client may pass few of its own on, so the
+/// runtime folder is then the one the system made.
+fn var(name: &str) -> Option<OsString> {
+    let of_system = || (name == RUNTIME_DIR).then(runtime_dir).flatten();
+    let own = std::env::var_os(name).filter(|value| name != RUNTIME_DIR || !value.is_empty());
+    own.or_else(of_system)
+}
+
+const RUNTIME_DIR: &str = "XDG_RUNTIME_DIR";
+
+/// The folder systemd makes for a user who is logged in.
+fn runtime_dir() -> Option<OsString> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let user = std::fs::metadata("/proc/self").ok()?.uid();
+        let dir = format!("/run/user/{user}");
+        let is_own = std::fs::metadata(&dir).is_ok_and(|m| m.is_dir() && m.uid() == user);
+        is_own.then(|| dir.into())
+    }
+    #[cfg(not(unix))]
+    None
+}
+
+const WAYLAND: &str = "WAYLAND_DISPLAY";
+const DISPLAYS: [&str; 2] = [WAYLAND, "DISPLAY"];
+
+/// Whether this process is given a display. `None` when nothing says so, and
+/// the user manager knows; an empty variable says there is none.
+fn own_display(var: impl Fn(&str) -> Option<OsString>) -> Option<bool> {
+    let named = DISPLAYS.map(var);
+    let is_told = named.iter().any(Option::is_some);
+    is_told.then(|| named.iter().flatten().any(|name| !name.is_empty()))
+}
+
+/// What GTK opens a display with.
+const DESKTOP: [&str; 4] = ["DISPLAY", WAYLAND, "XAUTHORITY", "GDK_BACKEND"];
+
 /// What the app finds the desktop with, and how an AppImage starts where it
 /// cannot be mounted.
 const PASSED_ON: [&str; 6] = [
     "DISPLAY",
-    "WAYLAND_DISPLAY",
+    WAYLAND,
     "XAUTHORITY",
-    "XDG_RUNTIME_DIR",
+    RUNTIME_DIR,
     "GDK_BACKEND",
     "APPIMAGE_EXTRACT_AND_RUN",
 ];
 
+/// A program that reaches the user manager, which it finds in the runtime folder.
+fn manager_tool(program: &str, cwd: &Path, var: impl Fn(&str) -> Option<OsString>) -> ChildSpec {
+    let mut tool = ChildSpec::new(program, cwd);
+    let runtime_dir = var(RUNTIME_DIR).map(|dir| (RUNTIME_DIR.into(), dir));
+    tool.env.extend(runtime_dir);
+    tool
+}
+
 /// `app` in a systemd unit of its own. It has the user manager's environment,
-/// but for [`PASSED_ON`], which it has or lacks as this process does.
+/// but for [`PASSED_ON`], which it has or lacks as this process does. When the
+/// manager is the one that knows the display, its own [`DESKTOP`] stays.
 fn own_unit(app: &ChildSpec, var: impl Fn(&str) -> Option<OsString>) -> ChildSpec {
-    let mut run = ChildSpec::new("systemd-run", &app.cwd);
+    let mut run = manager_tool("systemd-run", &app.cwd, &var);
     run.args = [
         "--user",
-        "--quiet",
         "--collect",
         "--description=Maleficium",
         // It fails when the app cannot be run.
@@ -129,17 +178,25 @@ fn own_unit(app: &ChildSpec, var: impl Fn(&str) -> Option<OsString>) -> ChildSpe
     ]
     .map(OsString::from)
     .to_vec();
-    let passed = PASSED_ON.map(|name| (name.into(), var(name)));
-    let own = app
-        .env
-        .iter()
-        .map(|(name, value)| (name.clone(), Some(value.clone())));
-    for (name, value) in passed.into_iter().chain(own) {
-        run.args.push(match value {
-            Some(value) => join(["--setenv=".into(), name, "=".into(), value]),
-            None => join(["--property=UnsetEnvironment=".into(), name]),
+    run.args.push(join([
+        "--working-directory=".into(),
+        app.cwd.clone().into(),
+    ]));
+    let asks_manager = own_display(&var).is_none();
+    let set = |name: OsString, value: OsString| join(["--setenv=".into(), name, "=".into(), value]);
+    for name in PASSED_ON {
+        if asks_manager && DESKTOP.contains(&name) {
+            continue;
+        }
+        run.args.push(match var(name) {
+            Some(value) => set(name.into(), value),
+            // Unset, GTK takes it for `wayland-0`, before any X11 display.
+            None if name == WAYLAND => set(name.into(), "".into()),
+            None => join(["--property=UnsetEnvironment=".into(), name.into()]),
         });
     }
+    let own = app.env.iter().cloned();
+    run.args.extend(own.map(|(name, value)| set(name, value)));
     run.args.extend(["--".into(), app.program.clone().into()]);
     // systemd reads `$NAME` in an argument as a variable, and `$$` as `$`.
     run.args
@@ -201,23 +258,25 @@ fn ask_system(launcher: &ChildSpec) -> Result<(), String> {
     Err(format!("{launcher} did not start the app: {why}{said}"))
 }
 
-/// Whether this process is on a desktop that the app could open a window on.
+/// Whether a display is named that the app could open a window on: this
+/// process's, or the one of the desktop the user is logged in to.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn display() -> bool {
-    finds_display(|name| std::env::var_os(name))
+    own_display(var).unwrap_or_else(manager_display)
 }
 
-/// Whether GTK finds a display. It tries `wayland-0` when no Wayland display is
-/// named, and X11 last.
+/// Whether the user manager knows a display. The desktop tells it at login.
 #[cfg(not(any(windows, target_os = "macos")))]
-fn finds_display(var: impl Fn(&str) -> Option<OsString>) -> bool {
-    let wayland = match var("WAYLAND_DISPLAY") {
-        Some(name) => !name.is_empty(),
-        None => {
-            var("XDG_RUNTIME_DIR").is_some_and(|dir| Path::new(&dir).join("wayland-0").exists())
-        }
-    };
-    wayland || var("DISPLAY").is_some_and(|name| !name.is_empty())
+fn manager_display() -> bool {
+    let mut ask = manager_tool("systemctl", Path::new("/"), var);
+    ask.args = ["--user", "show-environment"].map(OsString::from).to_vec();
+    let mut found = false;
+    let ended = proc::run(&ask, LAUNCHER, &CancelToken::new(), &mut |from, line| {
+        let is_display =
+            |(name, value): (&str, &str)| DISPLAYS.contains(&name) && !value.is_empty();
+        found |= from == Stream::Stdout && line.split_once('=').is_some_and(is_display);
+    });
+    found && matches!(ended, Ended::Exited(status) if status.success())
 }
 
 /// Whether this process is on a desktop that the app could open a window on:
@@ -362,14 +421,14 @@ mod tests {
         assert_eq!(run.program, Path::new("systemd-run"));
         let expected = [
             "--user",
-            "--quiet",
             "--collect",
             "--description=Maleficium",
             "--service-type=exec",
             "--property=KillMode=process",
             "--property=OOMPolicy=continue",
+            "--working-directory=/opt/$x",
             "--setenv=DISPLAY=:7",
-            "--property=UnsetEnvironment=WAYLAND_DISPLAY",
+            "--setenv=WAYLAND_DISPLAY=",
             "--property=UnsetEnvironment=XAUTHORITY",
             "--property=UnsetEnvironment=XDG_RUNTIME_DIR",
             "--setenv=GDK_BACKEND=",
@@ -384,6 +443,31 @@ mod tests {
             "--background",
         ];
         assert_eq!(run.args, expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_whose_launcher_was_told_no_display_keeps_the_user_managers() {
+        let run = own_unit(&app_of("/opt/maleficium"), |name| match name {
+            RUNTIME_DIR => Some("/run/user/7".into()),
+            "GDK_BACKEND" => Some("x11".into()),
+            _ => None,
+        });
+        assert_eq!(run.env, [(RUNTIME_DIR.into(), "/run/user/7".into())]);
+        let of_environment: Vec<_> = run
+            .args
+            .iter()
+            .filter_map(|arg| arg.to_str())
+            .filter(|arg| arg.starts_with("--setenv=") || arg.contains("UnsetEnvironment"))
+            .collect();
+        assert_eq!(
+            of_environment,
+            [
+                "--setenv=XDG_RUNTIME_DIR=/run/user/7",
+                "--property=UnsetEnvironment=APPIMAGE_EXTRACT_AND_RUN",
+                "--setenv=MFW_CACHE_DIR=/c",
+            ]
+        );
     }
 
     #[cfg(unix)]
@@ -427,30 +511,22 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn a_display_is_one_that_gtk_finds() {
-        let with = mfw_project::test_scratch::dir("display");
-        let without = with.join("empty");
-        std::fs::create_dir_all(&without).expect("a folder");
-        std::fs::write(with.join("wayland-0"), "").expect("a socket's stand-in");
-        let (with, without) = (with.to_str(), without.to_str());
-        for (wayland, runtime, x11, found) in [
-            (Some("wayland-1"), without, None, true),
-            (None, with, None, true),
-            (None, without, Some(":0"), true),
-            (Some(""), with, Some(":0"), true),
-            (Some(""), with, None, false),
-            (None, without, Some(""), false),
-            (None, None, None, false),
+    fn an_empty_display_is_none_and_an_unset_one_is_not_known() {
+        for (wayland, x11, known) in [
+            (Some("wayland-1"), None, Some(true)),
+            (None, Some(":0"), Some(true)),
+            (Some(""), Some(":0"), Some(true)),
+            (Some(""), None, Some(false)),
+            (None, Some(""), Some(false)),
+            (None, None, None),
         ] {
             let var = |name: &str| match name {
                 "WAYLAND_DISPLAY" => wayland.map(OsString::from),
-                "XDG_RUNTIME_DIR" => runtime.map(OsString::from),
                 "DISPLAY" => x11.map(OsString::from),
                 _ => None,
             };
-            assert_eq!(finds_display(var), found, "{wayland:?} {runtime:?} {x11:?}");
+            assert_eq!(own_display(var), known, "{wayland:?} {x11:?}");
         }
     }
 
