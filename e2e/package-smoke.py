@@ -248,6 +248,7 @@ def shared_session(name, app, env=None):
             expect(code == closed, "the app ended with code %s" % code)
             ok, now = agent.tool("session", {"action": "info"})
             if not ok:  # the app went away with the request
+                expect(now == "Maleficium closed; retry", now)
                 now = session(agent)
             expect(now["mode"] == "private", now)
             agent.close()
