@@ -1,6 +1,6 @@
 # MCP server
 
-Maleficium includes a local [MCP](https://modelcontextprotocol.io) server that speaks over stdio. It is the app binary with `--mcp`. It runs only when your agent starts it, and with the app open it works in the app's session. [PRIVACY.md](../PRIVACY.md) covers what it reads, writes, and sends.
+Maleficium includes a local [MCP](https://modelcontextprotocol.io) server that speaks over stdio. It is the app binary with `--mcp`. It runs only when your agent starts it, and works in the session of the app, which it starts when it is not open. [PRIVACY.md](../PRIVACY.md) covers what it reads, writes, and sends.
 
 ## The command
 
@@ -75,15 +75,21 @@ A session starts with `session` `grant`, which returns the `rootId` that the oth
 
 Agents write text with their own file tools.
 
-### With the app open
+### The app and its agents
 
-An agent that says its first message while the app is open, on the same data folder, works in the app's session. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then says `mode: window`. The engine is the app's, whatever `--engine` and `--dumps` say.
+An agent works in the session of the app on the same data folder. When no app is open, its first message starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then says `mode: window`. The engine is the app's: `--engine` and `--dumps` count only for an app that the agent starts.
 
-The app runs on without its window while an agent is connected. Closing the window saves the open files, and your agents and their compiles go on. Starting Maleficium again opens the window in the same session. The app ends 10 seconds after the window is closed and the last agent has left. **File > Quit** ends it at once.
+The app runs without a window while an agent is connected. Starting Maleficium opens the window in the same session, with the agents' running compiles and their log. Closing the window saves the open files, and your agents and their compiles go on.
 
-With no app open, or none that answers within 10 seconds, the agent has a private session in its own process, and `info` says `mode: private`. When an app is there but cannot be joined, the reason is on stderr. An agent in a private session joins an app opened later only when its client reconnects.
+The app ends 10 seconds after the window is closed and the last agent has left. To end it at once, open the window and choose **File > Quit**. Each call still waiting for an answer then gets the error `-32000`, "Maleficium closed; retry", unless the app answered it while it ended. The agent's next message starts the app again: its `rootId`s still work, but the jobs, replace previews and session log are gone. To keep the app from starting again, disconnect the agent first.
 
-When the app ends, each call still waiting for an answer gets the error `-32000`, "Maleficium closed; retry", unless the app answered it while it ended. The agent goes on in a private session: its `rootId`s still work, but the app's jobs, replace previews and session log are gone.
+Where the app cannot be started, the agent has a private session in its own process. `info` then says `mode: private`, and `reason` says why:
+
+- There is no display, as on a server or in CI. On Linux, set `DISPLAY` and `WAYLAND_DISPLAY` empty to have none.
+- The system does not let the app outlive the agent's program.
+- The app does not answer within 10 seconds.
+
+An agent in a private session joins an app opened later only when its client reconnects.
 
 ### What it may reach
 
