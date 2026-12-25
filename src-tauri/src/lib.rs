@@ -4,6 +4,8 @@ use tauri::webview::PageLoadEvent;
 
 mod article;
 mod commands;
+#[cfg(target_os = "macos")]
+mod menu;
 mod window;
 
 /// Runs the editor window on `config` until it closes.
@@ -26,6 +28,8 @@ pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
             window::open_main(app.handle(), &dirs)?;
             Ok(())
         });
+    #[cfg(target_os = "macos")]
+    let builder = menu::with_quit(builder);
     // macOS may end the page's process, and the app loads the page again.
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
