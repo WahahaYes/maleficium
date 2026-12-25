@@ -200,19 +200,20 @@ fn resolve_with(root: &Path, assoc_rel: Option<&str>, opened_abs: Option<&str>) 
         };
     }
 
-    // 2) magic comment in the opened file
+    // 2) magic comment in the opened file, while the file it names is there
     if let Some(opened) = opened_abs
         && let Ok(own) = crate::fs::inside(root, Path::new(opened))
         && let Ok(content) = std::fs::read_to_string(own)
         && let Some(magic) = parse_magic_comment(&content)
-    {
-        let base = Path::new(opened)
+        && let base = Path::new(opened)
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| root.to_path_buf());
+            .unwrap_or(root)
+        && let named = clean(&base.join(magic))
+        && !is_missing(&named)
+    {
         return MainResolution {
-            main: Some(own_path(root, &base.join(&magic))),
+            main: Some(own_path(root, &named)),
             source: MainSource::Magic,
             candidates: Vec::new(),
         };
@@ -340,6 +341,11 @@ mod tests {
             Some(&outside.join("notes.txt").to_string_lossy()),
         );
         assert_eq!(r.source, MainSource::Scan);
+        // One that names a file that is gone names none.
+        std::fs::remove_file(root.join("main.tex")).unwrap();
+        let ch = root.join("sub/ch.tex").to_string_lossy().to_string();
+        let r = resolve_with(&root, None, Some(&ch));
+        assert_eq!((r.source, r.main), (MainSource::Single, Some(ch)));
     }
 
     #[test]
