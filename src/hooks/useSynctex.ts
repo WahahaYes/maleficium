@@ -10,7 +10,6 @@ import type { RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
 import type { CompilePhase } from './useCompile';
 import { errorText } from '../lib/errorText';
-import { loadTex } from '../lib/files';
 import type { PreviewSource } from '../lib/preview-bus';
 import {
   forward_sync,
@@ -28,11 +27,13 @@ export interface UseSynctexDeps {
   /** The main file behind the shown pdf; null when it has no session root. */
   source: PreviewSource | null;
   compilePhase: CompilePhase;
+  /** Switch the editor to a file. */
+  select: (path: string) => Promise<void>;
   viewportRef: RefObject<EditorViewportHandle | null>;
 }
 
 export function useSynctex(deps: UseSynctexDeps) {
-  const { pdfUrl, source, compilePhase, viewportRef } = deps;
+  const { pdfUrl, source, compilePhase, select, viewportRef } = deps;
 
   const [currentLine, setCurrentLine] = useState(1);
   const currentLineRef = useLatest(currentLine);
@@ -100,12 +101,9 @@ export function useSynctex(deps: UseSynctexDeps) {
       // Jump the owning file when SyncTeX names one (multi-file projects);
       // otherwise reveal the line in the current buffer.
       if (isCrossFileHit(hitFile, fileName)) {
-        try {
-          const content = await loadTex(hitFile);
-          workspace.openBuffer(hitFile, content);
-        } catch {
-          /* unreadable hit file — still reveal the line number below */
-        }
+        await select(hitFile);
+        // It has said why it could not open, or another file was chosen since.
+        if (workspace.get().active?.path !== hitFile) return;
       }
       setCurrentLine(line);
       setSynctexFlash((f) => f + 1);
