@@ -1,16 +1,105 @@
-//! The app's one window.
+//! The app's one window, which opens and closes while the app runs.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use mfw_cli::life::{Life, Stay};
 use mfw_project::Dirs;
 use mfw_project::dirs::path_hash;
+use mfw_service::{Attached, ClientKind, Service};
 use tauri::utils::config::WindowConfig;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 
+use crate::article::Shelf;
+use crate::closing::{self, Next};
+
 pub const MAIN: &str = "main";
 
-/// Opens the main window. What its page stores is `dirs`' own: a folder in the
+/// What the main window is to the rest of the app.
+pub struct Main {
+    service: Service,
+    life: Life,
+    /// There from before the window opens until [`closed`].
+    held: Mutex<Option<Held>>,
+    /// Held to show the window, so that two launches do not both open one. The
+    /// main thread never waits for it, since opening waits for the main thread.
+    showing: Mutex<()>,
+}
+
+/// What goes with the window.
+struct Held {
+    /// The session's client, with the page's unsaved texts and projects.
+    client: Attached,
+    _stay: Stay,
+}
+
+impl Main {
+    pub fn new(service: Service, life: Life) -> Self {
+        Self {
+            service,
+            life,
+            held: Mutex::default(),
+            showing: Mutex::default(),
+        }
+    }
+
+    fn held(&self) -> MutexGuard<'_, Option<Held>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The window as a client of the session.
+    pub fn client(&self) -> Result<Attached, String> {
+        let held = self.held();
+        let held = held.as_ref().ok_or("the window is closed")?;
+        Ok(held.client.clone())
+    }
+}
+
+/// Opens the main window, and says whether it did: not once the app ends.
+pub fn open<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<bool> {
+    let main = app.state::<Main>();
+    let Some(stay) = main.life.stay() else {
+        return Ok(false);
+    };
+    let client = main.service.attach(ClientKind::Window, "window");
+    *main.held() = Some(Held {
+        client,
+        _stay: stay,
+    });
+    *crate::page() = None;
+    #[cfg(target_os = "macos")]
+    if let Err(e) = app.set_activation_policy(tauri::ActivationPolicy::Regular) {
+        eprintln!("cannot enter the Dock: {e}");
+    }
+    let built = build(app, main.service.dirs());
+    if built.is_err() {
+        let held = main.held().take();
+        drop(held);
+    }
+    built.map(|_| true)
+}
+
+/// Lets go of what the closed window held, and says what the app does now.
+pub fn closed<R: Runtime>(app: &AppHandle<R>) -> Next {
+    let main = app.state::<Main>();
+    let next = closing::done();
+    // A launch that finds no window must not open one in an app that ends.
+    if next != Next::RunOn {
+        main.life.end();
+    }
+    let held = main.held().take();
+    drop(held);
+    app.state::<Shelf>().clear();
+    #[cfg(target_os = "macos")]
+    if let Err(e) = app.set_activation_policy(tauri::ActivationPolicy::Accessory) {
+        eprintln!("cannot leave the Dock: {e}");
+    }
+    next
+}
+
+/// Builds the main window. What its page stores is `dirs`' own: a folder in the
 /// data folder, and on macOS, where WebKit picks the place, a profile named
 /// for the data folder.
-pub fn open_main<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<WebviewWindow<R>> {
+fn build<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<WebviewWindow<R>> {
     let config = WindowConfig {
         label: MAIN.to_owned(),
         title: "Maleficium".to_owned(),
@@ -29,9 +118,28 @@ pub fn open_main<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<W
     window.build()
 }
 
-/// Brings the main window to the front, and says whether there is one. `token`
-/// is a launch's permission from the desktop to take the focus.
-pub fn show_main<R: Runtime>(app: &AppHandle<R>, token: Option<String>) -> bool {
+/// Brings the main window to the front, opening it when there is none, and says
+/// whether it could. One that is about to close is not shown: the launch asks
+/// again. `token` is its permission from the desktop to take the focus.
+///
+/// Not for the main thread, which opens the window meanwhile.
+pub fn show<R: Runtime>(app: &AppHandle<R>, token: Option<String>) -> bool {
+    let main = app.state::<Main>();
+    let _showing = main.showing.lock().unwrap_or_else(PoisonError::into_inner);
+    let is_open = main.held().is_some();
+    if is_open && closing::is_near() {
+        return false;
+    }
+    if !is_open {
+        match open(app) {
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(e) => {
+                eprintln!("cannot open the window: {e}");
+                return false;
+            }
+        }
+    }
     let window = app.get_webview_window(MAIN);
     window.is_some_and(|window| raise(window, token).is_ok())
 }

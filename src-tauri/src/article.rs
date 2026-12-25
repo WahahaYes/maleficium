@@ -12,13 +12,14 @@
 
 use mfw_papers::bundle::ArticleAnchor;
 use mfw_project::RootId;
-use mfw_service::Attached;
 use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{Mutex, PoisonError};
 use tauri::http::{Request, Response};
 use tauri::{Manager, Runtime, State, UriSchemeContext};
+
+use crate::window::Main;
 
 /// The scheme the Article tab's frame loads from. The window CSP's
 /// `frame-src` names it (`maleficium-article:`, and on Windows
@@ -44,6 +45,12 @@ impl Shelf {
         token
     }
 
+    /// Drops every page, once no window shows one.
+    pub fn clear(&self) {
+        let mut pages = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        pages.clear();
+    }
+
     fn get(&self, token: &str) -> Option<String> {
         let pages = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let page = pages.values().find(|(t, _)| t == token);
@@ -63,12 +70,12 @@ pub struct Opened {
 /// token and anchors are returned.
 #[tauri::command(async)]
 pub async fn article_open(
-    window: State<'_, Attached>,
+    main: State<'_, Main>,
     shelf: State<'_, Shelf>,
     params: ArticleBuildParams,
 ) -> Result<Opened, String> {
     let root_id = params.root_id;
-    let Answer::ArticleBuild(page) = window.call(Op::ArticleBuild(params))? else {
+    let Answer::ArticleBuild(page) = main.client()?.call(Op::ArticleBuild(params))? else {
         return Err("the article was not built".to_owned());
     };
     Ok(Opened {

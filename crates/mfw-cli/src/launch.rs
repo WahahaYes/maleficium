@@ -1,5 +1,5 @@
-//! A launch of the app: it shows the window that is open on its data dir, or
-//! becomes the host. And the app started with no window, on its own.
+//! A launch of the app: the app that is open on its data dir shows its window,
+//! or this process becomes the host. And the app started with no window, on its own.
 
 use std::ffi::OsString;
 use std::io;
@@ -24,23 +24,28 @@ const LAUNCHER: Duration = Duration::from_secs(10);
 
 /// How a launch goes on.
 pub enum HandOff {
-    /// The open app showed its window.
-    Shown,
+    /// The app is open, and shows its window if this launch is for one.
+    Open,
     /// No app is open, and this process is the host now.
     BecomeHost(Host),
 }
 
-/// Has the app that is open on `dirs` show its window, or becomes the host
-/// when there is none. An app that holds the endpoint without answering may be
-/// starting or closing, so both are tried again for as long as `patience`.
+/// Finds the app that is open on `dirs`, which shows its window for a launch
+/// with a `window`, or becomes the host when there is none. An app that holds
+/// the endpoint without answering may be starting or ending, so both are tried
+/// again for as long as `patience`.
 ///
 /// Writes nothing to the data dir.
-pub fn hand_off(dirs: &Dirs, patience: Duration) -> io::Result<HandOff> {
+pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<HandOff> {
     let endpoint = endpoint::path(dirs)?;
     let runtime = crate::runtime()?;
     let tries = async {
         loop {
-            if show(&endpoint).await.is_ok() {
+            let answer = match window {
+                true => show(&endpoint).await,
+                false => hello(&endpoint).await.map(drop),
+            };
+            if answer.is_ok() {
                 return Ok(None);
             }
             let bound = endpoint::bind(&endpoint).await.map_err(|e| {
@@ -59,7 +64,7 @@ pub fn hand_off(dirs: &Dirs, patience: Duration) -> io::Result<HandOff> {
     });
     Ok(match found? {
         Some(listener) => HandOff::BecomeHost(Host::new(runtime, listener)),
-        None => HandOff::Shown,
+        None => HandOff::Open,
     })
 }
 

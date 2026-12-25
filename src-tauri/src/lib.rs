@@ -1,8 +1,11 @@
+use closing::Next;
 use mfw_cli::host::Host;
-use mfw_service::{ClientKind, Service, ServiceConfig};
+use mfw_cli::life::{Life, WAIT};
+use mfw_service::{Service, ServiceConfig};
 use std::io::{IsTerminal, Write};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::PageLoadEvent;
+use tauri::{Manager, RunEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 mod article;
@@ -12,26 +15,28 @@ mod commands;
 mod menu;
 mod window;
 
-/// Runs the editor window on `config` until it closes. Agents share its
-/// session through `host`, and another launch shows it. Without a host, or a
-/// data folder it can use, it says why and opens nothing.
-pub fn run(config: ServiceConfig, host: std::io::Result<Host>) -> anyhow::Result<()> {
-    let dirs = config.dirs.clone();
+/// Runs the app on `config`, at first with its window or without one, until it
+/// quits or nobody uses it. Agents share its session through `host`, and
+/// another launch shows the window. Without a host, or a data folder it can
+/// use, it says why and does not run.
+pub fn run(config: ServiceConfig, host: std::io::Result<Host>, window: bool) -> anyhow::Result<()> {
     // A host without a data folder ends here: the dialog may stay up for long,
     // and the next launch gets the endpoint now.
     let host = host
         .map_err(|e| e.to_string())
-        .and_then(|host| dirs.make_data().map(|()| host));
+        .and_then(|host| config.dirs.make_data().map(|()| host));
     let host = match host {
         Ok(host) => host,
-        Err(why) if std::io::stderr().is_terminal() => anyhow::bail!(why),
+        // A dialog would come up on a desktop where nobody asked for the app.
+        Err(why) if !window || std::io::stderr().is_terminal() => anyhow::bail!(why),
         Err(why) => return refuse(why),
     };
     let service = Service::new(config);
+    let life = Life::new(WAIT);
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(no_reload())
-        .manage(service.attach(ClientKind::Window, "window"))
+        .manage(window::Main::new(service.clone(), life.clone()))
         .manage(article::Shelf::default())
         .register_uri_scheme_protocol(article::SCHEME, article::protocol)
         .invoke_handler(tauri::generate_handler![
@@ -40,11 +45,15 @@ pub fn run(config: ServiceConfig, host: std::io::Result<Host>) -> anyhow::Result
             commands::api::subscribe,
             article::article_open,
             closing::close_heard,
+            closing::close_kept,
+            closing::quit,
             closing::restart
         ])
         .on_window_event(closing::on_window_event)
         .setup(move |app| {
-            window::open_main(app.handle(), &dirs)?;
+            if window {
+                window::open(app.handle())?;
+            }
             Ok(())
         });
     #[cfg(target_os = "macos")]
@@ -58,29 +67,67 @@ pub fn run(config: ServiceConfig, host: std::io::Result<Host>) -> anyhow::Result
         }
     });
     let app = builder.build(context())?;
-    let handle = app.handle().clone();
-    let hosting = host.serve(service, move |asked| {
-        window::show_main(&handle, asked.token)
-    });
-    let mut hosting = Some(hosting);
-    app.run(move |_app, event| {
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        if !window {
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+        app
+    };
+    let mut host = Some(host);
+    let mut hosting = None;
+    let mut restarts = false;
+    app.run(move |app, event| match event {
+        // The window of this launch is open, so another's finds it.
+        RunEvent::Ready => {
+            let (shows, exits) = (app.clone(), app.clone());
+            hosting = host.take().map(|host| {
+                host.serve(
+                    service.clone(),
+                    life.clone(),
+                    move |asked| window::show(&shows, asked.token),
+                    move || exits.exit(0),
+                )
+            });
+        }
         // The Dock and Finder focus the app, but leave a minimized window so.
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Reopen {
+        RunEvent::Reopen {
             has_visible_windows: false,
             ..
-        } = event
-        {
-            window::show_main(_app, None);
+        } => {
+            let app = app.clone();
+            std::thread::spawn(move || window::show(&app, None));
         }
-        // The window closed, Quit, or a restart that was requested.
-        if let tauri::RunEvent::Exit = event
-            && let Some(hosting) = hosting.take()
-        {
-            hosting.quit();
+        // The window is gone. An exit that was asked for has a code.
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => match window::closed(app) {
+            Next::RunOn => api.prevent_exit(),
+            Next::Quit => {}
+            Next::Restart => restarts = true,
+        },
+        RunEvent::Exit => {
+            if let Some(hosting) = hosting.take() {
+                hosting.quit();
+            }
+            if restarts {
+                restart(app);
+            }
         }
+        _ => {}
     });
     Ok(())
+}
+
+/// Starts the app that is installed now with this one's arguments, and with a
+/// window, since this one had one.
+fn restart(app: &tauri::AppHandle) -> ! {
+    app.cleanup_before_exit();
+    let mut env = app.env();
+    env.args_os.retain(|arg| arg != "--background");
+    tauri::process::restart(&env)
 }
 
 fn context() -> tauri::Context {
@@ -108,7 +155,7 @@ fn refuse(why: String) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The window's page, once it has loaded.
+/// The page of the window that is open, once it has loaded.
 static PAGE: Mutex<Option<tauri::Url>> = Mutex::new(None);
 
 fn page() -> MutexGuard<'static, Option<tauri::Url>> {

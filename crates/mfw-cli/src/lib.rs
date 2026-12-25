@@ -15,6 +15,7 @@ mod dirs;
 mod export;
 pub mod host;
 pub mod launch;
+pub mod life;
 mod mcp;
 mod pipe;
 
@@ -24,9 +25,10 @@ use launch::HandOff;
 /// Which binary called [`run`].
 #[derive(Debug, Clone, Copy)]
 pub enum Entry {
-    /// `maleficium`, the desktop app, with what runs its window as the host, or
-    /// says why this process cannot be it.
-    App(fn(ServiceConfig, io::Result<Host>) -> anyhow::Result<()>),
+    /// `maleficium`, the desktop app, with what runs it as the host, or says
+    /// why this process cannot be it. The flag says whether it starts with a
+    /// window.
+    App(fn(ServiceConfig, io::Result<Host>, bool) -> anyhow::Result<()>),
     /// `maleficium-cli`, the command-line binary with no Tauri.
     Cli,
 }
@@ -34,6 +36,7 @@ pub enum Entry {
 /// One line per mode, then the options.
 const APP_USAGE: &str = "\
 usage: maleficium [options]                open the editor
+       maleficium [options] --background   run without a window until no agent is connected
        maleficium [options] --mcp          serve MCP over stdio
        maleficium [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
        maleficium --version                print the version
@@ -61,6 +64,7 @@ options (before or after the mode):
 enum Mode {
     /// No mode named.
     Window,
+    Background,
     Mcp,
     /// With its own arguments.
     Export(Vec<OsString>),
@@ -131,6 +135,7 @@ fn parse(args: Vec<OsString>) -> Result<(Mode, Options), String> {
         return Ok((Mode::Window, options));
     };
     let mode = match name.to_str() {
+        Some("--background") => Mode::Background,
         Some("--mcp") => Mode::Mcp,
         Some("export") => return Ok((Mode::Export(rest.collect()), options)),
         Some("--version") => Mode::Version,
@@ -181,15 +186,26 @@ fn dispatch(
         Entry::Cli => CLI_USAGE,
     };
     let refused = match (parse(args), entry) {
-        (Ok((Mode::Window, options)), Entry::App(window)) => {
-            let host = match launch::hand_off(&options.dirs(), launch::PATIENCE) {
-                Ok(HandOff::Shown) => return Ok(ExitCode::SUCCESS),
+        (Ok((mode @ (Mode::Window | Mode::Background), options)), Entry::App(app)) => {
+            let window = mode == Mode::Window;
+            let host = match launch::hand_off(&options.dirs(), window, launch::PATIENCE) {
+                Ok(HandOff::Open) => return Ok(ExitCode::SUCCESS),
                 Ok(HandOff::BecomeHost(host)) => Ok(host),
                 Err(why) => Err(why),
             };
-            window(options.session(true), host)?;
+            let config = options.session(true);
+            let log = log::file(&config.dirs);
+            let ran = app(config, host, window);
+            // Nobody may see the stderr of an app without a window.
+            if let Err(why) = &ran
+                && !window
+            {
+                log::cannot_start(&log, &format!("{why:#}"));
+            }
+            ran?;
             return Ok(ExitCode::SUCCESS);
         }
+        (Ok((Mode::Background, _)), Entry::Cli) => "unknown argument: --background".to_owned(),
         (Ok((Mode::Window, _)), Entry::Cli) => "no mode given".to_owned(),
         (Ok((Mode::Mcp, options)), entry) => {
             let app = matches!(entry, Entry::App(_)).then(|| options.dirs());
@@ -221,7 +237,7 @@ mod tests {
     fn app(line: &str) -> (ExitCode, String, String) {
         let args = line.split_whitespace().map(OsString::from).collect();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let window = Entry::App(|_, _| anyhow::bail!("the window opened"));
+        let window = Entry::App(|_, _, _| anyhow::bail!("the window opened"));
         let code = dispatch(args, window, &mut out, &mut err).expect("no window");
         (
             code,
@@ -253,8 +269,8 @@ mod tests {
 
     #[test]
     fn the_window_opens_on_the_options() {
-        let window = Entry::App(|config, host| {
-            assert!(host.is_ok());
+        let window = Entry::App(|config, host, window| {
+            assert!(host.is_ok() && window);
             assert!(config.hosted);
             assert!(config.dirs.data().ends_with("window/D"));
             assert!(config.engine.exe.is_some_and(|p| p.ends_with("E")));
@@ -294,6 +310,7 @@ mod tests {
         for (line, mode, options) in [
             ("", Mode::Window, Options::default()),
             ("--data-dir D", Mode::Window, on_d()),
+            ("--data-dir D --background", Mode::Background, on_d()),
             ("--data-dir D --mcp", Mode::Mcp, on_d()),
             ("--mcp --data-dir D", Mode::Mcp, on_d()),
             (

@@ -4,7 +4,6 @@
 
 use std::io::{self, Write};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mfw_project::endpoint::{self, Listener, Stream};
@@ -15,12 +14,13 @@ use tokio::runtime::Runtime;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
 
+use crate::life::Life;
 use crate::mcp;
 
 /// Asks who the host is: a [`Hello`] comes back.
 pub const HELLO: &str = "HELLO";
 /// With a [`Show`] after a space, asks for the window: [`OK`] comes back when
-/// there is one to show and the app is not quitting.
+/// it shows and the app is not ending.
 pub const SHOW: &str = "SHOW";
 pub(crate) const OK: &str = "OK";
 
@@ -58,7 +58,7 @@ pub(crate) fn is_token(token: &str) -> bool {
     (1..=1000).contains(&token.len()) && !token.contains(char::is_control)
 }
 
-/// Asks for the window to be shown, and says whether there is one.
+/// Has the window shown, opening it when there is none, and says whether it is.
 type ShowWindow = Arc<dyn Fn(Show) -> bool + Send + Sync>;
 
 /// What a first line asks for.
@@ -97,23 +97,36 @@ impl Host {
         Self { listener, runtime }
     }
 
-    /// Lets agents and other launches in. An agent joins `service`; a launch
-    /// has `show` called, from any thread.
+    /// Lets agents and other launches in. An agent joins `service`, and keeps
+    /// `life` going while it is connected; a launch has `show` called, from
+    /// any thread. `exit` is called once nobody uses the app, and
+    /// has to lead to [`Hosting::quit`].
     pub fn serve(
         self,
         service: Service,
+        life: Life,
         show: impl Fn(Show) -> bool + Send + Sync + 'static,
+        exit: impl FnOnce() + Send + 'static,
     ) -> Hosting {
         let stop = CancellationToken::new();
-        let quitting = Arc::new(AtomicBool::new(false));
-        let quits = quitting.clone();
-        let show = move |asked| !quits.load(Ordering::Relaxed) && show(asked);
-        let accepting = accept(self.listener, service.clone(), Arc::new(show), stop.clone());
+        let door = Door {
+            service: service.clone(),
+            life: life.clone(),
+            show: Arc::new(show),
+            stop: stop.clone(),
+        };
+        let accepting = self.runtime.spawn(accept(self.listener, door));
+        let (used, quits) = (life.clone(), stop.clone());
+        self.runtime.spawn(async move {
+            if quits.run_until_cancelled(used.unused()).await.is_some() {
+                exit();
+            }
+        });
         Hosting {
-            accepting: self.runtime.spawn(accepting),
+            accepting,
             runtime: self.runtime,
             service,
-            quitting,
+            life,
             stop,
         }
     }
@@ -124,9 +137,7 @@ pub struct Hosting {
     accepting: JoinHandle<()>,
     runtime: Runtime,
     service: Service,
-    /// A launch gets no window that is about to close: it tries again until it
-    /// can host.
-    quitting: Arc<AtomicBool>,
+    life: Life,
     stop: CancellationToken,
 }
 
@@ -135,7 +146,7 @@ impl Hosting {
     /// left and are cut off, and the endpoint is free. Every step has a
     /// deadline.
     pub fn quit(self) {
-        self.quitting.store(true, Ordering::Relaxed);
+        self.life.end();
         // Before the agents go, since one may wait for a job.
         self.service.shutdown();
         self.stop.cancel();
@@ -147,14 +158,19 @@ impl Hosting {
     }
 }
 
-/// Accepts connections until `stop`, each served in a task of its own, then
-/// waits for them to end and lets go of the endpoint.
-async fn accept(
-    mut listener: Listener,
+/// What a connection comes in to.
+#[derive(Clone)]
+struct Door {
     service: Service,
+    life: Life,
     show: ShowWindow,
     stop: CancellationToken,
-) {
+}
+
+/// Accepts connections until the door's `stop`, each served in a task of its
+/// own, then waits for them to end and lets go of the endpoint.
+async fn accept(mut listener: Listener, door: Door) {
+    let stop = door.stop.clone();
     let mut connections = JoinSet::new();
     let mut touch = tokio::time::interval(TOUCH);
     loop {
@@ -168,9 +184,9 @@ async fn accept(
             }
             accepted = listener.accept() => match accepted {
                 Ok(stream) => {
-                    let (service, show, stop) = (service.clone(), show.clone(), stop.clone());
+                    let door = door.clone();
                     connections.spawn(async move {
-                        if let Err(e) = serve_connection(stream, &service, &*show, &stop).await {
+                        if let Err(e) = serve_connection(stream, &door).await {
                             tell(format_args!("a connection ended: {e:#}"));
                         }
                     });
@@ -186,21 +202,27 @@ async fn accept(
 }
 
 /// Serves one connection until it ends or `stop`. A client that sends no first
-/// line in time, one too long or an unknown one is cut off.
-async fn serve_connection(
-    stream: Stream,
-    service: &Service,
-    show: &(dyn Fn(Show) -> bool + Send + Sync),
-    stop: &CancellationToken,
-) -> anyhow::Result<()> {
+/// line in time, one too long or an unknown one is cut off, and so is one that
+/// comes once the app's life is over: a launch tries again until it can host.
+async fn serve_connection(stream: Stream, door: &Door) -> anyhow::Result<()> {
+    let Door {
+        service,
+        life,
+        show,
+        stop,
+    } = door;
     let first = endpoint::read_first_line(stream, LONGEST_LINE);
     let first = stop.run_until_cancelled(tokio::time::timeout(FIRST_LINE, first));
     let Some(Ok(Ok((line, mut stream)))) = first.await else {
         return Ok(());
     };
     match Line::parse(&line) {
-        Some(Line::Mcp) => mcp::serve(stream, service, stop).await?,
-        Some(Line::Hello) => {
+        Some(Line::Mcp) => {
+            if let Some(_stay) = life.stay() {
+                mcp::serve(stream, service, stop).await?;
+            }
+        }
+        Some(Line::Hello) if !life.is_over() => {
             let hello = Hello {
                 pid: std::process::id(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -208,11 +230,12 @@ async fn serve_connection(
             reply(&mut stream, &serde_json::to_string(&hello)?).await?;
         }
         Some(Line::Show(asked)) => {
-            if show(asked) {
+            // A window that goes with the app is none.
+            if show(asked) && !life.is_over() {
                 reply(&mut stream, OK).await?;
             }
         }
-        None => {}
+        Some(Line::Hello) | None => {}
     }
     Ok(())
 }

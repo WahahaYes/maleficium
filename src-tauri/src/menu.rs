@@ -1,7 +1,10 @@
-//! The macOS menu bar: Tauri's default one, with a Quit that closes the window.
+//! The macOS menu bar: Tauri's default one, with a Quit that closes the window
+//! first.
 
 use tauri::menu::{Menu, MenuItem};
-use tauri::{Builder, Manager, Runtime};
+use tauri::{Builder, Runtime};
+
+use crate::closing;
 
 const QUIT: &str = "quit";
 
@@ -25,10 +28,9 @@ pub fn with_quit<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         })
         .on_menu_event(|app, event| {
             if event.id() == QUIT
-                && let Some(window) = app.get_webview_window(crate::window::MAIN)
-                && let Err(e) = window.close()
+                && let Err(e) = closing::quit(app.clone())
             {
-                eprintln!("cannot close the window: {e}");
+                eprintln!("cannot quit: {e}");
             }
         })
 }
