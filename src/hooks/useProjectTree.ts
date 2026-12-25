@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText } from '../lib/errorText';
-import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
+import { listDir1Level, openProject, type TreeEntry } from '../lib/files';
 import { closeProjectRoot, openProjectRoot, projectWatch } from '../lib/projectAccess';
 import {
   getRecentProjects,
@@ -22,13 +22,13 @@ import { setMainFile } from '../lib/mainFile.tauri';
 import { joinPath } from '../lib/paths';
 import { touched } from '../lib/externalChange';
 import type { Watch } from '../lib/generated/api';
-import { workspace } from '../lib/workspace';
+import { openPaths, workspace } from '../lib/workspace';
 import { changesSeen, hearsSession, useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
 export interface UseProjectTreeDeps {
   setTree: (v: TreeEntry[]) => void;
-  /** Re-check open buffers whose files changed on disk. */
+  /** Check open files that changed on disk. */
   checkExternal: (paths: readonly string[]) => Promise<void>;
   trash: FileHistory;
   resolveMain: (r: string, rootId: string, opened: string | null) => Promise<string | null>;
@@ -65,10 +65,10 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
   const listTree = useCallback(
-    async (r: string, deep = false): Promise<boolean> => {
+    async (r: string): Promise<boolean> => {
       let t: TreeEntry[];
       try {
-        t = deep ? await listTreeDeep(r) : await listDir1Level(r);
+        t = await listDir1Level(r);
       } catch (e) {
         setTree([]);
         workspace.setStatus(`could not list ${r}: ${errorText(e, 120)}`);
@@ -81,15 +81,15 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   );
   /** Files came, went or were renamed: list them, and look for the main file. */
   const reloadTree = useCallback(
-    (r: string, deep = false): Promise<boolean> => {
+    (r: string): Promise<boolean> => {
       refreshMain();
-      return listTree(r, deep);
+      return listTree(r);
     },
     [listTree, refreshMain],
   );
 
   // What others changed on disk (the window's own writes are left out): the
-  // tree refreshes and the open buffers it touches re-check their files. When
+  // tree refreshes and the open files it touches are checked again. When
   // changes were missed, all of them do, and the watch may be over.
   const changed = useSession((s) => (projectId ? s.get(projectId)?.changed : undefined));
   const missed = useSession((s) => (projectId ? s.get(projectId)?.missed : undefined));
@@ -97,13 +97,14 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     if (!root || !projectId || !(changed?.size || missed)) return;
     changesSeen(projectId);
     const paths = [...(changed ?? [])].map((rel) => joinPath(root, rel));
-    const open = [...workspace.get().buffers.keys()];
+    const open = openPaths(workspace.get());
     void reloadTree(root);
     void checkExternal(missed ? open : touched(open, paths));
     if (missed) {
+      const { project } = workspace.get();
       void projectWatch(projectId).then((watch) => {
-        const { project } = workspace.get();
-        if (project?.rootId !== projectId) return;
+        // One opened again meanwhile has its own answer.
+        if (project?.rootId !== projectId || project !== workspace.get().project) return;
         const watched = isWatched(watch);
         if (watched !== project.watched) workspace.setProject({ ...project, watched });
       });

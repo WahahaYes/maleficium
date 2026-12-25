@@ -9,7 +9,6 @@ export type TreeEntry = {
   name: string;
   path: string;
   type: 'dir' | 'file';
-  children?: TreeEntry[];
 };
 
 /** Lowercased extensions that get a rich preview instead of the text editor. */
@@ -71,7 +70,7 @@ export async function loadPreviewBytes(path: string): Promise<Uint8Array> {
   return await fs().readBytes(path);
 }
 
-/** Files/dirs never shown when `filterHidden` is on (build artifacts + trash). */
+/** Files/dirs never shown in the tree (build artifacts + trash). */
 const HIDDEN_EXACT = new Set(['.git', '.maleficium-trash', 'out']);
 const HIDDEN_SUFFIX = ['.aux', '.log', '.fls', '.fdb_latexmk', '.synctex.gz'];
 
@@ -117,39 +116,14 @@ export async function renamePath(oldPath: string, newName: string): Promise<stri
   return full;
 }
 
-/**
- * Full recursive walk for background scans — never on the open path. An
- * unreadable root throws; an unreadable subdirectory lists as empty so one
- * bad folder does not hide the rest of the tree.
- */
-export async function listTreeDeep(root: string): Promise<TreeEntry[]> {
-  const entries = await fs().listDir(root);
-  const result: TreeEntry[] = [];
-  const dirs: TreeEntry[] = [];
-  for (const entry of entries) {
-    if (isHiddenName(entry.name)) continue;
-    const isDir = 'children' in entry ? !!entry.children : entry.isDirectory;
-    const fullPath = joinPath(root, entry.name);
-    const child: TreeEntry = { name: entry.name, path: fullPath, type: isDir ? 'dir' : 'file' };
-    if (isDir) {
-      child.children = await listTreeDeep(fullPath).catch(() => []);
-      dirs.push(child);
-    } else {
-      result.push(child);
-    }
-  }
-  return [...sortTreeEntries(dirs), ...sortTreeEntries(result)];
-}
-
 /** Single-level listing for lazy tree expansion (metadata only, sorted). Throws when unreadable. */
 export async function listDir1Level(dir: string): Promise<TreeEntry[]> {
   const entries = await fs().listDir(dir);
   const out: TreeEntry[] = [];
   for (const entry of entries) {
     if (isHiddenName(entry.name)) continue;
-    const isDir = 'children' in entry ? !!entry.children : entry.isDirectory;
     const fullPath = joinPath(dir, entry.name);
-    out.push({ name: entry.name, path: fullPath, type: isDir ? 'dir' : 'file' });
+    out.push({ name: entry.name, path: fullPath, type: entry.isDirectory ? 'dir' : 'file' });
   }
   return sortTreeEntries(out);
 }

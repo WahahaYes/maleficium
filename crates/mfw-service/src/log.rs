@@ -3,7 +3,7 @@
 //! subscribers. It names files and never holds their text.
 
 use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +33,7 @@ const DEFAULT_TAIL: usize = 100;
 const LISTED: usize = 50;
 /// How many files a message names.
 const NAMED: usize = 3;
-/// The size past which a hosted session starts a new log file.
+/// The size past which a new log file is started.
 const FULL: u64 = 5 * 1024 * 1024;
 
 /// One thing that happened.
@@ -782,6 +782,30 @@ fn append(path: &Path, entry: &LogEntry) -> std::io::Result<File> {
     Ok(file)
 }
 
+/// Renames a full file to `log.1.jsonl`, over the one before. Where that is
+/// refused, as Windows does while a program holds either file without
+/// sharing it, the file grows on and the next entry tries again.
+///
+/// Every session on the data dir writes this file, so one at a time renames
+/// it, and the others leave it to that one.
+fn start_new(path: &Path) -> std::io::Result<()> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_extension("lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(()),
+        Err(TryLockError::Error(e)) => return Err(e),
+    }
+    // Another session may just have renamed it.
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > FULL) {
+        std::fs::rename(path, path.with_extension("1.jsonl"))?;
+    }
+    Ok(())
+}
+
 /// Says so on stderr. A closed one is no reason to panic, as `eprintln` would.
 fn cannot_write(path: &Path, e: &std::io::Error) {
     let _ = writeln!(
@@ -800,10 +824,6 @@ struct Held {
 /// A session's log.
 pub(crate) struct Log {
     sink: LogSink,
-    /// Whether this session may rename the file, as the one that does.
-    hosted: bool,
-    /// Held to rename the file.
-    renaming: Mutex<()>,
     /// The last write failed.
     failing: AtomicBool,
     held: Mutex<Held>,
@@ -811,11 +831,9 @@ pub(crate) struct Log {
 }
 
 impl Log {
-    pub(crate) fn new(sink: LogSink, hosted: bool) -> Self {
+    pub(crate) fn new(sink: LogSink) -> Self {
         Self {
             sink,
-            hosted,
-            renaming: Mutex::default(),
             failing: AtomicBool::new(false),
             held: Mutex::default(),
             bus: Bus::default(),
@@ -849,9 +867,9 @@ impl Log {
     /// told once until a write succeeds.
     fn write(&self, path: &Path, entry: &LogEntry) {
         let written = append(path, entry).and_then(|file| {
-            if self.hosted && file.metadata()?.len() > FULL {
+            if file.metadata()?.len() > FULL {
                 drop(file);
-                self.start_new(path)?;
+                start_new(path)?;
             }
             Ok(())
         });
@@ -862,18 +880,6 @@ impl Log {
             cannot_write(path, &e);
         }
         self.failing.store(failed, Ordering::Relaxed);
-    }
-
-    /// Renames a full file to `log.1.jsonl`, over the one before. Where that is
-    /// refused, as Windows does while a program holds either file without
-    /// sharing it, the file grows on and the next entry tries again.
-    fn start_new(&self, path: &Path) -> std::io::Result<()> {
-        let _one = self.renaming.lock().unwrap_or_else(PoisonError::into_inner);
-        // Another thread may just have renamed it.
-        if std::fs::metadata(path).is_ok_and(|m| m.len() > FULL) {
-            std::fs::rename(path, path.with_extension("1.jsonl"))?;
-        }
-        Ok(())
     }
 
     /// The newest entries held that `p` asks for, oldest first.
@@ -1151,7 +1157,7 @@ mod tests {
             .map(|n| json!({"err": format!("error: main.tex:{n}: Undefined control sequence")}))
             .chain([json!({"err": "l.1 SECRET"}), json!({"exit": 1})])
             .collect();
-        let pdf = json!({"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}});
+        let pdf = json!({"write": {"path": "{outdir}/main.pdf", "text": "%PDF%%EOF"}});
         let script = [
             json!({"compile": [{"err": "warning: main.tex:2: Overfull"}, pdf]}),
             json!({"compile": errors}),
@@ -1324,19 +1330,22 @@ mod tests {
         );
     }
 
-    /// A hosted session starts a new file once the old one is past 5 MB, and
-    /// keeps one old file; any other session only adds to it. A log that
-    /// cannot be written fails nothing.
+    /// A new file is started once the old one is past 5 MB, and one old file
+    /// is kept; while another session does that, a session only adds to it. A
+    /// log that cannot be written fails nothing.
     #[test]
-    fn a_full_log_file_is_renamed_by_the_hosted_session_alone() {
-        for (hosted, starts) in [(false, false), (true, true)] {
+    fn a_full_log_file_is_renamed_by_one_session_at_a_time() {
+        for starts in [false, true] {
             let mut config = ServiceConfig::scratch();
             let path = file(&config.dirs);
             let old = path.with_file_name("log.1.jsonl");
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, "x".repeat(FULL as usize) + "\n").unwrap();
             std::fs::write(&old, "older\n").unwrap();
-            config.hosted = hosted;
+            let other = File::create(path.with_extension("lock")).unwrap();
+            if !starts {
+                other.lock().unwrap();
+            }
             config.log = LogSink::File { path: path.clone() };
             let agent = Service::new(config).attach(ClientKind::Agent, "agent");
             let text = std::fs::read_to_string(&path).unwrap();

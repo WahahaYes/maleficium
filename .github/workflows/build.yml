@@ -4,9 +4,9 @@
 #            messages, hardcoded versions
 #   rust     fmt, clippy, the fake engine, cargo test (default members: no
 #            app, no engine), clippy for Windows
-#   native   cargo test -p mfw-project -p mfw-papers -p mfw-service and
-#            the path vitest files on Windows and macOS; no system
-#            libraries, no engine
+#   native   cargo test -p mfw-project -p mfw-papers -p mfw-service
+#            -p mfw-cli and the path vitest files on Windows and macOS; no
+#            system libraries, no engine
 #   web      vitest
 #   engine   engine.yml: the engine and format dumps from the engine release,
 #            or built in this run; lint, app, papers and e2e fetch them
@@ -96,6 +96,7 @@ jobs:
               - 'scripts/linux-deps.txt'
               - 'scripts/linux-engine-deps.txt'
               - 'e2e/package-smoke.py'
+              - 'e2e/mcp_client.py'
               - 'rust-toolchain.toml'
               - 'package-lock.json'
               - '.github/workflows/**'
@@ -286,8 +287,8 @@ jobs:
         run: cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
 
   # What can differ by OS without the app or the engine: mfw-project's process,
-  # file and endpoint code, the paths of mfw-papers and mfw-service, and the TS path layer. The
-  # steps are make test-native's (Windows runners have no make). Only the app's
+  # file and endpoint code, the paths of mfw-papers and mfw-service, mfw-cli's
+  # hosting and hand-off, and the TS path layer. The steps are make test-native's (Windows runners have no make). Only the app's
   # Rust toolchain and npm.
   native:
     needs: [changes]
@@ -314,7 +315,7 @@ jobs:
       - name: Fake engine
         run: cargo build -p mfw-project --bin fake-engine
       - name: Rust tests
-        run: cargo test -p mfw-project -p mfw-papers -p mfw-service --features mfw-project/endpoint
+        run: cargo test -p mfw-project -p mfw-papers -p mfw-service -p mfw-cli --features mfw-project/endpoint
       - name: Path tests (vitest)
         if: ${{ !cancelled() }}
         run: npm run test:paths
@@ -508,7 +509,7 @@ jobs:
           CI_E2E_LOGS: ${{ runner.temp }}/e2e-logs
           # Below the job's limit, so a hung suite still uploads its log.
           CI_E2E_TIMEOUT: '900'
-        run: sh scripts/ci-e2e.sh
+        run: DRIVER_CACHE="$HOME/.cache" sh scripts/ci-e2e.sh
       - name: Upload suite logs
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -8,6 +8,9 @@ use mfw_project::Dirs;
 use mfw_project::endpoint::{self, Bound, Endpoint, Listener, Stream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+/// How long a first line may be here.
+const LONGEST: u64 = 1 << 15;
+
 /// A data dir of this process. Dropping it deletes what it left behind.
 struct Case {
     root: PathBuf,
@@ -97,7 +100,7 @@ async fn a_client_is_served_after_a_launch_that_lost() {
         loop {
             // On Windows the launch that lost connects too, and says nothing.
             let served = host.accept().await.unwrap();
-            if let Ok((line, mut served)) = endpoint::read_first_line(served).await {
+            if let Ok((line, mut served)) = endpoint::read_first_line(served, LONGEST).await {
                 served.write_all(line.as_bytes()).await.unwrap();
                 return served;
             }
@@ -127,7 +130,7 @@ async fn the_first_line_is_read_and_then_read_again() {
         let sent = format!("{first}\n{{\"id\":2}}\n{{\"id\":3}}\n");
         // Read while it is written: the system holds only part of it.
         let read = async {
-            let (line, mut served) = endpoint::read_first_line(served).await.unwrap();
+            let (line, mut served) = endpoint::read_first_line(served, LONGEST).await.unwrap();
             assert_eq!(line, first);
             let mut got = vec![0; sent.len()];
             served.read_exact(&mut got).await.unwrap();
@@ -148,7 +151,14 @@ async fn the_first_line_is_read_and_then_read_again() {
     client.write_all(b"SHOW").await.unwrap();
     client.flush().await.unwrap();
     drop(client);
-    assert!(endpoint::read_first_line(served).await.is_err());
+    assert!(endpoint::read_first_line(served, LONGEST).await.is_err());
+
+    // Nor is one that is too long, whose client still writes.
+    let (mut client, served) = case.pair(&mut host).await;
+    let endless = [b'x'; LONGEST as usize + 1];
+    let read = endpoint::read_first_line(served, LONGEST);
+    let (_, read) = tokio::join!(client.write_all(&endless), read);
+    assert!(read.is_err());
 }
 
 #[cfg(unix)]

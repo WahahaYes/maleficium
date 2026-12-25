@@ -10,6 +10,7 @@ vi.mock('@tauri-apps/api/window', () => ({
     onCloseRequested: async (handler: CloseHandler) => {
       page.onClose = handler;
     },
+    close: () => page.onClose?.({ preventDefault: () => {} }),
   }),
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
@@ -26,7 +27,7 @@ import { FileHistory } from '../lib/file-history';
 import { bindProjectRoot, setProviders, type DialogProvider } from '../lib/fs-provider';
 import { desktopFs } from '../lib/fs-provider.tauri';
 import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
-import { SAVES_MS, saveBeforeQuit } from '../lib/quit.tauri';
+import { restart, SAVES_MS, saveBeforeQuit } from '../lib/quit.tauri';
 import { saveOpen } from '../lib/saveOpen';
 import { workspace, type WorkspaceState } from '../lib/workspace';
 
@@ -43,7 +44,7 @@ beforeEach(() => {
   locked.clear();
   duringSave = () => {};
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
-    if (cmd === 'close_heard') return;
+    if (cmd === 'close_heard' || cmd === 'restart') return;
     const { req } = args as {
       req: { op: string; params: { rel: string; text: string; base: string } };
     };
@@ -145,7 +146,7 @@ it('two saves of one file take turns, and the second writes the newest text', as
   expect(await next).toBe(false);
 });
 
-it('quitting saves every file and closes none, and asks when one cannot be saved', async () => {
+it('quitting and restarting save every file and close none, and ask when one cannot be saved', async () => {
   saveBeforeQuit(saveAll);
   /** Ask the window to close; whether it does. */
   const quit = async () => {
@@ -153,6 +154,7 @@ it('quitting saves every file and closes none, and asks when one cannot be saved
     await page.onClose?.({ preventDefault });
     return preventDefault.mock.calls.length === 0;
   };
+  const restarted = () => vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'restart');
   const texts = () => Object.fromEntries(disk);
   const saved = { 'a.tex': 'new a', 'b.tex': 'new b', 'c.tex': 'new c', 'd.tex': 'new d' };
 
@@ -185,10 +187,23 @@ it('quitting saves every file and closes none, and asks when one cannot be saved
   for (const [answer, quits] of answers) {
     vi.mocked(message).mockResolvedValueOnce(answer);
     expect(await quit()).toBe(quits);
+    expect(restarted()).toBe(false);
     expect(vi.mocked(message).mock.lastCall?.[0]).toContain('/p/b.tex (write failed)');
+    vi.mocked(message).mockClear().mockResolvedValueOnce(answer);
+    await restart();
+    expect(message).toHaveBeenCalledOnce();
+    expect(restarted()).toBe(quits);
+    vi.mocked(invoke).mockClear();
     expect(workspace.get().buffers.get('/p/b.tex')).toMatchObject({ value: 'newest', dirty: true });
   }
   expect(texts()).toEqual({ 'a.tex': 'newest', 'd.tex': 'newest' });
+  // With nothing in the way it restarts at once, the text on disk.
+  locked.clear();
+  vi.mocked(message).mockClear();
+  await restart();
+  expect(restarted()).toBe(true);
+  expect(texts()).toEqual({ 'a.tex': 'newest', 'b.tex': 'newest', 'd.tex': 'newest' });
+  expect(message).not.toHaveBeenCalled();
   expect(left()).toEqual(opened);
 
   // An error nobody expected asks too, each time.

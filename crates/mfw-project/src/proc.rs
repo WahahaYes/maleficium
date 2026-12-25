@@ -26,7 +26,7 @@ const QUEUE: usize = 1024;
 /// Run before a spawn: the file that changed since start, if any.
 pub type Precheck = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
-/// One child to run, with no stdin.
+/// One child to run, with nothing on its stdin.
 #[derive(Clone)]
 pub struct ChildSpec {
     pub program: PathBuf,
@@ -232,10 +232,14 @@ struct Tree {
 
 #[cfg(unix)]
 impl Tree {
-    /// Spawn as the leader of a new process group.
+    /// Spawn as the leader of a new process group. `child` holds the other
+    /// end of its stdin, which closes however this process ends: the engine
+    /// takes that as its own end.
     fn spawn(mut cmd: Command, program: &Path) -> Result<(Child, Tree), String> {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+        cmd.process_group(0)
+            .stdin(Stdio::piped())
+            .env("MFW_ENDS_WITH_STDIN", "1");
         let child = cmd
             .spawn()
             .map_err(|e| format!("cannot start {}: {e}", program.display()))?;
@@ -410,7 +414,7 @@ impl Drop for Tree {
 /// What the files a host runs from looked like when it started.
 #[derive(Debug, Clone)]
 pub struct Identity {
-    files: Vec<(PathBuf, Option<Stamp>)>,
+    files: Vec<(PathBuf, Stamp)>,
 }
 
 /// Length, modification time and (on unix) inode: a rename over the file
@@ -436,21 +440,22 @@ impl Stamp {
 }
 
 impl Identity {
-    /// Stamp each of `paths` now.
+    /// Stamp each of `paths` now, but for one that cannot be read.
     pub fn record(paths: &[&Path]) -> Identity {
         Identity {
             files: paths
                 .iter()
-                .map(|p| (p.to_path_buf(), Stamp::of(p)))
+                .filter_map(|p| Some((p.to_path_buf(), Stamp::of(p)?)))
                 .collect(),
         }
     }
 
-    /// The first recorded file whose stamp differs now, or that is gone.
+    /// The first recorded file that another took the place of. One that is
+    /// missing or cannot be read now is not replaced: it may come back.
     pub fn changed(&self) -> Option<PathBuf> {
         self.files
             .iter()
-            .find(|(p, stamp)| Stamp::of(p) != *stamp)
+            .find(|(p, stamp)| Stamp::of(p).is_some_and(|now| now != *stamp))
             .map(|(p, _)| p.clone())
     }
 }

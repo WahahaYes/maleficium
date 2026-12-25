@@ -1,6 +1,9 @@
+use mfw_cli::host::Host;
 use mfw_service::{ClientKind, Service, ServiceConfig};
+use std::io::{IsTerminal, Write};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::PageLoadEvent;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 mod article;
 mod closing;
@@ -9,9 +12,21 @@ mod commands;
 mod menu;
 mod window;
 
-/// Runs the editor window on `config` until it closes.
-pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
+/// Runs the editor window on `config` until it closes. Agents share its
+/// session through `host`, and another launch shows it. Without a host, or a
+/// data folder it can use, it says why and opens nothing.
+pub fn run(config: ServiceConfig, host: std::io::Result<Host>) -> anyhow::Result<()> {
     let dirs = config.dirs.clone();
+    // A host without a data folder ends here: the dialog may stay up for long,
+    // and the next launch gets the endpoint now.
+    let host = host
+        .map_err(|e| e.to_string())
+        .and_then(|host| dirs.make_data().map(|()| host));
+    let host = match host {
+        Ok(host) => host,
+        Err(why) if std::io::stderr().is_terminal() => anyhow::bail!(why),
+        Err(why) => return refuse(why),
+    };
     let service = Service::new(config);
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -24,7 +39,8 @@ pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
             commands::api::blob,
             commands::api::subscribe,
             article::article_open,
-            closing::close_heard
+            closing::close_heard,
+            closing::restart
         ])
         .on_window_event(closing::on_window_event)
         .setup(move |app| {
@@ -41,13 +57,54 @@ pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
             eprintln!("cannot load the page again: {e}");
         }
     });
-    builder
-        .build(tauri::generate_context!())?
-        .run(move |_, event| {
-            if let tauri::RunEvent::Exit = event {
-                service.shutdown();
-            }
-        });
+    let app = builder.build(context())?;
+    let handle = app.handle().clone();
+    let hosting = host.serve(service, move |asked| {
+        window::show_main(&handle, asked.token)
+    });
+    let mut hosting = Some(hosting);
+    app.run(move |_app, event| {
+        // The Dock and Finder focus the app, but leave a minimized window so.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } = event
+        {
+            window::show_main(_app, None);
+        }
+        // The window closed, Quit, or a restart that was requested.
+        if let tauri::RunEvent::Exit = event
+            && let Some(hosting) = hosting.take()
+        {
+            hosting.quit();
+        }
+    });
+    Ok(())
+}
+
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+/// Says on stderr and in a dialog why the window cannot open, and exits with 1
+/// once the dialog is closed.
+fn refuse(why: String) -> anyhow::Result<()> {
+    // The dialog says it too.
+    let _ = writeln!(std::io::stderr(), "Error: {why}");
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            app.dialog()
+                .message(why)
+                .title("Maleficium Cannot Start")
+                .kind(MessageDialogKind::Error)
+                .show(move |_| handle.exit(1));
+            Ok(())
+        })
+        .build(context())?;
+    app.run(|_, _| {});
     Ok(())
 }
 

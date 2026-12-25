@@ -107,17 +107,8 @@ export default function ArticleView({
     if (compiling) body = <Typography variant="body1">Compiling…</Typography>;
     else if (!canLoad)
       body = <Typography variant="body1">No article yet — compile the paper first</Typography>;
-    else
-      body = (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, p: 2 }}>
-          <Typography variant="body1">The article is not loaded</Typography>
-          <Box>
-            <Button size="small" onClick={onLoad}>
-              Load article
-            </Button>
-          </Box>
-        </Box>
-      );
+    // The tab is about to load it.
+    else body = <Typography variant="body1">Loading article…</Typography>;
   }
 
   if (!body && src) {

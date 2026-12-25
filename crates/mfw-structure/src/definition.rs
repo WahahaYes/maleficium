@@ -227,7 +227,7 @@ pub fn lookup(index: &ProjectIndex, r: &RefAt, main: Option<&str>) -> Lookup {
         RefKind::Input => {
             let dir = main.map(dir_of).unwrap_or("");
             let cmd = r.command.as_deref().unwrap_or("input");
-            resolve_input(dir, cmd, &r.key)
+            resolve_input(index, dir, cmd, &r.key)
                 .filter(|rel| index.get(rel).is_some())
                 .map(|rel| {
                     let summary = text_of(&rel)

@@ -12,6 +12,7 @@ use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -408,12 +409,6 @@ struct Registry {
 }
 
 impl Registry {
-    fn job(&mut self, id: &str) -> Result<&mut Job, String> {
-        self.jobs
-            .get_mut(id)
-            .ok_or_else(|| format!("unknown job: {id}"))
-    }
-
     /// Settle `id` with `outcome`, published on `bus`: it leaves its slot's
     /// running or queued place and becomes the slot's last job, dropping
     /// the one before.
@@ -455,11 +450,23 @@ impl Registry {
 }
 
 /// Jobs by id and slot. `settled` wakes polls when a job finishes.
-#[derive(Default)]
 pub(crate) struct Jobs {
     reg: Mutex<Registry>,
     settled: Condvar,
+    /// In the id of each of this session's jobs, and of no other session's.
+    nonce: String,
     next: AtomicU64,
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        Self {
+            reg: Default::default(),
+            settled: Default::default(),
+            nonce: format!("{:08x}", RandomState::new().hash_one(0) >> 32),
+            next: Default::default(),
+        }
+    }
 }
 
 impl Jobs {
@@ -469,7 +476,21 @@ impl Jobs {
     }
 
     fn next_id(&self) -> String {
-        format!("job-{}", self.next.fetch_add(1, Ordering::Relaxed) + 1)
+        let n = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("job-{}-{n}", self.nonce)
+    }
+
+    /// Why there is no job `id`: it is another session's, or nobody's.
+    fn unknown(&self, id: &str) -> String {
+        let numbered = id.strip_prefix("job-").and_then(|id| id.split_once('-'));
+        match numbered {
+            Some((nonce, _)) if nonce != self.nonce => {
+                "this job is from another Maleficium session, or from before a restart: \
+                 if you still need it, start it again here"
+                    .to_owned()
+            }
+            _ => format!("no such job: {id}"),
+        }
     }
 }
 
@@ -767,7 +788,7 @@ pub(crate) fn start(
         .map(|(_, id)| id);
     let task = Task::Compile { out, timeout_secs };
     let new = Job::new(key, task, main.clone(), actor, prechecks.clone());
-    let (job, joined) = enqueue(cx, fresh, new);
+    let (job, joined) = enqueue(cx, fresh, new)?;
     Ok(JobStarted {
         job,
         main_rel: main,
@@ -792,7 +813,7 @@ pub(crate) fn start_export(
     let key = SlotKey::Export(root_id, export.dest(p)?);
     let task = Task::Export(export);
     let new = Job::new(key, task, main_rel.to_owned(), actor, Vec::new());
-    let (job, joined) = enqueue(cx, None, new);
+    let (job, joined) = enqueue(cx, None, new)?;
     Ok(JobStarted {
         job,
         main_rel: main_rel.to_owned(),
@@ -806,10 +827,15 @@ pub(crate) fn start_export(
 /// cancelled, else the queued one when it runs the same task of the same main
 /// (a queued job of another is superseded), else queue `new` behind the
 /// running one, else start it on a worker. Returns the job and whether it was
-/// joined.
-fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
+/// joined. Fails, with the slot as it was, once the session shuts down or when
+/// no worker can start.
+fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> Result<(String, bool), String> {
     let key = new.slot.clone();
     let mut reg = cx.jobs().reg();
+    // Under the registry's lock: a job is refused here, or `shutdown` finds it.
+    if cx.exit_token().is_cancelled() {
+        return Err("Maleficium is closing".to_owned());
+    }
     let (running, queued) = {
         let slot = reg.slots.entry(key.clone()).or_default();
         (slot.running.clone(), slot.queued.clone())
@@ -819,12 +845,12 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
         .as_ref()
         .filter(|r| fresh.as_ref() == Some(*r) && job(r).is_some_and(|j| !j.cancel.is_cancelled()))
     {
-        return (r.clone(), true);
+        return Ok((r.clone(), true));
     }
     let mut superseded = None;
     if let Some(q) = queued {
         if job(&q).is_some_and(|j| j.task == new.task && j.main == new.main) {
-            return (q, true);
+            return Ok((q, true));
         }
         superseded = reg.stop(&q, "superseded", cx.bus());
         cx.jobs().settled.notify_all();
@@ -835,17 +861,19 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
     if slot.running.is_some() {
         slot.queued = Some(id.clone());
     } else {
-        slot.running = Some(id.clone());
         let first = new.run(&id, false);
         let cx = cx.clone();
-        std::thread::spawn(move || work(&cx, &key, first));
+        std::thread::Builder::new()
+            .spawn(move || work(&cx, &key, first))
+            .map_err(|e| format!("could not start a thread for {}: {e}", new.main))?;
+        slot.running = Some(id.clone());
     }
     jobs.insert(id.clone(), new);
     drop(reg);
     if let Some(entry) = superseded {
         cx.log().add(entry);
     }
-    (id, false)
+    Ok((id, false))
 }
 
 /// Run one job to its outcome, streaming its lines to `on_line`.
@@ -1007,7 +1035,7 @@ pub(crate) fn poll(
     let until = Instant::now() + Duration::from_millis(wait_ms.min(MAX_POLL_WAIT_MS));
     let mut reg = jobs.reg();
     loop {
-        let j = reg.job(job)?;
+        let j = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
         let left = until.saturating_duration_since(Instant::now());
         if j.outcome.is_some() || left.is_zero() {
             return Ok(j.record(tail));
@@ -1058,13 +1086,15 @@ pub(crate) fn outdated(
 /// running engine or converter and spawns nothing after. A settled job has
 /// "nothing to cancel".
 pub(crate) fn cancel(cx: &Service, job: &str) -> Result<(), String> {
-    let mut reg = cx.jobs().reg();
-    if reg.job(job)?.outcome.is_some() {
+    let jobs = cx.jobs();
+    let mut reg = jobs.reg();
+    let found = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
+    if found.outcome.is_some() {
         return Err(String::from("nothing to cancel"));
     }
     let stopped = reg.stop(job, "cancelled", cx.bus());
     drop(reg);
-    cx.jobs().settled.notify_all();
+    jobs.settled.notify_all();
     if let Some(entry) = stopped {
         cx.log().add(entry);
     }
@@ -1236,15 +1266,27 @@ mod tests {
     }
 
     #[test]
-    fn unknown_jobs_fail() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        assert!(poll(cx, "job-404", 0, 10).is_err());
-        assert!(cancel(cx, "job-404").is_err());
+    fn a_job_the_session_does_not_have_says_why() {
+        let [other, cx] = &[(); 2].map(|()| Service::new(ServiceConfig::scratch()));
+        let elsewhere = "this job is from another Maleficium session";
+        for (id, why) in [
+            (other.jobs().next_id(), elsewhere),
+            (cx.jobs().next_id(), "no such job"),
+            ("job-404".to_owned(), "no such job"),
+        ] {
+            let polled = poll(cx, &id, 0, 10).unwrap_err();
+            assert!(polled.starts_with(why), "{id}: {polled}");
+            assert_eq!(cancel(cx, &id), Err(polled));
+        }
     }
 
     #[test]
-    fn shutdown_without_jobs_is_a_no_op() {
-        Service::new(ServiceConfig::scratch()).shutdown();
+    fn a_session_that_shut_down_starts_no_job() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let id = scripted(cx, "closing", r#"{"compile": []}"#);
+        cx.shutdown();
+        let refused = start(cx, id, Utf8UnixPath::new("main.tex"), 5, Actor::User);
+        assert_eq!(refused.unwrap_err(), "Maleficium is closing");
     }
 
     /// How many times the fake engine ran `sub`.
@@ -1546,6 +1588,44 @@ mod tests {
         (id, root)
     }
 
+    /// A start's prechecks see what a client wrote right before it, which the
+    /// project's watcher has not told of yet.
+    #[test]
+    fn prechecks_see_the_files_as_just_written() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let (id, root) = settled(cx, "just-written");
+        let text = "\\usepackage{maleficium-interactive}";
+        std::fs::write(root.join("main.tex"), text).unwrap();
+        // The listing of a bundle without the package.
+        let cache = mfw_project::engine::cache_dir(cx.dirs());
+        let listing = cache.file_name().unwrap().to_str().unwrap();
+        let data = cache.join("bundles/data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join(format!("{listing}.index")), "article.cls 0 1\n").unwrap();
+
+        let by = &cx.attach(ClientKind::Window, "test");
+        let call = |op: &str, mut params: serde_json::Value| {
+            params["rootId"] = serde_json::json!(id);
+            crate::testing::call(by, op, params)
+        };
+        call("fileStat", serde_json::json!({"rel": "main.tex"}));
+        crate::session::last_change(cx, id).expect("it is watched");
+        let missing = || match call("compileStart", serde_json::json!({})) {
+            Response::CompileStart(started) => started.prechecks.len(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(missing(), 1);
+        let main = serde_json::json!({"mainRel": "main.tex"});
+        call("packageAddInteractive", main);
+        assert_eq!(missing(), 0, "added");
+        let sty = "maleficium-interactive.sty";
+        call("fileTrash", serde_json::json!({"rel": sty, "confirm": sty}));
+        assert_eq!(missing(), 1, "deleted");
+        let save = serde_json::json!({"rel": "main.tex", "text": "x", "base": text});
+        call("fileSave", save);
+        assert_eq!(missing(), 0, "no longer asked for");
+    }
+
     /// One slot per main: with a watcher and nothing changed, a second
     /// start joins the running job; after an edit, or once it is cancelled,
     /// it queues one run, which later starts join; without a watcher it
@@ -1658,7 +1738,8 @@ mod tests {
     /// through its conversion. An export reads the compiled outputs under the
     /// outputs flock, waiting (cancellably) for a compile holding it, and
     /// converts without it. An export of a pdf older than the last
-    /// compile says so.
+    /// compile says so, and one of a pdf the engine is still writing, or was
+    /// stopped in, is refused.
     #[test]
     fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1673,7 +1754,7 @@ mod tests {
         let root = cx.roots().get(id).unwrap();
         let o = outputs::outputs_of(&cx.project(id).unwrap(), main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
-        std::fs::write(o.outdir.join("main.pdf"), "%PDF").unwrap();
+        std::fs::write(o.outdir.join("main.pdf"), "%PDF%%EOF").unwrap();
         let out = mfw_project::test_scratch::dir("exports-out");
         std::fs::create_dir_all(&out).unwrap();
         let path = out.join("job.html").to_string_lossy().into_owned();
@@ -1725,25 +1806,30 @@ mod tests {
                 .filter(|w| w.kind == BundleWarningKind::EarlierCompile);
             of_compile.next().map(|w| w.message)
         };
-        // Each kind of export of the pdf there is says it is old, or none does.
-        let expect = |old: bool, when: &str| {
+        let export_pdf = || {
             let pdf = Request::ExportPdf(ExportPdfParams {
                 root_id: id,
                 main_rel: serde_json::from_value("main.tex".into()).unwrap(),
                 dest: out.join("job.pdf").to_string_lossy().into_owned(),
                 overwrite: true,
             });
-            let Ok(Response::ExportPdf(pdf)) = cx.attach(ClientKind::Window, "window").call(pdf)
-            else {
-                panic!("{when}: no pdf exported");
-            };
-            let folder = Export::Bundle(BundleDest {
+            match cx.attach(ClientKind::Window, "window").call(pdf)? {
+                Response::ExportPdf(pdf) => Ok(pdf),
+                other => panic!("{other:?}"),
+            }
+        };
+        let folder = || {
+            Export::Bundle(BundleDest {
                 path: out.join("job").to_string_lossy().into_owned(),
                 profile: BundleProfile::Folder,
                 overwrite: true,
-            });
+            })
+        };
+        // Each kind of export of the pdf there is says it is old, or none does.
+        let expect = |old: bool, when: &str| {
+            let pdf = export_pdf().unwrap_or_else(|e: String| panic!("{when}: {e}"));
             let mut said = vec![pdf.warning];
-            for page in [folder, bundle(), Export::Preview { open: false }] {
+            for page in [folder(), bundle(), Export::Preview { open: false }] {
                 said.push(warned(&start(page).job));
             }
             let older = |s: &Option<String>| {
@@ -1757,7 +1843,7 @@ mod tests {
         };
         let pdf = o.outdir.join("main.pdf");
         let good =
-            r#"{"compile": [{"write": {"path": "{outdir}/main.pdf", "text": "%PDF good"}}]}"#;
+            r#"{"compile": [{"write": {"path": "{outdir}/main.pdf", "text": "%PDF good%%EOF"}}]}"#;
         let fails = r#"{"compile": [{"exit": 1}]}"#;
         let line = |job: &str, start: &str| {
             let rec = poll_until(cx, job, |r| r.lines.iter().any(|l| l.starts_with(start)));
@@ -1770,7 +1856,7 @@ mod tests {
         play(fails, 0);
         assert_eq!(compile(cx, id).status(), JobStatus::Failed);
         expect(true, "failed");
-        std::fs::write(&pdf, "%PDF other").unwrap();
+        std::fs::write(&pdf, "%PDF other%%EOF").unwrap();
         expect(false, "another process compiled after the failure");
         play(HANG, 0);
         let job = run(cx, id, 60).job;
@@ -1778,6 +1864,37 @@ mod tests {
         cancel(cx, &job).unwrap();
         assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
         expect(true, "cancelled while it ran");
+        // The engine is in the middle of the pdf, then stopped there: the
+        // earlier export stays. One it has written whole exports while it runs.
+        let writes = |step: &str| {
+            let write = serde_json::json!({"path": "{outdir}/main.pdf", "text": "%PDF next%%EOF"});
+            serde_json::json!({"compile": [{step: write}, {"out": "started"}, {"hang": "pipes-open"}]})
+                .to_string()
+        };
+        let copied = |file: &str| std::fs::read(out.join(file)).unwrap();
+        for (step, holds) in [
+            ("write_partial", "%PDF other%%EOF"),
+            ("write", "%PDF next%%EOF"),
+        ] {
+            play(&writes(step), 0);
+            let job = run(cx, id, 60).job;
+            line(&job, "started");
+            let refused = || export_pdf().is_err_and(|e| e.contains("main.tex is not whole"));
+            let partial = step == "write_partial";
+            assert_eq!(refused(), partial, "{step}, running");
+            cancel(cx, &job).unwrap();
+            assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
+            assert_eq!(refused(), partial, "{step}, stopped");
+            for page in [folder(), bundle()] {
+                let done = exported(&start(page).job);
+                let refused = done.message.contains("main.tex is not whole");
+                assert_eq!(refused, partial, "{step}: {done:?}");
+                assert_eq!(done.exported.is_none(), partial, "{step}");
+            }
+            for file in ["job.pdf", "job/paper.pdf"] {
+                assert_eq!(copied(file), holds.as_bytes(), "{step}: {file}");
+            }
+        }
         play(good, 0);
         assert_eq!(compile(cx, id).status(), JobStatus::Success);
         // One cancelled while another process's compile holds the lock never ran.
