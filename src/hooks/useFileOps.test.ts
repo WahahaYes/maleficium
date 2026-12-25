@@ -9,8 +9,9 @@ vi.mock('@tauri-apps/api/path', () => ({
 
 import { invoke } from '@tauri-apps/api/core';
 import { useFileOps, type UseFileOpsDeps } from './useFileOps';
-import { setProviders, type DirEntry, type FsProvider } from '../lib/fs-provider';
+import { bindProjectRoot, setProviders, type DirEntry, type FsProvider } from '../lib/fs-provider';
 import { FileHistory } from '../lib/file-history';
+import { inTurn } from '../lib/saveOpen';
 import { workspace } from '../lib/workspace';
 
 /** Flat in-memory filesystem: path → text. Directories are implicit. */
@@ -135,13 +136,50 @@ describe('useFileOps delete → undo', () => {
     vi.mocked(invoke).mockRejectedValueOnce('forbidden path (outside project): gone.tex');
     const { trash, ops } = harness();
     workspace.openBuffer('/p/gone.tex', '');
-    workspace.edit('x');
 
     await ops().handleDelete('/p/gone.tex');
 
     expect(trash.size).toBe(0);
     expect(workspace.get().buffers.has('/p/gone.tex')).toBe(true);
     expect(said()).toBe('delete failed: forbidden path (outside project): gone.tex');
+  });
+
+  it('saves what is typed until the file goes to the trash', async () => {
+    const calls: string[] = [];
+    vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+      const { op, params } = (args as { req: { op: string; params: { text?: string } } }).req;
+      calls.push(params.text ?? op);
+      if (params.text === 'typed') {
+        workspace.edit('typed, saving');
+        // The delete waits for this turn.
+        void inTurn('/p/fig.tex', async () => workspace.edit('typed, waiting'));
+      }
+      return { op, result: op === 'fileTrash' ? { token: 't' } : { status: 'unchanged' } };
+    });
+    const { ops } = harness();
+    bindProjectRoot('p1', '/p');
+    workspace.openBuffer('/p/fig.tex', 'fig body');
+    workspace.edit('typed');
+
+    await ops().handleDelete('/p/fig.tex');
+
+    expect(calls).toEqual(['typed', 'typed, waiting', 'fileTrash']);
+    expect(workspace.get().buffers.has('/p/fig.tex')).toBe(false);
+  });
+
+  it('keeps a file whose unsaved text cannot be saved', async () => {
+    vi.mocked(invoke).mockReset().mockRejectedValueOnce('read-only');
+    const { trash, ops } = harness();
+    bindProjectRoot('p1', '/p');
+    workspace.openBuffer('/p/fig.tex', 'fig body');
+    workspace.edit('typed');
+
+    await ops().handleDelete('/p/fig.tex');
+
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(trash.size).toBe(0);
+    expect(workspace.get().buffers.get('/p/fig.tex')).toMatchObject({ value: 'typed' });
+    expect(said()).toBe('delete failed: save failed: /p/fig.tex (read-only)');
   });
 
   it('reports undo with an empty trash as a failure', async () => {
