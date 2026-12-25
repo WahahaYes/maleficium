@@ -76,6 +76,7 @@ pub fn open<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<bool> {
     if built.is_err() {
         let held = main.held().take();
         drop(held);
+        leave_dock(app);
     }
     built.map(|_| true)
 }
@@ -96,12 +97,20 @@ pub fn closed<R: Runtime>(app: &AppHandle<R>) -> Next {
     let held = main.held().take();
     drop(held);
     app.state::<Shelf>().clear();
-    #[cfg(target_os = "macos")]
+    leave_dock(app);
+    next
+}
+
+/// An app without a window has no place in the macOS Dock.
+#[cfg(target_os = "macos")]
+fn leave_dock<R: Runtime>(app: &AppHandle<R>) {
     if let Err(e) = app.set_activation_policy(tauri::ActivationPolicy::Accessory) {
         eprintln!("cannot leave the Dock: {e}");
     }
-    next
 }
+
+#[cfg(not(target_os = "macos"))]
+fn leave_dock<R: Runtime>(_: &AppHandle<R>) {}
 
 /// Builds the main window. What its page stores is `dirs`' own: a folder in the
 /// data folder, and on macOS, where WebKit picks the place, a profile named
@@ -149,28 +158,22 @@ fn open_outside<R: Runtime>(url: &Url) -> NewWindowResponse<R> {
 
 /// Brings the main window to the front, opening it when there is none, and says
 /// whether it could. One that is about to close is not shown: the launch asks
-/// again. `token` is its permission from the desktop to take the focus.
+/// again. `token` is its permission from the desktop to take the focus. An
+/// error says why the window cannot open.
 ///
 /// Not for the main thread, which opens the window meanwhile.
-pub fn show<R: Runtime>(app: &AppHandle<R>, token: Option<String>) -> bool {
+pub fn show<R: Runtime>(app: &AppHandle<R>, token: Option<String>) -> Result<bool, String> {
     let main = app.state::<Main>();
     let _showing = main.showing.lock().unwrap_or_else(PoisonError::into_inner);
     let is_open = main.held().is_some();
     if is_open && closing::is_near() {
-        return false;
+        return Ok(false);
     }
-    if !is_open {
-        match open(app) {
-            Ok(true) => {}
-            Ok(false) => return false,
-            Err(e) => {
-                eprintln!("cannot open the window: {e}");
-                return false;
-            }
-        }
+    if !is_open && !open(app).map_err(|e| format!("cannot open the window: {e}"))? {
+        return Ok(false);
     }
     let window = app.get_webview_window(MAIN);
-    window.is_some_and(|window| raise(window, token).is_ok())
+    Ok(window.is_some_and(|window| raise(window, token).is_ok()))
 }
 
 /// GTK's own calls, since tao does not focus a window that is still minimized.

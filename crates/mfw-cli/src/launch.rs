@@ -12,7 +12,7 @@ use mfw_project::engine::EngineCfg;
 use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use tokio::io::AsyncWriteExt;
 
-use crate::host::{HELLO, Hello, Host, LONGEST_LINE, OK, SHOW, Show, is_token};
+use crate::host::{HELLO, Hello, Host, LONGEST_LINE, NO, OK, SHOW, Show, is_token};
 
 /// How long a launch, or an agent, waits for an app that holds the endpoint to
 /// answer.
@@ -43,10 +43,10 @@ pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<Han
         loop {
             let answer = match window {
                 true => show(&endpoint).await,
-                false => hello(&endpoint).await.map(drop),
+                false => hello(&endpoint).await.map(|_| Ok(())),
             };
-            if answer.is_ok() {
-                return Ok(None);
+            if let Ok(shown) = answer {
+                return shown.map(|()| None).map_err(io::Error::other);
             }
             let bound = endpoint::bind(&endpoint).await.map_err(|e| {
                 io::Error::new(e.kind(), format!("cannot listen on {endpoint}: {e}"))
@@ -328,17 +328,20 @@ pub(crate) async fn hello(endpoint: &Endpoint) -> io::Result<Hello> {
     Ok(serde_json::from_str(&ask(endpoint, HELLO).await?)?)
 }
 
-/// Has the host show its window.
-async fn show(endpoint: &Endpoint) -> io::Result<()> {
+/// Has the host show its window, or say why it cannot open one.
+async fn show(endpoint: &Endpoint) -> io::Result<Result<(), String>> {
     allow_focus(&hello(endpoint).await?);
     let show = Show {
         token: token(|name| std::env::var(name).ok()),
     };
     let line = format!("{SHOW} {}", serde_json::to_string(&show)?);
-    match ask(endpoint, &line).await?.as_str() {
-        OK => Ok(()),
-        _ => Err(io::ErrorKind::InvalidData.into()),
+    let answer = ask(endpoint, &line).await?;
+    if answer == OK {
+        return Ok(Ok(()));
     }
+    let why = answer.strip_prefix(NO).and_then(|no| no.strip_prefix(' '));
+    let why = why.ok_or(io::ErrorKind::InvalidData)?;
+    Ok(Err(why.to_owned()))
 }
 
 /// What the desktop gave this launch to take the focus with: on Wayland an

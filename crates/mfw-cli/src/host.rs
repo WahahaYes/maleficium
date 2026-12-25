@@ -20,9 +20,11 @@ use crate::mcp;
 /// Asks who the host is: a [`Hello`] comes back.
 pub const HELLO: &str = "HELLO";
 /// With a [`Show`] after a space, asks for the window: [`OK`] comes back when
-/// it shows and the app is not ending.
+/// it shows and the app is not ending, and [`NO`] with the reason after a space
+/// when it cannot open.
 pub const SHOW: &str = "SHOW";
 pub(crate) const OK: &str = "OK";
+pub(crate) const NO: &str = "NO";
 
 /// How many bytes the first line may have.
 pub(crate) const LONGEST_LINE: u64 = 1024 * 1024;
@@ -58,8 +60,9 @@ pub(crate) fn is_token(token: &str) -> bool {
     (1..=1000).contains(&token.len()) && !token.contains(char::is_control)
 }
 
-/// Has the window shown, opening it when there is none, and says whether it is.
-type ShowWindow = Arc<dyn Fn(Show) -> bool + Send + Sync>;
+/// Has the window shown, opening it when there is none, and says whether it is,
+/// or why it cannot open.
+type ShowWindow = Arc<dyn Fn(Show) -> Result<bool, String> + Send + Sync>;
 
 /// What a first line asks for.
 enum Line {
@@ -105,7 +108,7 @@ impl Host {
         self,
         service: Service,
         life: Life,
-        show: impl Fn(Show) -> bool + Send + Sync + 'static,
+        show: impl Fn(Show) -> Result<bool, String> + Send + Sync + 'static,
         exit: impl FnOnce() + Send + 'static,
     ) -> Hosting {
         let stop = CancellationToken::new();
@@ -229,12 +232,16 @@ async fn serve_connection(stream: Stream, door: &Door) -> anyhow::Result<()> {
             };
             reply(&mut stream, &serde_json::to_string(&hello)?).await?;
         }
-        Some(Line::Show(asked)) => {
+        Some(Line::Show(asked)) => match show(asked) {
             // A window that goes with the app is none.
-            if show(asked) && !life.is_over() {
-                reply(&mut stream, OK).await?;
+            Ok(true) if !life.is_over() => reply(&mut stream, OK).await?,
+            Ok(_) => {}
+            Err(why) => {
+                tell(format_args!("{why}"));
+                let why = why.replace(['\r', '\n'], " ");
+                reply(&mut stream, &format!("{NO} {why}")).await?;
             }
-        }
+        },
         Some(Line::Hello) | None => {}
     }
     Ok(())

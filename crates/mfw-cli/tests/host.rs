@@ -53,7 +53,7 @@ impl Case {
         let life = Life::new(PATIENCE);
         let window = life.stay();
         let (shown, launches) = mpsc::channel();
-        let show = move |asked: Show| window.is_some() && shown.send(asked.token).is_ok();
+        let show = move |asked: Show| Ok(window.is_some() && shown.send(asked.token).is_ok());
         let hosting = self.become_host().serve(self.service(), life, show, || ());
         (hosting, launches)
     }
@@ -243,6 +243,14 @@ fn a_launch_hosts_when_no_app_answers() {
     assert!(!case.dirs.data().exists());
     drop(listener);
 
+    // One that cannot open its window, which the launch says at once.
+    let life = Life::new(PATIENCE);
+    let show = |_: Show| Err("no\nscreen".to_owned());
+    let hosting = case.become_host().serve(case.service(), life, show, || ());
+    let refused = hand_off(&case.dirs, true, PATIENCE);
+    assert_eq!(refused.err().unwrap().to_string(), "no screen");
+    hosting.quit();
+
     // One that goes after it said who it is.
     let mut listener = bound();
     let goes = case.runtime.spawn(async move {
@@ -270,7 +278,7 @@ fn a_launch_hosts_when_no_app_answers() {
                 HandOff::BecomeHost(host) => {
                     let service = Service::new(ServiceConfig::scratch());
                     let began = Instant::now();
-                    let show = move |_: Show| began.elapsed() > Duration::from_millis(200);
+                    let show = move |_: Show| Ok(began.elapsed() > Duration::from_millis(200));
                     let life = Life::new(PATIENCE);
                     hosts.send(host.serve(service, life, show, || ())).unwrap();
                     0
@@ -328,7 +336,7 @@ fn the_app_ends_once_nobody_uses_it() {
         let show = move |_: Show| {
             let mut window = window.lock().unwrap();
             *window = window.take().or_else(|| lives.stay());
-            window.is_some()
+            Ok(window.is_some())
         };
         let exit = move || exit.send(()).unwrap();
         let hosting = case.become_host().serve(case.service(), life, show, exit);

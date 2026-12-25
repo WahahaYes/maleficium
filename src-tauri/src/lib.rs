@@ -106,7 +106,11 @@ pub fn run(config: ServiceConfig, host: std::io::Result<Host>, window: bool) -> 
             ..
         } => {
             let app = app.clone();
-            std::thread::spawn(move || window::show(&app, None));
+            std::thread::spawn(move || {
+                if let Err(e) = window::show(&app, None) {
+                    eprintln!("{e}");
+                }
+            });
         }
         // The window is gone. An exit that was asked for has a code.
         RunEvent::ExitRequested {
