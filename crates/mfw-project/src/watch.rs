@@ -63,7 +63,16 @@ enum Sig {
 /// left it. A clone shares the record, and marks its writes as its client's.
 #[derive(Clone, Default)]
 pub struct OwnWrites {
-    left: Arc<Mutex<HashMap<String, (Sig, u64)>>>,
+    left: Arc<Mutex<Left>>,
+    client: u64,
+}
+
+type Left = HashMap<String, (Sig, u64)>;
+
+/// The record, held while a client changes the disk and marks what it changed:
+/// the watcher judges no path meanwhile.
+pub struct Changing<'a> {
+    left: MutexGuard<'a, Left>,
     client: u64,
 }
 
@@ -131,27 +140,17 @@ impl OwnWrites {
         }
     }
 
-    fn left(&self) -> MutexGuard<'_, HashMap<String, (Sig, u64)>> {
+    fn left(&self) -> MutexGuard<'_, Left> {
         self.left.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn mark(&self, abs: &Path, sig: Sig) {
-        self.left().insert(key_of(abs), (sig, self.client));
-    }
-
-    /// We wrote `bytes` to `abs`.
-    pub fn mark_written(&self, abs: &Path, bytes: &[u8]) {
-        self.mark(abs, Sig::File(hex(bytes)));
-    }
-
-    /// We removed `abs`.
-    pub(crate) fn mark_removed(&self, abs: &Path) {
-        self.mark(abs, Sig::Absent);
-    }
-
-    /// An own change we did not write byte by byte: record what `abs` holds now.
-    pub(crate) fn mark_settled(&self, abs: &Path) {
-        self.mark(abs, sig_of(abs));
+    /// Taken before the checks that a change to the disk rests on, and held until
+    /// the change is marked.
+    pub fn changing(&self) -> Changing<'_> {
+        Changing {
+            left: self.left(),
+            client: self.client,
+        }
     }
 
     /// The client that left `abs` as it still is on disk. Where the disk
@@ -170,16 +169,34 @@ impl OwnWrites {
     /// record when it holds something else.
     fn left_as_is(&self, abs: &Path) -> Option<u64> {
         let key = key_of(abs);
-        let want = self.left().get(&key).cloned()?;
-        if sig_of(abs) == want.0 {
-            return Some(want.1);
-        }
-        // A newer own write may have replaced the record meanwhile: keep that one.
         let mut left = self.left();
-        if left.get(&key) == Some(&want) {
-            left.remove(&key);
+        let (sig, client) = left.get(&key)?;
+        if sig_of(abs) == *sig {
+            return Some(*client);
         }
+        left.remove(&key);
         None
+    }
+}
+
+impl Changing<'_> {
+    fn mark(&mut self, abs: &Path, sig: Sig) {
+        self.left.insert(key_of(abs), (sig, self.client));
+    }
+
+    /// We wrote `bytes` to `abs`.
+    pub fn mark_written(&mut self, abs: &Path, bytes: &[u8]) {
+        self.mark(abs, Sig::File(hex(bytes)));
+    }
+
+    /// We removed `abs`.
+    pub(crate) fn mark_removed(&mut self, abs: &Path) {
+        self.mark(abs, Sig::Absent);
+    }
+
+    /// An own change we did not write byte by byte: record what `abs` holds now.
+    pub(crate) fn mark_settled(&mut self, abs: &Path) {
+        self.mark(abs, sig_of(abs));
     }
 }
 
@@ -510,7 +527,7 @@ mod tests {
         let abs = dir.join("a.tex");
         // A save's echoes are suppressed however many arrive.
         std::fs::write(&abs, "mine").unwrap();
-        s.own.mark_written(&abs, b"mine");
+        s.own.changing().mark_written(&abs, b"mine");
         assert!(s.is_echo(&abs));
         assert!(s.is_echo(&abs));
         // An external edit right after it is reported, and the record is
@@ -519,18 +536,35 @@ mod tests {
         assert!(!s.is_echo(&abs));
         std::fs::write(&abs, "mine").unwrap();
         assert!(!s.is_echo(&abs));
+        // One checked in the middle of a write is judged once that is marked.
+        let own = s.own.by(7);
+        let mut changing = own.changing();
+        std::fs::write(&abs, "mo").unwrap();
+        let (checks, checking) = mpsc::channel();
+        let writer = std::thread::scope(|on| {
+            let check = on.spawn(|| {
+                checks.send(()).unwrap();
+                s.own.writer(&abs)
+            });
+            checking.recv().unwrap();
+            std::fs::write(&abs, "more").unwrap();
+            changing.mark_written(&abs, b"more");
+            drop(changing);
+            check.join().unwrap()
+        });
+        assert_eq!(writer, Some(7));
         // An unrecorded path is never an echo.
         std::fs::write(dir.join("b.tex"), "x").unwrap();
         assert!(!s.is_echo(&dir.join("b.tex")));
         // A removal matches an absent path only.
         let old = dir.join("old.tex");
-        s.own.mark_removed(&old);
+        s.own.changing().mark_removed(&old);
         assert!(s.is_echo(&old));
         std::fs::write(&old, "recreated elsewhere").unwrap();
         assert!(!s.is_echo(&old));
         // A settled path is recorded from what the disk holds.
         std::fs::write(dir.join("new.tex"), "moved content").unwrap();
-        s.own.mark_settled(&dir.join("new.tex"));
+        s.own.changing().mark_settled(&dir.join("new.tex"));
         assert!(s.is_echo(&dir.join("new.tex")));
         // A rename that only changes letter case is an echo under both names,
         // though the old one may still open the file. An edit after it is not.

@@ -115,7 +115,8 @@ fn a_failed_write_keeps_the_old_text() {
     // An export over an earlier one, which stays, with nothing beside it.
     let o = outputs::outputs_of(p, rel("s.txt")).unwrap();
     std::fs::create_dir_all(&o.outdir).unwrap();
-    std::fs::write(o.outdir.join(&o.pdf_name), &new).unwrap();
+    let whole = [&new[..], b"%%EOF"].concat();
+    std::fs::write(o.outdir.join(&o.pdf_name), whole).unwrap();
     let out = dir.join("exports");
     std::fs::create_dir_all(&out).unwrap();
     let to = |name: &str| {

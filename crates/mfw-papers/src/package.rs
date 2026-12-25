@@ -31,6 +31,7 @@ pub fn beside(main_rel: &Utf8UnixPath) -> Utf8UnixPathBuf {
 pub fn add(p: &Project, own: &OwnWrites, main_rel: &Utf8UnixPath) -> Result<String, String> {
     let rel = beside(main_rel);
     let abs = mfw_project::fs::resolve_write(p, rel.as_str())?;
+    let mut own = own.changing();
     let mut f = match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
