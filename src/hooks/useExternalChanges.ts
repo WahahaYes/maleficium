@@ -54,7 +54,7 @@ export function useExternalChanges() {
 
   const check = useCallback(
     async (paths: readonly string[]) => {
-      for (const path of paths) await inTurn(path, () => checkOne(path));
+      await Promise.all(paths.map((path) => inTurn(path, () => checkOne(path))));
     },
     [checkOne],
   );
@@ -94,22 +94,24 @@ export function useExternalChanges() {
     async (choice: 'reload' | 'keep') => {
       const path = conflicts[0];
       if (!path) return;
-      let onDisk: string;
-      try {
-        onDisk = await loadTex(path);
-      } catch (e) {
-        workspace.setStatus('reload failed: ' + errorText(e, 120));
-        return;
-      }
-      holdWrites(path, false);
-      setConflicts((c) => c.filter((p) => p !== path));
-      if (choice === 'reload') {
-        workspace.reload(path, onDisk);
-        workspace.setStatus('reloaded ' + path);
-      } else {
-        workspace.acknowledgeDisk(path, onDisk);
-        workspace.setStatus(`kept your edits to ${path}; saving will replace the disk version`);
-      }
+      await inTurn(path, async () => {
+        let onDisk: string;
+        try {
+          onDisk = await loadTex(path);
+        } catch (e) {
+          workspace.setStatus('reload failed: ' + errorText(e, 120));
+          return;
+        }
+        holdWrites(path, false);
+        setConflicts((c) => c.filter((p) => p !== path));
+        if (choice === 'reload') {
+          workspace.reload(path, onDisk);
+          workspace.setStatus('reloaded ' + path);
+        } else {
+          workspace.acknowledgeDisk(path, onDisk);
+          workspace.setStatus(`kept your edits to ${path}; saving will replace the disk version`);
+        }
+      });
     },
     [conflicts],
   );
