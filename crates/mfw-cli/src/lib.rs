@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 use mfw_project::Dirs;
 use mfw_project::engine::EngineCfg;
+use mfw_project::proc;
 use mfw_service::log::{self, LogSink};
 use mfw_service::{Service, ServiceConfig};
 
@@ -214,7 +215,9 @@ fn dispatch(
         (Ok((Mode::Mcp, options)), entry) => {
             let dirs = options.dirs();
             let exe = match entry {
-                Entry::App(_) => launch::own_exe(),
+                Entry::App(_) => {
+                    proc::own_program().map_err(|e| format!("cannot find the app: {e}"))
+                }
                 Entry::Cli => Err("maleficium-cli has no app to start".to_owned()),
             };
             let (its, named) = (dirs.clone(), options.engine(EngineCfg::named()));

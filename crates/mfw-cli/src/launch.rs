@@ -3,14 +3,12 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use mfw_project::Dirs;
-use mfw_project::dirs::env_path;
 use mfw_project::endpoint::{self, Bound, Endpoint};
 use mfw_project::engine::EngineCfg;
-use mfw_project::guard::resolved;
 use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use tokio::io::AsyncWriteExt;
 
@@ -68,21 +66,6 @@ pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<Han
         Some(listener) => HandOff::BecomeHost(Host::new(runtime, listener)),
         None => HandOff::Open,
     })
-}
-
-/// What starts the app this process is of: its AppImage, or its executable.
-/// Asked before an update can replace that, when Linux no longer names it.
-pub(crate) fn own_exe() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find the app: {e}"))?;
-    let exe = resolved(&exe);
-    Ok(app_image(&exe, env_path).unwrap_or(exe))
-}
-
-/// The AppImage that `exe` is in. An agent that is an AppImage itself passes on
-/// variables that name its own.
-fn app_image(exe: &Path, var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    let unpacked = resolved(&var("APPDIR")?);
-    var("APPIMAGE").filter(|_| exe.starts_with(unpacked))
 }
 
 /// Starts the app on `dirs` with no window, so that it outlives this process
@@ -522,20 +505,6 @@ mod tests {
         ];
         assert_eq!(open.args, expected);
         assert_eq!(bundle(Path::new("/src/target/debug/maleficium")), None);
-    }
-
-    #[test]
-    fn the_app_image_is_the_one_the_executable_is_in() {
-        let at = mfw_project::test_scratch::dir("app-image");
-        let var = |name: &str| match name {
-            "APPDIR" => Some(at.join("mount")),
-            "APPIMAGE" => Some(at.join("App.AppImage")),
-            _ => None,
-        };
-        let inside = at.join("mount/usr/bin/maleficium");
-        assert_eq!(app_image(&inside, var), Some(at.join("App.AppImage")));
-        assert_eq!(app_image(&at.join("bin/maleficium"), var), None);
-        assert_eq!(app_image(&inside, |_| None), None);
     }
 
     #[test]
