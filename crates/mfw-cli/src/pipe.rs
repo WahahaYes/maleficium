@@ -16,6 +16,7 @@ use tokio::io::{
     AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, Stdin, Stdout,
     WriteHalf,
 };
+use tokio::sync::mpsc;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
@@ -54,7 +55,7 @@ async fn serve(app: Option<Dirs>, private: impl FnOnce() -> Service) -> anyhow::
     }
     if let Some(dirs) = app
         && let Some(stream) = join(&dirs).await
-        && let End::Agent = agent.relay(Session::new(stream)).await
+        && !agent.relay(Session::new(stream)).await
     {
         return Ok(());
     }
@@ -68,10 +69,8 @@ async fn serve(app: Option<Dirs>, private: impl FnOnce() -> Service) -> anyhow::
     session.greet(&greeting).await;
     agent.relay(session).await;
     service.shutdown();
-    match timeout(DRAIN, serving).await {
-        Ok(served) => served?,
-        Err(_) => Ok(()),
-    }
+    // It has its own deadline for the calls that are left.
+    serving.await?
 }
 
 /// A connection to the app that is open on `dirs`; none when there is no app,
@@ -101,12 +100,6 @@ async fn join(dirs: &Dirs) -> Option<Stream> {
     }
 }
 
-/// Who ended a [`Agent::relay`].
-enum End {
-    Agent,
-    Session,
-}
-
 /// The agent at the other end of stdin and stdout.
 struct Agent {
     input: Lines<Stdin>,
@@ -132,10 +125,11 @@ impl Agent {
         false
     }
 
-    /// Passes lines both ways until the agent hangs up or the session ends.
-    /// The agent then has an answer to each of its requests, but for those
-    /// that take longer than [`DRAIN`] after it hung up.
-    async fn relay<S: AsyncRead + AsyncWrite>(&mut self, session: Session<S>) -> End {
+    /// Passes lines both ways until the agent hangs up or the session ends, and
+    /// says whether the agent is still there. It then has an answer to each of
+    /// its requests, but for those that take longer than [`DRAIN`] after it
+    /// hung up.
+    async fn relay<S: AsyncRead + AsyncWrite>(&mut self, session: Session<S>) -> bool {
         let Self {
             input,
             output,
@@ -146,52 +140,62 @@ impl Agent {
             mut requests,
         } = session;
         let left = Cell::new(false);
-        let up = async {
+        // Without a limit: a session that takes nothing must not keep the
+        // agent's hanging up from being seen.
+        let (queue, mut queued) = mpsc::unbounded_channel();
+        let read = async {
             while input.fill().await {
                 let line = std::mem::take(&mut input.line);
                 talk.borrow_mut().asked(&line);
-                if send(&mut requests, &line).await.is_err() {
-                    // Its last answers may still be on their way.
-                    std::future::pending::<()>().await;
+                if queue.send(line).is_err() {
+                    break;
                 }
             }
         };
-        let down = async {
+        let pass_on = async {
+            while let Some(line) = queued.recv().await
+                && send(&mut requests, &line).await.is_ok()
+            {}
+            // The session's last answers may still be on their way.
+            std::future::pending().await
+        };
+        let answer = async {
             while replies.fill().await {
                 if send(output, &replies.line).await.is_err() {
-                    return End::Agent;
+                    return false;
                 }
                 talk.borrow_mut().answered(&replies.line);
                 replies.line.clear();
                 if left.get() && talk.borrow().owed.is_empty() {
-                    return End::Agent;
+                    return false;
                 }
             }
-            End::Session
+            true
         };
-        let end = {
-            tokio::pin!(down);
+        let ended = {
+            let session = async {
+                tokio::select! {
+                    ended = answer => ended,
+                    never = pass_on => never,
+                }
+            };
+            tokio::pin!(session);
             tokio::select! {
-                end = &mut down => end,
-                () = up => {
+                ended = &mut session => ended,
+                () = read => {
                     left.set(true);
-                    if talk.borrow().owed.is_empty() {
-                        return End::Agent;
-                    }
-                    timeout(DRAIN, down).await.unwrap_or(End::Agent)
+                    !talk.borrow().owed.is_empty()
+                        && timeout(DRAIN, session).await.unwrap_or(false)
                 }
             }
         };
-        if let End::Agent = end {
-            return end;
+        if !ended {
+            return false;
         }
         // Nothing more is read from the agent until it has these: what it asks
         // next is the next session's.
         let unanswered = talk.borrow_mut().cut_off();
-        if send(output, &unanswered).await.is_err() || left.get() {
-            return End::Agent;
-        }
-        End::Session
+        send(output, &unanswered).await.is_ok() && !left.get()
     }
 }
 

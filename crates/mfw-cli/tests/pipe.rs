@@ -372,4 +372,13 @@ fn the_pipe_ends_with_its_agent() {
         }
         agent.ends();
     }
+
+    // An app that stops reading, with more on its way than the socket holds.
+    let mut app = stand_in(&case);
+    let mut agent = App::agent(&case);
+    agent.send(INITIALIZE);
+    let _stream = case.runtime.block_on(let_in(&mut app));
+    agent.ask(2, "session", json!({"action": "x".repeat(600_000)}));
+    agent.ask(3, "session", info);
+    assert_eq!(agent.hang_up().0, [""; 0]);
 }
