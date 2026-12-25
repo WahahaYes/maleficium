@@ -18,7 +18,7 @@ path = "src/bin/maleficium-cli.rs"
 [dependencies]
 mfw-service = { path = "../mfw-service" }
 mfw-papers = { path = "../mfw-papers" }
-mfw-project = { path = "../mfw-project" }
+mfw-project = { path = "../mfw-project", features = ["endpoint"] }
 anyhow = "1.0.104"
 dirs = "7.0.0"
 serde_json = "1.0.151"
