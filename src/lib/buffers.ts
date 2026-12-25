@@ -46,14 +46,17 @@ export function changesDisk(buf: BufferState | undefined, text: string): boolean
   return buf == null || text !== buf.disk;
 }
 
+/** Record a save of `text`. Text typed since the save began stays unsaved. */
 export function markSaved(
   buffers: Map<string, BufferState>,
   path: string,
+  text: string,
 ): Map<string, BufferState> {
   const prev = buffers.get(path);
-  if (!prev || (!prev.dirty && prev.disk === prev.value)) return buffers;
+  const dirty = prev?.value !== text;
+  if (!prev || (prev.dirty === dirty && prev.disk === text)) return buffers;
   const next = new Map(buffers);
-  next.set(path, { ...prev, dirty: false, disk: prev.value });
+  next.set(path, { ...prev, dirty, disk: text });
   return next;
 }
 

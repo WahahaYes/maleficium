@@ -74,7 +74,10 @@ describe('workspace', () => {
     ws.activate(A);
     ws.edit('a2');
     expect(ws.get().buffers.get(A)).toMatchObject({ value: 'a2', dirty: true, disk: 'a' });
-    ws.markSaved(A);
+    // A save of what was there before the last edit leaves that edit unsaved.
+    ws.markSaved(A, 'a1');
+    expect(ws.get().buffers.get(A)).toMatchObject({ value: 'a2', dirty: true, disk: 'a1' });
+    ws.markSaved(A, 'a2');
     expect(ws.get().buffers.get(A)).toMatchObject({ value: 'a2', dirty: false, disk: 'a2' });
   });
 
@@ -86,7 +89,7 @@ describe('workspace', () => {
     ws.edit('a');
     ws.setStatus(ws.get().status);
     ws.activate(A);
-    ws.markSaved(A);
+    ws.markSaved(A, 'a');
     expect(heard).not.toHaveBeenCalled();
     ws.edit('a2');
     expect(heard).toHaveBeenCalledOnce();
