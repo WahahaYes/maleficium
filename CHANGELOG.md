@@ -106,6 +106,7 @@
 - **Select All in the right-click menu selects the whole file.** It could select only part of a long file, so the next key replaced that part and left the rest.
 - **A command picked in a menu keeps the focus it gives.** After Select All, Expand Selection, Shrink Selection or Find… in a menu, typing did nothing, because the menu took the keyboard back to its title.
 - **Go to Line opens with the caret's line, selected.** It showed the line of the last jump, and typing added to it. The rename dialogs select the name too.
+- **A folder in the file tree opens with one click and follows its files.** The project's top folders looked open but showed nothing until a second click, a folder three levels down never showed its files, and an open folder did not show files that came, went or were renamed in it.
 - **Search results follow a replace and its undo.** They still showed the old text of files open in the editor.
 - **The editor's line numbers follow the theme.** Their column was white in a dark theme.
 - **Undo and rename never replace a file.** Undo Delete and a rename are refused when a file is already at the destination. Undoing a replace, or restoring a revision, leaves a file alone when history cannot keep what it holds now, and the window says why, for each file an undo left. A replace that would grow a file past the 2 MB history keeps is refused before anything is written.
