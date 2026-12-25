@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use mfw_cli::Entry;
 use mfw_cli::host::{HELLO, Hello, Host, Hosting, SHOW, Show};
-use mfw_cli::launch::{HandOff, hand_off};
+use mfw_cli::launch::hand_off;
 use mfw_cli::life::{Life, Stay};
 use mfw_project::endpoint::{self, Bound, Stream};
 use mfw_project::engine::EngineCfg;
@@ -31,10 +31,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 impl Case {
     fn become_host(&self) -> Host {
-        match hand_off(&self.dirs, true, PATIENCE).unwrap() {
-            HandOff::BecomeHost(host) => host,
-            HandOff::Open => panic!("{} has a host", self.endpoint),
-        }
+        let host = hand_off(&self.dirs, true, PATIENCE).unwrap();
+        host.expect("no other host")
     }
 
     /// A session that logs to the data dir, on the fake engine.
@@ -212,7 +210,7 @@ fn agents_are_answered_while_the_window_opens() {
         opening.recv_timeout(DEADLINE).unwrap();
         agent.call(3, "session", json!({"action": "info"})).unwrap();
         answered.send(()).unwrap();
-        assert!(matches!(launch.join().unwrap(), HandOff::Open));
+        assert!(launch.join().unwrap().is_none(), "the window opened");
     });
     hosting.quit();
 }
@@ -306,8 +304,8 @@ fn a_launch_hosts_when_no_app_answers() {
             let hosts = hosts.clone();
             let dirs = &case.dirs;
             s.spawn(move || match hand_off(dirs, true, PATIENCE).unwrap() {
-                HandOff::Open => 1,
-                HandOff::BecomeHost(host) => {
+                None => 1,
+                Some(host) => {
                     let service = Service::new(ServiceConfig::scratch());
                     let began = Instant::now();
                     let show = move |_: Show| Ok(began.elapsed() > Duration::from_millis(200));
@@ -390,7 +388,7 @@ fn the_app_ends_once_nobody_uses_it() {
     }
     assert!(window.lock().unwrap().is_none());
     thread::scope(|s| {
-        let late = s.spawn(|| matches!(launch(false), HandOff::BecomeHost(_)));
+        let late = s.spawn(|| launch(false).is_some());
         thread::sleep(WAIT);
         assert!(!late.is_finished());
         hosting.quit();
@@ -399,7 +397,7 @@ fn the_app_ends_once_nobody_uses_it() {
 
     // A launch opens the window and then an agent comes: either is enough.
     let (hosting, ended) = host();
-    assert!(matches!(launch(true), HandOff::Open));
+    assert!(launch(true).is_none());
     assert!(still_runs(&ended));
     let mut agent = case.client();
     agent.shake_hands("agent");
@@ -416,7 +414,7 @@ fn the_app_ends_once_nobody_uses_it() {
     assert_eq!(record["outcome"]["status"], "success", "{record}");
     assert!(still_runs(&ended));
     // The next launch opens a new window, and the agent leaves.
-    assert!(matches!(launch(true), HandOff::Open));
+    assert!(launch(true).is_none());
     drop(agent);
     assert!(still_runs(&ended));
     let closed = Instant::now();

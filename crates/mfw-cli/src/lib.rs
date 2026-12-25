@@ -21,7 +21,6 @@ mod mcp;
 mod pipe;
 
 use host::Host;
-use launch::HandOff;
 
 /// Which binary called [`run`].
 #[derive(Debug, Clone, Copy)]
@@ -193,10 +192,9 @@ fn dispatch(
     let refused = match (parse(args), entry) {
         (Ok((mode @ (Mode::Window | Mode::Background), options)), Entry::App(app)) => {
             let window = mode == Mode::Window;
-            let host = match launch::hand_off(&options.dirs(), window, launch::PATIENCE) {
-                Ok(HandOff::Open) => return Ok(ExitCode::SUCCESS),
-                Ok(HandOff::BecomeHost(host)) => Ok(host),
-                Err(why) => Err(why),
+            let host = launch::hand_off(&options.dirs(), window, launch::PATIENCE);
+            let Some(host) = host.transpose() else {
+                return Ok(ExitCode::SUCCESS);
             };
             let config = options.session(None);
             let log = log::file(&config.dirs);

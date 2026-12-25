@@ -22,21 +22,13 @@ pub(crate) const RETRY: Duration = Duration::from_millis(50);
 /// How long the system's own launcher may take to start the app.
 const LAUNCHER: Duration = Duration::from_secs(10);
 
-/// How a launch goes on.
-pub enum HandOff {
-    /// The app is open, and shows its window if this launch is for one.
-    Open,
-    /// No app is open, and this process is the host now.
-    BecomeHost(Host),
-}
-
 /// Finds the app that is open on `dirs`, which shows its window for a launch
-/// with a `window`, or becomes the host when there is none. An app that holds
-/// the endpoint without answering may be starting or ending, so both are tried
-/// again for as long as `patience`.
+/// with a `window`, or makes this process the host when there is none. An app
+/// that holds the endpoint without answering may be starting or ending, so both
+/// are tried again for as long as `patience`.
 ///
 /// Writes nothing to the data dir.
-pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<HandOff> {
+pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<Option<Host>> {
     let endpoint = endpoint::path(dirs)?;
     let runtime = crate::runtime()?;
     let tries = async {
@@ -62,10 +54,7 @@ pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<Han
         let why = "Maleficium is already open on this data folder and does not answer";
         Err(io::Error::new(io::ErrorKind::TimedOut, why))
     });
-    Ok(match found? {
-        Some(listener) => HandOff::BecomeHost(Host::new(runtime, listener)),
-        None => HandOff::Open,
-    })
+    Ok(found?.map(|listener| Host::new(runtime, listener)))
 }
 
 /// Starts the app on `dirs` with no window, so that it outlives this process
