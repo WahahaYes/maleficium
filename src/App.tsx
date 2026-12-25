@@ -139,6 +139,7 @@ export default function App({
     compile,
     cancel,
     compilePhase,
+    outcome,
     compileTimer,
     compiled,
     built,
@@ -484,7 +485,8 @@ export default function App({
           relInProject(fileName) ?? fileName ?? ''
         } — click to open History`}
         onOpenHistory={() => void history.openHistory()}
-        phase={compilePhase}
+        // Another message says nothing of the compile.
+        phase={compilePhase === 'compiling' || log === outcome ? compilePhase : 'idle'}
         timer={compileTimer}
         message={compilePhase === 'compiling' ? (progress ?? log) : log}
         messageTitle={compilePhase === 'compiling' ? undefined : compileLogTitle(log, compiled)}

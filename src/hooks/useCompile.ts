@@ -50,6 +50,8 @@ export function useCompile(deps: UseCompileDeps) {
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
   const [compilePhase, setCompilePhase] = useState<CompilePhase>('idle');
+  /** What the last compile said as it ended. */
+  const [outcome, setOutcome] = useState<string | null>(null);
   const [compileTimer, setCompileTimer] = useState(0);
   const [compileStart, setCompileStart] = useState<number | null>(null);
   /** The latest successful run's line and pdf, for the status tooltip. */
@@ -138,9 +140,13 @@ export function useCompile(deps: UseCompileDeps) {
       opts?.root ?? (doc.project ? { rootId: doc.project.rootId, path: doc.project.root } : null);
     const { buffers, active } = doc;
     const noText = !opts?.root && active !== null && active.kind !== 'text';
+    const conclude = (text: string) => {
+      setOutcome(text);
+      workspace.setStatus(text);
+    };
     if (noText || !target) {
       finish('failure');
-      workspace.setStatus(NO_TEX_FILE);
+      conclude(NO_TEX_FILE);
       return false;
     }
     feedAuto.current({ kind: 'start' });
@@ -208,7 +214,7 @@ export function useCompile(deps: UseCompileDeps) {
     setCompileStart(null);
     if (here) {
       const spawnFailed = r.failure === 'spawn-failed';
-      workspace.setStatus(spawnFailed ? r.message + ' (engine sidecar failed to start)' : logText);
+      conclude(spawnFailed ? r.message + ' (engine sidecar failed to start)' : logText);
       setCompiled(pdf ? { text: logText, pdfUrl: pdf } : null);
       if (pdf && src && mainRel) setBuilt({ ...src, mainRel });
       setLogCollapsed(false);
@@ -327,6 +333,7 @@ export function useCompile(deps: UseCompileDeps) {
     compile,
     cancel,
     compilePhase,
+    outcome,
     compileTimer,
     compiled,
     built,
