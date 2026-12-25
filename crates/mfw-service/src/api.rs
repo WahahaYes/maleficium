@@ -698,7 +698,7 @@ fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, 
 }
 
 fn macros(cx: &Service, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
-    search::macros(&cx.project(p.root_id)?, cx.indexes())
+    Ok(search::macros(&cx.project(p.root_id)?, cx.indexes()))
 }
 
 fn search_text(cx: &Service, p: SearchTextParams) -> Result<SearchResult, String> {
@@ -712,12 +712,12 @@ fn search_text(cx: &Service, p: SearchTextParams) -> Result<SearchResult, String
 }
 
 fn search_files(cx: &Service, p: SearchFilesParams) -> Result<Vec<FileMatch>, String> {
-    search::find_files(
+    Ok(search::find_files(
         &cx.project(p.root_id)?,
         cx.indexes(),
         &p.name,
         p.max.unwrap_or(search::MAX_FILE_MATCHES),
-    )
+    ))
 }
 
 fn fuzzy_rank(_cx: &Service, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> {

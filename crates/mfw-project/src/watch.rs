@@ -92,9 +92,7 @@ struct Changed<'a> {
 impl Drop for Changed<'_> {
     fn drop(&mut self) {
         let Self { p, indexes, paths } = self;
-        if let Err(e) = live::touch(p, indexes, paths) {
-            eprintln!("index for {} missed {} changes: {e}", p.id, paths.len());
-        }
+        live::touch(p, indexes, paths);
     }
 }
 
@@ -462,9 +460,7 @@ fn process_batch(
         .into_iter()
         .map(|rel| root.join(rel).to_string_lossy().into_owned())
         .collect();
-    if let Err(e) = live::touch(p, indexes, &abs) {
-        eprintln!("index for {root_id} missed {} changes: {e}", abs.len());
-    }
+    live::touch(p, indexes, &abs);
     // Hidden paths (build outputs, version control) are never shown, so a
     // change there is nothing to react to.
     order.retain(|rel| !rel.split('/').any(crate::fs::is_hidden_name));
@@ -553,7 +549,7 @@ mod tests {
         fn assert_indexed(&self, p: &Project, rel: &str, text: &str) {
             let held = || {
                 let text = |l: &live::Live| l.index.get(rel).unwrap().text.map(str::to_owned);
-                live::with(p, &self.indexes, text).unwrap()
+                live::with(p, &self.indexes, text)
             };
             // A write told in two reports is in the index after the second.
             wait(|| held().as_deref() == Some(text));

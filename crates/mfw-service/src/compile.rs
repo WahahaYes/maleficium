@@ -750,13 +750,13 @@ fn joinable(cx: &Service, root_id: RootId, main: &Utf8UnixPath, started_at: Syst
     };
     let floor = started_at - Duration::from_secs(2);
     started_at > last_change
-        && structure::graph_rels(p, cx.indexes(), main).is_ok_and(|rels| {
-            rels.iter().all(|rel| {
+        && structure::graph_rels(p, cx.indexes(), main)
+            .iter()
+            .all(|rel| {
                 std::fs::metadata(p.root().join(rel))
                     .and_then(|m| m.modified())
                     .map_or(true, |t| t < floor)
             })
-        })
 }
 
 /// Start compiling `rel` of `root_id` on behalf of `actor`: joins the

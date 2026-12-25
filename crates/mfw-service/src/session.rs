@@ -603,7 +603,7 @@ mod tests {
         };
         let shown = || {
             let text = |l: &live::Live| l.index.get("main.tex").unwrap().text.map(str::to_owned);
-            live::with(p, cx.indexes(), text).unwrap().unwrap()
+            live::with(p, cx.indexes(), text).unwrap()
         };
         let unsaved = || super::unsaved(cx, p);
         let disk = "\\documentclass{article}";
@@ -958,7 +958,7 @@ mod tests {
             };
             let p = &cx.project(id).unwrap();
             let files = |l: &live::Live| l.index.iter().map(|f| f.rel.to_string()).collect();
-            let files: Vec<String> = live::with(p, cx.indexes(), files).unwrap();
+            let files: Vec<String> = live::with(p, cx.indexes(), files);
             let refs: Vec<_> = found.refs.into_iter().map(|r| r.key).collect();
             format!("{} in {}", refs.join(" "), files.join(" "))
         };

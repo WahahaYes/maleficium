@@ -8,7 +8,7 @@
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::io::Read;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::history::ReplaceUndone;
 use crate::live::Indexes;
@@ -30,6 +30,12 @@ struct Held {
 #[derive(Default)]
 pub struct Plans(Mutex<Vec<(String, Held)>>);
 
+impl Plans {
+    fn held(&self) -> MutexGuard<'_, Vec<(String, Held)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// Plan replacing every match of `q` with `replacement`.
 pub fn preview(
     p: &Project,
@@ -41,7 +47,7 @@ pub fn preview(
 ) -> Result<ReplacePreview, String> {
     let (files, hunks_truncated) = live::with(p, indexes, |l| {
         replace::plan(&l.index, q, replacement, main_rel.map(Utf8UnixPath::as_str))
-    })??;
+    })?;
     let replacements = files.iter().map(|f| f.file.replacements).sum();
     let seed = format!(
         "{}\0{}\0{:?}\0{}",
@@ -69,10 +75,7 @@ pub fn preview(
         replacements,
         hunks_truncated,
     };
-    let mut held = plans
-        .0
-        .lock()
-        .map_err(|_| "plan store poisoned".to_string())?;
+    let mut held = plans.held();
     held.push((
         token,
         Held {
@@ -99,10 +102,7 @@ pub fn apply(
     keep_open: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceApplied, String> {
     let held = {
-        let mut plans = plans
-            .0
-            .lock()
-            .map_err(|_| "plan store poisoned".to_string())?;
+        let mut plans = plans.held();
         let i = plans
             .iter()
             .position(|(t, h)| t == token && h.root_id == p.id)
@@ -118,7 +118,7 @@ pub fn apply(
             })
             .map(|f| f.file.rel.to_string())
             .collect()
-    })?;
+    });
     unchanged(&stale)?;
     // The undo keeps the text it replaces, so history must take the new text too.
     for f in &held.files {
@@ -379,7 +379,7 @@ mod tests {
         };
         let edit = || std::fs::write(s.dir.join("b.tex"), "x outside").unwrap();
         refused(&edit, "x outside");
-        live::touch(&s.p, &s.indexes, &["b.tex"]).unwrap();
+        live::touch(&s.p, &s.indexes, &["b.tex"]);
         let b = Utf8UnixPath::new("b.tex");
         live::overlay(&s.indexes, s.p.id, b, Some("x unsaved".into())).unwrap();
         refused(&|| (), "x outside");
@@ -412,7 +412,7 @@ mod tests {
         );
         #[cfg(unix)]
         {
-            live::touch(&s.p, &s.indexes, &["b.tex"]).unwrap();
+            live::touch(&s.p, &s.indexes, &["b.tex"]);
             let swap = || {
                 std::fs::remove_file(s.dir.join("b.tex")).unwrap();
                 std::os::unix::fs::symlink(&outside, s.dir.join("b.tex")).unwrap();
@@ -422,7 +422,7 @@ mod tests {
             std::fs::remove_file(s.dir.join("b.tex")).unwrap();
         }
         edit();
-        live::touch(&s.p, &s.indexes, &["b.tex"]).unwrap();
+        live::touch(&s.p, &s.indexes, &["b.tex"]);
         // So is a file that takes no writes, before the others are written.
         // (Root writes it anyway.)
         #[cfg(unix)]

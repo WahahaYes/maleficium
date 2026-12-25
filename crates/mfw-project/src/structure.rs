@@ -202,7 +202,7 @@ pub fn outline_of(
     live::with(p, indexes, |l| {
         let (text, f) = live::indexed_text(l, &rel)?;
         Ok(outline_doc(&rel, text, f.source, f.revision.to_string()))
-    })?
+    })
 }
 
 /// Files and input edges reachable from a main file.
@@ -212,7 +212,7 @@ pub fn file_graph(
     main_rel: &Utf8UnixPath,
 ) -> Result<FileGraph, String> {
     let main = main_of(p, main_rel)?;
-    live::with(p, indexes, |l| {
+    Ok(live::with(p, indexes, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let mut edges = doc.edges.clone();
@@ -233,15 +233,11 @@ pub fn file_graph(
             edges,
             truncated,
         }
-    })
+    }))
 }
 
 /// Every file a main file's graph reaches, root-relative and uncapped.
-pub fn graph_rels(
-    p: &Project,
-    indexes: &Indexes,
-    main: &Utf8UnixPath,
-) -> Result<Vec<String>, String> {
+pub fn graph_rels(p: &Project, indexes: &Indexes, main: &Utf8UnixPath) -> Vec<String> {
     live::with(p, indexes, |l| {
         Document::walk(&l.index, main.as_str()).files
     })
@@ -254,7 +250,7 @@ pub fn labels_refs(
     main_rel: &Utf8UnixPath,
 ) -> Result<LabelsRefs, String> {
     let main = main_of(p, main_rel)?;
-    live::with(p, indexes, |l| {
+    Ok(live::with(p, indexes, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let mut labels = Vec::new();
@@ -299,7 +295,7 @@ pub fn labels_refs(
             refs,
             truncated,
         }
-    })
+    }))
 }
 
 /// Citation uses across the document, checked against its bibliographies.
@@ -309,7 +305,7 @@ pub fn citations(
     main_rel: &Utf8UnixPath,
 ) -> Result<Citations, String> {
     let main = main_of(p, main_rel)?;
-    live::with(p, indexes, |l| {
+    Ok(live::with(p, indexes, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let mut cites = Vec::new();
@@ -364,7 +360,7 @@ pub fn citations(
             cites,
             truncated,
         }
-    })
+    }))
 }
 
 /// How long `fc-list` may run before it is killed.
@@ -407,7 +403,7 @@ pub fn precompile_checks(
     let main = main_of(p, main_rel)?;
     let bundle = engine::bundle_files(&engine::cache_dir(p.dirs));
     live::walk_again(indexes, p.id);
-    live::with(p, indexes, |l| {
+    Ok(live::with(p, indexes, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let files: Vec<(String, &ms::Symbols)> = doc_symbols(&doc, ix)
@@ -434,7 +430,7 @@ pub fn precompile_checks(
                 .then_some(&font_installed as &dyn Fn(&str) -> bool),
         };
         ms::precompile_checks(&files, &env)
-    })
+    }))
 }
 
 /// What the last compile reported: its last engine run's console (an earlier
