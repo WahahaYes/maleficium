@@ -38,6 +38,7 @@ const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
     (RequestKind::HistoryRestore, "the user's safety net"),
     (RequestKind::ArticleBuild, "for the window's Article tab"),
     (RequestKind::BufferSync, "window state"),
+    (RequestKind::ViewReport, "window state"),
     (
         RequestKind::ProjectClose,
         "the window's: an agent's goes with it",

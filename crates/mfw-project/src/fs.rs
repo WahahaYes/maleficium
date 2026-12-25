@@ -194,7 +194,7 @@ pub(crate) fn project_path(rel: &str) -> Result<Utf8UnixPathBuf, String> {
 
 /// A project-relative path as the operations take it, checked by
 /// [`project_path`] as it is parsed. The default is the project's own folder.
-#[derive(Debug, Clone, Default, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
 #[schemars(
     inline,
     description = "A path relative to the project, with `/` and no `..`."

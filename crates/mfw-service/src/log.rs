@@ -13,6 +13,7 @@ use mfw_papers::bundle::{BundleProfile, Export};
 use mfw_project::Dirs;
 use mfw_project::RootId;
 use mfw_project::engine::FAILED;
+use mfw_project::fs::Rel;
 use mfw_project::watch::{WatchChange, WatchEvent};
 use mfw_structure::{Diagnostic, Finding, MissingDependency, Severity};
 use serde::{Deserialize, Serialize};
@@ -150,6 +151,30 @@ pub enum SessionWhat {
     Updated,
     WatchUnavailable {
         reason: String,
+    },
+    /// What the window shows: a file in the editor, or how the preview took a pdf.
+    Viewing {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        rel: Option<Rel>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        preview: Option<PreviewShown>,
+    },
+}
+
+/// How the window's preview took the pdf of the main file `main`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PreviewShown {
+    Ok {
+        main: Rel,
+        /// Which writing of the pdf it is.
+        stamp: String,
+    },
+    Failed {
+        main: Rel,
+        error: String,
     },
 }
 
@@ -290,6 +315,16 @@ impl LogKind {
                     SessionWhat::WatchUnavailable { reason } => {
                         format!("Changes on disk are not noticed: {reason}")
                     }
+                    SessionWhat::Viewing { rel, preview } => match (preview, rel) {
+                        (Some(PreviewShown::Ok { main, .. }), _)
+                        | (Some(PreviewShown::Failed { main, .. }), _) => {
+                            let main = main.as_str();
+                            let tried = format!("Preview of {main}");
+                            return (format!("Showing the PDF of {main}"), tried);
+                        }
+                        (None, Some(rel)) => format!("Viewing {}", rel.as_str()),
+                        (None, None) => "No file is open".to_owned(),
+                    },
                 };
                 (done.clone(), done)
             }
@@ -434,6 +469,25 @@ impl LogEntry {
     /// The session did or saw `what` by itself.
     pub(crate) fn session(root: Option<RootId>, what: SessionWhat) -> Self {
         Self::new(Actor::App, root, LogKind::Session { what })
+    }
+
+    /// The window shows the file `rel`, or its preview took a pdf as `preview` says.
+    pub(crate) fn viewing(
+        actor: Actor,
+        root: Option<RootId>,
+        rel: Option<Rel>,
+        preview: Option<PreviewShown>,
+    ) -> Self {
+        let failed = match &preview {
+            Some(PreviewShown::Failed { error, .. }) => Some(first_line(error)),
+            _ => None,
+        };
+        let what = SessionWhat::Viewing { rel, preview };
+        let kind = LogKind::Session { what };
+        match failed {
+            Some(reason) => Self::failed(actor, root, kind, reason),
+            None => Self::new(actor, root, kind),
+        }
     }
 
     /// `kind` was tried and failed for `reason`.
@@ -960,6 +1014,9 @@ mod tests {
             (window, "exportZip", zip, ""),
             (agent, "fileTrash", json!({"rel": "c.tex"}), ""),
             (window, "fileRead", json!({"rel": "gone.tex"}), ""),
+            (window, "viewReport", json!({"rel": "a.tex"}), "info user viewing: Viewing a.tex"),
+            (window, "viewReport", json!({"preview": {"type": "ok", "main": "a.tex", "stamp": "1-2"}}), "info user viewing: Showing the PDF of a.tex"),
+            (window, "viewReport", json!({"preview": {"type": "failed", "main": "a.tex", "error": "Invalid PDF structure\nat 1"}}), "error user viewing: Preview of a.tex failed: Invalid PDF structure"),
         ];
         for (by, op, params, told) in rows {
             let want: Vec<&str> = Some(told).into_iter().filter(|t| !t.is_empty()).collect();
