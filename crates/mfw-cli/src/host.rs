@@ -4,6 +4,7 @@
 
 use std::io::{self, Write};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mfw_project::endpoint::{self, Listener, Stream};
@@ -18,8 +19,8 @@ use crate::mcp;
 
 /// Asks who the host is: a [`Hello`] comes back.
 pub const HELLO: &str = "HELLO";
-/// With a [`Show`] after a space, asks for the window: [`OK`] comes back once
-/// it is shown.
+/// With a [`Show`] after a space, asks for the window: [`OK`] comes back when
+/// there is one to show and the app is not quitting.
 pub const SHOW: &str = "SHOW";
 pub(crate) const OK: &str = "OK";
 
@@ -51,7 +52,7 @@ pub struct Show {
     pub token: Option<String>,
 }
 
-/// Shows the window, and says whether there was one to show.
+/// Asks for the window to be shown, and says whether there is one.
 type ShowWindow = Arc<dyn Fn(Show) -> bool + Send + Sync>;
 
 /// What a first line asks for.
@@ -96,11 +97,15 @@ impl Host {
         show: impl Fn(Show) -> bool + Send + Sync + 'static,
     ) -> Hosting {
         let stop = CancellationToken::new();
+        let quitting = Arc::new(AtomicBool::new(false));
+        let quits = quitting.clone();
+        let show = move |asked| !quits.load(Ordering::Relaxed) && show(asked);
         let accepting = accept(self.listener, service.clone(), Arc::new(show), stop.clone());
         Hosting {
             accepting: self.runtime.spawn(accepting),
             runtime: self.runtime,
             service,
+            quitting,
             stop,
         }
     }
@@ -111,6 +116,9 @@ pub struct Hosting {
     accepting: JoinHandle<()>,
     runtime: Runtime,
     service: Service,
+    /// A launch gets no window that is about to close: it tries again until it
+    /// can host.
+    quitting: Arc<AtomicBool>,
     stop: CancellationToken,
 }
 
@@ -119,7 +127,8 @@ impl Hosting {
     /// left and are cut off, and the endpoint is free. Every step has a
     /// deadline.
     pub fn quit(self) {
-        // First, since an agent may wait for a job.
+        self.quitting.store(true, Ordering::Relaxed);
+        // Before the agents go, since one may wait for a job.
         self.service.shutdown();
         self.stop.cancel();
         let ended = async { tokio::time::timeout(DRAIN, self.accepting).await };

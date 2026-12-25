@@ -41,7 +41,7 @@ pub fn run(config: ServiceConfig, host: Host) -> anyhow::Result<()> {
     let hosting = host.serve(service, move |_| window::show_main(&handle));
     let mut hosting = Some(hosting);
     app.run(move |_, event| {
-        // However the app ends: the window closed, Quit, a restart.
+        // The window closed, Quit, or a restart that was requested.
         if let tauri::RunEvent::Exit = event
             && let Some(hosting) = hosting.take()
         {
