@@ -1,6 +1,8 @@
 //! The open app as the host of its data dir, with no window: what agents and
 //! other launches get from its endpoint.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -12,36 +14,19 @@ use std::time::{Duration, Instant};
 use mfw_cli::Entry;
 use mfw_cli::host::{HELLO, Hello, Host, Hosting, SHOW};
 use mfw_cli::launch::{HandOff, hand_off};
-use mfw_project::Dirs;
-use mfw_project::endpoint::{self, Bound, Endpoint, Stream};
+use mfw_project::endpoint::{self, Bound, Stream};
 use mfw_project::test_scratch::dir as scratch;
 use mfw_service::log::{self, LogSink};
 use mfw_service::{Service, ServiceConfig};
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::runtime::Runtime;
 
-/// How long anything here may take before the test fails.
-const DEADLINE: Duration = Duration::from_secs(30);
+use common::{Case, Client, DEADLINE};
+
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// A data dir of this test's own, and what its clients run in.
-struct Case {
-    dirs: Dirs,
-    endpoint: Endpoint,
-    runtime: Runtime,
-}
-
 impl Case {
-    fn new(name: &str) -> Self {
-        let dirs = Dirs::under(&scratch(&format!("host-{name}")));
-        Self {
-            endpoint: endpoint::path(&dirs).unwrap(),
-            runtime: Runtime::new().unwrap(),
-            dirs,
-        }
-    }
-
     fn become_host(&self) -> Host {
         match hand_off(&self.dirs, PATIENCE).unwrap() {
             HandOff::BecomeHost(host) => host,
@@ -66,9 +51,9 @@ impl Case {
         (hosting, launches)
     }
 
-    fn client(&self) -> Client<'_> {
+    fn client(&self) -> Connection<'_> {
         let stream = self.runtime.block_on(endpoint::connect(&self.endpoint));
-        Client {
+        Connection {
             stream: BufReader::new(stream.unwrap()),
             runtime: &self.runtime,
         }
@@ -93,20 +78,13 @@ impl Case {
     }
 }
 
-impl Drop for Case {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        let _ = std::fs::remove_file(Path::new(&self.endpoint.to_string()).with_extension("lock"));
-    }
-}
-
 /// One connection.
-struct Client<'a> {
+struct Connection<'a> {
     stream: BufReader<Stream>,
     runtime: &'a Runtime,
 }
 
-impl Client<'_> {
+impl Client for Connection<'_> {
     fn send(&mut self, text: &str) {
         let sent = async {
             self.stream.write_all(text.as_bytes()).await?;
@@ -115,7 +93,6 @@ impl Client<'_> {
         self.runtime.block_on(sent).unwrap();
     }
 
-    /// The next line, or none when the host closed the connection.
     fn line(&mut self) -> Option<String> {
         let mut line = String::new();
         let read = self.stream.read_line(&mut line);
@@ -127,68 +104,13 @@ impl Client<'_> {
             Ok(_) => Some(line.trim_end().to_owned()),
         }
     }
-
-    fn reply(&mut self, id: u64) -> Value {
-        let line = self.line().expect("a reply");
-        let reply: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(reply["id"], id, "{reply}");
-        reply
-    }
-
-    /// Says hello as the agent `name`, all in one write.
-    fn shake_hands(&mut self, name: &str) {
-        let hello = json!({
-            "protocolVersion": "2025-06-18",
-            "capabilities": {},
-            "clientInfo": {"name": name, "version": "0"},
-        });
-        let messages = [
-            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": hello}),
-            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-        ];
-        self.send(&messages.map(|m| format!("{m}\n")).concat());
-        assert_eq!(self.reply(1)["result"]["serverInfo"]["name"], "maleficium");
-        let tools = self.reply(2)["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 11);
-    }
-
-    fn ask(&mut self, id: u64, tool: &str, args: Value) {
-        let params = json!({"name": tool, "arguments": args});
-        let call = json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params});
-        self.send(&format!("{call}\n"));
-    }
-
-    /// What a tool answers, or why it refuses.
-    fn call(&mut self, id: u64, tool: &str, args: Value) -> Result<Value, String> {
-        self.ask(id, tool, args);
-        let reply = self.reply(id);
-        let result = &reply["result"];
-        if result["isError"] == false {
-            Ok(result["structuredContent"].clone())
-        } else {
-            Err(reply.to_string())
-        }
-    }
-
-    /// Opens a project of one main file, whose compiles play `script`, and
-    /// gives its id.
-    fn grant(&mut self, id: u64, name: &str, script: Value) -> Value {
-        let project = scratch(name);
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(project.join("main.tex"), "Hi\n").unwrap();
-        let script = json!({ "compile": script }).to_string();
-        std::fs::write(project.join("fake-engine.jsonl"), script).unwrap();
-        let grant = json!({"action": "grant", "path": project});
-        self.call(id, "session", grant).unwrap()["rootId"].clone()
-    }
 }
 
 /// Agents share the session the app hosts, whatever other clients do, and get
 /// the operations of their tools alone.
 #[test]
 fn agents_work_in_the_hosts_session() {
-    let case = Case::new("agents");
+    let case = Case::new("host-agents");
     let (hosting, _launches) = case.host();
     // Clients that say nothing, half a line, something unknown or too much.
     let _silent = case.client();
@@ -260,7 +182,7 @@ fn agents_work_in_the_hosts_session() {
 /// dir as it is.
 #[test]
 fn a_second_launch_shows_the_window_and_writes_nothing() {
-    let case = Case::new("second");
+    let case = Case::new("host-second");
     let (hosting, launches) = case.host();
     let mut client = case.client();
     client.send(&format!("{HELLO}\n"));
@@ -295,7 +217,7 @@ fn a_second_launch_shows_the_window_and_writes_nothing() {
 /// One launch hosts, whatever became of the host before it.
 #[test]
 fn a_launch_hosts_when_no_app_answers() {
-    let case = Case::new("launch");
+    let case = Case::new("host-launch");
     let bound = || match case.runtime.block_on(endpoint::bind(&case.endpoint)) {
         Ok(Bound::Host(listener)) => listener,
         _ => panic!("{} is taken", case.endpoint),
@@ -355,7 +277,7 @@ fn a_launch_hosts_when_no_app_answers() {
 /// frees the endpoint.
 #[test]
 fn quitting_ends_the_agents_and_their_jobs() {
-    let case = Case::new("quit");
+    let case = Case::new("host-quit");
     let (hosting, _launches) = case.host();
     let _silent = case.client();
     let mut agent = case.client();

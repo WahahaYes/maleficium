@@ -223,6 +223,6 @@ async fn reply(stream: &mut (impl AsyncWrite + Unpin), line: &str) -> io::Result
 }
 
 /// Says so on stderr. A closed one is no reason to panic, as `eprintln` would.
-fn tell(what: std::fmt::Arguments) {
+pub(crate) fn tell(what: std::fmt::Arguments) {
     let _ = writeln!(io::stderr(), "{what}");
 }

@@ -10,7 +10,8 @@ use tokio::io::AsyncWriteExt;
 
 use crate::host::{HELLO, Hello, Host, LONGEST_LINE, OK, SHOW, Show, is_token};
 
-/// How long a launch waits for an app that holds the endpoint to answer.
+/// How long a launch, or an agent, waits for an app that holds the endpoint to
+/// answer.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 /// How long it waits between two tries.
 const RETRY: Duration = Duration::from_millis(50);
@@ -36,7 +37,10 @@ pub fn hand_off(dirs: &Dirs, patience: Duration) -> io::Result<HandOff> {
             if show(&endpoint).await.is_ok() {
                 return Ok(None);
             }
-            if let Bound::Host(listener) = endpoint::bind(&endpoint).await? {
+            let bound = endpoint::bind(&endpoint).await.map_err(|e| {
+                io::Error::new(e.kind(), format!("cannot listen on {endpoint}: {e}"))
+            })?;
+            if let Bound::Host(listener) = bound {
                 return Ok(Some(listener));
             }
             tokio::time::sleep(RETRY).await;
@@ -53,10 +57,14 @@ pub fn hand_off(dirs: &Dirs, patience: Duration) -> io::Result<HandOff> {
     })
 }
 
+/// Who the host is.
+pub(crate) async fn hello(endpoint: &Endpoint) -> io::Result<Hello> {
+    Ok(serde_json::from_str(&ask(endpoint, HELLO).await?)?)
+}
+
 /// Has the host show its window.
 async fn show(endpoint: &Endpoint) -> io::Result<()> {
-    let host: Hello = serde_json::from_str(&ask(endpoint, HELLO).await?)?;
-    allow_focus(&host);
+    allow_focus(&hello(endpoint).await?);
     let show = Show {
         token: token(|name| std::env::var(name).ok()),
     };
