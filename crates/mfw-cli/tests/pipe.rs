@@ -95,6 +95,21 @@ impl App {
         self.call(id, "session", json!({"action": "info"})).unwrap()
     }
 
+    /// Checks that `info` is of an app this agent started. On Windows cargo
+    /// keeps what it runs in a job, which lets no app out, so there it is of a
+    /// private session that says so.
+    fn started_an_app(&self, info: &Value) {
+        if cfg!(windows) {
+            assert_eq!(info["mode"], "private");
+            assert_eq!(info["pid"], self.process.id());
+            let why = info["reason"].as_str().unwrap();
+            assert!(why.contains("its job keeps it"), "{why}");
+        } else {
+            assert_eq!(info["mode"], "window");
+            assert_ne!(info["pid"], self.process.id());
+        }
+    }
+
     /// The error that answers `id`.
     fn refusal(&mut self, id: u64) {
         let error = self.reply(id)["error"].clone();
@@ -197,9 +212,8 @@ fn an_agent_joins_the_app_and_outlives_it() {
     agent.refusal(11);
 
     let info = agent.info(13);
-    assert_eq!(info["mode"], "window");
+    agent.started_an_app(&info);
     assert_ne!(info["pid"], app.process.id());
-    assert_ne!(info["pid"], agent.process.id());
     assert_eq!(info["clients"][0]["name"], "one");
     // The project's id still works.
     let job = agent.call(14, "paper", start).unwrap()["job"].clone();
@@ -211,6 +225,7 @@ fn an_agent_joins_the_app_and_outlives_it() {
 /// Agents that find no app start one between them, which outlives the one that
 /// started it.
 #[test]
+#[cfg_attr(windows, ignore = "cargo keeps what it runs in a job")]
 fn two_agents_at_once_start_one_app() {
     let case = Case::new("pipe-start");
     let mut agents = ["one", "two"].map(|name| (App::agent(&case), name));
@@ -358,7 +373,7 @@ fn half_an_answer_is_no_answer() {
     agent.refusal(3);
     let info = agent.info(4);
     case.runtime.block_on(goes).unwrap();
-    assert_eq!(info["mode"], "window");
+    agent.started_an_app(&info);
     assert_eq!(info["clients"][0]["name"], "half");
     assert_eq!(agent.hang_up(), (vec![], String::new()));
 }
