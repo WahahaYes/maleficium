@@ -1,4 +1,4 @@
-// saveOpen.ts — saving open documents, one file's reads and writes in turn.
+// saveOpen.ts — saving open documents, one save of a file at a time.
 
 import { changesDisk } from './buffers';
 import { saveTex } from './files';
@@ -9,9 +9,9 @@ const last = new Map<string, Promise<unknown>>();
 
 /**
  * Run `work` on the file `path` once what was asked for before has ended,
- * however it ended. Saves take turns, and so does what reads the file to compare
- * it with an open document, or a save under way would look like a change from
- * outside. `work` must not wait for another turn on the same file.
+ * however it ended. Saves, the check for changes on disk and a restore take
+ * turns: otherwise a save under way would look like a change from outside.
+ * `work` must not wait for another turn on the same file.
  */
 export function inTurn<T>(path: string, work: () => Promise<T>): Promise<T> {
   const before = last.get(path);
