@@ -27,6 +27,8 @@ use common::{Case, Client, DEADLINE};
 const ARGS: &str = "MFW_TEST_APP_ARGS";
 /// What the app says once it lets agents in.
 const OPEN: &str = "{\"open\":true}";
+/// The start of a handshake, for an app that does not answer it.
+const INITIALIZE: &str = "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\"}\n";
 
 /// Runs `maleficium` when the test's own process was started as it.
 #[test]
@@ -189,7 +191,8 @@ fn an_agent_joins_the_app_and_outlives_it() {
     let slow = agent.grant(7, "pipe-join-slow", json!([{"sleep_ms": 10_000}]));
     let slow = json!({"action": "start", "rootId": slow});
     let job = agent.call(8, "paper", slow).unwrap()["job"].clone();
-    for id in [9, 10, 11] {
+    // The first has the id of the handshake, which is over.
+    for id in [1, 10, 11] {
         agent.ask(id, "paper", poll(&job));
     }
     let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
@@ -198,7 +201,7 @@ fn an_agent_joins_the_app_and_outlives_it() {
     // The app has them all once a later call is answered.
     agent.info(12);
     app.process.kill().unwrap();
-    agent.refusal(9);
+    agent.refusal(1);
     agent.refusal(11);
 
     let info = agent.info(13);
@@ -269,19 +272,27 @@ async fn accept(app: &mut Listener) -> (String, tokio::io::BufReader<Stream>) {
     (line, stream)
 }
 
+/// Lets the next agent in, up to its `initialize`.
+async fn let_in(app: &mut Listener) -> tokio::io::BufReader<Stream> {
+    let (line, mut stream) = accept(app).await;
+    assert_eq!(line.trim_end(), HELLO);
+    let hello = b"{\"pid\": 1, \"version\": \"0\"}\n";
+    stream.write_all(hello).await.unwrap();
+    drop(stream);
+    let (line, stream) = accept(app).await;
+    assert!(line.contains("initialize"), "{line}");
+    stream
+}
+
 /// An app that goes while it writes an answer: the agent gets no half of it.
+/// One that goes before the handshake is over leaves the agent to start again.
 #[test]
 fn half_an_answer_is_no_answer() {
     let case = Case::new("pipe-half");
     let mut app = stand_in(&case);
     let goes = case.runtime.spawn(async move {
-        let (line, mut stream) = accept(&mut app).await;
-        assert_eq!(line.trim_end(), HELLO);
-        let hello = b"{\"pid\": 1, \"version\": \"0\"}\n";
-        stream.write_all(hello).await.unwrap();
-        drop(stream);
-        let (line, mut stream) = accept(&mut app).await;
-        assert!(line.contains("initialize"), "{line}");
+        drop(let_in(&mut app).await);
+        let mut stream = let_in(&mut app).await;
         // One it was not asked for, with the id of a request, then two halves.
         let ping = "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"ping\"}\n";
         let tools = ",".repeat(11);
@@ -297,6 +308,12 @@ fn half_an_answer_is_no_answer() {
         let half = b"{\"jsonrpc\": \"2.0\", \"id\": 3, \"resu";
         stream.write_all(half).await.unwrap();
     });
+    let mut early = App::agent(&case);
+    early.send(INITIALIZE);
+    early.refusal(1);
+    early.shake_hands("early");
+    assert_eq!(early.info(3)["mode"], "private");
+
     let mut agent = App::agent(&case);
     agent.shake_hands("half");
     assert!(agent.line().unwrap().contains("ping"));

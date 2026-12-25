@@ -54,7 +54,8 @@ pub trait Client {
         reply
     }
 
-    /// Says hello as the agent `name`, all in one write.
+    /// Says hello as the agent `name`, all in one write. Some clients write
+    /// their ids as floats.
     fn shake_hands(&mut self, name: &str) {
         let hello = json!({
             "protocolVersion": "2025-06-18",
@@ -62,9 +63,9 @@ pub trait Client {
             "clientInfo": {"name": name, "version": "0"},
         });
         let messages = [
-            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": hello}),
+            json!({"jsonrpc": "2.0", "id": 1.0, "method": "initialize", "params": hello}),
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            json!({"jsonrpc": "2.0", "id": 2.0, "method": "tools/list"}),
         ];
         self.send(&messages.map(|m| format!("{m}\n")).concat());
         assert_eq!(self.reply(1)["result"]["serverInfo"]["name"], "maleficium");

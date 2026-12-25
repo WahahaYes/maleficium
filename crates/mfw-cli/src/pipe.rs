@@ -9,6 +9,8 @@ use std::time::Duration;
 use mfw_project::Dirs;
 use mfw_project::endpoint::{self, Stream};
 use mfw_service::Service;
+use rmcp::model::RequestId;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::io::{
     AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, Stdin, Stdout,
@@ -62,7 +64,7 @@ async fn serve(app: Option<Dirs>, private: impl FnOnce() -> Service) -> anyhow::
     let serving =
         tokio::spawn(async move { mcp::serve(theirs, &its, &CancellationToken::new()).await });
     let mut session = Session::new(ours);
-    let greeting = agent.talk.borrow().greeting.clone();
+    let greeting = agent.talk.take().greeting;
     session.greet(&greeting).await;
     agent.relay(session).await;
     service.shutdown();
@@ -208,20 +210,12 @@ impl<S: AsyncRead + AsyncWrite> Session<S> {
         }
     }
 
-    /// Says `greeting`, whose answers the agent has already.
-    async fn greet(&mut self, greeting: &[Vec<u8>]) {
-        for line in greeting {
-            if send(&mut self.requests, line).await.is_err() {
-                // The relay finds that the session ended.
-                return;
-            }
-            let Some(id) = request_id(line) else { continue };
-            while self.replies.fill().await {
-                let line = std::mem::take(&mut self.replies.line);
-                if reply_id(&line).as_ref() == Some(&id) {
-                    break;
-                }
-            }
+    /// Says `greeting`, whose one answer the agent has already.
+    async fn greet(&mut self, greeting: &[u8]) {
+        // The relay finds a session that ended.
+        if !greeting.is_empty() && send(&mut self.requests, greeting).await.is_ok() {
+            self.replies.fill().await;
+            self.replies.line.clear();
         }
     }
 }
@@ -230,9 +224,11 @@ impl<S: AsyncRead + AsyncWrite> Session<S> {
 #[derive(Default)]
 struct Talk {
     /// The ids of the agent's requests that have no answer yet.
-    owed: Vec<Value>,
-    /// The agent's `initialize`, then its `notifications/initialized`.
-    greeting: Vec<Vec<u8>>,
+    owed: Vec<RequestId>,
+    /// The id of its `initialize`, until that is answered.
+    hello: Option<RequestId>,
+    /// The lines of its `initialize` and `notifications/initialized`.
+    greeting: Vec<u8>,
 }
 
 impl Talk {
@@ -242,43 +238,54 @@ impl Talk {
         let Some(method) = message.get("method") else {
             return;
         };
+        let id = id(message.get("id"));
         match method.as_str() {
-            Some("initialize") => self.greeting = vec![line.to_owned()],
-            Some("notifications/initialized") => self.greeting.push(line.to_owned()),
+            Some("initialize") if id.is_some() => {
+                self.hello.clone_from(&id);
+                line.clone_into(&mut self.greeting);
+            }
+            Some("notifications/initialized") if !self.greeting.is_empty() => {
+                self.greeting.extend(line);
+            }
             // The server owes no answer to it.
             Some("notifications/cancelled") => {
-                let cancelled = message.get("params").and_then(|p| p.get("requestId"));
-                self.settle(cancelled.unwrap_or(&Value::Null));
+                self.settle(message.get("params").and_then(|p| p.get("requestId")));
             }
             _ => {}
         }
-        self.owed.extend(message.get("id").cloned());
+        self.owed.extend(id);
     }
 
     /// Takes note of a line the agent got.
     fn answered(&mut self, line: &[u8]) {
-        if let Some(id) = reply_id(line) {
-            self.settle(&id);
+        if let Some(message) = message(line)
+            && !message.contains_key("method")
+        {
+            self.settle(message.get("id"));
         }
     }
 
-    fn settle(&mut self, id: &Value) {
-        if let Some(i) = self.owed.iter().position(|owed| owed == id) {
+    /// Nothing is owed any more to the request with this id.
+    fn settle(&mut self, settled: Option<&Value>) {
+        let settled = id(settled);
+        if self.hello == settled {
+            self.hello = None;
+        }
+        if let Some(i) = self.owed.iter().position(|id| Some(id) == settled.as_ref()) {
             self.owed.remove(i);
         }
     }
 
     /// The answers to what is owed, now that the session is gone.
     fn cut_off(&mut self) -> Vec<u8> {
-        let owed = std::mem::take(&mut self.owed);
-        let hello = self.greeting.first().and_then(|line| request_id(line));
-        if hello.is_some_and(|id| owed.contains(&id)) {
+        if self.hello.take().is_some() {
             // The agent was never let in, so it has to say hello again.
             self.greeting.clear();
         }
         let error = json!({"code": -32000, "message": "Maleficium closed; retry"});
-        let answers = owed
-            .iter()
+        let answers = self
+            .owed
+            .drain(..)
             .map(|id| format!("{}\n", json!({"jsonrpc": "2.0", "id": id, "error": error})));
         answers.collect::<String>().into_bytes()
     }
@@ -290,18 +297,10 @@ fn message(line: &[u8]) -> Option<Map<String, Value>> {
     serde_json::from_slice(line).ok()
 }
 
-/// The id of the request on `line`.
-fn request_id(line: &[u8]) -> Option<Value> {
-    let mut message = message(line)?;
-    message.get("method")?;
-    message.remove("id")
-}
-
-/// The id of the request that `line` answers.
-fn reply_id(line: &[u8]) -> Option<Value> {
-    let mut message = message(line)?;
-    let answers = !message.contains_key("method");
-    message.remove("id").filter(|_| answers)
+/// A request's id as the server reads it: `1.0` is 1. None for one it refuses,
+/// which gets no answer of its own.
+fn id(id: Option<&Value>) -> Option<RequestId> {
+    RequestId::deserialize(id?).ok()
 }
 
 async fn send(to: &mut (impl AsyncWrite + Unpin), line: &[u8]) -> io::Result<()> {
