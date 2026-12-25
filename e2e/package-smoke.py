@@ -21,7 +21,8 @@ Then the same checks everywhere:
      --mcp, compiles a page with the bundled engine and looks a line up in it,
      alone and then in the open window's session; the first launch opens the
      welcome project; the app outlives a killed agent, a second launch leaves
-     it to the open app, and an agent outlives the app
+     it to the open app, and an agent outlives the app; an engine in the middle
+     of a compile ends with the server or the app that is killed
   2. every run was given a data dir, and none made the app's default folders
 What it does NOT cover: how anything looks or behaves under input, and which
 window has the focus after the second launch.
@@ -96,6 +97,42 @@ def compile_page(mcp, paper):
     hit = tool(mcp, "sync", action="forward", rootId=root, mainRel="main.tex", texRel="main.tex", line=3)
     expect(hit.get("page") == 1, "sync forward: %s" % hit)
     return root
+
+
+def engines():
+    """The engines running on this machine, whoever started them: {pid: parent's pid}."""
+    if platform.system() == "Windows":
+        row = "ForEach-Object { '{0} {1} R {2}' -f $_.ProcessId, $_.ParentProcessId, $_.Name }"
+        cmd = ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | " + row]
+    else:
+        cmd = ["ps", "-Awwo", "pid=,ppid=,stat=,args="]
+    rows = [l.split(None, 3) for l in run(cmd, capture_output=True, text=True, errors="replace").stdout.splitlines()]
+    return {int(r[0]): int(r[1]) for r in rows if "maleficium-engine" in r[-1] and not r[2].startswith("Z")}
+
+
+def engine_ends_with(p, mcp, dir):
+    """Kill `p`, whose session `mcp` is in, while TeX loops in a compile there: its
+    engines, known by their parent before the kill, end within 10 s."""
+    paper = tempfile.mkdtemp(prefix="loop-", dir=dir)
+    with open(os.path.join(paper, "main.tex"), "w") as f:
+        f.write("\\def\\loop{\\loop}\\loop\n")
+    root = tool(mcp, "session", action="grant", path=paper)["rootId"]
+    job = tool(mcp, "paper", action="start", rootId=root, mainRel="main.tex")["job"]
+    rec = None
+    while "Running TeX" not in str(rec):
+        rec = tool(mcp, "paper", action="poll", job=job, tail=5, waitMs=500)
+        expect(not rec["outcome"], "compile: %s" % rec)
+    parent = tool(mcp, "session", action="info")["pid"]
+    ours = {pid for pid, started_by in engines().items() if started_by == parent}
+    expect(ours, "process %d runs no engine" % parent)
+    stop(p)
+    deadline = time.monotonic() + 10
+    while left := ours & engines().keys():
+        if time.monotonic() > deadline:
+            for pid in left:
+                os.kill(pid, signal.SIGTERM)
+            raise RuntimeError("still running 10 s after the kill: engine %s" % left)
+        time.sleep(0.2)
 
 
 def stop(p):
@@ -191,7 +228,18 @@ def shared_session(name, app, env=None):
         entries = tool(mcp, "session", action="log", **asked)["result"]
         return [((e["kind"]["type"], (e["kind"].get("what") or e["kind"]["op"])["type"]), e) for e in entries]
 
-    def app_lives():
+    def open_app():
+        """Start the app, and give it and an agent in its session."""
+        window = start(app)
+        agent = connect()
+        while session(agent)["mode"] != "window":  # it came before the app
+            app_lives(window)
+            agent.close()
+            time.sleep(0.5)
+            agent = connect()
+        return window, agent
+
+    def app_lives(window):
         expect(window.poll() is None, "the app ended with code %s" % window.returncode)
 
     try:
@@ -202,16 +250,10 @@ def shared_session(name, app, env=None):
             agent.close()
 
         with step(2, "the first launch opens the welcome project", 60):
-            window = start(app)
-            agent = connect()
-            while session(agent)["mode"] != "window":  # it came before the app
-                app_lives()
-                agent.close()
-                time.sleep(0.5)
-                agent = connect()
+            window, agent = open_app()
             first = {("session", "started"), ("file", "created"), ("session", "projectOpened"), ("session", "viewing")}
             while not first <= {what for what, _ in log(agent)}:
-                app_lives()
+                app_lives(window)
                 time.sleep(0.5)
             errors = log(agent, minLevel="error")
             expect(not errors, errors)
@@ -239,11 +281,11 @@ def shared_session(name, app, env=None):
         with step(5, "a second launch leaves it to the open app", 30):
             code = start(app).wait()
             expect(code == 0, "exit code %s" % code)
-            app_lives()
+            app_lives(window)
             expect(session(agent)["pid"] == info["pid"], session(agent))
 
         with step(6, "the agent goes on once the app is closed", 60):
-            app_lives()
+            app_lives(window)
             close_window(window)
             code = window.wait()
             closed = -signal.SIGTERM if platform.system() == "Darwin" else 0
@@ -254,6 +296,14 @@ def shared_session(name, app, env=None):
                 now = session(agent)
             expect(now["mode"] == "private", now)
             agent.close()
+
+        with step(7, "a killed server takes its engine along", 60):
+            agent = connect()
+            engine_ends_with(agent.p, agent, dir)
+
+        with step(8, "a killed app takes its engine along", 60):
+            window, agent = open_app()
+            engine_ends_with(window, agent, dir)
     finally:
         stop_all()
         output.close()
