@@ -50,6 +50,7 @@ import { useFileOps } from './hooks/useFileOps';
 import { useRevisionHistory } from './hooks/useRevisionHistory';
 import { useBufferSync } from './hooks/useBufferSync';
 import { useSynctex } from './hooks/useSynctex';
+import { useViewReport } from './hooks/useViewReport';
 
 const wholeWorkspace = (s: WorkspaceState) => s;
 
@@ -95,6 +96,7 @@ export default function App({
   const history = useRevisionHistory();
 
   const syncOverlays = useBufferSync(projectId, buffers, relInProject);
+  useViewReport(projectId, relInProject(fileName));
 
   const { mainFile, mainSource, mainCandidates, clearMain, resolveMain, chooseMain } =
     useMainFile();
