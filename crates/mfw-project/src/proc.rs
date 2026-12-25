@@ -1,7 +1,8 @@
 //! The one child runner: spawn a program, stream its output lines, and
 //! end it at a deadline or on cancel by killing its whole process tree.
 //! A precheck before the spawn tells a stale install apart from a failed
-//! spawn ([`Identity`]).
+//! spawn ([`Identity`]). A program that is to outlive this process is not a
+//! child of it, and [`spawn_detached`] starts it.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
@@ -214,14 +215,93 @@ fn read_lines(pipe: impl Read + Send + 'static, stream: Stream, tx: SyncSender<(
 }
 
 fn spawn(spec: &ChildSpec) -> Result<(Child, Tree), String> {
+    let mut cmd = command(spec);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    Tree::spawn(cmd, &spec.program)
+}
+
+fn command(spec: &ChildSpec) -> Command {
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.args)
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&spec.cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    Tree::spawn(cmd, &spec.program)
+        .stdin(Stdio::null());
+    cmd
+}
+
+/// Starts `spec` so that it outlives this process and whatever ends the tree
+/// this process is in: in a session of its own on Unix, outside every job on
+/// Windows, where a job that does not let it out is an error. It has none of
+/// this process's stdio. The precheck is not asked.
+///
+/// A service manager that ends a whole cgroup still ends it, and so does the
+/// end of a container.
+pub fn spawn_detached(spec: &ChildSpec) -> Result<(), String> {
+    let mut cmd = command(spec);
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    detach(cmd).map_err(|e| format!("cannot start {} on its own: {e}", spec.program.display()))
+}
+
+#[cfg(unix)]
+fn detach(mut cmd: Command) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setsid is async-signal-safe, and the closure allocates nothing.
+    unsafe {
+        cmd.pre_exec(|| match libc::setsid() {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+    let mut child = cmd.spawn()?;
+    // Reaps it when it ends before this process does.
+    // necro-allow rust/swallowed-error: without the thread it is reaped when this process ends
+    let _ = std::thread::Builder::new().spawn(move || child.wait());
+    Ok(())
+}
+
+#[cfg(windows)]
+fn detach(mut cmd: Command) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+    use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS};
+    // A new process gets every handle that can be inherited, and this
+    // process's own pipes can: whoever reads them would wait for its end.
+    for own in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: takes no pointer. It fails for a handle that is not there,
+        // which is not inherited either.
+        unsafe { SetHandleInformation(own, HANDLE_FLAG_INHERIT, 0) };
+    }
+    let refused = |e| {
+        Error::new(
+            ErrorKind::PermissionDenied,
+            format!("its job keeps it: {e}"),
+        )
+    };
+    cmd.creation_flags(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB);
+    let mut child = cmd.spawn().map_err(|e| match e.kind() {
+        ErrorKind::PermissionDenied => refused(e),
+        _ => e,
+    })?;
+    // With jobs in jobs, one that lets it out may be in one that does not.
+    let mut held = 0;
+    // SAFETY: the handle belongs to `child`, no job means any job, and the
+    // answer goes to `held`.
+    let asked = unsafe { IsProcessInJob(child.as_raw_handle(), std::ptr::null_mut(), &mut held) };
+    let why = match (asked, held) {
+        (0, _) => Error::last_os_error(),
+        (_, 0) => return Ok(()),
+        _ => refused(Error::other("it is in a job around this one")),
+    };
+    // Fails only if it already ended, which leaves nothing to do.
+    let _ = child.kill();
+    Err(why)
 }
 
 /// The child's process tree, killed as one.

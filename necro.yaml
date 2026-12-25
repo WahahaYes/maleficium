@@ -4,11 +4,11 @@ rules:
   one-child-runner:
     command: "necro grep 'Command::new\\(' -- 'src-tauri/**.rs' 'crates/**.rs' ':!crates/mfw-project/src/proc.rs' ':!src-tauri/engine/src/session.rs' ':!src-tauri/*/tests/**' ':!crates/*/tests/**' ':!crates/mfw-project/src/bin/fake-engine.rs'"
     files: '^(src-tauri|crates)/.*\.rs$'
-    message: a child process spawned outside proc::run
+    message: a process spawned outside proc::run and proc::spawn_detached
     why: >-
-      proc::run (crates/mfw-project/src/proc.rs) is the one child runner: it streams output, holds a deadline from the spawn, kills the whole process tree on timeout or cancel, opens no console window on Windows, and runs the stale-install precheck. A Command spawned elsewhere loses all of that. Opening a file with the user's app (the open crate) is not a child we run, and the engine spawns none. Test code (tests/ folders, the fake engine, the cfg(test) helper in src-tauri/engine/src/session.rs) may spawn freely.
+      proc::run (crates/mfw-project/src/proc.rs) is the one child runner: it streams output, holds a deadline from the spawn, kills the whole process tree on timeout or cancel, opens no console window on Windows, and runs the stale-install precheck. proc::spawn_detached beside it starts the one program that must outlive this process, the app. A Command spawned elsewhere loses all of that. Opening a file with the user's app (the open crate) is not a child we run, and the engine spawns none. Test code (tests/ folders, the fake engine, the cfg(test) helper in src-tauri/engine/src/session.rs) may spawn freely.
     fix: >-
-      build a proc::ChildSpec and call proc::run with a deadline and a CancelToken, mapping its Ended; collect stdout lines in the on_line callback.
+      build a proc::ChildSpec and call proc::run with a deadline and a CancelToken, mapping its Ended; collect stdout lines in the on_line callback. Only for the app started on its own, call proc::spawn_detached.
     examples:
       bad:
         - 'let out = std::process::Command::new("fc-list").output()'
