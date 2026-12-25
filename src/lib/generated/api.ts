@@ -77,11 +77,7 @@ last?: LastCompile,
  */
 log?: string, };
 
-export type LastCompile = { 
-/**
- * Never [`JobStatus::Running`].
- */
-status: JobStatus, 
+export type LastCompile = { status: JobStatus, 
 /**
  * Why it left no pdf; `None` on success.
  */
@@ -256,7 +252,7 @@ prechecks: Array<Finding>,
  */
 unsaved: Array<string>, };
 
-export type JobStatus = "running" | "success" | "failed" | "timed-out" | "cancelled";
+export type JobStatus = "success" | "failed" | "timed-out" | "cancelled";
 
 export type Progress = { 
 /**
@@ -276,11 +272,7 @@ fetched: number,
  */
 fetchFailed: number, };
 
-export type CompileOutcome = { 
-/**
- * Never [`JobStatus::Running`].
- */
-status: JobStatus, 
+export type CompileOutcome = { status: JobStatus, 
 /**
  * Why there is no pdf; `None` on success.
  */
@@ -303,11 +295,7 @@ diagnostics: Array<Diagnostic>,
  */
 pdfPath: string | null, };
 
-export type ExportOutcome = { 
-/**
- * Never [`JobStatus::Running`].
- */
-status: JobStatus, 
+export type ExportOutcome = { status: JobStatus, 
 /**
  * Why nothing was exported; empty on success.
  */

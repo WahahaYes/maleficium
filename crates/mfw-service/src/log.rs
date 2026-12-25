@@ -586,10 +586,10 @@ impl LogEntry {
                 ..Self::new(actor, root, kind)
             },
             JobStatus::Failed | JobStatus::TimedOut => Self::failed(actor, root, kind, reason),
-            JobStatus::Running | JobStatus::Success if warnings > 0 => Self::new(actor, root, kind)
+            JobStatus::Success if warnings > 0 => Self::new(actor, root, kind)
                 .say(&format!(": {}", count(warnings, "warning")))
                 .warn(),
-            JobStatus::Running | JobStatus::Success => Self::new(actor, root, kind),
+            JobStatus::Success => Self::new(actor, root, kind),
         }
     }
 }

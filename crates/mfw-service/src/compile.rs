@@ -39,7 +39,6 @@ pub(crate) const MAX_POLL_WAIT_MS: u64 = 60_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum JobStatus {
-    Running,
     Success,
     Failed,
     TimedOut,
@@ -62,7 +61,6 @@ pub enum CompileFailure {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CompileOutcome {
-    /// Never [`JobStatus::Running`].
     pub status: JobStatus,
     /// Why there is no pdf; `None` on success.
     pub failure: Option<CompileFailure>,
@@ -107,7 +105,6 @@ impl CompileOutcome {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportOutcome {
-    /// Never [`JobStatus::Running`].
     pub status: JobStatus,
     /// Why nothing was exported; empty on success.
     pub message: String,
@@ -1101,7 +1098,6 @@ const MAX_DIAGNOSTICS: usize = 100;
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LastCompile {
-    /// Never [`JobStatus::Running`].
     pub status: JobStatus,
     /// Why it left no pdf; `None` on success.
     pub failure: Option<CompileFailure>,
@@ -1167,11 +1163,9 @@ mod tests {
     use mfw_papers::bundle::{BundleDest, BundleProfile};
 
     impl JobRecord {
-        /// The outcome's status, or [`JobStatus::Running`].
-        fn status(&self) -> JobStatus {
-            self.outcome
-                .as_ref()
-                .map_or(JobStatus::Running, JobOutcome::status)
+        /// The outcome's status; none while it runs.
+        fn status(&self) -> Option<JobStatus> {
+            self.outcome.as_ref().map(JobOutcome::status)
         }
 
         /// The finished compile's outcome.
@@ -1445,7 +1439,7 @@ mod tests {
                 .iter()
                 .all(|&l| r.lines.iter().any(|have| have == l))
         });
-        assert_eq!(live.status(), JobStatus::Running, "{live:?}");
+        assert_eq!(live.status(), None, "{live:?}");
         let rec = poll_until(cx, &job, |_| false).compiled();
         assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
         let last = last_outcome(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
@@ -1681,7 +1675,7 @@ mod tests {
                 .iter()
                 .any(|l| l.starts_with("waiting for another compile"))
         });
-        assert_eq!(waiting.status(), JobStatus::Running, "{waiting:?}");
+        assert_eq!(waiting.status(), None, "{waiting:?}");
         assert_eq!(
             runs(&root, "compile"),
             1,
@@ -1694,7 +1688,10 @@ mod tests {
 
     /// How `job` ended, waiting for it.
     fn compile_status(cx: &Service, job: &str) -> JobStatus {
-        poll(cx, job, 30_000, 50).unwrap().status()
+        poll(cx, job, 30_000, 50)
+            .unwrap()
+            .status()
+            .expect("it ended")
     }
 
     /// Bundle and preview exports run as jobs in one slot per destination: a
@@ -1813,14 +1810,14 @@ mod tests {
         let fails = r#"{"compile": [{"exit": 1}]}"#;
         let line = |job: &str, start: &str| {
             let rec = poll_until(cx, job, |r| r.lines.iter().any(|l| l.starts_with(start)));
-            assert_eq!(rec.status(), JobStatus::Running, "{start}: {rec:?}");
+            assert_eq!(rec.status(), None, "{start}: {rec:?}");
         };
         expect(false, "no compile yet");
         play(good, 0);
-        assert_eq!(compile(cx, id).status(), JobStatus::Success);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Success));
         expect(false, "succeeded");
         play(fails, 0);
-        assert_eq!(compile(cx, id).status(), JobStatus::Failed);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Failed));
         expect(true, "failed");
         std::fs::write(&pdf, "%PDF other%%EOF").unwrap();
         expect(false, "another process compiled after the failure");
@@ -1862,7 +1859,7 @@ mod tests {
             }
         }
         play(good, 0);
-        assert_eq!(compile(cx, id).status(), JobStatus::Success);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Success));
         // One cancelled while another process's compile holds the lock never ran.
         let lock = hold_lock(cx, id);
         let job = run(cx, id).job;
@@ -1880,9 +1877,9 @@ mod tests {
         while runs(&root, "convert") == before && t0.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(compile(cx, id).status(), JobStatus::Success);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Success));
         std::fs::rename(root.join("main.tex"), root.join("renamed.tex")).unwrap();
-        assert_eq!(poll(cx, &slow, 0, 0).unwrap().status(), JobStatus::Running);
+        assert_eq!(poll(cx, &slow, 0, 0).unwrap().status(), None);
         assert!(warned(&slow).is_some(), "compiled during the conversion");
         std::fs::rename(root.join("renamed.tex"), root.join("main.tex")).unwrap();
 
