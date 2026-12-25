@@ -397,13 +397,16 @@ macro_rules! operations {
             /// Run one operation for this client. Errors are plain strings.
             pub fn call(&self, req: Request) -> Result<Response, String> {
                 let (root, plan) = (req.root(), planned(&req));
-                let holds = req.kind() != RequestKind::ProjectClose;
-                let held = if holds { self.hold(root) } else { Ok(()) };
-                let done = held.and_then(|()| match req {
-                    $(Request::$op(p) => {
-                        $handler(self.service(), p $(, caller!($caller, self))?)
-                            .map(Response::$op)
-                    })*
+                let done = caught(|| {
+                    if req.kind() != RequestKind::ProjectClose {
+                        self.hold(root)?;
+                    }
+                    match req {
+                        $(Request::$op(p) => {
+                            $handler(self.service(), p $(, caller!($caller, self))?)
+                                .map(Response::$op)
+                        })*
+                    }
                 });
                 if let Some(plan) = plan {
                     self.log(root, plan, done.as_ref().map(Some));
@@ -422,10 +425,13 @@ macro_rules! operations {
                     }
                     _ => None,
                 };
-                let done = self.hold(root).and_then(|()| match req {
-                    $(BlobRequest::$blob(p) => {
-                        $reader(self.service(), p $(, caller!($bcaller, self))?)
-                    })*
+                let done = caught(|| {
+                    self.hold(root)?;
+                    match req {
+                        $(BlobRequest::$blob(p) => {
+                            $reader(self.service(), p $(, caller!($bcaller, self))?)
+                        })*
+                    }
                 });
                 if let Some(plan) = plan {
                     self.log(root, plan, done.as_ref().map(|_| None));
@@ -434,6 +440,13 @@ macro_rules! operations {
             }
         }
     };
+}
+
+/// What `work` answers, or an error when it panics: the window waits for the
+/// answer of every call. The panic hook logs the panic.
+fn caught<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err("Maleficium failed here; its log file says where".to_owned()))
 }
 
 operations! {
