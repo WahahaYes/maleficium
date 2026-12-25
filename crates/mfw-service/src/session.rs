@@ -390,7 +390,7 @@ pub enum SessionEvent {
     ProjectClosed {
         root: RootId,
     },
-    /// The user chose the project's main file.
+    /// The user chose the project's main file, or the chosen one was renamed.
     MainChanged {
         root: RootId,
         #[ts(as = "String")]
@@ -698,6 +698,17 @@ mod tests {
         assert!(
             matches!(heard, Some(SessionEvent::MainChanged { root, main }) if root == id && main == "main.tex")
         );
+        // It follows a rename, by an agent too.
+        for (from, to) in [("main.tex", "paper.tex"), ("paper.tex", "main.tex")] {
+            let rename = json!({"rootId": id, "oldRel": from, "newRel": to});
+            call(&b, "fileRename", rename);
+            let heard =
+                std::iter::from_fn(|| to_a.recv_timeout(Duration::from_secs(20)).ok()).find(told);
+            assert!(
+                matches!(heard, Some(SessionEvent::MainChanged { main, .. }) if main == to),
+                "{to}"
+            );
+        }
 
         // Another folder took the project's place: the next open watches that one.
         let moved = &dir.with_extension("moved");

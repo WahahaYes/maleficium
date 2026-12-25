@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn a_later_session_finds_a_project_and_its_main_file() {
         let dirs = own_dirs("roots-later");
-        let (_, root) = project("roots-later-proj", &[]);
+        let (_, root) = project("roots-later-proj", &[("ch/main.tex", "")]);
         let id = Roots::new(dirs.clone())
             .open(&root.to_string_lossy())
             .unwrap();

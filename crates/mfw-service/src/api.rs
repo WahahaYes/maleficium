@@ -788,11 +788,16 @@ fn main_resolve(cx: &Service, p: MainResolveParams) -> Result<MainResolution, St
 fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
     let project = &cx.project(p.root_id)?;
     mainfile::set_association(project, &p.rel)?;
-    cx.bus().publish(&SessionEvent::MainChanged {
-        root: p.root_id,
-        main: mainfile::main_rel(project).unwrap_or_else(|| p.rel.into()),
-    });
+    main_changed(cx, project, p.rel);
     Ok(())
+}
+
+/// Tell the clients the project's main file, now that `chosen` was.
+fn main_changed(cx: &Service, project: &mfw_project::Project, chosen: Rel) {
+    cx.bus().publish(&SessionEvent::MainChanged {
+        root: project.id(),
+        main: mainfile::main_rel(project).unwrap_or_else(|| chosen.into()),
+    });
 }
 
 fn file_read(cx: &Service, p: FileReadParams) -> Result<String, String> {
@@ -818,12 +823,14 @@ fn file_list(cx: &Service, p: FileListParams) -> Result<Vec<fs::FileEntry>, Stri
 }
 
 fn file_rename(cx: &Service, p: FileRenameParams, client: u64) -> Result<(), String> {
-    fs::rename_path(
-        &cx.project(p.root_id)?,
-        &cx.owns().by(client),
-        &p.old_rel,
-        &p.new_rel,
-    )
+    let project = &cx.project(p.root_id)?;
+    fs::rename_path(project, &cx.owns().by(client), &p.old_rel, &p.new_rel)?;
+    match mainfile::follow_rename(project, &p.old_rel, &p.new_rel) {
+        Ok(true) => main_changed(cx, project, p.new_rel),
+        Ok(false) => {}
+        Err(e) => eprintln!("the main file does not follow its rename: {e}"),
+    }
+    Ok(())
 }
 
 fn file_mkdir(cx: &Service, p: FileMkdirParams, client: u64) -> Result<(), String> {
