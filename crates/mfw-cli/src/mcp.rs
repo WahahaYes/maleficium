@@ -90,7 +90,7 @@ const GROUPS: &[Group] = &[
             action(
                 "log",
                 RequestKind::LogTail,
-                "what this session did and saw, oldest first, as `result`: compiles, file changes, exports and failures, each with a `message`.",
+                "what this session did and saw, by you, the user or another agent, oldest first, as `result`: compiles, file changes, exports and failures, each with a `message`.",
             ),
         ],
         annotations: Annotations {
@@ -170,7 +170,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         tool: "structure",
-        blurb: "Learn what a document holds from its saved files, with no compile. The document is every file the main file `mainRel` includes.",
+        blurb: "Learn what a document holds, with no compile. The document is every file the main file `mainRel` includes. In the open app's session, text the user has not saved is read in place of the file's, but not by `document_structure`.",
         actions: &[
             action(
                 "outline",
@@ -208,7 +208,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         tool: "search",
-        blurb: "Search a project's saved files. Nothing is written.",
+        blurb: "Search a project's files. In the open app's session, text the user has not saved is searched in place of the file's. Nothing is written.",
         actions: &[
             action(
                 "search",
@@ -236,7 +236,7 @@ const GROUPS: &[Group] = &[
             action(
                 "apply",
                 RequestKind::ReplaceApply,
-                "writes the previewed changes to the files and returns a `batch`. Nothing is written when a file changed since the preview. A token works once.",
+                "writes the previewed changes to the files and returns a `batch`. Nothing is written when a file changed since the preview or has unsaved text in the user's editor. A token works once.",
             ),
             action(
                 "undo",
