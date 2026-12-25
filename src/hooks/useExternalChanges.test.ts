@@ -24,7 +24,7 @@ it('reloads a changed file and says while the showing one is gone, not when it c
   let there = false;
   const fs: Partial<FsProvider> = {
     readText: async (path) => disk.get(path) ?? Promise.reject(new Error('cannot read')),
-    stat: async () => (there ? { size: 1, isFile: true, isDirectory: false } : null),
+    stat: async () => (there ? { size: 1, isDirectory: false } : null),
   };
   setProviders({ fs: fs as FsProvider, dialog: {} as DialogProvider });
   let check: ReturnType<typeof useExternalChanges>['checkExternal'] = async () => {};

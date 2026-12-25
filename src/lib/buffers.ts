@@ -12,18 +12,6 @@ export interface BufferState {
   version: number;
 }
 
-export function getOrCreateBuffer(
-  buffers: Map<string, BufferState>,
-  path: string,
-  loadedValue: string,
-): BufferState {
-  const existing = buffers.get(path);
-  if (existing) return existing;
-  const next: BufferState = { value: loadedValue, dirty: false, disk: loadedValue, version: 0 };
-  buffers.set(path, next);
-  return next;
-}
-
 /**
  * Record an edit. A value equal to what the buffer already holds is an echo,
  * not an edit: the map is returned untouched so nothing is marked dirty.

@@ -17,13 +17,11 @@ function pathsEqual(a: string, b: string): boolean {
 export interface FileStat {
   size: number;
   isDirectory: boolean;
-  isFile: boolean;
 }
 
 export interface DirEntry {
   name: string;
   isDirectory: boolean;
-  isFile: boolean;
 }
 
 /** Files of the open projects, by absolute path. A path outside every one throws. */
