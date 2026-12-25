@@ -11,11 +11,11 @@ PROTOCOL_VERSION = "2025-06-18"
 
 class McpClient:
     """Starts `argv` and completes the initialize handshake as `name`,
-    declaring `capabilities` (none by default)."""
+    declaring `capabilities` (none by default). `popen` starts the process."""
 
-    def __init__(self, argv, name, env=None, stderr=None, capabilities=None):
-        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
-                                  text=True, bufsize=1, env=env)
+    def __init__(self, argv, name, env=None, stderr=None, capabilities=None, popen=subprocess.Popen):
+        self.p = popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+                       text=True, encoding="utf-8", bufsize=1, env=env)
         self.n = 0
         self.server_info = self.request("initialize", {
             "protocolVersion": PROTOCOL_VERSION, "capabilities": capabilities or {},
@@ -46,8 +46,11 @@ class McpClient:
 
     def tool(self, name, args):
         """(True, structuredContent) on success, (False, error text) when the
-        tool reports an error."""
-        r = self.request("tools/call", {"name": name, "arguments": args})["result"]
+        tool or the server reports an error."""
+        reply = self.request("tools/call", {"name": name, "arguments": args})
+        if "error" in reply:
+            return False, reply["error"]["message"]
+        r = reply["result"]
         if r.get("isError"):
             return False, "".join(c.get("text", "") for c in r.get("content") or [])
         return True, r.get("structuredContent")

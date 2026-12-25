@@ -863,7 +863,8 @@ mod tests {
     }
 
     /// Once the engine is replaced no compile runs. The clients hear of it
-    /// once, and one that comes later is told.
+    /// once, and one that comes later is told. An engine that is only missing
+    /// is no update: a compile says that it cannot start it.
     #[test]
     fn a_replaced_engine_makes_the_session_stale() {
         let dir = &folder("session-updated");
@@ -879,6 +880,21 @@ mod tests {
         let id = open(&window, dir).root_id;
         assert_eq!(cx.stale(), None);
         assert!(!info(cx).unwrap().updated);
+
+        let away = dir.join("engine.away");
+        std::fs::rename(&engine, &away).unwrap();
+        let Response::CompileStart(started) = call(&window, "compileStart", json!({"rootId": id}))
+        else {
+            panic!("another operation answered");
+        };
+        let failed = json!({"job": started.job, "waitMs": 60_000});
+        let Response::JobPoll(record) = call(&window, "jobPoll", failed) else {
+            panic!("another operation answered");
+        };
+        let why = serde_json::to_string(&record.outcome).unwrap();
+        assert!(why.contains("cannot start"), "{why}");
+        assert!(!info(cx).unwrap().updated);
+        std::fs::rename(&away, &engine).unwrap();
 
         let new = dir.join("engine.new");
         // Longer by a byte: a copy keeps the modification time on Windows.

@@ -703,19 +703,23 @@ pub(crate) fn mtime_ms(meta: &std::fs::Metadata) -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// What is at `rel`: none when nothing is, or when it lies outside the project.
+/// Fails when that cannot be told, as in a folder that cannot be read.
 pub fn stat_path(p: &Project, rel: &Utf8UnixPath) -> Result<Option<FileStat>, String> {
-    let Ok(abs) = inside(&p.root, Path::new(rel.as_str())) else {
-        return Ok(None);
-    };
-    match std::fs::metadata(&abs) {
-        Ok(m) => Ok(Some(FileStat {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let stat = guard::canonicalize(&p.root.join(rel.as_str())).and_then(|abs| {
+        let inside = abs.starts_with(&p.root);
+        inside.then(|| std::fs::metadata(&abs)).transpose()
+    });
+    match stat {
+        Ok(m) => Ok(m.map(|m| FileStat {
             size: m.len(),
             mtime_ms: mtime_ms(&m),
             is_file: m.is_file(),
             is_dir: m.is_dir(),
         })),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("stat failed: {}", e)),
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
+        Err(e) => Err(format!("stat failed: {rel}: {e}")),
     }
 }
 
@@ -1025,17 +1029,19 @@ mod tests {
         names.sort();
         assert_eq!(names, ["B.tex", "c.tex"]);
         // Where case tells two files apart, one never replaces the other, in
-        // a folder that cannot be listed either.
+        // a folder that cannot be listed or entered either.
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::fs::PermissionsExt;
             let sub = dir.join("sub");
             std::fs::write(sub.join("b.tex"), "lower").unwrap();
-            for mode in [0o700, 0o300] {
+            for mode in [0o700, 0o300, 0o600] {
                 std::fs::set_permissions(&sub, PermissionsExt::from_mode(mode)).unwrap();
                 let renamed = rename_path(p, own, path("sub/b.tex"), path("sub/B.tex"));
+                let stat = stat_path(p, path("sub/b.tex"));
                 std::fs::set_permissions(&sub, PermissionsExt::from_mode(0o700)).unwrap();
                 assert!(renamed.is_err(), "{mode:o}");
+                assert!(!matches!(stat, Ok(None)), "it is there: {mode:o}");
                 assert_eq!(std::fs::read(sub.join("B.tex")).unwrap(), b"hello");
             }
         }
