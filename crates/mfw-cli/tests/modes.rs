@@ -189,6 +189,7 @@ fn export_ends_with_the_code_of_its_outcome() {
         let data = data(args.split(' ').next().unwrap_or_default());
         let out = Command::new(env!("CARGO_BIN_EXE_maleficium-cli"))
             .current_dir(&dir)
+            .env_remove("MFW_CACHE_DIR")
             .arg("--data-dir")
             .arg(&data)
             .arg("--engine")

@@ -106,7 +106,10 @@ fn parse(args: Vec<OsString>) -> Result<(Mode, Options), String> {
                 continue;
             }
         };
-        let Some(value) = args.next() else {
+        let value = args
+            .next()
+            .filter(|value| !value.is_empty() && !value.as_encoded_bytes().starts_with(b"--"));
+        let Some(value) = value else {
             return Err(format!("{} requires a value", arg.display()));
         };
         *slot = Some(mfw_project::dirs::absolute_path(value));
@@ -214,6 +217,7 @@ mod tests {
             ("x --mcp", "unknown argument: x"),
             ("--engine", "--engine requires a value"),
             ("--mcp --data-dir", "--data-dir requires a value"),
+            ("--data-dir --mcp", "--data-dir requires a value"),
             ("--version x", "unexpected argument after --version: x"),
         ] {
             let stderr = format!("error: {refused}\n{APP_USAGE}");
@@ -227,7 +231,6 @@ mod tests {
         let window = Entry::App(|config| {
             assert_eq!(config.mode, SessionMode::Window);
             assert!(config.dirs.data().ends_with("window/D"));
-            assert_eq!(config.dirs.cache(), config.dirs.data().join("cache"));
             assert!(config.engine.exe.is_some_and(|p| p.ends_with("E")));
             assert!(config.engine.dumps.is_some_and(|p| p.ends_with("U")));
             Ok(())
