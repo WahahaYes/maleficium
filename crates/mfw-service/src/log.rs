@@ -128,6 +128,10 @@ pub enum SessionWhat {
         pid: u32,
         data_dir: String,
     },
+    /// The app ended as it started, with nobody to tell.
+    CannotStart {
+        reason: String,
+    },
     /// A thread of the app panicked.
     Crashed {
         message: String,
@@ -300,6 +304,9 @@ impl LogKind {
             LogKind::Session { what } => {
                 let done = match what {
                     SessionWhat::Started { version, .. } => format!("Maleficium {version} started"),
+                    SessionWhat::CannotStart { reason } => {
+                        format!("Maleficium cannot start: {reason}")
+                    }
                     SessionWhat::Crashed { message, location } => {
                         format!("Maleficium crashed: {message} at {location}")
                     }
@@ -897,6 +904,23 @@ impl Log {
     }
 }
 
+/// Writes `what` to the log file at `path` as an error, with no session.
+fn add_error(path: &Path, what: SessionWhat) {
+    let entry = LogEntry {
+        level: Level::Error,
+        ..LogEntry::session(None, what)
+    };
+    if let Err(e) = append(path, &entry).and_then(|file| file.sync_all()) {
+        cannot_write(path, &e);
+    }
+}
+
+/// Writes to the log file at `path` why the app cannot start.
+pub fn cannot_start(path: &Path, reason: &str) {
+    let reason = reason.to_owned();
+    add_error(path, SessionWhat::CannotStart { reason });
+}
+
 /// Has a panic of any thread written to the log file at `path`, before the
 /// panic hook there was runs.
 pub fn install_panic_hook(path: PathBuf) {
@@ -912,13 +936,7 @@ pub fn install_panic_hook(path: PathBuf) {
             message: first_line(panic.payload_as_str().unwrap_or("no message")),
             location,
         };
-        let entry = LogEntry {
-            level: Level::Error,
-            ..LogEntry::session(None, what)
-        };
-        if let Err(e) = append(&path, &entry).and_then(|file| file.sync_all()) {
-            cannot_write(&path, &e);
-        }
+        add_error(&path, what);
         before(panic);
     }));
 }

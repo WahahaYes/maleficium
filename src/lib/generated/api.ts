@@ -381,7 +381,7 @@ main?: string, what: ExportWhat, };
 
 export type KindName = "session" | "compile" | "file" | "export";
 
-export type SessionWhat = { "type": "started", version: string, pid: number, dataDir: string, } | { "type": "crashed", message: string, 
+export type SessionWhat = { "type": "started", version: string, pid: number, dataDir: string, } | { "type": "cannotStart", reason: string, } | { "type": "crashed", message: string, 
 /**
  * The source file's name and the line.
  */
