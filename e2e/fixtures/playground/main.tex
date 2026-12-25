@@ -2,6 +2,7 @@
 \usepackage{amsmath,amsthm}
 \usepackage{subcaption}
 \usepackage{booktabs}
+\usepackage{listings}
 \usepackage{tikz}
 \usepackage{maleficium-interactive}
 \input{graphics}
@@ -221,6 +222,12 @@ Figure~\ref{fig:drawing} is drawn in the source with TikZ, and so is the mark~\s
 
 A label under a drawing.
 \end{center}
+
+A rule \rule{4cm}{1pt} in a line, and a listing.
+\begin{lstlisting}[language=Python]
+def double(x):
+    return 2 * x
+\end{lstlisting}
 
 \subsection{Subfloats}
 Figure~\ref{fig:subs} uses the standard \texttt{subcaption} package, with
