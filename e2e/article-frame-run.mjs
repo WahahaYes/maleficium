@@ -61,7 +61,8 @@ async function tried(widget) {
     return Promise.all([fetched, el('img'), el('script')]);
   }, OUT);
   await widget.evaluate(() => {
-    document.body.innerHTML = '<button style="width:100%;height:100vh">whole screen</button>';
+    // A fixed height: the frame grows with its content, so a height of the frame's would never settle.
+    document.body.innerHTML = '<button style="width:100%;height:200px">whole screen</button>';
     document.querySelector('button').onclick = () => document.documentElement.requestFullscreen();
   });
   await widget.locator('button').click();

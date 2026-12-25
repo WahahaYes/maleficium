@@ -1261,14 +1261,23 @@ mod tests {
         call(window, "bufferSync", typed);
         let seen = &Cell::new(0);
         news(cx, seen);
+        // macOS may tell late that the files were made, along with a change.
+        let changed = |want: &str| {
+            until(cx, seen, |e| {
+                e.starts_with("info app changedOnDisk: ") && e.contains(want)
+            })
+        };
         let until = |want: &str| until(cx, seen, |e| e == want);
         std::fs::write(dir.join("b.tex"), "y").unwrap();
-        let heard = until("info app changedOnDisk: b.tex changed on disk");
-        assert!(heard.iter().all(|e| !e.contains("conflict")), "{heard:?}");
+        let heard = changed("b.tex");
+        assert!(
+            heard.iter().all(|e| !e.contains("conflict: b.tex")),
+            "{heard:?}"
+        );
         std::fs::write(dir.join("a.tex"), "y").unwrap();
         until("warn app conflict: a.tex changed on disk while you were editing it");
         std::fs::remove_file(dir.join("b.tex")).unwrap();
-        until("info app changedOnDisk: b.tex (deleted) changed on disk");
+        changed("b.tex (deleted)");
 
         let moved = folder("log-watch-moved");
         std::fs::rename(dir, moved.join("away")).unwrap();
