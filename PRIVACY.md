@@ -16,7 +16,7 @@ Maleficium runs entirely on your machine. There is no account, no server, and no
   | macOS | `~/Library/Application Support/<app id>` | `~/Library/Caches/<app id>` |
   | Windows | `%APPDATA%\<app id>` | `%LOCALAPPDATA%\<app id>` |
 
-  Uninstalling keeps both, so your history survives a reinstall. To remove everything, delete them after uninstalling. Deleting the cache is always safe: the TeX support files download again on the next online compile.
+  Uninstalling keeps both, so your history survives a reinstall. To remove everything, delete them after uninstalling, and on macOS `~/Library/WebKit/<app id>` too. Deleting the cache is always safe: the TeX support files download again on the next online compile.
 
 - There is no telemetry and no auto-updater. The app never reports usage, contents, or diagnostics anywhere.
 
