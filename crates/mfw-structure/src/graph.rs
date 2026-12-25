@@ -48,25 +48,31 @@ pub fn join_rel(dir: &str, target: &str) -> Option<String> {
     }
 }
 
-/// TeX's name rule: `\include` always adds `.tex`; `\input`/`\subfile` add it
-/// when the name has no extension.
-fn with_tex(command: &str, target: &str) -> String {
-    let name = target.rsplit('/').next().unwrap_or(target);
-    if command == "include" || !name.contains('.') {
-        format!("{target}.tex")
-    } else {
-        target.to_string()
-    }
-}
-
 /// Directory part of a root-relative path (`""` at the root).
 pub(crate) fn dir_of(rel: &str) -> &str {
     rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
 }
 
-/// Where an input edge written in the document of `main_dir` points.
-pub(crate) fn resolve_input(main_dir: &str, command: &str, target: &str) -> Option<String> {
-    join_rel(main_dir, &with_tex(command, target))
+/// Where an input edge written in the document of `main_dir` points, by the
+/// engine's rule: `\include` reads the name with `.tex`, written or added;
+/// `\input`/`\subfile` read the file of that very name, else the one with
+/// `.tex` added. When neither is there, `.tex` is added to a name with no
+/// extension.
+pub(crate) fn resolve_input(
+    index: &ProjectIndex,
+    main_dir: &str,
+    command: &str,
+    target: &str,
+) -> Option<String> {
+    if command == "include" {
+        let name = target.strip_suffix(".tex").unwrap_or(target);
+        return join_rel(main_dir, &format!("{name}.tex"));
+    }
+    let named = join_rel(main_dir, target)?;
+    let with_tex = join_rel(main_dir, &format!("{target}.tex"))?;
+    let is_file = |rel: &str| index.get(rel).is_some();
+    let exact = is_file(&named) || !is_file(&with_tex) && !crate::files::ext_of(&named).is_empty();
+    Some(if exact { named } else { with_tex })
 }
 
 /// The reachable files of one main file, in graph (breadth-first) order.
@@ -93,7 +99,7 @@ impl Document {
         while let Some(rel) = queue.pop_front() {
             if let Some(s) = index.get(&rel).and_then(|f| f.symbols) {
                 for input in &s.inputs {
-                    let to = resolve_input(&doc.main_dir, &input.command, &input.target);
+                    let to = resolve_input(index, &doc.main_dir, &input.command, &input.target);
                     if let Some(to) = &to
                         && seen.insert(to.clone())
                     {
@@ -165,10 +171,10 @@ mod tests {
         put(
             &mut i,
             "p/main.tex",
-            "\\input{ch/a}\n\\include{ch/b}\n\\input{missing}\n\\input{../../x}",
+            "\\input{ch/a}\n\\input{ch/b.1}\n\\input{missing}\n\\input{../../x}",
         );
         put(&mut i, "p/ch/a.tex", "\\input{ch/a}\\input{ch/c}");
-        put(&mut i, "p/ch/b.tex", "b");
+        put(&mut i, "p/ch/b.1.tex", "b");
         put(&mut i, "p/ch/c.tex", "c");
         let d = Document::walk(&i, "p/main.tex");
         assert_eq!(
@@ -176,7 +182,7 @@ mod tests {
             [
                 "p/main.tex",
                 "p/ch/a.tex",
-                "p/ch/b.tex",
+                "p/ch/b.1.tex",
                 "p/missing.tex",
                 "p/ch/c.tex"
             ]
@@ -184,7 +190,38 @@ mod tests {
         assert!(d.edges.iter().any(|e| e.external && e.target == "../../x"));
         assert_eq!(d.texts(&i).count(), 4);
         assert!(!d.from_buffer(&i));
-        i.set_overlay("p/ch/b.tex", Some("edited".into()));
+        i.set_overlay("p/ch/b.1.tex", Some("edited".into()));
         assert!(d.from_buffer(&i));
+    }
+
+    /// The engine tries the very name an `\input` gives before it adds `.tex`.
+    #[test]
+    fn an_input_is_the_file_the_engine_reads() {
+        let mut i = ProjectIndex::new();
+        for rel in [
+            "p/a.1.tex",
+            "p/both",
+            "p/both.tex",
+            "p/both.v2",
+            "p/both.v2.tex",
+            "p/b.tikz",
+        ] {
+            i.set_disk(rel, Disk::Text("x".into()));
+        }
+        for (command, target, to) in [
+            ("input", "a.1", "p/a.1.tex"),
+            ("input", "./a.1.tex", "p/a.1.tex"),
+            ("subfile", "a.1", "p/a.1.tex"),
+            ("input", "both", "p/both"),
+            ("input", "both.v2", "p/both.v2"),
+            ("include", "both.v2", "p/both.v2.tex"),
+            ("include", "a.1.tex", "p/a.1.tex"),
+            ("input", "b.tikz", "p/b.tikz"),
+            ("input", "gone", "p/gone.tex"),
+            ("input", "gone.tikz", "p/gone.tikz"),
+        ] {
+            let got = resolve_input(&i, "p", command, target);
+            assert_eq!(got.as_deref(), Some(to), "{command} {target}");
+        }
     }
 }

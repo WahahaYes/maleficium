@@ -38,7 +38,7 @@ fn the_app() {
     };
     let args: Vec<String> = serde_json::from_str(args.to_str().unwrap()).unwrap();
     let window = Entry::App(|config, host| {
-        let hosting = host.serve(Service::new(config), |_| panic!("asked for the window"));
+        let hosting = host?.serve(Service::new(config), |_| panic!("asked for the window"));
         println!("{OPEN}");
         std::io::stdin().read_to_end(&mut Vec::new())?;
         hosting.quit();

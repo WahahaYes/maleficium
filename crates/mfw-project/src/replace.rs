@@ -167,16 +167,10 @@ pub fn apply(
         let (rel, before) = (f.file.rel.as_str(), f.before.as_bytes());
         let done = fs::write_over(p, own, rel, Some(before), f.after.as_bytes(), true);
         if let Err(e) = done {
-            let state = put_back(p, own, &targets[..i]);
-            let rels: Vec<_> = targets[..=i].iter().map(|f| &f.file.rel).collect();
-            if let Err(e) = live::touch(p, indexes, &rels) {
-                eprintln!("index for {} missed {} changes: {e}", p.id, rels.len());
-            }
-            return Err(format!("{e}{state}"));
+            return Err(format!("{e}{}", put_back(p, own, &targets[..i])));
         }
         written.push(f.file.rel.clone());
     }
-    live::touch(p, indexes, &written)?;
     Ok(ReplaceApplied {
         batch,
         written,
@@ -223,15 +217,11 @@ fn unchanged(stale: &[String]) -> Result<(), String> {
 /// the files in `keep_open`, as `edits` for the caller's open buffers.
 pub fn undo(
     p: &Project,
-    indexes: &Indexes,
     own: &OwnWrites,
     batch: &str,
     keep_open: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceUndone, String> {
-    let done = history::restore_batch(p, own, batch, keep_open)?;
-    let rels: Vec<_> = done.restored.iter().map(|f| f.rel.clone()).collect();
-    live::touch(p, indexes, &rels)?;
-    Ok(done)
+    history::restore_batch(p, own, batch, keep_open)
 }
 
 #[cfg(test)]
@@ -251,11 +241,12 @@ mod tests {
 
     fn session(name: &'static str, files: &[(&str, &str)]) -> Session {
         let (p, dir) = test_scratch::project(name, files);
+        let indexes = Indexes::default();
         Session {
             p,
             dir,
-            indexes: Indexes::default(),
-            own: OwnWrites::default(),
+            own: OwnWrites::new(&indexes),
+            indexes,
             plans: Plans::default(),
         }
     }
@@ -270,7 +261,7 @@ mod tests {
         }
 
         fn undo(&self, batch: &str, open: &[Utf8UnixPathBuf]) -> Result<ReplaceUndone, String> {
-            undo(&self.p, &self.indexes, &self.own, batch, open)
+            undo(&self.p, &self.own, batch, open)
         }
 
         fn read(&self, rel: &str) -> String {
