@@ -467,7 +467,8 @@ export default function App({
         root={projectId}
         rootPath={root}
         height={shell.layout.logHeight}
-        onHeight={shell.setLogHeight}
+        onDrag={shell.dragLog}
+        onKeyResize={shell.nudgeLog}
         collapsed={logCollapsed}
         onToggleCollapse={shell.toggleLog}
         onJump={nav.openFinding}

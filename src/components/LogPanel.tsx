@@ -1,8 +1,8 @@
 // LogPanel.tsx — the session's log under the panes: what the user, an agent or
 // the app did, newest last.
 //
-// The list follows the newest entry. While the user reads further up it shows
-// the entries it had, so nothing moves under them.
+// The list follows the newest entry. While the user reads further up nothing
+// moves under them: new entries come below, and none is dropped above.
 
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
@@ -18,10 +18,10 @@ import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useSession, useSessionLog } from '../hooks/useSession';
 import type { LogEntry } from '../lib/generated/api';
-import { drawn, filterLog, finishOf, offersPackage, placeOf, type LogFilter } from '../lib/logView';
+import { filterLog, finishOf, offersPackage, type LogFilter } from '../lib/logView';
 import { joinPath } from '../lib/paths';
-import { LINES_KEPT } from '../lib/session';
 import { typeScale } from '../lib/theme';
+import { PaneSplitter } from './Pane';
 
 const KINDS: { id: LogFilter['kind']; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -34,8 +34,8 @@ const TOGGLES = [
   { id: 'troubleOnly', label: 'Errors and warnings' },
   { id: 'allProjects', label: 'All projects' },
 ] as const;
-const MIN_HEIGHT = 80;
-const NUDGE = 20;
+/** How many entries are drawn, the newest. */
+const DRAWN = 100;
 
 interface Places {
   /** The open project, and its folder. */
@@ -53,15 +53,14 @@ function Transcript({ job, root }: { job: string; root: string }) {
     return kept?.job === job ? kept.lines : null;
   });
   const top = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => top.current?.scrollIntoView(), []);
+  useLayoutEffect(() => top.current?.parentElement?.scrollIntoView(), []);
   return (
     <div ref={top}>
-      {!lines ? (
-        <div className="quiet">Only the latest compile's output is kept.</div>
-      ) : lines.length === LINES_KEPT ? (
-        <div className="quiet">The last {LINES_KEPT} lines:</div>
-      ) : null}
-      <pre>{lines?.join('\n')}</pre>
+      {lines ? (
+        <pre>{lines.join('\n')}</pre>
+      ) : (
+        <div className="quiet">This compile's output is not here.</div>
+      )}
     </div>
   );
 }
@@ -69,7 +68,7 @@ function Transcript({ job, root }: { job: string; root: string }) {
 const Row = memo(function Row({
   entry,
   offers,
-  onRead,
+  onToggle,
   root,
   rootPath,
   onJump,
@@ -78,8 +77,8 @@ const Row = memo(function Row({
   entry: LogEntry;
   /** Whether it offers to add the missing package. */
   offers: boolean;
-  /** Its transcript was opened. */
-  onRead: () => void;
+  /** Its engine output was opened or closed. */
+  onToggle: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const { kind } = entry;
@@ -108,9 +107,9 @@ const Row = memo(function Row({
         </Button>
       ) : null}
       {finish.problems.map((p, i) => {
-        const rel = placeOf(entry, p, root);
+        const rel = entry.root === root && !p.external ? p.path : undefined;
         const said = `${p.path ? `${p.path}:${p.line}: ` : ''}${p.message}`;
-        return rel !== null && rootPath !== null ? (
+        return rel !== undefined && rootPath !== null ? (
           <ButtonBase
             key={i}
             className={`problem ${p.severity}`}
@@ -130,7 +129,7 @@ const Row = memo(function Row({
         <details
           onToggle={(e) => {
             setOpen(e.currentTarget.open);
-            if (e.currentTarget.open) onRead();
+            onToggle();
           }}
         >
           <summary>Engine output</summary>
@@ -148,79 +147,68 @@ function Entries({
   ...places
 }: Places & { entries: readonly LogEntry[]; offer: number | null; height: number }) {
   const scroller = useRef<HTMLDivElement>(null);
-  /** What the list shows while the user reads further up; null while it follows. */
-  const [held, setHeld] = useState<readonly LogEntry[] | null>(null);
-  const latest = useRef(entries);
-  const rows = useMemo(() => drawn(held ?? entries), [held, entries]);
+  /** The first entry drawn while the user reads further up; null while the list follows. */
+  const [from, setFrom] = useState<number | null>(null);
+  const rows = useMemo(
+    () => (from === null ? entries.slice(-DRAWN) : entries.filter((e) => e.seq >= from)),
+    [entries, from],
+  );
   useLayoutEffect(() => {
-    latest.current = entries;
     const el = scroller.current;
-    if (el && !held) el.scrollTop = el.scrollHeight;
-  }, [entries, held, height]);
-  const hold = useCallback(() => setHeld((was) => was ?? latest.current), []);
+    if (el && from === null) el.scrollTop = el.scrollHeight;
+  }, [entries, from, height]);
+  const first = rows.length > 0 ? rows[0].seq : null;
+  const look = useCallback(() => {
+    const el = scroller.current;
+    if (el) setFrom(el.scrollHeight - el.scrollTop - el.clientHeight > 4 ? first : null);
+  }, [first]);
   return (
-    <Box sx={{ position: 'relative', flex: 1, minHeight: 0 }}>
-      <Box
-        ref={scroller}
-        role="log"
-        aria-label="Log entries"
-        aria-live="off"
-        tabIndex={0}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (el.scrollHeight - el.scrollTop - el.clientHeight > 4) hold();
-          else setHeld(null);
-        }}
-        sx={{
-          height: '100%',
-          overflow: 'auto',
-          px: 2,
-          fontFamily: typeScale.uiMonoFamily,
-          fontSize: typeScale.dense,
-          lineHeight: 1.6,
-          overflowWrap: 'anywhere',
-          '& .warn, & .warning': { color: 'warning.main' },
-          '& .error': { color: 'error.main' },
-          '& .quiet, & summary, & .MuiDivider-root': { color: 'text.secondary' },
-          '& .MuiDivider-root': { font: 'inherit' },
-          '& .problem, & details': { display: 'block', pl: 2 },
-          '& .problem': { width: '100%', textAlign: 'left', font: 'inherit' },
-          '& button.problem:hover, & button.problem:focus-visible': { bgcolor: 'action.hover' },
-          '& summary': { cursor: 'pointer' },
-          '& pre': { m: 0, font: 'inherit', whiteSpace: 'pre-wrap' },
-        }}
-      >
-        {rows.length === 0 ? <div className="quiet">Nothing logged yet.</div> : null}
-        {rows.length < (held ?? entries).length ? (
-          <div className="quiet">Older entries are not shown.</div>
-        ) : null}
-        {rows.map((e) => (
-          <Row key={e.seq} entry={e} offers={e.seq === offer} onRead={hold} {...places} />
-        ))}
-      </Box>
-      {held ? (
-        <Button
-          size="small"
-          variant="contained"
-          onClick={() => setHeld(null)}
-          sx={{ position: 'absolute', right: 20, bottom: 6 }}
-        >
-          Jump to latest
-        </Button>
-      ) : null}
+    <Box
+      ref={scroller}
+      role="log"
+      aria-label="Log entries"
+      aria-live="off"
+      tabIndex={0}
+      onScroll={look}
+      sx={{
+        flex: 1,
+        minHeight: 0,
+        overflow: 'auto',
+        px: 2,
+        fontFamily: typeScale.uiMonoFamily,
+        fontSize: typeScale.dense,
+        lineHeight: 1.6,
+        overflowWrap: 'anywhere',
+        '& .warn, & .warning': { color: 'warning.main' },
+        '& .error': { color: 'error.main' },
+        '& .quiet, & summary, & .MuiDivider-root': { color: 'text.secondary' },
+        '& .MuiDivider-root': { font: 'inherit' },
+        '& .problem, & details': { display: 'block', pl: 2 },
+        '& .problem': { width: '100%', textAlign: 'left', font: 'inherit' },
+        '& button.problem:hover, & button.problem:focus-visible': { bgcolor: 'action.hover' },
+        '& summary': { cursor: 'pointer' },
+        '& pre': { m: 0, font: 'inherit', whiteSpace: 'pre-wrap' },
+      }}
+    >
+      {rows.length === 0 ? <div className="quiet">Nothing to show.</div> : null}
+      {rows.map((e) => (
+        <Row key={e.seq} entry={e} offers={e.seq === offer} onToggle={look} {...places} />
+      ))}
     </Box>
   );
 }
 
 export default memo(function LogPanel({
   height,
-  onHeight,
+  onDrag,
+  onKeyResize,
   collapsed,
   onToggleCollapse,
   ...places
 }: Places & {
   height: number;
-  onHeight: (h: number) => void;
+  onDrag: (dy: number) => void;
+  onKeyResize: (dir: 1 | -1) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
 }) {
@@ -234,8 +222,6 @@ export default memo(function LogPanel({
   });
   const entries = useMemo(() => filterLog(log, filter, root), [log, filter, root]);
   const offer = useMemo(() => offersPackage(log, root), [log, root]);
-  const resize = (h: number) =>
-    onHeight(Math.max(MIN_HEIGHT, Math.min(window.innerHeight * 0.6, h)));
   const label = collapsed ? 'Expand log' : 'Collapse log';
   return (
     <Box
@@ -245,37 +231,12 @@ export default memo(function LogPanel({
         flexDirection: 'column',
         height: collapsed ? 32 : height,
         maxHeight: '60vh',
-        borderTop: 1,
+        borderTop: collapsed ? 1 : 0,
         borderColor: 'divider',
       }}
     >
       {collapsed ? null : (
-        <Box
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label="Resize log"
-          aria-valuenow={Math.round(height)}
-          tabIndex={0}
-          onKeyDown={(e) => {
-            const up = { ArrowUp: NUDGE, ArrowDown: -NUDGE }[e.key];
-            if (up === undefined) return;
-            e.preventDefault();
-            resize(height + up);
-          }}
-          onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-          onPointerMove={(e) => {
-            if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-            const panel = e.currentTarget.parentElement?.getBoundingClientRect();
-            if (panel) resize(panel.bottom - e.clientY);
-          }}
-          sx={{
-            height: 6,
-            flexShrink: 0,
-            cursor: 'row-resize',
-            '&:hover': { bgcolor: 'action.hover' },
-            '&:focus-visible': { bgcolor: 'action.selected' },
-          }}
-        />
+        <PaneSplitter horizontal label="Resize log" onDrag={onDrag} onKeyResize={onKeyResize} />
       )}
       <Box
         sx={{

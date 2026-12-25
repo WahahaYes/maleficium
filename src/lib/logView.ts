@@ -1,23 +1,14 @@
-// logView.ts — what the log panel shows of the session's log: the entries
-// held, the filter, and the rows drawn.
+// logView.ts — what the log panel shows of the session's log.
 
 import { canAddPackage } from './compile';
 import type { CompileWhat, KindName, LogEntry } from './generated/api';
-import type { Diagnostic } from './generated/structure';
 
 /** How many entries the window holds, as many as the session does. */
 export const LOG_HELD = 1000;
-/** How many lines the panel draws: a compile's problems are one each. */
-const LINES_DRAWN = 500;
 
-/**
- * `held` with `more`, by `seq`: an entry can come twice, and late. Another
- * entry under a `seq` that is held is of a new session, which numbers its own
- * from 1: the old session's entries go.
- */
+/** `held` with `more`, by `seq`: an entry can come twice, and late. */
 export function addEntries(held: readonly LogEntry[], more: readonly LogEntry[]): LogEntry[] {
   const bySeq = new Map(held.map((e) => [e.seq, e]));
-  if (more.some((e) => (bySeq.get(e.seq) ?? e).at !== e.at)) bySeq.clear();
   for (const e of more) bySeq.set(e.seq, e);
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(-LOG_HELD);
 }
@@ -52,35 +43,12 @@ export function filterLog(
   );
 }
 
-/** The newest of `entries` that fit the lines drawn, the newest one always. */
-export function drawn(entries: readonly LogEntry[]): readonly LogEntry[] {
-  let lines = 0;
-  let from = entries.length;
-  while (from > 0) {
-    lines += 1 + (finishOf(entries[from - 1])?.problems.length ?? 0);
-    if (lines > LINES_DRAWN && from < entries.length) break;
-    from--;
-  }
-  return entries.slice(from);
-}
-
-/** Where `p` is in the open project `root`; null when it cannot be opened there. */
-export function placeOf(e: LogEntry, p: Diagnostic, root: string | null): string | null {
-  return e.root === root && !p.external ? (p.path ?? null) : null;
-}
-
 /**
- * The `seq` of the compile that offers to add the package the app carries:
- * the project's latest to lack it, unless its main file compiled again since.
+ * The `seq` of the project's latest compile to end, when it lacks the package
+ * the app carries: that one offers to add it.
  */
 export function offersPackage(entries: readonly LogEntry[], root: string | null): number | null {
-  const again = new Set<string | undefined>();
-  for (const e of [...entries].reverse()) {
-    const finish = finishOf(e);
-    if (e.root !== root || e.kind.type !== 'compile' || !finish) continue;
-    if (finish.status === 'cancelled' || again.has(e.kind.main)) continue;
-    if (finish.missing && canAddPackage(finish.missing.reason, finish.missing.file)) return e.seq;
-    again.add(e.kind.main);
-  }
-  return null;
+  const last = [...entries].reverse().find((e) => e.root === root && finishOf(e));
+  const missing = last && finishOf(last)?.missing;
+  return missing && canAddPackage(missing.reason, missing.file) ? last.seq : null;
 }
