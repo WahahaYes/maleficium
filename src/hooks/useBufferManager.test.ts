@@ -16,7 +16,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { message } from '@tauri-apps/plugin-dialog';
 import { saveAll, useBufferManager } from './useBufferManager';
 import { bindProjectRoot } from '../lib/fs-provider';
-import { saveBeforeQuit } from '../lib/quit.tauri';
+import { SAVES_MS, saveBeforeQuit } from '../lib/quit.tauri';
 import { workspace } from '../lib/workspace';
 
 const disk = new Map<string, string>();
@@ -25,10 +25,12 @@ const locked = new Set<string>();
 let duringSave: (rel: string) => void;
 
 beforeEach(() => {
+  vi.useRealTimers();
   disk.clear();
   locked.clear();
   duringSave = () => {};
-  vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === 'close_heard') return;
     const { req } = args as { req: { op: string; params: { rel: string; text: string } } };
     if (locked.has(req.params.rel)) throw 'write failed';
     duringSave(req.params.rel);
@@ -136,4 +138,13 @@ it('quitting saves every file and closes none, and asks when one cannot be saved
     expect(await quit()).toBe(quits);
     expect(vi.mocked(message).mock.lastCall?.[0]).toContain('broken');
   }
+
+  // Nor does a save that never ends hold the window for good.
+  vi.useFakeTimers();
+  saveBeforeQuit(() => new Promise(() => {}));
+  vi.mocked(message).mockResolvedValueOnce('Quit Without Saving');
+  const stuck = quit();
+  expect(invoke).toHaveBeenLastCalledWith('close_heard');
+  await vi.advanceTimersByTimeAsync(SAVES_MS);
+  expect(await stuck).toBe(true);
 });
