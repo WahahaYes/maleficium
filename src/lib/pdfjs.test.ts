@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { mockGetDocument } = vi.hoisted(() => ({ mockGetDocument: vi.fn() }));
 
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
-  GlobalWorkerOptions: {},
+  PDFWorker: { create: ({ port }: { port: unknown }) => ({ port }) },
   TextLayer: class FakeTextLayer {},
   getDocument: (...args: unknown[]) => mockGetDocument(...args),
 }));
+
+const destroy = vi.fn(async () => {});
 
 type ErrorListener = (e: Event) => void;
 
@@ -48,11 +50,19 @@ async function freshPdfjs() {
 beforeEach(() => {
   vi.stubGlobal('Worker', FakeWorker);
   mockGetDocument.mockReset();
-  mockGetDocument.mockReturnValue({ promise: new Promise(() => {}) });
+  destroy.mockClear();
+  mockGetDocument.mockReturnValue({ promise: new Promise(() => {}), destroy });
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('frees a file that does not open', async () => {
+  const pdfjs = await freshPdfjs();
+  mockGetDocument.mockReturnValue({ promise: Promise.reject(new Error('not a PDF')), destroy });
+  await expect(pdfjs.openPdfFromBytes(new Uint8Array([1]))).rejects.toThrow('not a PDF');
+  expect(destroy).toHaveBeenCalledOnce();
 });
 
 describe('pdf worker load failure', () => {
@@ -98,7 +108,7 @@ describe('pdf worker load failure', () => {
     mockGetDocument.mockReturnValue({ promise: Promise.resolve({ numPages: 1 }) });
     const doc = await pdfjs.openPdfSource('/p/fig.pdf', null);
     expect(doc.numPages).toBe(1);
-    expect(mockGetDocument).toHaveBeenCalledWith({ data });
+    expect(mockGetDocument).toHaveBeenCalledWith({ data, worker: expect.anything() });
     expect(readBytes).toHaveBeenCalledWith('/p/fig.pdf');
   });
 });

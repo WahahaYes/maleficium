@@ -10,6 +10,7 @@ import type { PreviewSource } from './preview-bus';
 import type {
   PDFDocumentProxy,
   PDFPageProxy,
+  PDFWorker,
   TextLayer,
   PageViewport,
 } from 'pdfjs-dist/types/src/pdf';
@@ -20,6 +21,8 @@ type PdfJsModule = typeof import('pdfjs-dist/types/src/pdf');
 interface PdfJsHandle {
   pdfJs: PdfJsModule;
   TextLayer: typeof TextLayer;
+  /** Given to each open: one pdf.js makes for the port refuses opens while it is destroyed. */
+  worker: PDFWorker;
   /** Rejects when this handle's worker fails to load. */
   workerFailed: Promise<never>;
 }
@@ -54,8 +57,12 @@ async function loadPdfJs(): Promise<PdfJsHandle> {
     },
     { once: true },
   );
-  pdfJs.GlobalWorkerOptions.workerPort = worker;
-  return { pdfJs, TextLayer: pdfJs.TextLayer, workerFailed };
+  return {
+    pdfJs,
+    TextLayer: pdfJs.TextLayer,
+    worker: pdfJs.PDFWorker.create({ port: worker }),
+    workerFailed,
+  };
 }
 
 export async function getPdfJs(): Promise<PdfJsHandle> {
@@ -80,8 +87,15 @@ export type PdfTextContent = TextContent;
 export type PdfViewport = PageViewport;
 
 export async function openPdfFromBytes(data: Uint8Array): Promise<PDFDocumentProxy> {
-  const { pdfJs, workerFailed } = await getPdfJs();
-  return await Promise.race([pdfJs.getDocument({ data }).promise, workerFailed]);
+  const { pdfJs, worker, workerFailed } = await getPdfJs();
+  const task = pdfJs.getDocument({ data, worker });
+  try {
+    return await Promise.race([task.promise, workerFailed]);
+  } catch (e) {
+    // The worker keeps the file of a document that did not open.
+    void task.destroy().catch(() => {});
+    throw e;
+  }
 }
 
 /** Open the pdf at `path`: a compiled main file's by its `source`, else a project's own file. */

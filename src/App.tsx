@@ -110,7 +110,7 @@ export default function App({
   const syncOverlays = useBufferSync(projectId, buffers, relInProject);
   useViewReport(projectId, relInProject(fileName));
 
-  const { mainFile, mainSource, mainCandidates, clearMain, resolveMain, chooseMain } =
+  const { mainFile, mainSource, mainCandidates, clearMain, resolveMain, refreshMain, chooseMain } =
     useMainFile();
   const mainDoc = useMemo(
     () =>
@@ -169,6 +169,7 @@ export default function App({
       checkExternal,
       trash,
       resolveMain,
+      refreshMain,
       clearMainFile: clearMain,
       handleSelect,
       warmCompile,

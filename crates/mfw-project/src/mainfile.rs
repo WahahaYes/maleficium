@@ -5,7 +5,8 @@
 //! file"; only an unknown root is an error.
 //!
 //! An association is the main file the author chose, kept with the project in
-//! `roots.json` and never as an in-project file. A main file that is there has
+//! `roots.json` and never as an in-project file. One whose file is missing is
+//! passed over until the file is back. A main file that is there has
 //! its canonical path, the one its compiles are named by: a link's target, in
 //! the letter case the disk has.
 
@@ -129,6 +130,27 @@ pub fn set_association(p: &Project, rel: &Utf8UnixPath) -> Result<(), String> {
     crate::roots::remember(p, Some(rel))
 }
 
+/// Have the main file the author chose follow the rename of `old`, that file or
+/// a folder it is in, to `new`. A file whose extension changes is not
+/// followed. Whether it did.
+pub fn follow_rename(p: &Project, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Result<bool, String> {
+    let Some(chosen) = crate::roots::chosen_main(p) else {
+        return Ok(false);
+    };
+    let Ok(rest) = chosen.strip_prefix(old) else {
+        return Ok(false);
+    };
+    let named = if rest.as_str().is_empty() {
+        new.to_owned()
+    } else {
+        new.join(rest)
+    };
+    if named.extension() != chosen.extension() {
+        return Ok(false);
+    }
+    set_association(p, &named).map(|()| true)
+}
+
 /// Resolve the project's main file. `opened_abs` is the absolute
 /// path of the currently opened file (may be non-main), for the magic
 /// comment step; one outside the root is not read.
@@ -155,29 +177,43 @@ pub fn given_or_resolved(
     }
 }
 
+/// Whether the disk says that no file is at `path`. One that cannot be looked
+/// at is not missing.
+fn is_missing(path: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::metadata(path) {
+        Ok(found) => !found.is_file(),
+        Err(e) => matches!(e.kind(), NotFound | NotADirectory),
+    }
+}
+
 fn resolve_with(root: &Path, assoc_rel: Option<&str>, opened_abs: Option<&str>) -> MainResolution {
-    // 1) explicit association
-    if let Some(rel) = assoc_rel.filter(|r| !r.trim().is_empty()) {
+    // 1) explicit association, while its file is there
+    if let Some(rel) = assoc_rel.filter(|r| !r.trim().is_empty())
+        && let chosen = clean(&root.join(rel))
+        && !is_missing(&chosen)
+    {
         return MainResolution {
-            main: Some(own_path(root, &root.join(rel))),
+            main: Some(own_path(root, &chosen)),
             source: MainSource::Config,
             candidates: Vec::new(),
         };
     }
 
-    // 2) magic comment in the opened file
+    // 2) magic comment in the opened file, while the file it names is there
     if let Some(opened) = opened_abs
         && let Ok(own) = crate::fs::inside(root, Path::new(opened))
         && let Ok(content) = std::fs::read_to_string(own)
         && let Some(magic) = parse_magic_comment(&content)
-    {
-        let base = Path::new(opened)
+        && let base = Path::new(opened)
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| root.to_path_buf());
+            .unwrap_or(root)
+        && let named = clean(&base.join(magic))
+        && !is_missing(&named)
+    {
         return MainResolution {
-            main: Some(own_path(root, &base.join(&magic))),
+            main: Some(own_path(root, &named)),
             source: MainSource::Magic,
             candidates: Vec::new(),
         };
@@ -305,6 +341,11 @@ mod tests {
             Some(&outside.join("notes.txt").to_string_lossy()),
         );
         assert_eq!(r.source, MainSource::Scan);
+        // One that names a file that is gone names none.
+        std::fs::remove_file(root.join("main.tex")).unwrap();
+        let ch = root.join("sub/ch.tex").to_string_lossy().to_string();
+        let r = resolve_with(&root, None, Some(&ch));
+        assert_eq!((r.source, r.main), (MainSource::Single, Some(ch)));
     }
 
     #[test]
@@ -382,10 +423,41 @@ mod tests {
         }
         assert_eq!(main_rel(p), None);
         assert!(given_or_resolved(p, None).is_err());
-        // The one the author set wins, and an empty one is not taken.
+        // The one the author set wins while it is there, and an empty one is
+        // not taken.
         assert!(set_association(p, Utf8UnixPath::new("  ")).is_err());
         set_association(p, Utf8UnixPath::new("ch/set.tex")).unwrap();
+        assert_eq!(main_rel(p), None);
+        let set = root.join("ch/set.tex");
+        std::fs::create_dir(root.join("ch")).unwrap();
+        std::fs::write(&set, "").unwrap();
+        std::fs::write(root.join("a.tex"), MAIN).unwrap();
         assert_eq!(main_rel(p).unwrap(), "ch/set.tex");
+        // One in a folder that cannot be entered is not missing.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let lock = |mode| {
+                let mode = PermissionsExt::from_mode(mode);
+                std::fs::set_permissions(root.join("ch"), mode).unwrap();
+            };
+            lock(0o000);
+            let locked = main_rel(p);
+            lock(0o755);
+            assert_eq!(locked.unwrap(), "ch/set.tex");
+        }
+        // Deleted, the scan finds another, until it is back.
+        std::fs::remove_file(&set).unwrap();
+        assert_eq!(main_rel(p).unwrap(), "a.tex");
+        std::fs::write(&set, "").unwrap();
+        assert_eq!(main_rel(p).unwrap(), "ch/set.tex");
+        // It follows a rename of its folder, and none that makes it another
+        // kind of file.
+        let rel = Utf8UnixPath::new;
+        assert!(!follow_rename(p, rel("ch/set.tex"), rel("ch/set.bak")).unwrap());
+        std::fs::rename(root.join("ch"), root.join("body")).unwrap();
+        assert!(follow_rename(p, rel("ch"), rel("body")).unwrap());
+        assert_eq!(main_rel(p).unwrap(), "body/set.tex");
         // One that is a link is the file it leads to.
         #[cfg(unix)]
         {
