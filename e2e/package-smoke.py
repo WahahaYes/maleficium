@@ -169,7 +169,11 @@ def close_window(app):
     """Close the window of the process `app` as a user would. macOS has no way in from
     outside without a permission, so there the app is told to end."""
     if platform.system() == "Linux":
-        run(["wmctrl", "-c", "Maleficium"])
+        for _ in range(20):  # the window manager may not know a new one yet
+            if subprocess.run(["wmctrl", "-c", "Maleficium"]).returncode == 0:
+                return
+            time.sleep(0.5)
+        raise RuntimeError("no window to close")
     elif platform.system() == "Windows":
         import ctypes
         from ctypes import wintypes
@@ -278,14 +282,35 @@ def shared_session(name, app, env=None):
                 return now
             time.sleep(0.5)
 
+    def kept(info):
+        """Whether an agent could start no app since Windows keeps it in a job, as a
+        CI runner does with all it starts."""
+        return platform.system() == "Windows" and "its job keeps it" in (info["reason"] or "")
+
+    def start_by_agent():
+        """An agent that finds no app open and starts one, and its session's info. Where
+        a job keeps it, the app is started for it."""
+        agent = connect()
+        info = session(agent)
+        if kept(info):
+            say("a job keeps the agent's app, so it is started here")
+            agent.close()
+            before = sessions()
+            background = start(app + ["--background"])
+            while sessions() == before:
+                app_lives(background)
+                time.sleep(0.2)
+            agent = connect()
+            info = session(agent)
+        expect(info["mode"] == "window" and [c["kind"] for c in info["clients"]] == ["agent"], info)
+        return agent, info
+
     def app_lives(window):
         expect(window.poll() is None, "the app ended with code %s" % window.returncode)
 
     try:
         with step(1, "an agent starts the app, which ends after it", 240):
-            agent = connect()
-            info = session(agent)
-            expect(info["mode"] == "window", info)
+            agent, info = start_by_agent()
             compile_page(agent, paper)
             agent.close()
             ends(info["pid"])
@@ -340,8 +365,7 @@ def shared_session(name, app, env=None):
                 expect(code == 0, "the app ended with code %s" % code)
 
         with step(7, "a launch opens the window of an app that an agent started", 60):
-            agent = connect()
-            info = windows(agent, 0)
+            agent, info = start_by_agent()
             job = start_loop(agent, dir)
             code = start(app).wait()
             expect(code == 0, "exit code %s" % code)
@@ -354,23 +378,25 @@ def shared_session(name, app, env=None):
             rec = tool(agent, "paper", action="poll", job=job, waitMs=0)
             expect(not rec["outcome"], "the agent's compile ended with the window: %s" % rec)
 
-        if platform.system() != "Darwin":  # where the window is still open
-            with step(8, "an updated app with no window makes way once its jobs end", 60):
-                old = app[0] + ".old"
-                os.rename(app[0], old)  # which a running program allows on Windows too
-                shutil.copyfile(old, app[0])
-                shutil.copymode(old, app[0])
-                time.sleep(7)  # longer than it takes the app to notice
-                expect(info["pid"] in processes(), "the app ended under a running compile")
-                tool(agent, "paper", action="cancel", job=job)
+        with step(8, "an updated app with no window makes way once its jobs end", 90):
+            if platform.system() == "Darwin":  # where the window is still open
+                os.kill(info["pid"], signal.SIGTERM)
                 ends(info["pid"])
-                os.remove(old)
-                now = session(agent)
-                expect(now["mode"] == "window" and now["pid"] != info["pid"], now)
-                info = now
-        agent.close()
-        if platform.system() == "Darwin":
-            os.kill(info["pid"], signal.SIGTERM)
+                agent.close()
+                agent, info = start_by_agent()
+                job = start_loop(agent, dir)
+            old = app[0] + ".old"  # an agent's --mcp still runs from it
+            os.rename(app[0], old)
+            shutil.copyfile(old, app[0])
+            shutil.copymode(old, app[0])
+            time.sleep(7)  # longer than it takes the app to notice
+            expect(info["pid"] in processes(), "the app ended under a running compile")
+            tool(agent, "paper", action="cancel", job=job)
+            ends(info["pid"])
+            now = session(agent)
+            expect(now["pid"] != info["pid"] and (now["mode"] == "window" or kept(now)), now)
+            info = now
+            agent.close()
 
         if platform.system() == "Linux":  # where a variable takes the display away
             with step(9, "a killed private session takes its engine along", 60):
