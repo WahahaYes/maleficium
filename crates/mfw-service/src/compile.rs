@@ -1258,10 +1258,8 @@ mod tests {
     fn poll_until(cx: &Service, job: &str, done: impl Fn(&JobRecord) -> bool) -> JobRecord {
         let t0 = std::time::Instant::now();
         let mut rec = poll(cx, job, 0, 50).unwrap();
-        while !done(&rec)
-            && rec.outcome.is_none()
-            && t0.elapsed() < std::time::Duration::from_secs(30)
-        {
+        while !done(&rec) && rec.outcome.is_none() {
+            assert!(t0.elapsed().as_secs() < 30, "it never came: {rec:?}");
             rec = poll(cx, job, 20, 50).unwrap();
         }
         rec
