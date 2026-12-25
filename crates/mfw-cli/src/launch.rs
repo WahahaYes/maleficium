@@ -8,7 +8,7 @@ use mfw_project::Dirs;
 use mfw_project::endpoint::{self, Bound, Endpoint};
 use tokio::io::AsyncWriteExt;
 
-use crate::host::{HELLO, Hello, Host, LONGEST_LINE, OK, SHOW, Show};
+use crate::host::{HELLO, Hello, Host, LONGEST_LINE, OK, SHOW, Show, is_token};
 
 /// How long a launch, or an agent, waits for an app that holds the endpoint to
 /// answer.
@@ -64,13 +64,37 @@ pub(crate) async fn hello(endpoint: &Endpoint) -> io::Result<Hello> {
 
 /// Has the host show its window.
 async fn show(endpoint: &Endpoint) -> io::Result<()> {
-    hello(endpoint).await?;
-    let line = format!("{SHOW} {}", serde_json::to_string(&Show { token: None })?);
+    allow_focus(&hello(endpoint).await?);
+    let show = Show {
+        token: token(|name| std::env::var(name).ok()),
+    };
+    let line = format!("{SHOW} {}", serde_json::to_string(&show)?);
     match ask(endpoint, &line).await?.as_str() {
         OK => Ok(()),
         _ => Err(io::ErrorKind::InvalidData.into()),
     }
 }
+
+/// What the desktop gave this launch to take the focus with: on Wayland an
+/// activation token, on X11 a startup id.
+fn token(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let given = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
+    let mut given = given.iter().filter_map(|name| var(name));
+    given.find(|token| is_token(token))
+}
+
+/// Lets the host take the focus. Windows gives that right to the program in
+/// front and to one it started, as this launch is. The window's taskbar button
+/// flashes when it is refused.
+#[cfg(windows)]
+fn allow_focus(host: &Hello) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+    // SAFETY: takes a number and no pointer.
+    unsafe { AllowSetForegroundWindow(host.pid) };
+}
+
+#[cfg(not(windows))]
+fn allow_focus(_: &Hello) {}
 
 /// The host's reply to a control line, on a connection of its own.
 async fn ask(endpoint: &Endpoint, line: &str) -> io::Result<String> {
@@ -78,4 +102,26 @@ async fn ask(endpoint: &Endpoint, line: &str) -> io::Result<String> {
     stream.write_all(format!("{line}\n").as_bytes()).await?;
     stream.flush().await?;
     Ok(endpoint::read_first_line(stream, LONGEST_LINE).await?.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_launch_passes_on_the_token_it_was_given() {
+        for (activation, startup, passed) in [
+            (Some("wayland"), Some("x11"), Some("wayland")),
+            (Some(""), Some("x11"), Some("x11")),
+            (None, Some("x11"), Some("x11")),
+            (None, None, None),
+        ] {
+            let var = |name: &str| match name {
+                "XDG_ACTIVATION_TOKEN" => activation.map(str::to_owned),
+                "DESKTOP_STARTUP_ID" => startup.map(str::to_owned),
+                _ => None,
+            };
+            assert_eq!(token(var).as_deref(), passed);
+        }
+    }
 }

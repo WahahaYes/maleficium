@@ -59,9 +59,20 @@ pub fn run(config: ServiceConfig, host: std::io::Result<Host>) -> anyhow::Result
     });
     let app = builder.build(context())?;
     let handle = app.handle().clone();
-    let hosting = host.serve(service, move |_| window::show_main(&handle));
+    let hosting = host.serve(service, move |asked| {
+        window::show_main(&handle, asked.token)
+    });
     let mut hosting = Some(hosting);
-    app.run(move |_, event| {
+    app.run(move |_app, event| {
+        // The Dock and Finder focus the app, but leave a minimized window so.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } = event
+        {
+            window::show_main(_app, None);
+        }
         // The window closed, Quit, or a restart that was requested.
         if let tauri::RunEvent::Exit = event
             && let Some(hosting) = hosting.take()
