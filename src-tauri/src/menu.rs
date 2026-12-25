@@ -25,7 +25,7 @@ pub fn with_quit<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         })
         .on_menu_event(|app, event| {
             if event.id() == QUIT
-                && let Some(window) = app.get_webview_window("main")
+                && let Some(window) = app.get_webview_window(crate::window::MAIN)
                 && let Err(e) = window.close()
             {
                 eprintln!("cannot close the window: {e}");

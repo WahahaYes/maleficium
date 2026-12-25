@@ -863,7 +863,8 @@ mod tests {
     }
 
     /// Once the engine is replaced no compile runs. The clients hear of it
-    /// once, and one that comes later is told.
+    /// once, and one that comes later is told. An engine that is only missing
+    /// is no update: a compile says that it cannot start it.
     #[test]
     fn a_replaced_engine_makes_the_session_stale() {
         let dir = &folder("session-updated");
@@ -879,6 +880,21 @@ mod tests {
         let id = open(&window, dir).root_id;
         assert_eq!(cx.stale(), None);
         assert!(!info(cx).unwrap().updated);
+
+        let away = dir.join("engine.away");
+        std::fs::rename(&engine, &away).unwrap();
+        let Response::CompileStart(started) = call(&window, "compileStart", json!({"rootId": id}))
+        else {
+            panic!("another operation answered");
+        };
+        let failed = json!({"job": started.job, "waitMs": 60_000});
+        let Response::JobPoll(record) = call(&window, "jobPoll", failed) else {
+            panic!("another operation answered");
+        };
+        let why = serde_json::to_string(&record.outcome).unwrap();
+        assert!(why.contains("cannot start"), "{why}");
+        assert!(!info(cx).unwrap().updated);
+        std::fs::rename(&away, &engine).unwrap();
 
         let new = dir.join("engine.new");
         // Longer by a byte: a copy keeps the modification time on Windows.
@@ -901,6 +917,67 @@ mod tests {
             })
             .collect();
         assert_eq!(heard, [engine]);
+    }
+
+    /// What a client asks right after a write of the service sees it, before the
+    /// watcher tells of it.
+    #[test]
+    fn a_read_right_after_a_write_sees_it() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let dir = &folder("session-own-writes");
+        std::fs::write(dir.join("main.tex"), "\\ref{old}").unwrap();
+        let by = &cx.attach(ClientKind::Agent, "agent");
+        let id = open(by, dir).root_id;
+        last_change(cx, id).expect("it is watched");
+        // The keys that main.tex refers to, and the files.
+        let seen = || {
+            let main = json!({"rootId": id, "mainRel": "main.tex"});
+            let Response::LabelsRefs(found) = call(by, "labelsRefs", main) else {
+                panic!("no references");
+            };
+            let p = &cx.project(id).unwrap();
+            let files = |l: &live::Live| l.index.iter().map(|f| f.rel.to_string()).collect();
+            let files: Vec<String> = live::with(p, cx.indexes(), files).unwrap();
+            let refs: Vec<_> = found.refs.into_iter().map(|r| r.key).collect();
+            format!("{} in {}", refs.join(" "), files.join(" "))
+        };
+        assert_eq!(seen(), "old in main.tex");
+        let mut after = Vec::new();
+        let mut run = |op: &str, mut params: serde_json::Value| {
+            params["rootId"] = json!(id);
+            let answer = call(by, op, params);
+            after.push(format!("{op}: {}", seen()));
+            answer
+        };
+        let save = json!({"rel": "main.tex", "text": "\\ref{newer}", "base": "\\ref{old}"});
+        run("fileSave", save);
+        run(
+            "fileSave",
+            json!({"rel": "a.tex", "text": "a", "base": null}),
+        );
+        run("fileRename", json!({"oldRel": "a.tex", "newRel": "b.tex"}));
+        let trash = json!({"rel": "b.tex", "confirm": "b.tex"});
+        let Response::FileTrash(trashed) = run("fileTrash", trash) else {
+            panic!("no token");
+        };
+        run("fileUndoTrash", json!({"token": trashed.token}));
+        run("packageAddInteractive", json!({"mainRel": "main.tex"}));
+        let restore = json!({"rootId": id, "rel": "main.tex", "rev": "1"});
+        let restore = json!({"op": "historyRestore", "params": restore});
+        by.blob(serde_json::from_value(restore).unwrap()).unwrap();
+        after.push(format!("historyRestore: {}", seen()));
+        assert_eq!(
+            after,
+            [
+                "fileSave: newer in main.tex",
+                "fileSave: newer in a.tex main.tex",
+                "fileRename: newer in b.tex main.tex",
+                "fileTrash: newer in main.tex",
+                "fileUndoTrash: newer in b.tex main.tex",
+                "packageAddInteractive: newer in b.tex main.tex maleficium-interactive.sty",
+                "historyRestore: old in b.tex main.tex maleficium-interactive.sty",
+            ]
+        );
     }
 
     #[test]

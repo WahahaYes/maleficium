@@ -6,20 +6,27 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use mfw_project::Dirs;
 use mfw_project::engine::EngineCfg;
 use mfw_service::log::{self, LogSink};
-use mfw_service::session::SessionMode;
 use mfw_service::{Service, ServiceConfig};
 
 mod dirs;
 mod export;
+pub mod host;
+pub mod launch;
 mod mcp;
+mod pipe;
+
+use host::Host;
+use launch::HandOff;
 
 /// Which binary called [`run`].
 #[derive(Debug, Clone, Copy)]
 pub enum Entry {
-    /// `maleficium`, the desktop app, with what runs its window.
-    App(fn(ServiceConfig) -> anyhow::Result<()>),
+    /// `maleficium`, the desktop app, with what runs its window as the host, or
+    /// says why this process cannot be it.
+    App(fn(ServiceConfig, io::Result<Host>) -> anyhow::Result<()>),
     /// `maleficium-cli`, the command-line binary with no Tauri.
     Cli,
 }
@@ -70,10 +77,16 @@ struct Options {
 }
 
 impl Options {
+    fn dirs(&self) -> Dirs {
+        dirs::resolve(self.data_dir.as_deref())
+    }
+
     /// The environment's config with these options over it, its panics logged.
-    fn session(self, mode: SessionMode) -> ServiceConfig {
+    /// A launch that shows the open window never calls it, and leaves the log
+    /// alone.
+    fn session(self, hosted: bool) -> ServiceConfig {
         let env = EngineCfg::from_env();
-        let dirs = dirs::resolve(self.data_dir.as_deref());
+        let dirs = self.dirs();
         let path = log::file(&dirs);
         log::install_panic_hook(path.clone());
         ServiceConfig {
@@ -83,8 +96,7 @@ impl Options {
                 dumps: self.dumps.or(env.dumps),
                 precheck: None,
             },
-            mode,
-            hosted: false,
+            hosted,
             log: LogSink::File { path },
         }
     }
@@ -135,6 +147,13 @@ fn parse(args: Vec<OsString>) -> Result<(Mode, Options), String> {
     }
 }
 
+/// What the endpoint and MCP run in.
+fn runtime() -> io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+}
+
 /// Runs the mode `args` (argv without the program name) names. Exit codes:
 /// 0 success, 1 failure, 2 usage error, 3 export warnings with
 /// `--deny-warnings`.
@@ -163,16 +182,22 @@ fn dispatch(
     };
     let refused = match (parse(args), entry) {
         (Ok((Mode::Window, options)), Entry::App(window)) => {
-            window(options.session(SessionMode::Window))?;
+            let host = match launch::hand_off(&options.dirs(), launch::PATIENCE) {
+                Ok(HandOff::Shown) => return Ok(ExitCode::SUCCESS),
+                Ok(HandOff::BecomeHost(host)) => Ok(host),
+                Err(why) => Err(why),
+            };
+            window(options.session(true), host)?;
             return Ok(ExitCode::SUCCESS);
         }
         (Ok((Mode::Window, _)), Entry::Cli) => "no mode given".to_owned(),
-        (Ok((Mode::Mcp, options)), _) => {
-            mcp::serve_stdio(&Service::new(options.session(SessionMode::Private)))?;
+        (Ok((Mode::Mcp, options)), entry) => {
+            let app = matches!(entry, Entry::App(_)).then(|| options.dirs());
+            pipe::serve_stdio(app, || Service::new(options.session(false)))?;
             return Ok(ExitCode::SUCCESS);
         }
         (Ok((Mode::Export(args), options)), _) => {
-            return export::export_cli(args.iter(), options.session(SessionMode::Private));
+            return export::export_cli(args.iter(), options.session(false));
         }
         (Ok((Mode::Version, _)), _) => {
             writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?;
@@ -196,7 +221,7 @@ mod tests {
     fn app(line: &str) -> (ExitCode, String, String) {
         let args = line.split_whitespace().map(OsString::from).collect();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let window = Entry::App(|_| anyhow::bail!("the window opened"));
+        let window = Entry::App(|_, _| anyhow::bail!("the window opened"));
         let code = dispatch(args, window, &mut out, &mut err).expect("no window");
         (
             code,
@@ -228,8 +253,9 @@ mod tests {
 
     #[test]
     fn the_window_opens_on_the_options() {
-        let window = Entry::App(|config| {
-            assert_eq!(config.mode, SessionMode::Window);
+        let window = Entry::App(|config, host| {
+            assert!(host.is_ok());
+            assert!(config.hosted);
             assert!(config.dirs.data().ends_with("window/D"));
             assert!(config.engine.exe.is_some_and(|p| p.ends_with("E")));
             assert!(config.engine.dumps.is_some_and(|p| p.ends_with("U")));
@@ -239,10 +265,16 @@ mod tests {
         let mut args = ["--engine", "E", "--dumps", "U", "--data-dir"]
             .map(OsString::from)
             .to_vec();
-        args.push(data.into());
+        args.push(data.clone().into());
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = dispatch(args, window, &mut out, &mut err).expect("the window opens");
         assert_eq!((code, out, err), (ExitCode::SUCCESS, vec![], vec![]));
+        #[cfg(unix)]
+        {
+            let endpoint = mfw_project::endpoint::path(&Dirs::under(&data)).expect("an endpoint");
+            let lock = PathBuf::from(endpoint.to_string()).with_extension("lock");
+            std::fs::remove_file(lock).expect("the endpoint's lock file");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # MCP server
 
-Maleficium includes a local [MCP](https://modelcontextprotocol.io) server that speaks over stdio. It is the app binary with `--mcp`. It runs only when your agent starts it. [PRIVACY.md](../PRIVACY.md) covers what it reads, writes, and sends.
+Maleficium includes a local [MCP](https://modelcontextprotocol.io) server that speaks over stdio. It is the app binary with `--mcp`. It runs only when your agent starts it, and with the app open it works in the app's session. [PRIVACY.md](../PRIVACY.md) covers what it reads, writes, and sends.
 
 ## The command
 
@@ -73,7 +73,15 @@ The server uses the same core as the editor. It has 11 tools, and each takes an 
 
 A session starts with `session` `grant`, which returns the `rootId` that the other tools take. The id still works in later sessions. A compile, a `bundle` and a `preview` run as jobs: the tool returns a `job` at once, and `paper` `poll` waits up to 60 seconds for it to finish.
 
-Agents write text with their own file tools. While the app is open, its preview reloads whenever the agent compiles.
+Agents write text with their own file tools.
+
+### With the app open
+
+An agent that says its first message while the app is open, on the same data folder, works in the app's session. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then says `mode: window`. The engine is the app's, whatever `--engine` and `--dumps` say.
+
+With no app open, or none that answers within 10 seconds, the agent has a private session in its own process, and `info` says `mode: private`. When an app is there but cannot be joined, the reason is on stderr. An agent in a private session joins an app opened later only when its client reconnects.
+
+When the app closes, each call still waiting for an answer gets the error `-32000`, "Maleficium closed; retry", unless the app answered it while it closed. The agent goes on in a private session: its `rootId`s still work, but the app's jobs, replace previews and session log are gone.
 
 ### What it may reach
 
@@ -84,7 +92,7 @@ An agent can open any folder your account can read. File, search and replace cal
 - **In an open project:** `replace` `apply` writes the changes it previewed, in the files the preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. Undoing a replace puts the old text back over later edits too, and what it writes over is in the file's **File History**. `add_interactive_package` adds one file and never replaces one.
 - **Where the agent says, another project included:** `scaffold` `create` makes a folder, and is refused when that folder already holds something. `export_write` can write anywhere outside the project it exports, and replaces a file or an earlier export only when the agent passes `overwrite`. A file it writes is named `.pdf`, `.zip` or `.html`, by what it holds, and it never writes over the compiled PDF. Its `preview` writes to the app's own folder and can open your browser.
 - **Where the paper says:** a compile writes the files the paper names.
-- **Not offered:** saving and renaming files, the revision history, the app's settings and its unsaved text.
+- **Not offered:** saving and renaming files, the revision history, the app's settings, and changing the text you have not saved. In the app's session `structure`, `search` and a replace's `preview` read that text in place of the file's, a compile and `file` `read` do not, and a replace is refused in a file that has some.
 
 Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `paper`, `replace` and `export_write` are marked destructive, `paper` because of the files a compile may write. `paper` and `export_write` are marked as reaching the network: a compile may download TeX packages, and a `preview` shown in the browser runs widgets that may load from any site.
 

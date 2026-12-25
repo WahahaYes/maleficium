@@ -171,10 +171,15 @@ fn a_replaced_engine_gives_updated_and_spawns_nothing() {
     let dir = scratch("updated");
     let engine = dir.join(format!("engine{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(FAKE, &engine).unwrap();
-    let identity = Identity::record(&[&engine]);
-    assert_eq!(identity.changed(), None);
-    // An install renames a new file over the old one.
     let next = dir.join("next");
+    let identity = Identity::record(&[&engine, &next]);
+    assert_eq!(identity.changed(), None);
+    // One that is away for a moment, or was not there yet, is not replaced.
+    let away = dir.join("away");
+    std::fs::rename(&engine, &away).unwrap();
+    assert_eq!(identity.changed(), None);
+    std::fs::rename(&away, &engine).unwrap();
+    // An install renames a new file over the old one.
     std::fs::copy(FAKE, &next).unwrap();
     std::fs::OpenOptions::new()
         .write(true)
@@ -182,6 +187,7 @@ fn a_replaced_engine_gives_updated_and_spawns_nothing() {
         .unwrap()
         .set_len(std::fs::metadata(FAKE).unwrap().len() + 1)
         .unwrap();
+    assert_eq!(identity.changed(), None);
     std::fs::rename(&next, &engine).unwrap();
     let mut spec = spec(&dir, &engine, r#"[{"out": "ran"}]"#);
     spec.precheck = Some(Arc::new(move || identity.changed()));
