@@ -342,9 +342,10 @@ fn process_batch(
     // Collapse the burst to the latest change per path (order: first seen).
     let mut order: Vec<String> = Vec::new();
     let mut kinds: HashMap<String, WatchChange> = HashMap::new();
-    // Folders that changed only in what they hold, which has its own events. The
-    // index still looks at them, but they are not shown.
-    let mut folders: Vec<String> = Vec::new();
+    // Folders that changed only in what they hold, which has its own events, and
+    // files that changed only in their permissions or times. The index still
+    // looks at them, but they are not shown.
+    let mut quiet: Vec<String> = Vec::new();
     let mut note = |rel: String, change: WatchChange| {
         if !kinds.contains_key(&rel) {
             order.push(rel.clone());
@@ -376,10 +377,12 @@ fn process_batch(
         };
         let renames = matches!(ev.kind, EventKind::Modify(ModifyKind::Name(_)));
         let modifies = matches!(ev.kind, EventKind::Modify(_)) && !renames;
+        let same_text = matches!(ev.kind, EventKind::Modify(ModifyKind::Metadata(_)));
         for rel in ev.paths.iter().filter_map(|p| live::rel_of(root, p)) {
             let is_dir = |m: std::fs::Metadata| m.is_dir();
-            if modifies && root.join(&rel).symlink_metadata().is_ok_and(is_dir) {
-                folders.push(rel);
+            let folder = || root.join(&rel).symlink_metadata().is_ok_and(is_dir);
+            if same_text || modifies && folder() {
+                quiet.push(rel);
                 continue;
             }
             // A lone rename side still reads as what it is: a source that
@@ -392,13 +395,13 @@ fn process_batch(
             note(rel, change);
         }
     }
-    if order.is_empty() && folders.is_empty() {
+    if order.is_empty() && quiet.is_empty() {
         return missed;
     }
     // Every change, hidden ones included, is what the disk now holds.
     let abs: Vec<String> = order
         .iter()
-        .chain(&folders)
+        .chain(&quiet)
         .map(|rel| root.join(rel).to_string_lossy().into_owned())
         .collect();
     if let Err(e) = live::touch(p, indexes, &abs) {

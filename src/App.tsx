@@ -194,6 +194,7 @@ export default function App({
   const { lastReplace, runSearch, runPreview, runApply, undoReplace } = useProjectReplace({
     mainFile,
     syncOverlays,
+    checkExternal,
   });
   const {
     currentLine,
