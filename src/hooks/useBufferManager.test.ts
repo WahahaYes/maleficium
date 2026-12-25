@@ -1,30 +1,53 @@
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
+type CloseHandler = (event: { preventDefault: () => void }) => Promise<void>;
+const page = vi.hoisted(() => ({ onClose: null as CloseHandler | null }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({
+    onCloseRequested: async (handler: CloseHandler) => {
+      page.onClose = handler;
+    },
+  }),
+}));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
 
 import { invoke } from '@tauri-apps/api/core';
-import { useBufferManager } from './useBufferManager';
+import { message } from '@tauri-apps/plugin-dialog';
+import { saveAll, useBufferManager } from './useBufferManager';
 import { bindProjectRoot } from '../lib/fs-provider';
+import { saveBeforeQuit } from '../lib/quit.tauri';
 import { workspace } from '../lib/workspace';
 
-it('closing writes the unsaved text of every file, showing or not, and keeps one that cannot be saved', async () => {
-  const disk = new Map<string, string>();
-  const locked = new Set<string>();
+const disk = new Map<string, string>();
+const locked = new Set<string>();
+/** Runs as a file is written. */
+let duringSave: (rel: string) => void;
+
+beforeEach(() => {
+  disk.clear();
+  locked.clear();
+  duringSave = () => {};
   vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
     const { req } = args as { req: { op: string; params: { rel: string; text: string } } };
     if (locked.has(req.params.rel)) throw 'write failed';
+    duringSave(req.params.rel);
     disk.set(req.params.rel, req.params.text);
     return { op: req.op, result: { status: 'unchanged' } };
   });
   bindProjectRoot('p1', '/p');
-  // As after a replace in open files: every one has unsaved text, d.tex shows.
-  const open = () => {
-    for (const f of ['a', 'b', 'c', 'd']) {
-      workspace.openBuffer(`/p/${f}.tex`, 'old');
-      workspace.setText(`/p/${f}.tex`, `new ${f}`);
-    }
-  };
-  const left = () => [...workspace.get().buffers.keys()];
+});
+
+// As after a replace in open files: every one has unsaved text, d.tex shows.
+const open = () => {
+  for (const f of ['a', 'b', 'c', 'd']) {
+    workspace.openBuffer(`/p/${f}.tex`, 'old');
+    workspace.setText(`/p/${f}.tex`, `new ${f}`);
+  }
+};
+const left = () => [...workspace.get().buffers.keys()];
+
+it('closing writes the unsaved text of every file, showing or not, and keeps one that cannot be saved', async () => {
   // It holds no React state, so its handlers are driven directly.
   const { handleCloseBuffer, handleCloseOthers, handleCloseAll } = useBufferManager();
 
@@ -53,4 +76,59 @@ it('closing writes the unsaved text of every file, showing or not, and keeps one
     'c.tex': 'new c',
     'd.tex': 'new d',
   });
+});
+
+it('quitting saves every file and closes none, and asks when one cannot be saved', async () => {
+  saveBeforeQuit(saveAll);
+  /** Ask the window to close; whether it does. */
+  const quit = async () => {
+    const preventDefault = vi.fn();
+    await page.onClose?.({ preventDefault });
+    return preventDefault.mock.calls.length === 0;
+  };
+  const texts = () => Object.fromEntries(disk);
+  const saved = { 'a.tex': 'new a', 'b.tex': 'new b', 'c.tex': 'new c', 'd.tex': 'new d' };
+
+  open();
+  workspace.openBuffer('/p/clean.tex', 'old');
+  workspace.activate('/p/d.tex');
+  const opened = left();
+  // Typing goes on as d.tex is written, and a second request comes in.
+  let again: Promise<boolean> | undefined;
+  duringSave = (rel) => {
+    if (rel !== 'd.tex' || again) return;
+    workspace.edit('new d, and more');
+    again = quit();
+  };
+  expect(await quit()).toBe(true);
+  expect(await again).toBe(false);
+  expect(texts()).toEqual({ ...saved, 'd.tex': 'new d, and more' });
+  expect(left()).toEqual(opened);
+  expect(message).not.toHaveBeenCalled();
+
+  // One file that cannot be saved does not cost the others.
+  disk.clear();
+  locked.add('b.tex');
+  for (const f of ['a', 'b', 'd']) workspace.setText(`/p/${f}.tex`, 'newest');
+  const answers = [
+    ['Stay', false],
+    ['Cancel', false],
+    ['Quit Without Saving', true],
+  ] as const;
+  for (const [answer, quits] of answers) {
+    vi.mocked(message).mockResolvedValueOnce(answer);
+    expect(await quit()).toBe(quits);
+    expect(vi.mocked(message).mock.lastCall?.[0]).toContain('/p/b.tex (write failed)');
+    expect(workspace.get().buffers.get('/p/b.tex')).toMatchObject({ value: 'newest', dirty: true });
+  }
+  expect(texts()).toEqual({ 'a.tex': 'newest', 'd.tex': 'newest' });
+  expect(left()).toEqual(opened);
+
+  // An error nobody expected asks too, each time.
+  saveBeforeQuit(() => Promise.reject(new Error('broken')));
+  for (const [answer, quits] of answers) {
+    vi.mocked(message).mockResolvedValueOnce(answer);
+    expect(await quit()).toBe(quits);
+    expect(vi.mocked(message).mock.lastCall?.[0]).toContain('broken');
+  }
 });
