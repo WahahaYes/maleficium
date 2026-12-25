@@ -318,8 +318,10 @@ const proofsOf = (page) =>
       const frame = await (await figure.locator('iframe').elementHandle()).contentFrame();
       let state = [];
       const ok = await until(async () => {
-        const own = await frame.evaluate(() => getComputedStyle(document.body).backgroundColor);
-        state = [await frame.evaluate(isDrawn).catch(() => false), own];
+        // A frame that is still loading cannot answer yet.
+        const ask = (question) => frame.evaluate(question).catch(() => null);
+        const own = await ask(() => getComputedStyle(document.body).backgroundColor);
+        state = [await ask(isDrawn), own];
         return state[0] && own === background;
       }, 15_000);
       check(

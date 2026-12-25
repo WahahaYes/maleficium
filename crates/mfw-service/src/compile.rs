@@ -1416,9 +1416,13 @@ mod tests {
             r#"{"compile": [{"out": "first"}, {"err": "second"}, {"sleep_ms": 1500}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#,
         );
         let job = run(cx, id, 60).job;
-        let live = poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "second"));
+        let live = poll_until(cx, &job, |r| {
+            // Two pipes, so in either order.
+            ["first", "second"]
+                .iter()
+                .all(|&l| r.lines.iter().any(|have| have == l))
+        });
         assert_eq!(live.status(), JobStatus::Running, "{live:?}");
-        assert!(live.lines.iter().any(|l| l == "first"), "{live:?}");
         let rec = poll_until(cx, &job, |_| false).compiled();
         assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
         let last = last_outcome(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
