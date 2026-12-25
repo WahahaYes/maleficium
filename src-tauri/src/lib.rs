@@ -3,6 +3,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::PageLoadEvent;
 
 mod article;
+mod closing;
 mod commands;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -22,8 +23,10 @@ pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
             commands::api::call,
             commands::api::blob,
             commands::api::subscribe,
-            article::article_open
+            article::article_open,
+            closing::close_heard
         ])
+        .on_window_event(closing::on_window_event)
         .setup(move |app| {
             window::open_main(app.handle(), &dirs)?;
             Ok(())
