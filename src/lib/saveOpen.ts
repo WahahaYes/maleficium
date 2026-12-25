@@ -22,6 +22,29 @@ export function inTurn<T>(path: string, work: () => Promise<T>): Promise<T> {
   return turn;
 }
 
+/** The replaces, renames and deletes that run. */
+const changes = new Set<Promise<unknown>>();
+
+/** Run `work`, which changes files and then the documents open on them. */
+export function changeFiles<T>(work: () => Promise<T>): Promise<T> {
+  const change = work().finally(() => changes.delete(change));
+  changes.add(change);
+  return change;
+}
+
+/**
+ * Wait until no change runs, however it ended, and return whether one did. Until
+ * then an open document may still get new text, or a new name.
+ */
+export async function changesEnded(): Promise<boolean> {
+  if (changes.size === 0) return false;
+  const waiting = 'waiting for a replace, rename or delete to finish';
+  workspace.setStatus(waiting);
+  while (changes.size > 0) await Promise.allSettled(changes);
+  if (workspace.get().status === waiting) workspace.setStatus('ready');
+  return true;
+}
+
 /**
  * Save an open document: the text it holds when its turn comes. Returns whether
  * that differs from what was on disk.

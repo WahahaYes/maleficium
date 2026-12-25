@@ -1,3 +1,5 @@
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 type CloseHandler = (event: { preventDefault: () => void }) => Promise<void>;
@@ -11,16 +13,26 @@ vi.mock('@tauri-apps/api/window', () => ({
   }),
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
+vi.mock('./useWorkspace', () => ({
+  useWorkspace: (select: (s: WorkspaceState) => unknown) => select(workspace.get()),
+}));
 
 import { invoke } from '@tauri-apps/api/core';
 import { message } from '@tauri-apps/plugin-dialog';
 import { saveAll, useBufferManager } from './useBufferManager';
-import { bindProjectRoot } from '../lib/fs-provider';
+import { useFileOps } from './useFileOps';
+import { useProjectReplace } from './useProjectReplace';
+import { FileHistory } from '../lib/file-history';
+import { bindProjectRoot, setProviders, type DialogProvider } from '../lib/fs-provider';
+import { desktopFs } from '../lib/fs-provider.tauri';
+import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
 import { SAVES_MS, saveBeforeQuit } from '../lib/quit.tauri';
 import { saveOpen } from '../lib/saveOpen';
-import { workspace } from '../lib/workspace';
+import { workspace, type WorkspaceState } from '../lib/workspace';
 
 const disk = new Map<string, string>();
+/** The text that each save took the disk to hold. */
+const bases = new Map<string, string>();
 const locked = new Set<string>();
 /** Runs as a file is written. */
 let duringSave: (rel: string) => void;
@@ -32,10 +44,17 @@ beforeEach(() => {
   duringSave = () => {};
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
     if (cmd === 'close_heard') return;
-    const { req } = args as { req: { op: string; params: { rel: string; text: string } } };
+    const { req } = args as {
+      req: { op: string; params: { rel: string; text: string; base: string } };
+    };
+    if (req.op === 'fileRead') {
+      if (req.params.rel === 'deleted.tex') throw 'not found';
+      return { op: req.op, result: 'on disk' };
+    }
     if (locked.has(req.params.rel)) throw 'write failed';
     duringSave(req.params.rel);
     disk.set(req.params.rel, req.params.text);
+    bases.set(req.params.rel, req.params.base);
     return { op: req.op, result: { status: 'unchanged' } };
   });
   bindProjectRoot('p1', '/p');
@@ -188,4 +207,98 @@ it('quitting saves every file and closes none, and asks when one cannot be saved
   expect(invoke).toHaveBeenLastCalledWith('close_heard');
   await vi.advanceTimersByTimeAsync(SAVES_MS);
   expect(await stuck).toBe(true);
+});
+
+it('quitting waits for a running replace, rename and delete', async () => {
+  saveBeforeQuit(saveAll);
+  setProviders({ fs: desktopFs, dialog: {} as DialogProvider });
+  workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
+  for (const path of left()) workspace.drop(path);
+  /** Runs `change`, quits while the service has not answered it, then has it answer. */
+  const quitDuring = async (
+    change: () => Promise<unknown>,
+    op: string,
+    result: unknown,
+    during = () => {},
+  ) => {
+    let answer = () => {};
+    const save = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if ((args as { req?: { op: string } } | undefined)?.req?.op !== op) return save?.(cmd, args);
+      await new Promise<void>((resolve) => (answer = resolve));
+      return { op, result };
+    });
+    const changed = change();
+    let quits = false;
+    const quit = page.onClose?.({ preventDefault: vi.fn() }).then(() => (quits = true));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(quits).toBe(false);
+    during();
+    answer();
+    await quit;
+    vi.mocked(invoke).mockImplementation(save!);
+    await changed;
+  };
+
+  let replace: ReturnType<typeof useProjectReplace>['runApply'];
+  setProjectIndex({
+    replaceApply: (rootId, token, keepOpen) =>
+      invoke('call', { req: { op: 'replaceApply', params: { rootId, token, keepOpen } } }).then(
+        (r) => (r as { result: unknown }).result,
+      ),
+  } as ProjectIndexProvider);
+  const checked = vi.fn(async () => {});
+  const Host = () => {
+    const deps = { mainFile: null, syncOverlays: async () => {}, checkExternal: checked };
+    replace = useProjectReplace(deps).runApply;
+    return null;
+  };
+  renderToString(createElement(Host));
+  for (const f of ['a', 'other', 'gone']) workspace.openBuffer(`/p/${f}.tex`, 'old');
+  workspace.setText('/p/other.tex', 'typed');
+  const edits = ['a', 'gone', 'deleted'].map((f) => ({ rel: `${f}.tex`, text: 'replaced' }));
+  const result = { batch: 'b', replacements: 4, written: ['closed.tex'], edits };
+  await quitDuring(
+    () => replace('t'),
+    'replaceApply',
+    result,
+    () => {
+      // What is unsaved does not wait for the replace.
+      expect(disk.get('other.tex')).toBe('typed');
+      // As when the buffer cap closes one; the replace left it to the window.
+      workspace.drop('/p/gone.tex');
+    },
+  );
+  expect(disk.get('a.tex')).toBe('replaced');
+  expect(disk.get('gone.tex')).toBe('replaced');
+  expect(bases.get('gone.tex')).toBe('on disk');
+  expect(disk.has('deleted.tex')).toBe(false);
+  expect(checked).toHaveBeenCalledWith(['/p/closed.tex']);
+
+  // It holds no React state, so its handlers are driven directly.
+  const ops = useFileOps({
+    mainFile: null,
+    trash: new FileHistory(),
+    reloadTree: async () => {},
+    handleSelect: async () => {},
+  });
+  /** Has an autosave of `path` come while `change` runs. */
+  const autosaved = (path: string, change: Promise<void>) => Promise.all([change, saveOpen(path)]);
+  disk.clear();
+  workspace.setText('/p/a.tex', 'typed');
+  const rename = () => autosaved('/p/a.tex', ops.handleRename('/p/a.tex', 'b.tex'));
+  let closed: Promise<string | null> | undefined;
+  await quitDuring(rename, 'fileRename', null, () => {
+    closed = useBufferManager().handleCloseAll();
+  });
+  expect(await closed).toBe(null);
+  expect(left()).toEqual([]);
+  expect([...disk]).toEqual([['b.tex', 'typed']]);
+
+  disk.clear();
+  workspace.openBuffer('/p/b.tex', 'typed');
+  workspace.setText('/p/b.tex', 'typed again');
+  const remove = () => autosaved('/p/b.tex', ops.handleDelete('/p/b.tex'));
+  await quitDuring(remove, 'fileTrash', { token: 't' });
+  expect([...disk]).toEqual([]);
 });

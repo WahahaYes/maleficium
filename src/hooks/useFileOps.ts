@@ -9,6 +9,7 @@ import { createFile, renamePath } from '../lib/files';
 import { moveToTrash, undoTrash } from '../lib/trash';
 import { outputsClean } from '../lib/compile';
 import { sourceFor } from '../lib/preview-bus';
+import { changeFiles, inTurn } from '../lib/saveOpen';
 import type { FileHistory } from '../lib/file-history';
 import { workspace } from '../lib/workspace';
 
@@ -35,8 +36,13 @@ export function useFileOps(deps: UseFileOpsDeps) {
 
   async function handleRename(oldPath: string, newName: string) {
     try {
-      const full = await renamePath(oldPath, newName);
-      workspace.rename(oldPath, full);
+      const rename = async () => {
+        const to = await renamePath(oldPath, newName);
+        workspace.rename(oldPath, to);
+        return to;
+      };
+      // A save that landed after it would write the old file afresh.
+      const full = await changeFiles(() => inTurn(oldPath, rename));
       workspace.setStatus('renamed to ' + full);
       const root = workspace.get().project?.root;
       if (root) await reloadTree(root, false);
@@ -49,10 +55,14 @@ export function useFileOps(deps: UseFileOpsDeps) {
     const { project } = workspace.get();
     if (!project) return;
     const { root, rootId: projectId } = project;
-    const r = await moveToTrash(trash, projectId, root, path);
+    const remove = async () => {
+      const moved = await moveToTrash(trash, projectId, root, path);
+      if (moved.ok) workspace.drop(path);
+      return moved;
+    };
+    const r = await changeFiles(() => inTurn(path, remove));
     if (r.ok) {
       workspace.setStatus(`deleted ${path} (Edit → Undo Delete restores it)`);
-      workspace.drop(path);
       const current = workspace.get().project?.root;
       if (current) await reloadTree(current);
     } else {

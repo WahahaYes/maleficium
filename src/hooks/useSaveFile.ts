@@ -30,6 +30,8 @@ export function useSaveFile({
     if (active.kind !== 'text') return;
     try {
       const changed = await saveOpen(fileName);
+      // Renamed, deleted or closed while it waited for its turn.
+      if (!workspace.get().buffers.has(fileName)) return;
       await refreshRevisionCount(fileName);
       workspace.setStatus('saved ' + fileName);
       if (changed) compileAfterSave(fileName);
@@ -46,6 +48,7 @@ export function useSaveFile({
       if (workspace.get().buffers.get(fileName)?.dirty) {
         saveOpen(fileName)
           .then(async (changed) => {
+            if (!workspace.get().buffers.has(fileName)) return;
             await refreshRevisionCount(fileName);
             if (changed) compileAfterSave(fileName);
             workspace.setStatus('autosaved ' + new Date().toTimeString().slice(0, 8));
