@@ -22,13 +22,13 @@ import { setMainFile } from '../lib/mainFile.tauri';
 import { joinPath } from '../lib/paths';
 import { touched } from '../lib/externalChange';
 import type { Watch } from '../lib/generated/api';
-import { workspace } from '../lib/workspace';
+import { openPaths, workspace } from '../lib/workspace';
 import { changesSeen, hearsSession, useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
 export interface UseProjectTreeDeps {
   setTree: (v: TreeEntry[]) => void;
-  /** Re-check open buffers whose files changed on disk. */
+  /** Check open files that changed on disk. */
   checkExternal: (paths: readonly string[]) => Promise<void>;
   trash: FileHistory;
   resolveMain: (r: string, rootId: string, opened: string | null) => Promise<string | null>;
@@ -78,7 +78,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   );
 
   // What others changed on disk (the window's own writes are left out): the
-  // tree refreshes and the open buffers it touches re-check their files. When
+  // tree refreshes and the open files it touches are checked again. When
   // changes were missed, all of them do, and the watch may be over.
   const changed = useSession((s) => (projectId ? s.get(projectId)?.changed : undefined));
   const missed = useSession((s) => (projectId ? s.get(projectId)?.missed : undefined));
@@ -86,13 +86,14 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     if (!root || !projectId || !(changed?.size || missed)) return;
     changesSeen(projectId);
     const paths = [...(changed ?? [])].map((rel) => joinPath(root, rel));
-    const open = [...workspace.get().buffers.keys()];
+    const open = openPaths(workspace.get());
     void reloadTree(root);
     void checkExternal(missed ? open : touched(open, paths));
     if (missed) {
+      const { project } = workspace.get();
       void projectWatch(projectId).then((watch) => {
-        const { project } = workspace.get();
-        if (project?.rootId !== projectId) return;
+        // One opened again meanwhile has its own answer.
+        if (project?.rootId !== projectId || project !== workspace.get().project) return;
         const watched = isWatched(watch);
         if (watched !== project.watched) workspace.setProject({ ...project, watched });
       });

@@ -75,6 +75,8 @@ fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
 impl Live {
     /// Read one file into the index.
     fn load(&mut self, root: &Path, rel: &str, meta: &std::fs::Metadata) {
+        // First, so that a file read again counts once against the cap.
+        self.forget_bytes(rel);
         let bytes = meta.len();
         let disk = if !mfw_structure::is_text_path(rel) {
             Disk::Listed {
@@ -103,7 +105,6 @@ impl Live {
                 Err(_) => return self.forget(rel),
             }
         };
-        self.forget_bytes(rel);
         if let Disk::Text(t) = &disk {
             self.text_bytes += t.len() as u64;
             self.text_len.insert(rel.to_string(), t.len() as u64);
@@ -176,10 +177,12 @@ impl Live {
         self.built = true;
     }
 
-    /// Re-read the given root-relative paths (files or directories). A file is
-    /// held at its own path only: one reached through a link is read there,
-    /// and one outside the root is not read.
+    /// Re-read the given root-relative paths. A file is read whatever its stamp,
+    /// as two quick writes can leave the same one; a directory has the whole root
+    /// walked. A file is held at its own path only: one reached through a link is
+    /// read there, and one outside the root is not read.
     fn touch(&mut self, root: &Path, rels: &[String]) {
+        let mut folders = false;
         for rel in rels {
             if rel.is_empty() || hidden(rel) {
                 continue;
@@ -194,18 +197,14 @@ impl Live {
                 continue;
             };
             match std::fs::symlink_metadata(root.join(&real)) {
-                Ok(m) if m.is_file() => {
-                    if self.stamps.get(&real) != Some(&stamp_of(&m)) {
-                        self.load(root, &real, &m);
-                    }
-                }
-                Ok(m) if m.is_dir() => {
-                    // A directory appeared or moved in: walk everything once.
-                    self.walk(root);
-                    return;
-                }
+                Ok(m) if m.is_file() => self.load(root, &real, &m),
+                Ok(m) if m.is_dir() => folders = true,
                 _ => self.forget_tree(&real),
             }
+        }
+        // Last: the walk goes by stamps, and the files above are read by now.
+        if folders {
+            self.walk(root);
         }
     }
 
@@ -258,7 +257,7 @@ pub(crate) fn set_watched(indexes: &Indexes, root_id: RootId, watched: bool) {
     l.built = false;
 }
 
-/// Have the next read walk the root: changes to it were missed.
+/// Have the next read walk the root: changes to it were missed, or not told yet.
 pub(crate) fn walk_again(indexes: &Indexes, root_id: RootId) {
     let live = live_of(indexes, root_id);
     live.lock().unwrap_or_else(PoisonError::into_inner).built = false;

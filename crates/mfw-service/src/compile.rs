@@ -806,7 +806,8 @@ pub(crate) fn start_export(
 /// cancelled, else the queued one when it runs the same task of the same main
 /// (a queued job of another is superseded), else queue `new` behind the
 /// running one, else start it on a worker. Returns the job and whether it was
-/// joined. Refused once the session shuts down.
+/// joined. Fails, with the slot as it was, once the session shuts down or when
+/// no worker can start.
 fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> Result<(String, bool), String> {
     let key = new.slot.clone();
     let mut reg = cx.jobs().reg();
@@ -839,10 +840,12 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> Result<(String, boo
     if slot.running.is_some() {
         slot.queued = Some(id.clone());
     } else {
-        slot.running = Some(id.clone());
         let first = new.run(&id, false);
         let cx = cx.clone();
-        std::thread::spawn(move || work(&cx, &key, first));
+        std::thread::Builder::new()
+            .spawn(move || work(&cx, &key, first))
+            .map_err(|e| format!("could not start a thread for {}: {e}", new.main))?;
+        slot.running = Some(id.clone());
     }
     jobs.insert(id.clone(), new);
     drop(reg);
@@ -1552,6 +1555,44 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .unwrap();
         (id, root)
+    }
+
+    /// A start's prechecks see what a client wrote right before it, which the
+    /// project's watcher has not told of yet.
+    #[test]
+    fn prechecks_see_the_files_as_just_written() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let (id, root) = settled(cx, "just-written");
+        let text = "\\usepackage{maleficium-interactive}";
+        std::fs::write(root.join("main.tex"), text).unwrap();
+        // The listing of a bundle without the package.
+        let cache = mfw_project::engine::cache_dir(cx.dirs());
+        let listing = cache.file_name().unwrap().to_str().unwrap();
+        let data = cache.join("bundles/data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join(format!("{listing}.index")), "article.cls 0 1\n").unwrap();
+
+        let by = &cx.attach(ClientKind::Window, "test");
+        let call = |op: &str, mut params: serde_json::Value| {
+            params["rootId"] = serde_json::json!(id);
+            crate::testing::call(by, op, params)
+        };
+        call("fileStat", serde_json::json!({"rel": "main.tex"}));
+        crate::session::last_change(cx, id).expect("it is watched");
+        let missing = || match call("compileStart", serde_json::json!({})) {
+            Response::CompileStart(started) => started.prechecks.len(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(missing(), 1);
+        let main = serde_json::json!({"mainRel": "main.tex"});
+        call("packageAddInteractive", main);
+        assert_eq!(missing(), 0, "added");
+        let sty = "maleficium-interactive.sty";
+        call("fileTrash", serde_json::json!({"rel": sty, "confirm": sty}));
+        assert_eq!(missing(), 1, "deleted");
+        let save = serde_json::json!({"rel": "main.tex", "text": "x", "base": text});
+        call("fileSave", save);
+        assert_eq!(missing(), 0, "no longer asked for");
     }
 
     /// One slot per main: with a watcher and nothing changed, a second
