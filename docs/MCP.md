@@ -87,7 +87,7 @@ Where the app cannot be started, the agent has a private session in its own proc
 
 - There is no display, as on a server or in CI. On Linux, set `DISPLAY` and `WAYLAND_DISPLAY` empty to have none.
 - The system does not let the app outlive the agent's program.
-- The app does not answer within 10 seconds.
+- The app does not start, or does not answer, within 10 seconds.
 
 An agent in a private session joins an app opened later only when its client reconnects.
 

@@ -106,19 +106,22 @@ async fn join(
             Ok(Err(e)) => e,
             Err(_) => io::Error::new(ErrorKind::TimedOut, "it does not answer"),
         };
-        match (&started, failed.kind()) {
-            (None, ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+        let kind = failed.kind();
+        let is_absent = matches!(kind, ErrorKind::NotFound | ErrorKind::ConnectionRefused);
+        match &started {
+            None if is_absent => {
                 let starting = tokio::task::spawn_blocking(start.clone()).await;
                 started = Some(starting.unwrap_or_else(|e| Err(e.to_string())));
                 until = Instant::now() + PATIENCE;
             }
             // That was one more try: a slow launcher, or another agent, may
             // have brought the app after all.
-            (Some(Err(why)), _) => return Err(why.clone()),
+            Some(Err(why)) => return Err(why.clone()),
             // An app that is starting or ending does not answer, or hangs up.
-            (_, kind) if kind != ErrorKind::PermissionDenied && Instant::now() < until => {
+            _ if kind != ErrorKind::PermissionDenied && Instant::now() < until => {
                 tokio::time::sleep(RETRY).await;
             }
+            _ if is_absent => return Err("the app was started but did not come up".to_owned()),
             _ => return Err(format!("cannot join the app: {failed}")),
         }
     }
