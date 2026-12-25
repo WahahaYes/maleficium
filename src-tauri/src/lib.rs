@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use anyhow::Context;
 use closing::Next;
 use mfw_cli::host::Host;
 use mfw_cli::life::{Life, WAIT};
@@ -31,6 +33,9 @@ pub fn run(config: ServiceConfig, host: std::io::Result<Host>, window: bool) -> 
         Err(why) if !window || std::io::stderr().is_terminal() => anyhow::bail!(why),
         Err(why) => return refuse(why),
     };
+    // GTK says why it cannot start, where the event loop would panic.
+    #[cfg(target_os = "linux")]
+    gtk::init().context("cannot open the display")?;
     let service = Service::new(config);
     let life = Life::new(WAIT);
     let builder = tauri::Builder::default()
@@ -58,6 +63,9 @@ pub fn run(config: ServiceConfig, host: std::io::Result<Host>, window: bool) -> 
         });
     #[cfg(target_os = "macos")]
     let builder = menu::with_quit(builder);
+    // An app without a window leaves the focus where it is.
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(window);
     // macOS may end the page's process, and the app loads the page again.
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
