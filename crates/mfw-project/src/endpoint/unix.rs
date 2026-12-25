@@ -13,10 +13,6 @@ use tokio::net::{UnixListener, UnixStream};
 
 use super::{Bound, Stream, refused};
 
-/// What a socket address holds on macOS, its closing NUL included. Linux
-/// holds 4 bytes more.
-const MAX_SOCKET_PATH: usize = 104;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
     dir: PathBuf,
@@ -24,14 +20,8 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    pub(super) fn new(key: &str) -> io::Result<Self> {
-        let endpoint = Self::of_user(key)?;
-        fits(&endpoint.socket())?;
-        Ok(endpoint)
-    }
-
     #[cfg(not(target_os = "macos"))]
-    fn of_user(key: &str) -> io::Result<Self> {
+    pub(super) fn new(key: &str) -> io::Result<Self> {
         Ok(Self {
             dir: format!("/tmp/maleficium-{}", uid()).into(),
             name: key.to_owned(),
@@ -41,7 +31,7 @@ impl Endpoint {
     /// The user's own temp folder, which `$TMPDIR` does not name in every
     /// session.
     #[cfg(target_os = "macos")]
-    fn of_user(key: &str) -> io::Result<Self> {
+    pub(super) fn new(key: &str) -> io::Result<Self> {
         let mut buf = [0u8; libc::PATH_MAX as usize];
         // SAFETY: confstr writes at most `buf.len()` bytes into `buf`.
         let len = unsafe {
@@ -169,21 +159,6 @@ fn uid() -> libc::uid_t {
     unsafe { libc::geteuid() }
 }
 
-fn fits(socket: &Path) -> io::Result<()> {
-    let len = socket.as_os_str().len();
-    if len < MAX_SOCKET_PATH {
-        return Ok(());
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        format!(
-            "the socket path {} is {len} bytes long, and a socket takes at most {}",
-            socket.display(),
-            MAX_SOCKET_PATH - 1
-        ),
-    ))
-}
-
 /// Opens the folder at `dir`, which must be a real folder that only the user
 /// `uid` can enter.
 fn open_dir(dir: &Path, uid: libc::uid_t) -> io::Result<File> {
@@ -287,13 +262,5 @@ mod tests {
         let (ours, _other) = UnixStream::pair().unwrap();
         assert!(check_peer(&ours, uid()).is_ok());
         assert!(check_peer(&ours, uid() + 1).is_err());
-    }
-
-    #[test]
-    fn a_socket_path_too_long_for_macos_is_named() {
-        let path = |len: usize| PathBuf::from("x".repeat(len));
-        assert!(fits(&path(103)).is_ok());
-        let e = fits(&path(104)).unwrap_err().to_string();
-        assert!(e.contains("xxx is 104 bytes long"), "{e}");
     }
 }
