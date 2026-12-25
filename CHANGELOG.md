@@ -89,6 +89,7 @@
 
 ### Fixes
 
+- **"Deleted on disk" leaves the status bar once the file is back.** It stayed until something else was said there.
 - **The Article tab loads after a compile.** Opened before the first PDF, or left on an error, it stayed so after a good compile until you pressed a button. While it is open, it now loads the article of each new PDF by itself.
 - **The warnings before a compile match the files it compiles.** They could miss a file just added or changed on disk, such as a package just added to the project, and text typed or deleted right before Compile.
 - **The PDF and Article tabs stay in view.** In a pane of the default width, the Article tab's toolbar pushed both tabs out, and the button that hides the preview too while a compile ran. The toolbar now has its own row there.
