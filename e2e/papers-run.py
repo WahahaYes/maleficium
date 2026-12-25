@@ -142,7 +142,8 @@ def main():
     cache = os.environ.get("PAPERS_CACHE", "/var/tmp/maleficium-papers-cache-%d" % uid)
     os.makedirs(cache, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="maleficium-papers-")
-    env = dict(os.environ, MFW_DATA_DIR=os.path.join(scratch, ".data"),
+    # With no display, --mcp of the app itself starts no app on the desktop.
+    env = dict(os.environ, DISPLAY="", WAYLAND_DISPLAY="", MFW_DATA_DIR=os.path.join(scratch, ".data"),
                MFW_CACHE_DIR=os.path.join(cache, "io.github.wahahayes.maleficium"))
     env["MFW_ENGINE"] = os.environ.get("MFW_ENGINE") or subprocess.run(
         ["sh", os.path.join(ROOT, "scripts", "engine-path.sh")], check=True, capture_output=True, text=True).stdout.strip()
