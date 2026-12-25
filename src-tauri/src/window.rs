@@ -56,8 +56,9 @@ impl Main {
     }
 }
 
-/// Opens the main window, and says whether it did: not once the app ends.
-pub fn open<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<bool> {
+/// Opens the main window, and says whether it did: not once the app ends. An
+/// error says why it cannot open.
+pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
     let main = app.state::<Main>();
     let Some(stay) = main.life.stay() else {
         return Ok(false);
@@ -78,7 +79,9 @@ pub fn open<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<bool> {
         drop(held);
         leave_dock(app);
     }
-    built.map(|_| true)
+    built
+        .map(|_| true)
+        .map_err(|e| format!("cannot open the window: {e}"))
 }
 
 /// Has the app take no window from now on.
@@ -169,7 +172,7 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, token: Option<String>) -> Result<boo
     if is_open && closing::is_near() {
         return Ok(false);
     }
-    if !is_open && !open(app).map_err(|e| format!("cannot open the window: {e}"))? {
+    if !is_open && !open(app)? {
         return Ok(false);
     }
     let window = app.get_webview_window(MAIN);

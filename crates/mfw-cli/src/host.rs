@@ -11,7 +11,7 @@ use mfw_service::Service;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::runtime::Runtime;
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::{JoinHandle, JoinSet, block_in_place};
 use tokio_util::sync::CancellationToken;
 
 use crate::life::Life;
@@ -248,7 +248,8 @@ async fn serve_connection(stream: Stream, door: &Door) -> anyhow::Result<()> {
             };
             reply(&mut stream, &serde_json::to_string(&hello)?).await?;
         }
-        Some(Line::Show(asked)) => match show(asked) {
+        // Opening takes a while, and the agents' I/O goes on meanwhile.
+        Some(Line::Show(asked)) => match block_in_place(|| show(asked)) {
             // A window that goes with the app is none.
             Ok(true) if !life.is_over() => reply(&mut stream, OK).await?,
             Err(why) if !life.is_over() => {

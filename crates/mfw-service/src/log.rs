@@ -1283,7 +1283,7 @@ mod tests {
             told(),
             [
                 "warn app updated: Maleficium was updated",
-                "error agent refused: Can't compile: Maleficium was updated: restart it, or reconnect an agent whose session is private. An app without a window restarts by itself once its jobs end",
+                "error agent refused: Can't compile: Maleficium was updated: restart it, or reconnect an agent whose session is private. An app without a window ends once its jobs do, and the agent's next message starts the new one",
             ]
         );
     }

@@ -14,7 +14,7 @@ npm run dev:desktop            # the app, with hot reload
 
 `npm run dev` serves the frontend alone in a browser. Both dev commands pick a free port, so several checkouts can run side by side.
 
-A debug build keeps its data and cache apart from an installed app's: one folder per checkout under `io.github.wahahayes.maleficium.dev/` in the system's app-data and cache folders, so a new checkout starts empty. To choose the folder, pass `--data-dir <dir>` or set `MFW_DATA_DIR`; `npm run dev:desktop` reads the variable. `MFW_CACHE_DIR` moves the cache alone, so checkouts can share one TeX cache.
+A debug build keeps its data and cache apart from an installed app's: one folder per checkout under `io.github.wahahayes.maleficium.dev/` in the system's app-data and cache folders, so a new checkout starts empty. To choose the folder, pass `--data-dir <dir>` or set `MFW_DATA_DIR`; `npm run dev:desktop` reads the variable. `--cache-dir <dir>` or `MFW_CACHE_DIR` moves the cache alone, so checkouts can share one TeX cache.
 
 `sh scripts/playground.sh` fills an ignored `playground/` with projects to open by hand: one per built-in template, plus the e2e fixtures. It keeps projects that already exist; delete one to get a fresh copy. See [scripts/playground.sh](../scripts/playground.sh).
 

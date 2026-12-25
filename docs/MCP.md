@@ -77,7 +77,7 @@ Agents write text with their own file tools.
 
 ### The app and its agents
 
-An agent works in the session of the app on the same data folder. When no app is open, its first message starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then gives no `reason`. The engine is the app's: `--engine` and `--dumps` count only for an app that the agent starts.
+An agent works in the session of the app on the same data folder. When no app is open, its first message starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then gives no `reason`. The engine and the cache are the app's: `--engine`, `--dumps` and `--cache-dir` count only for an app that the agent starts, or in a private session.
 
 The app runs without a window while an agent is connected. Starting Maleficium opens the window in the same session, with the agents' running compiles and their log. Closing the window saves the open files, and your agents and their compiles go on.
 
