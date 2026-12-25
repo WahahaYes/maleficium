@@ -26,7 +26,7 @@ const QUEUE: usize = 1024;
 /// Run before a spawn: the file that changed since start, if any.
 pub type Precheck = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
-/// One child to run, with no stdin.
+/// One child to run, with nothing on its stdin.
 #[derive(Clone)]
 pub struct ChildSpec {
     pub program: PathBuf,
@@ -232,10 +232,14 @@ struct Tree {
 
 #[cfg(unix)]
 impl Tree {
-    /// Spawn as the leader of a new process group.
+    /// Spawn as the leader of a new process group. `child` holds the other
+    /// end of its stdin, which closes however this process ends: the engine
+    /// takes that as its own end.
     fn spawn(mut cmd: Command, program: &Path) -> Result<(Child, Tree), String> {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+        cmd.process_group(0)
+            .stdin(Stdio::piped())
+            .env("MFW_ENDS_WITH_STDIN", "1");
         let child = cmd
             .spawn()
             .map_err(|e| format!("cannot start {}: {e}", program.display()))?;
