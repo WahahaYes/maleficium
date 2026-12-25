@@ -79,9 +79,11 @@ Agents write text with their own file tools.
 
 An agent that says its first message while the app is open, on the same data folder, works in the app's session. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then says `mode: window`. The engine is the app's, whatever `--engine` and `--dumps` say.
 
+The app runs on without its window while an agent is connected. Closing the window saves the open files, and your agents and their compiles go on. Starting Maleficium again opens the window in the same session. The app ends 10 seconds after the window is closed and the last agent has left. **File > Quit** ends it at once.
+
 With no app open, or none that answers within 10 seconds, the agent has a private session in its own process, and `info` says `mode: private`. When an app is there but cannot be joined, the reason is on stderr. An agent in a private session joins an app opened later only when its client reconnects.
 
-When the app closes, each call still waiting for an answer gets the error `-32000`, "Maleficium closed; retry", unless the app answered it while it closed. The agent goes on in a private session: its `rootId`s still work, but the app's jobs, replace previews and session log are gone.
+When the app ends, each call still waiting for an answer gets the error `-32000`, "Maleficium closed; retry", unless the app answered it while it ended. The agent goes on in a private session: its `rootId`s still work, but the app's jobs, replace previews and session log are gone.
 
 ### What it may reach
 

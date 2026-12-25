@@ -16,7 +16,7 @@ import { setHistoryStore } from './lib/history';
 import { desktopHistory } from './lib/history.tauri';
 import { setProjectIndex } from './lib/project-index';
 import { desktopProjectIndex } from './lib/project-index.tauri';
-import { saveBeforeQuit } from './lib/quit.tauri';
+import { saveBeforeClose } from './lib/quit.tauri';
 import { saveAll } from './hooks/useBufferManager';
 import './App.css';
 
@@ -25,7 +25,7 @@ setProviders({ fs: desktopFs, dialog: desktopDialog });
 setStructure(desktopStructure);
 setHistoryStore(desktopHistory);
 setProjectIndex(desktopProjectIndex);
-saveBeforeQuit(saveAll);
+saveBeforeClose(saveAll);
 
 export function Root() {
   const [prefs, setPrefs] = React.useState<AppearancePrefs>(loadAppearance);

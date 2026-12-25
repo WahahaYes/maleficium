@@ -1,5 +1,5 @@
-//! A launch of the app: it shows the window that is open on its data dir, or
-//! becomes the host. And the app started with no window, on its own.
+//! A launch of the app: the app that is open on its data dir shows its window,
+//! or this process becomes the host. And the app started with no window, on its own.
 
 use std::ffi::OsString;
 use std::io;
@@ -12,7 +12,7 @@ use mfw_project::engine::EngineCfg;
 use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use tokio::io::AsyncWriteExt;
 
-use crate::host::{HELLO, Hello, Host, LONGEST_LINE, OK, SHOW, Show, is_token};
+use crate::host::{HELLO, Hello, Host, LONGEST_LINE, NO, OK, SHOW, Show, is_token};
 
 /// How long a launch, or an agent, waits for an app that holds the endpoint to
 /// answer.
@@ -24,24 +24,29 @@ const LAUNCHER: Duration = Duration::from_secs(10);
 
 /// How a launch goes on.
 pub enum HandOff {
-    /// The open app showed its window.
-    Shown,
+    /// The app is open, and shows its window if this launch is for one.
+    Open,
     /// No app is open, and this process is the host now.
     BecomeHost(Host),
 }
 
-/// Has the app that is open on `dirs` show its window, or becomes the host
-/// when there is none. An app that holds the endpoint without answering may be
-/// starting or closing, so both are tried again for as long as `patience`.
+/// Finds the app that is open on `dirs`, which shows its window for a launch
+/// with a `window`, or becomes the host when there is none. An app that holds
+/// the endpoint without answering may be starting or ending, so both are tried
+/// again for as long as `patience`.
 ///
 /// Writes nothing to the data dir.
-pub fn hand_off(dirs: &Dirs, patience: Duration) -> io::Result<HandOff> {
+pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<HandOff> {
     let endpoint = endpoint::path(dirs)?;
     let runtime = crate::runtime()?;
     let tries = async {
         loop {
-            if show(&endpoint).await.is_ok() {
-                return Ok(None);
+            let answer = match window {
+                true => show(&endpoint).await,
+                false => hello(&endpoint).await.map(|_| Ok(())),
+            };
+            if let Ok(shown) = answer {
+                return shown.map(|()| None).map_err(io::Error::other);
             }
             let bound = endpoint::bind(&endpoint).await.map_err(|e| {
                 io::Error::new(e.kind(), format!("cannot listen on {endpoint}: {e}"))
@@ -59,7 +64,7 @@ pub fn hand_off(dirs: &Dirs, patience: Duration) -> io::Result<HandOff> {
     });
     Ok(match found? {
         Some(listener) => HandOff::BecomeHost(Host::new(runtime, listener)),
-        None => HandOff::Shown,
+        None => HandOff::Open,
     })
 }
 
@@ -323,17 +328,20 @@ pub(crate) async fn hello(endpoint: &Endpoint) -> io::Result<Hello> {
     Ok(serde_json::from_str(&ask(endpoint, HELLO).await?)?)
 }
 
-/// Has the host show its window.
-async fn show(endpoint: &Endpoint) -> io::Result<()> {
+/// Has the host show its window, or say why it cannot open one.
+async fn show(endpoint: &Endpoint) -> io::Result<Result<(), String>> {
     allow_focus(&hello(endpoint).await?);
     let show = Show {
         token: token(|name| std::env::var(name).ok()),
     };
     let line = format!("{SHOW} {}", serde_json::to_string(&show)?);
-    match ask(endpoint, &line).await?.as_str() {
-        OK => Ok(()),
-        _ => Err(io::ErrorKind::InvalidData.into()),
+    let answer = ask(endpoint, &line).await?;
+    if answer == OK {
+        return Ok(Ok(()));
     }
+    let why = answer.strip_prefix(NO).and_then(|no| no.strip_prefix(' '));
+    let why = why.ok_or(io::ErrorKind::InvalidData)?;
+    Ok(Err(why.to_owned()))
 }
 
 /// What the desktop gave this launch to take the focus with: on Wayland an

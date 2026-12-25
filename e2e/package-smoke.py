@@ -21,7 +21,7 @@ Then the same checks everywhere:
      --mcp, compiles a page with the bundled engine and looks a line up in it,
      alone and then in the open window's session; the first launch opens the
      welcome project; the app outlives a killed agent, a second launch leaves
-     it to the open app, and an agent outlives the app; an engine in the middle
+     it to the open app, which outlives its window until the agent leaves; an engine in the middle
      of a compile ends with the server or the app that is killed
   2. every run was given a data dir, and none made the app's default folders
 What it does NOT cover: how anything looks or behaves under input, and which
@@ -287,18 +287,22 @@ def shared_session(name, app, env=None):
             app_lives(window)
             expect(session(agent)["pid"] == info["pid"], session(agent))
 
-        with step(6, "the agent goes on once the app is closed", 60):
+        with step(6, "the app outlives its window until the agent leaves", 60):
             app_lives(window)
             close_window(window)
-            code = window.wait()
-            closed = -signal.SIGTERM if platform.system() == "Darwin" else 0
-            expect(code == closed, "the app ended with code %s" % code)
-            ok, now = agent.tool("session", {"action": "info"})
-            if not ok:  # the app went away with the request
-                expect(now == "Maleficium closed; retry", now)
+            if platform.system() == "Darwin":  # which told it to end
+                code = window.wait()
+                expect(code == -signal.SIGTERM, "the app ended with code %s" % code)
+            else:
                 now = session(agent)
-            expect(now["mode"] == "private", now)
+                while any(c["kind"] == "window" for c in now["clients"]):
+                    time.sleep(0.5)
+                    now = session(agent)
+                expect(now["pid"] == info["pid"], now)
             agent.close()
+            if platform.system() != "Darwin":
+                code = window.wait()
+                expect(code == 0, "the app ended with code %s" % code)
 
         with step(7, "a killed server takes its engine along", 60):
             agent = connect()

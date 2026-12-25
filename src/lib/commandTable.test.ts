@@ -136,6 +136,7 @@ describe('command table', () => {
       ['file.export-bundle-single-file', ({ g }) => g.exporter.exportBundleAs, ['single-file']],
       ['file.preview-in-browser', ({ g }) => g.exporter.previewBundle, []],
       ['file.clean', ({ g }) => g.files.handleClean, []],
+      ['file.quit', ({ g }) => g.app.quit, []],
       ['edit.undo-delete', ({ g }) => g.files.handleUndo, []],
       ['edit.find', ({ viewport }) => viewport.openFind, []],
       ['search.find-in-project', ({ g }) => g.project.findInProject, []],

@@ -10,7 +10,6 @@ vi.mock('@tauri-apps/api/window', () => ({
     onCloseRequested: async (handler: CloseHandler) => {
       page.onClose = handler;
     },
-    close: () => page.onClose?.({ preventDefault: () => {} }),
   }),
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
@@ -27,7 +26,7 @@ import { FileHistory } from '../lib/file-history';
 import { bindProjectRoot, setProviders, type DialogProvider } from '../lib/fs-provider';
 import { desktopFs } from '../lib/fs-provider.tauri';
 import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
-import { restart, SAVES_MS, saveBeforeQuit } from '../lib/quit.tauri';
+import { quit, restart, SAVES_MS, saveBeforeClose } from '../lib/quit.tauri';
 import { saveOpen } from '../lib/saveOpen';
 import { workspace, type WorkspaceState } from '../lib/workspace';
 
@@ -44,7 +43,12 @@ beforeEach(() => {
   locked.clear();
   duringSave = () => {};
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
-    if (cmd === 'close_heard' || cmd === 'restart') return;
+    if (cmd === 'close_heard' || cmd === 'close_kept') return;
+    if (cmd === 'quit' || cmd === 'restart') {
+      // The app asks the window to close.
+      await page.onClose?.({ preventDefault: () => {} });
+      return;
+    }
     const { req } = args as {
       req: { op: string; params: { rel: string; text: string; base: string } };
     };
@@ -146,15 +150,15 @@ it('two saves of one file take turns, and the second writes the newest text', as
   expect(await next).toBe(false);
 });
 
-it('quitting and restarting save every file and close none, and ask when one cannot be saved', async () => {
-  saveBeforeQuit(saveAll);
+it('closing the window, quitting and restarting save every file and close none, and ask when one cannot be saved', async () => {
+  saveBeforeClose(saveAll);
   /** Ask the window to close; whether it does. */
-  const quit = async () => {
+  const close = async () => {
     const preventDefault = vi.fn();
     await page.onClose?.({ preventDefault });
     return preventDefault.mock.calls.length === 0;
   };
-  const restarted = () => vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'restart');
+  const kept = () => vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'close_kept');
   const texts = () => Object.fromEntries(disk);
   const saved = { 'a.tex': 'new a', 'b.tex': 'new b', 'c.tex': 'new c', 'd.tex': 'new d' };
 
@@ -167,10 +171,11 @@ it('quitting and restarting save every file and close none, and ask when one can
   duringSave = (rel) => {
     if (rel !== 'd.tex' || again) return;
     workspace.edit('new d, and more');
-    again = quit();
+    again = close();
   };
-  expect(await quit()).toBe(true);
+  expect(await close()).toBe(true);
   expect(await again).toBe(false);
+  expect(kept()).toBe(false);
   expect(texts()).toEqual({ ...saved, 'd.tex': 'new d, and more' });
   expect(left()).toEqual(opened);
   expect(message).not.toHaveBeenCalled();
@@ -182,50 +187,50 @@ it('quitting and restarting save every file and close none, and ask when one can
   const answers = [
     ['Stay', false],
     ['Cancel', false],
-    ['Quit Without Saving', true],
+    ['Close Without Saving', true],
   ] as const;
-  for (const [answer, quits] of answers) {
-    vi.mocked(message).mockResolvedValueOnce(answer);
-    expect(await quit()).toBe(quits);
-    expect(restarted()).toBe(false);
-    expect(vi.mocked(message).mock.lastCall?.[0]).toContain('/p/b.tex (write failed)');
-    vi.mocked(message).mockClear().mockResolvedValueOnce(answer);
-    await restart();
-    expect(message).toHaveBeenCalledOnce();
-    expect(restarted()).toBe(quits);
-    vi.mocked(invoke).mockClear();
+  for (const [answer, closes] of answers) {
+    for (const ask of [close, quit, restart]) {
+      vi.mocked(invoke).mockClear();
+      vi.mocked(message).mockClear().mockResolvedValueOnce(answer);
+      await ask();
+      expect(message).toHaveBeenCalledOnce();
+      expect(vi.mocked(message).mock.lastCall?.[0]).toContain('/p/b.tex (write failed)');
+      expect(kept()).toBe(!closes);
+    }
     expect(workspace.get().buffers.get('/p/b.tex')).toMatchObject({ value: 'newest', dirty: true });
   }
   expect(texts()).toEqual({ 'a.tex': 'newest', 'd.tex': 'newest' });
   // With nothing in the way it restarts at once, the text on disk.
   locked.clear();
   vi.mocked(message).mockClear();
+  vi.mocked(invoke).mockClear();
   await restart();
-  expect(restarted()).toBe(true);
+  expect(kept()).toBe(false);
   expect(texts()).toEqual({ 'a.tex': 'newest', 'b.tex': 'newest', 'd.tex': 'newest' });
   expect(message).not.toHaveBeenCalled();
   expect(left()).toEqual(opened);
 
   // An error nobody expected asks too, each time.
-  saveBeforeQuit(() => Promise.reject(new Error('broken')));
-  for (const [answer, quits] of answers) {
+  saveBeforeClose(() => Promise.reject(new Error('broken')));
+  for (const [answer, closes] of answers) {
     vi.mocked(message).mockResolvedValueOnce(answer);
-    expect(await quit()).toBe(quits);
+    expect(await close()).toBe(closes);
     expect(vi.mocked(message).mock.lastCall?.[0]).toContain('broken');
   }
 
   // Nor does a save that never ends hold the window for good.
   vi.useFakeTimers();
-  saveBeforeQuit(() => new Promise(() => {}));
-  vi.mocked(message).mockResolvedValueOnce('Quit Without Saving');
-  const stuck = quit();
+  saveBeforeClose(() => new Promise(() => {}));
+  vi.mocked(message).mockResolvedValueOnce('Close Without Saving');
+  const stuck = close();
   expect(invoke).toHaveBeenLastCalledWith('close_heard');
   await vi.advanceTimersByTimeAsync(SAVES_MS);
   expect(await stuck).toBe(true);
 });
 
 it('quitting waits for a running replace, rename and delete', async () => {
-  saveBeforeQuit(saveAll);
+  saveBeforeClose(saveAll);
   setProviders({ fs: desktopFs, dialog: {} as DialogProvider });
   workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
   for (const path of left()) workspace.drop(path);

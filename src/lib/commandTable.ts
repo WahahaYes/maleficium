@@ -248,6 +248,13 @@ export const COMMANDS = [
     run: (g) => g.files.handleClean(),
   },
   {
+    id: 'file.quit',
+    section: 'file',
+    group: 'quit',
+    label: 'Quit',
+    run: (g) => g.app.quit(),
+  },
+  {
     id: 'edit.undo-delete',
     section: 'edit',
     group: 'undo',

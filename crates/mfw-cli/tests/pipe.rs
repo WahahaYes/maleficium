@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use mfw_cli::Entry;
 use mfw_cli::host::HELLO;
+use mfw_cli::life::{Life, WAIT};
 use mfw_project::endpoint::{self, Bound, Listener, Stream};
 use mfw_project::test_scratch::dir as scratch;
 use mfw_project::testing::fake_engine;
@@ -37,8 +38,11 @@ fn the_app() {
         return;
     };
     let args: Vec<String> = serde_json::from_str(args.to_str().unwrap()).unwrap();
-    let window = Entry::App(|config, host| {
-        let hosting = host?.serve(Service::new(config), |_| panic!("asked for the window"));
+    let window = Entry::App(|config, host, _| {
+        let life = Life::new(WAIT);
+        let _window = life.stay();
+        let show = |_| panic!("asked for the window");
+        let hosting = host?.serve(Service::new(config), life, show, || ());
         println!("{OPEN}");
         std::io::stdin().read_to_end(&mut Vec::new())?;
         hosting.quit();

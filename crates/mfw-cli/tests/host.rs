@@ -7,13 +7,14 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use mfw_cli::Entry;
-use mfw_cli::host::{HELLO, Hello, Host, Hosting, SHOW};
+use mfw_cli::host::{HELLO, Hello, Host, Hosting, SHOW, Show};
 use mfw_cli::launch::{HandOff, hand_off};
+use mfw_cli::life::{Life, Stay};
 use mfw_project::endpoint::{self, Bound, Stream};
 use mfw_project::test_scratch::dir as scratch;
 use mfw_service::log::{self, LogSink};
@@ -28,26 +29,32 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 impl Case {
     fn become_host(&self) -> Host {
-        match hand_off(&self.dirs, PATIENCE).unwrap() {
+        match hand_off(&self.dirs, true, PATIENCE).unwrap() {
             HandOff::BecomeHost(host) => host,
-            HandOff::Shown => panic!("{} has a host", self.endpoint),
+            HandOff::Open => panic!("{} has a host", self.endpoint),
         }
     }
 
-    /// Hosts a session that logs to the data dir, on the fake engine. The
-    /// receiver gets the token of each launch that has the window shown.
-    fn host(&self) -> (Hosting, mpsc::Receiver<Option<String>>) {
-        let host = self.become_host();
-        let service = Service::new(ServiceConfig {
+    /// A session that logs to the data dir, on the fake engine.
+    fn service(&self) -> Service {
+        Service::new(ServiceConfig {
             dirs: self.dirs.clone(),
             hosted: true,
             log: LogSink::File {
                 path: log::file(&self.dirs),
             },
             ..ServiceConfig::scratch()
-        });
+        })
+    }
+
+    /// Hosts a session with a window. The receiver gets the token of each
+    /// launch that has it shown.
+    fn host(&self) -> (Hosting, mpsc::Receiver<Option<String>>) {
+        let life = Life::new(PATIENCE);
+        let window = life.stay();
         let (shown, launches) = mpsc::channel();
-        let hosting = host.serve(service, move |asked| shown.send(asked.token).is_ok());
+        let show = move |asked: Show| Ok(window.is_some() && shown.send(asked.token).is_ok());
+        let hosting = self.become_host().serve(self.service(), life, show, || ());
         (hosting, launches)
     }
 
@@ -205,11 +212,14 @@ fn a_second_launch_shows_the_window_and_writes_nothing() {
     let before = case.files();
     assert_eq!(before.len(), 1, "the log");
     let args = [OsString::from("--data-dir"), case.dirs.data().into()];
-    let window = Entry::App(|_, _| panic!("a second window opened"));
+    let window = Entry::App(|_, _, _| panic!("a second app started"));
     let code = mfw_cli::run(args.to_vec(), window);
     assert_eq!(code, ExitCode::SUCCESS);
     // With the token of the shell that runs this, if it has one.
     assert!(launches.try_recv().is_ok());
+    let background = [&args[..], &["--background".into()]].concat();
+    assert_eq!(mfw_cli::run(background, window), ExitCode::SUCCESS);
+    assert!(launches.try_recv().is_err(), "it asks for no window");
     assert_eq!(case.files(), before);
     hosting.quit();
 }
@@ -226,12 +236,20 @@ fn a_launch_hosts_when_no_app_answers() {
     // A host that answers nothing.
     let listener = bound();
     let began = Instant::now();
-    let refused = hand_off(&case.dirs, Duration::from_millis(300));
+    let refused = hand_off(&case.dirs, true, Duration::from_millis(300));
     let refused = refused.err().expect("no window to show and no way to host");
     assert_eq!(refused.kind(), std::io::ErrorKind::TimedOut);
     assert!(began.elapsed() < DEADLINE);
     assert!(!case.dirs.data().exists());
     drop(listener);
+
+    // One that cannot open its window, which the launch says at once.
+    let life = Life::new(PATIENCE);
+    let show = |_: Show| Err("no\nscreen".to_owned());
+    let hosting = case.become_host().serve(case.service(), life, show, || ());
+    let refused = hand_off(&case.dirs, true, PATIENCE);
+    assert_eq!(refused.err().unwrap().to_string(), "no screen");
+    hosting.quit();
 
     // One that goes after it said who it is.
     let mut listener = bound();
@@ -255,13 +273,14 @@ fn a_launch_hosts_when_no_app_answers() {
         let launch = || {
             let hosts = hosts.clone();
             let dirs = &case.dirs;
-            s.spawn(move || match hand_off(dirs, PATIENCE).unwrap() {
-                HandOff::Shown => 1,
+            s.spawn(move || match hand_off(dirs, true, PATIENCE).unwrap() {
+                HandOff::Open => 1,
                 HandOff::BecomeHost(host) => {
                     let service = Service::new(ServiceConfig::scratch());
                     let began = Instant::now();
-                    let show = move |_| began.elapsed() > Duration::from_millis(200);
-                    hosts.send(host.serve(service, show)).unwrap();
+                    let show = move |_: Show| Ok(began.elapsed() > Duration::from_millis(200));
+                    let life = Life::new(PATIENCE);
+                    hosts.send(host.serve(service, life, show, || ())).unwrap();
                     0
                 }
             })
@@ -301,4 +320,95 @@ fn quitting_ends_the_agents_and_their_jobs() {
     assert_eq!(record["outcome"]["status"], "cancelled", "{record}");
     assert_eq!(agent.line(), None);
     drop(case.become_host());
+}
+
+/// The app ends once it had no window and no agent for the whole wait, and
+/// a launch that comes as it ends hosts after it.
+#[test]
+fn the_app_ends_once_nobody_uses_it() {
+    const WAIT: Duration = Duration::from_millis(400);
+    let case = Case::new("host-life");
+    let window: Arc<Mutex<Option<Stay>>> = Arc::default();
+    let host = || {
+        let life = Life::new(WAIT);
+        let (exit, ended) = mpsc::channel();
+        let (window, lives) = (window.clone(), life.clone());
+        let show = move |_: Show| {
+            let mut window = window.lock().unwrap();
+            *window = window.take().or_else(|| lives.stay());
+            Ok(window.is_some())
+        };
+        let exit = move || exit.send(()).unwrap();
+        let hosting = case.become_host().serve(case.service(), life, show, exit);
+        (hosting, ended)
+    };
+    let launch = |window| hand_off(&case.dirs, window, PATIENCE).unwrap();
+    let still_runs = |ended: &mpsc::Receiver<()>| ended.recv_timeout(WAIT * 3).is_err();
+
+    // Nobody ever comes.
+    let began = Instant::now();
+    let (hosting, ended) = host();
+    ended.recv_timeout(DEADLINE).unwrap();
+    assert!(began.elapsed() >= WAIT);
+    // It is over, and still holds the endpoint.
+    for line in [HELLO, "SHOW {\"token\": null}"] {
+        let mut late = case.client();
+        late.send(&format!("{line}\n"));
+        assert_eq!(late.line(), None, "{line}");
+    }
+    assert!(window.lock().unwrap().is_none());
+    thread::scope(|s| {
+        let late = s.spawn(|| matches!(launch(false), HandOff::BecomeHost(_)));
+        thread::sleep(WAIT);
+        assert!(!late.is_finished());
+        hosting.quit();
+        assert!(late.join().unwrap(), "it hosts");
+    });
+
+    // A launch opens the window and then an agent comes: either is enough.
+    let (hosting, ended) = host();
+    assert!(matches!(launch(true), HandOff::Open));
+    assert!(still_runs(&ended));
+    let mut agent = case.client();
+    agent.shake_hands("agent");
+    let slow = json!([
+        {"sleep_ms": 1500},
+        {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}},
+    ]);
+    let root = agent.grant(3, "host-life-project", slow);
+    let start = json!({"action": "start", "rootId": root});
+    let job = agent.call(4, "paper", start).unwrap()["job"].clone();
+    drop(window.lock().unwrap().take());
+    let poll = json!({"action": "poll", "job": job, "waitMs": 60_000});
+    let record = agent.call(5, "paper", poll).unwrap();
+    assert_eq!(record["outcome"]["status"], "success", "{record}");
+    assert!(still_runs(&ended));
+    // The next launch opens a new window, and the agent leaves.
+    assert!(matches!(launch(true), HandOff::Open));
+    drop(agent);
+    assert!(still_runs(&ended));
+    let closed = Instant::now();
+    drop(window.lock().unwrap().take());
+    ended.recv_timeout(DEADLINE).unwrap();
+    assert!(closed.elapsed() >= WAIT);
+    hosting.quit();
+}
+
+/// An app without a window writes to the log why it cannot start.
+#[test]
+fn an_app_without_a_window_logs_why_it_cannot_start() {
+    let case = Case::new("host-cannot");
+    let refuses = Entry::App(|_, host, window| {
+        assert!(host.is_ok() && !window);
+        anyhow::bail!("no room")
+    });
+    let args = [
+        "--data-dir".into(),
+        case.dirs.data().into(),
+        "--background".into(),
+    ];
+    let code = mfw_cli::run(args.to_vec(), refuses);
+    assert_eq!(code, ExitCode::FAILURE);
+    let log = std::fs::read_to_string(log::file(&case.dirs)).unwrap();
+    assert!(log.contains("Maleficium cannot start: no room"), "{log}");
 }

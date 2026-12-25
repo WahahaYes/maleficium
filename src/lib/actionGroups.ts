@@ -21,6 +21,7 @@ interface Viewport {
 type Run = () => unknown;
 
 export interface ActionGroups {
+  app: { quit: Run };
   /** The active file (null when none is open), and whether it lives inside the open project. */
   active: { path: string | null; inProject: boolean; root: string | null };
   /** useShellLayout. */
