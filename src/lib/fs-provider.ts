@@ -26,13 +26,13 @@ export interface DirEntry {
   isFile: boolean;
 }
 
+/** Files of the open projects, by absolute path. A path outside every one throws. */
 export interface FsProvider {
   readText(path: string): Promise<string>;
   readBytes(path: string): Promise<Uint8Array>;
-  writeBytes(path: string, contents: Uint8Array, opts?: { append?: boolean }): Promise<void>;
+  writeBytes(path: string, contents: Uint8Array): Promise<void>;
   listDir(path: string): Promise<DirEntry[]>;
   rename(from: string, to: string): Promise<void>;
-  mkdir(path: string, opts?: { recursive?: boolean }): Promise<void>;
   /** Null when the path does not exist. */
   stat(path: string): Promise<FileStat | null>;
 }
@@ -43,12 +43,7 @@ export interface DialogFilter {
 }
 
 export interface DialogProvider {
-  /** `recursive` grants scope to the whole subtree, matching the open-time grant. */
-  openDirectory(opts?: {
-    title?: string;
-    defaultPath?: string;
-    recursive?: boolean;
-  }): Promise<string | null>;
+  openDirectory(opts?: { title?: string; defaultPath?: string }): Promise<string | null>;
   saveFile(opts?: {
     title?: string;
     defaultPath?: string;
@@ -77,11 +72,9 @@ export function dialog(): DialogProvider {
   return dialogImpl;
 }
 
-// Bound project roots: canonical root path → grant root id. The desktop
-// implementation routes paths under a bound root to the service;
-// everything else (app data, temp, dialog destinations) stays on the
-// platform filesystem. Bound at grant time (`projectAccess`); grants live
-// for the session, so roots are never unbound.
+// Bound project roots: canonical root path → grant root id. Bound at grant
+// time (`projectAccess`); grants live for the session, so roots are never
+// unbound.
 const projectRoots = new Map<string, string>();
 
 /** Register a granted root after `openProjectRoot`. */
@@ -112,4 +105,11 @@ export function lookupProjectRoot(abs: string): ProjectPath | null {
     if (rel !== null) return { rootId, rel };
   }
   return null;
+}
+
+/** The bound project holding `abs`; throws when there is none. */
+export function projectPath(abs: string): ProjectPath {
+  const at = lookupProjectRoot(abs);
+  if (!at) throw new Error('outside any open project: ' + abs);
+  return at;
 }

@@ -45,7 +45,6 @@ function memoryFs(files: Map<string, string>): FsProvider {
       files.delete(from);
       files.set(to, v);
     },
-    async mkdir() {},
     async stat(p) {
       return files.has(p) ? { size: files.get(p)!.length, isDirectory: false, isFile: true } : null;
     },
