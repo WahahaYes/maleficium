@@ -87,7 +87,7 @@ fn no_arguments_exit_2_with_the_usage() {
 fn export_ends_with_the_code_of_its_outcome() {
     let compile = |sidecar: &str| {
         json!({"compile": [
-            {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}},
+            {"write": {"path": "{outdir}/main.pdf", "text": "%PDF%%EOF"}},
             {"write": {"path": "{outdir}/main.mfw", "text": sidecar}},
         ]})
     };

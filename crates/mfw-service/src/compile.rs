@@ -1658,7 +1658,8 @@ mod tests {
     /// through its conversion. An export reads the compiled outputs under the
     /// outputs flock, waiting (cancellably) for a compile holding it, and
     /// converts without it. An export of a pdf older than the last
-    /// compile says so, and one of a pdf the engine is still writing is refused.
+    /// compile says so, and one of a pdf the engine is still writing, or was
+    /// stopped in, is refused.
     #[test]
     fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1737,16 +1738,18 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         };
-        // Each kind of export of the pdf there is says it is old, or none does.
-        let expect = |old: bool, when: &str| {
-            let pdf = export_pdf().unwrap_or_else(|e: String| panic!("{when}: {e}"));
-            let folder = Export::Bundle(BundleDest {
+        let folder = || {
+            Export::Bundle(BundleDest {
                 path: out.join("job").to_string_lossy().into_owned(),
                 profile: BundleProfile::Folder,
                 overwrite: true,
-            });
+            })
+        };
+        // Each kind of export of the pdf there is says it is old, or none does.
+        let expect = |old: bool, when: &str| {
+            let pdf = export_pdf().unwrap_or_else(|e: String| panic!("{when}: {e}"));
             let mut said = vec![pdf.warning];
-            for page in [folder, bundle(), Export::Preview { open: false }] {
+            for page in [folder(), bundle(), Export::Preview { open: false }] {
                 said.push(warned(&start(page).job));
             }
             let older = |s: &Option<String>| {
@@ -1788,7 +1791,7 @@ mod tests {
             serde_json::json!({"compile": [{step: write}, {"out": "started"}, {"hang": "pipes-open"}]})
                 .to_string()
         };
-        let copied = || std::fs::read(out.join("job.pdf")).unwrap();
+        let copied = |file: &str| std::fs::read(out.join(file)).unwrap();
         for (step, holds) in [
             ("write_partial", "%PDF other%%EOF"),
             ("write", "%PDF next%%EOF"),
@@ -1802,7 +1805,15 @@ mod tests {
             cancel(cx, &job).unwrap();
             assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
             assert_eq!(refused(), partial, "{step}, stopped");
-            assert_eq!(copied(), holds.as_bytes(), "{step}");
+            for page in [folder(), bundle()] {
+                let done = exported(&start(page).job);
+                let refused = done.message.contains("main.tex is not whole");
+                assert_eq!(refused, partial, "{step}: {done:?}");
+                assert_eq!(done.exported.is_none(), partial, "{step}");
+            }
+            for file in ["job.pdf", "job/paper.pdf"] {
+                assert_eq!(copied(file), holds.as_bytes(), "{step}: {file}");
+            }
         }
         play(good, 0);
         assert_eq!(compile(cx, id).status(), JobStatus::Success);
