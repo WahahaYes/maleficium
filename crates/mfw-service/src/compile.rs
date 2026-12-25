@@ -767,7 +767,7 @@ pub(crate) fn start(
         .map(|(_, id)| id);
     let task = Task::Compile { out, timeout_secs };
     let new = Job::new(key, task, main.clone(), actor, prechecks.clone());
-    let (job, joined) = enqueue(cx, fresh, new);
+    let (job, joined) = enqueue(cx, fresh, new)?;
     Ok(JobStarted {
         job,
         main_rel: main,
@@ -792,7 +792,7 @@ pub(crate) fn start_export(
     let key = SlotKey::Export(root_id, export.dest(p)?);
     let task = Task::Export(export);
     let new = Job::new(key, task, main_rel.to_owned(), actor, Vec::new());
-    let (job, joined) = enqueue(cx, None, new);
+    let (job, joined) = enqueue(cx, None, new)?;
     Ok(JobStarted {
         job,
         main_rel: main_rel.to_owned(),
@@ -806,10 +806,14 @@ pub(crate) fn start_export(
 /// cancelled, else the queued one when it runs the same task of the same main
 /// (a queued job of another is superseded), else queue `new` behind the
 /// running one, else start it on a worker. Returns the job and whether it was
-/// joined.
-fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
+/// joined. Refused once the session shuts down.
+fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> Result<(String, bool), String> {
     let key = new.slot.clone();
     let mut reg = cx.jobs().reg();
+    // Under the registry's lock: a job is refused here, or `shutdown` finds it.
+    if cx.exit_token().is_cancelled() {
+        return Err("Maleficium is closing".to_owned());
+    }
     let (running, queued) = {
         let slot = reg.slots.entry(key.clone()).or_default();
         (slot.running.clone(), slot.queued.clone())
@@ -819,12 +823,12 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
         .as_ref()
         .filter(|r| fresh.as_ref() == Some(*r) && job(r).is_some_and(|j| !j.cancel.is_cancelled()))
     {
-        return (r.clone(), true);
+        return Ok((r.clone(), true));
     }
     let mut superseded = None;
     if let Some(q) = queued {
         if job(&q).is_some_and(|j| j.task == new.task && j.main == new.main) {
-            return (q, true);
+            return Ok((q, true));
         }
         superseded = reg.stop(&q, "superseded", cx.bus());
         cx.jobs().settled.notify_all();
@@ -845,7 +849,7 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> (String, bool) {
     if let Some(entry) = superseded {
         cx.log().add(entry);
     }
-    (id, false)
+    Ok((id, false))
 }
 
 /// Run one job to its outcome, streaming its lines to `on_line`.
@@ -1243,8 +1247,12 @@ mod tests {
     }
 
     #[test]
-    fn shutdown_without_jobs_is_a_no_op() {
-        Service::new(ServiceConfig::scratch()).shutdown();
+    fn a_session_that_shut_down_starts_no_job() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let id = scripted(cx, "closing", r#"{"compile": []}"#);
+        cx.shutdown();
+        let refused = start(cx, id, Utf8UnixPath::new("main.tex"), 5, Actor::User);
+        assert_eq!(refused.unwrap_err(), "Maleficium is closing");
     }
 
     /// How many times the fake engine ran `sub`.
