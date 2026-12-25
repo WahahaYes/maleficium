@@ -7,6 +7,8 @@ pub mod compile;
 mod document;
 pub mod log;
 pub mod session;
+#[cfg(test)]
+mod testing;
 
 pub use compile::{CompileOutcome, JobStatus};
 
@@ -135,7 +137,7 @@ impl Service {
             .collect();
         let identity = proc::Identity::record(&files);
         let log = Arc::new(log::Log::new(config.log.clone(), config.hosted));
-        log.add(log::Draft::session(
+        log.add(log::LogEntry::session(
             None,
             log::SessionWhat::Started {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -171,7 +173,7 @@ impl Service {
         session::sweep(self, Instant::now());
         if kind == ClientKind::Agent {
             let what = log::SessionWhat::AgentConnected { name: who.name };
-            self.log().add(log::Draft::session(None, what));
+            self.log().add(log::LogEntry::session(None, what));
         }
         Attached(Arc::new(Client {
             service: self.clone(),

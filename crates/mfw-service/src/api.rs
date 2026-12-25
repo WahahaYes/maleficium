@@ -33,7 +33,7 @@ use typed_path::Utf8UnixPathBuf;
 
 use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
 use crate::document::DocumentStructure;
-use crate::log::{Draft, FileOp, KindName, Level, LogEntry, LogKind, answered, planned};
+use crate::log::{FileOp, KindName, Level, LogEntry, LogKind, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
 /// A file moved to the trash.
@@ -397,7 +397,7 @@ macro_rules! operations {
                     })*
                 });
                 if let Some(plan) = plan {
-                    self.log(root, plan, done.as_ref());
+                    self.log(root, plan, done.as_ref().map(Some));
                 }
                 done
             }
@@ -419,11 +419,7 @@ macro_rules! operations {
                     })*
                 });
                 if let Some(plan) = plan {
-                    let draft = match &done {
-                        Ok(_) => Draft::new(self.actor(), root, plan),
-                        Err(e) => Draft::failed(self.actor(), root, plan, e.clone()),
-                    };
-                    self.service().log().add(draft);
+                    self.log(root, plan, done.as_ref().map(|_| None));
                 }
                 done
             }
@@ -487,15 +483,18 @@ operations! {
 }
 
 impl Attached {
-    /// Log how the operation that planned `plan` ended.
-    fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<&Response, &String>) {
+    /// Log how the operation that planned `plan` ended. The refusal of an
+    /// export that `overwrite` would let through only asks.
+    fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<Option<&Response>, &String>) {
         let actor = self.actor();
-        let draft = match done {
-            Ok(response) => answered(actor, root, plan, response),
-            Err(e) => Some(Draft::failed(actor, root, plan, e.clone())),
+        let entry = match done {
+            Ok(Some(response)) => answered(actor, root, plan, response),
+            Ok(None) => Some(LogEntry::new(actor, root, plan)),
+            Err(e) if export::asks_to_overwrite(e) => None,
+            Err(e) => Some(LogEntry::failed(actor, root, plan, e.clone())),
         };
-        if let Some(draft) = draft {
-            self.service().log().add(draft);
+        if let Some(entry) = entry {
+            self.service().log().add(entry);
         }
     }
 }

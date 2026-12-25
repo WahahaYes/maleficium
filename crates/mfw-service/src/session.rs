@@ -3,7 +3,7 @@
 
 use crate::api::BufferSyncParams;
 use crate::compile::JobOutcome;
-use crate::log::{Draft, FileOp, Log, LogEntry, LogKind, SessionWhat};
+use crate::log::{FileOp, Log, LogEntry, LogKind, SessionWhat};
 use crate::{Actor, ClientKind, Service};
 use mfw_project::fs::read_bytes;
 use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
@@ -127,7 +127,7 @@ fn watch_of(watching: Option<&Result<Arc<Watching>, String>>) -> Watch {
 
 /// Start the project's watcher when it has none, or the one it has ended.
 fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
-    let _one = starting.lock().unwrap_or_else(PoisonError::into_inner);
+    let one = starting.lock().unwrap_or_else(PoisonError::into_inner);
     let root = p.id();
     let had = cx.projects().get(&root).and_then(|o| o.watching.clone());
     if had
@@ -143,13 +143,14 @@ fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
             files_changed(&Service(session), root, by, changes);
         }
     });
-    if let Err(reason) = &started {
-        unwatched(cx, root, reason);
-    }
     let started = Some(started.map(Arc::new));
     let watch = watch_of(started.as_ref());
     if let Some(open) = cx.projects().get_mut(&root) {
-        open.watching = started;
+        open.watching = started.clone();
+    }
+    drop(one);
+    if let Some(Err(reason)) = started {
+        unwatched(cx, root, &reason);
     }
     watch
 }
@@ -158,7 +159,7 @@ fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
 fn unwatched(cx: &Service, root: RootId, reason: &str) {
     let reason = reason.to_owned();
     let what = SessionWhat::WatchUnavailable { reason };
-    cx.log().add(Draft::session(Some(root), what).warn());
+    cx.log().add(LogEntry::session(Some(root), what).warn());
 }
 
 /// Tell the clients what the project's watcher saw change by the client `by`,
@@ -180,11 +181,11 @@ fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<Watch
         .project(root)
         .map_or_else(|_| Vec::new(), |p| unsaved(cx, &p));
     lost.retain(|rel| changes.iter().any(|c| c.rel == *rel));
-    cx.log().add(Draft::changed_on_disk(root, changes));
+    cx.log().add(LogEntry::changed_on_disk(root, changes));
     if !lost.is_empty() {
         let kind = LogKind::file(FileOp::Conflict, lost);
         cx.log()
-            .add(Draft::new(Actor::App, Some(root), kind).warn());
+            .add(LogEntry::new(Actor::App, Some(root), kind).warn());
     }
 }
 
@@ -224,7 +225,7 @@ pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) -> Watch
     };
     if opened {
         let what = SessionWhat::ProjectOpened { path };
-        cx.log().add(Draft::session(Some(p.id()), what));
+        cx.log().add(LogEntry::session(Some(p.id()), what));
     }
     watch(cx, p, &starting)
 }
@@ -263,7 +264,7 @@ pub(crate) fn detach(cx: &Service, client: u64) {
         && kind == ClientKind::Agent
     {
         let what = SessionWhat::AgentLeft { name };
-        cx.log().add(Draft::session(None, what));
+        cx.log().add(LogEntry::session(None, what));
     }
 }
 
@@ -285,7 +286,7 @@ pub(crate) fn sweep(cx: &Service, now: Instant) {
     });
     for root in closed {
         let what = SessionWhat::ProjectClosed;
-        cx.log().add(Draft::session(Some(root), what));
+        cx.log().add(LogEntry::session(Some(root), what));
     }
 }
 
@@ -366,7 +367,7 @@ impl Updates {
             let path = changed.to_string_lossy().into_owned();
             self.log.bus.publish(&SessionEvent::Updated { path });
             let what = SessionWhat::Updated;
-            self.log.add(Draft::session(None, what).warn());
+            self.log.add(LogEntry::session(None, what).warn());
         }
         Some(changed)
     }
@@ -542,15 +543,10 @@ pub(crate) fn unsaved(cx: &Service, p: &Project) -> Vec<Utf8UnixPathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{Request, Response};
+    use crate::api::Response;
+    use crate::testing::{call, folder, try_call};
     use crate::{Attached, ServiceConfig};
     use serde_json::json;
-
-    fn call(by: &Attached, op: &str, params: serde_json::Value) -> Response {
-        let req = json!({"op": op, "params": params});
-        let req = serde_json::from_value::<Request>(req).unwrap();
-        by.call(req).unwrap_or_else(|e| panic!("{op}: {e}"))
-    }
 
     fn open(by: &Attached, dir: &std::path::Path) -> ProjectInfo {
         match call(by, "projectOpen", json!({"path": dir})) {
@@ -566,8 +562,7 @@ mod tests {
     #[test]
     fn a_session_holds_its_projects_and_its_clients_unsaved_texts() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let dir = mfw_project::test_scratch::dir("session-info");
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = folder("session-info");
         for name in ["empty", "paper"] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
         }
@@ -647,9 +642,7 @@ mod tests {
     #[test]
     fn a_project_is_open_while_held_and_its_clients_hear_of_its_files() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let dir = &mfw_project::test_scratch::dir("session-held");
-        let _ = std::fs::remove_dir_all(dir);
-        std::fs::create_dir_all(dir).unwrap();
+        let dir = &folder("session-held");
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         let (a, b) = (
             cx.attach(ClientKind::Window, "window"),
@@ -754,8 +747,7 @@ mod tests {
     #[test]
     fn clients_hear_which_pdf_a_compile_or_a_clean_left() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let dir = &mfw_project::test_scratch::dir("session-output");
-        let _ = std::fs::remove_dir_all(dir);
+        let dir = &folder("session-output");
         std::fs::create_dir_all(dir.join("ch")).unwrap();
         let writes = |pdf: &str| json!({"compile": [{"write": {"path": format!("{{outdir}}/{pdf}"), "text": "%PDF"}}]});
         let fails = r#"{"compile": [{"exit": 1}]}"#;
@@ -830,9 +822,7 @@ mod tests {
     /// once, and one that comes later is told.
     #[test]
     fn a_replaced_engine_makes_the_session_stale() {
-        let dir = &mfw_project::test_scratch::dir("session-updated");
-        let _ = std::fs::remove_dir_all(dir);
-        std::fs::create_dir_all(dir).unwrap();
+        let dir = &folder("session-updated");
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         let mut config = ServiceConfig::scratch();
         let fake = config.engine.exe.take().unwrap();
@@ -853,8 +843,7 @@ mod tests {
         std::fs::write(&new, bytes).unwrap();
         std::fs::rename(&new, &engine).unwrap();
         for _ in 0..2 {
-            let start = json!({"op": "compileStart", "params": {"rootId": id}});
-            let refused = window.call(serde_json::from_value(start).unwrap());
+            let refused = try_call(&window, "compileStart", json!({"rootId": id}));
             let why = refused.unwrap_err();
             assert!(why.contains("was updated"), "{why}");
         }

@@ -21,7 +21,7 @@ use mfw_structure::{
     MissingDependency, Severity,
 };
 
-use crate::log::{CompileWhat, Draft, LogKind};
+use crate::log::{CompileWhat, LogEntry, LogKind};
 use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
 use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Paper};
@@ -261,6 +261,22 @@ impl Task {
         }
     }
 
+    /// What the log's entries of job `id` of `main` are about, before it ended.
+    fn log_kind(&self, id: &str, main: &Utf8UnixPath, prechecks: &[Finding]) -> LogKind {
+        let (job, main) = (Some(id.to_owned()), Some(main.to_owned()));
+        match self {
+            Task::Compile { .. } => {
+                let prechecks = prechecks.to_vec();
+                let what = CompileWhat::Started { prechecks };
+                LogKind::Compile { job, main, what }
+            }
+            Task::Export(export) => {
+                let what = export.into();
+                LogKind::Export { job, main, what }
+            }
+        }
+    }
+
     /// The outcome of a run that ended without a result, `status` and
     /// `why` it ended (`cancelled`, `superseded`, `worker lost`) named
     /// after the job's kind.
@@ -391,27 +407,6 @@ struct Registry {
     slots: HashMap<SlotKey, Slot>,
 }
 
-/// The log's entry of job `id` of `main`, which ended as `outcome`.
-fn ended_entry(
-    actor: Actor,
-    root: RootId,
-    id: &str,
-    task: &Task,
-    main: &Utf8UnixPath,
-    outcome: &JobOutcome,
-    secs: f64,
-) -> Option<Draft> {
-    let main = main.to_owned();
-    Some(match (task, outcome) {
-        (Task::Export(export), JobOutcome::Export(o)) => {
-            let kind = LogKind::export(Some(id.to_owned()), main, export);
-            Draft::exported(actor, root, kind, o)
-        }
-        (_, JobOutcome::Compile(o)) => Draft::compiled(actor, root, id, main, o, secs),
-        (Task::Compile { .. }, JobOutcome::Export(_)) => return None,
-    })
-}
-
 impl Registry {
     fn job(&mut self, id: &str) -> Result<&mut Job, String> {
         self.jobs
@@ -444,7 +439,7 @@ impl Registry {
     /// Fire `id`'s cancel; a queued job settles at once, as it never ran,
     /// cancelled for `why`. Its entry is the caller's to log, once the
     /// registry is unlocked.
-    fn stop(&mut self, id: &str, why: &str, bus: &Bus) -> Option<Draft> {
+    fn stop(&mut self, id: &str, why: &str, bus: &Bus) -> Option<LogEntry> {
         let job = self.jobs.get(id)?;
         job.cancel.cancel();
         if self.slots.get(&job.slot)?.queued.as_deref() != Some(id) {
@@ -452,9 +447,10 @@ impl Registry {
         }
         let outcome = job.task.ended(JobStatus::Cancelled, why);
         let root = job.slot.root();
-        let entry = ended_entry(Actor::App, root, id, &job.task, &job.main, &outcome, 0.0);
+        let kind = job.task.log_kind(id, &job.main, &job.prechecks);
+        let entry = LogEntry::ended(Actor::App, root, kind, &outcome, 0.0);
         self.finish(id, outcome, bus);
-        entry
+        Some(entry)
     }
 }
 
@@ -903,14 +899,10 @@ fn work(cx: &Service, key: &SlotKey, first: Run) {
                     .publish(&j.event(&run.job, JobUpdate::Line(l.clone())));
             }
         };
+        let kind = run.task.log_kind(&run.job, &run.main, &run.prechecks);
         if run.task.kind() == JobKind::Compile {
-            let prechecks = run.prechecks.clone();
-            let kind = LogKind::Compile {
-                job: Some(run.job.clone()),
-                main: Some(run.main.clone()),
-                what: CompileWhat::Started { prechecks },
-            };
-            cx.log().add(Draft::new(run.actor, Some(root_id), kind));
+            cx.log()
+                .add(LogEntry::new(run.actor, Some(root_id), kind.clone()));
         }
         let began = Instant::now();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -919,12 +911,8 @@ fn work(cx: &Service, key: &SlotKey, first: Run) {
         .unwrap_or_else(|_| run.task.ended(JobStatus::Failed, "worker lost"));
         let actor = if run.queued { Actor::App } else { run.actor };
         let secs = began.elapsed().as_secs_f64();
-        let Run {
-            job, task, main, ..
-        } = &run;
-        if let Some(entry) = ended_entry(actor, root_id, job, task, main, &outcome, secs) {
-            cx.log().add(entry);
-        }
+        cx.log()
+            .add(LogEntry::ended(actor, root_id, kind, &outcome, secs));
         let mut reg = cx.jobs().reg();
         reg.finish(&run.job, outcome, cx.bus());
         let queued = reg.slots.get_mut(key).and_then(|s| s.queued.take());
@@ -1194,9 +1182,7 @@ mod tests {
     #[test]
     fn start_rejects_outside_root() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let dir = mfw_project::test_scratch::dir("job");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::folder("job");
         let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
         let unknown = "0".repeat(32).parse().unwrap();
         assert!(start(cx, unknown, Utf8UnixPath::new("main.tex"), 5, Actor::User).is_err());
@@ -1300,9 +1286,7 @@ mod tests {
 
     /// A project of one main file whose engine runs play `script`.
     fn scripted(cx: &Service, name: &str, script: &str) -> RootId {
-        let dir = mfw_project::test_scratch::dir(&format!("scripted-{name}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::folder(&format!("scripted-{name}"));
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
         cx.roots().open(&dir.to_string_lossy()).unwrap()

@@ -21,7 +21,7 @@ use typed_path::Utf8UnixPathBuf;
 
 use crate::Actor;
 use crate::api::{LogTailParams, Request, Response};
-use crate::compile::{CompileFailure, CompileOutcome, ExportOutcome, JobStatus};
+use crate::compile::{CompileFailure, CompileOutcome, JobOutcome, JobStatus};
 use crate::session::{Bus, SessionEvent};
 
 /// How many entries a session holds, the newest.
@@ -268,42 +268,34 @@ impl LogKind {
         LogKind::File { op, rels }
     }
 
-    /// The export `job` of `main`, before it wrote anything.
-    pub(crate) fn export(job: Option<String>, main: Utf8UnixPathBuf, export: &Export) -> Self {
-        let what = match export {
-            Export::Bundle(b) => ExportWhat::Bundle {
-                dest: b.path.clone(),
-                profile: b.profile,
-                widgets: None,
-                bytes: None,
-            },
-            Export::Preview { .. } => ExportWhat::Preview,
-        };
-        let main = Some(main);
-        LogKind::Export { job, main, what }
-    }
-
-    /// It happened, in a sentence.
-    fn done(&self) -> String {
+    /// What to say of it: that it happened, in a sentence, and what was tried,
+    /// as the start of a sentence that says how it ended.
+    fn said(&self) -> (String, String) {
         match self {
-            LogKind::Session { what } => match what {
-                SessionWhat::Started { version, .. } => format!("Maleficium {version} started"),
-                SessionWhat::Crashed { message, location } => {
-                    format!("Maleficium crashed: {message} at {location}")
-                }
-                SessionWhat::ProjectOpened { path } => format!("Opened {path}"),
-                SessionWhat::ProjectClosed => "Closed the project".to_owned(),
-                SessionWhat::MainSet { rel } => format!("The main file is {rel}"),
-                SessionWhat::AgentConnected { name } => format!("Agent connected: {name}"),
-                SessionWhat::AgentLeft { name } => format!("Agent left: {name}"),
-                SessionWhat::Updated => "Maleficium was updated: restart it".to_owned(),
-                SessionWhat::WatchUnavailable { reason } => {
-                    format!("Changes on disk are not noticed: {reason}")
-                }
-            },
+            LogKind::Session { what } => {
+                let done = match what {
+                    SessionWhat::Started { version, .. } => format!("Maleficium {version} started"),
+                    SessionWhat::Crashed { message, location } => {
+                        format!("Maleficium crashed: {message} at {location}")
+                    }
+                    SessionWhat::ProjectOpened { path } => format!("Opened {path}"),
+                    SessionWhat::ProjectClosed => "Closed the project".to_owned(),
+                    SessionWhat::MainSet { rel } => {
+                        let tried = format!("Choice of {rel} as the main file");
+                        return (format!("The main file is {rel}"), tried);
+                    }
+                    SessionWhat::AgentConnected { name } => format!("Agent connected: {name}"),
+                    SessionWhat::AgentLeft { name } => format!("Agent left: {name}"),
+                    SessionWhat::Updated => "Maleficium was updated: restart it".to_owned(),
+                    SessionWhat::WatchUnavailable { reason } => {
+                        format!("Changes on disk are not noticed: {reason}")
+                    }
+                };
+                (done.clone(), done)
+            }
             LogKind::Compile { main, what, .. } => {
                 let main = main.as_deref().map_or("the document", |m| m.as_str());
-                match what {
+                let done = match what {
                     CompileWhat::Finished { secs, problems, .. } => {
                         let of = |s| problems.iter().filter(|d| d.severity == s).count();
                         let found: Vec<String> =
@@ -318,87 +310,61 @@ impl LogKind {
                     CompileWhat::Started { .. } | CompileWhat::Refused => {
                         format!("Compiling {main}")
                     }
-                }
+                };
+                (done, format!("Compile of {main}"))
             }
             LogKind::File { op, rels } => {
                 let files = names(rels);
-                match op {
-                    FileOp::Saved => format!("Saved {files}"),
-                    FileOp::Created => format!("Created {files}"),
-                    FileOp::Renamed { to } => format!("Renamed {files} to {to}"),
-                    FileOp::Trashed => format!("Deleted {files}"),
-                    FileOp::Untrashed => format!("Brought back {files}"),
-                    FileOp::Restored { .. } => format!("Restored an earlier version of {files}"),
+                let of = || count(rels.len(), "file");
+                let (done, tried) = match op {
+                    FileOp::Saved => (format!("Saved {files}"), "Save of"),
+                    FileOp::Created if rels.is_empty() => {
+                        ("Created a project".to_owned(), "Creation of a project")
+                    }
+                    FileOp::Created => (format!("Created {files}"), "Creation of"),
+                    FileOp::Renamed { to } => (format!("Renamed {files} to {to}"), "Rename of"),
+                    FileOp::Trashed => (format!("Deleted {files}"), "Delete of"),
+                    FileOp::Untrashed if rels.is_empty() => {
+                        ("Brought back a file".to_owned(), "Undo of a delete")
+                    }
+                    FileOp::Untrashed => (format!("Brought back {files}"), "Undo of the delete of"),
+                    FileOp::Restored { .. } => (
+                        format!("Restored an earlier version of {files}"),
+                        "Restore of an earlier version of",
+                    ),
                     FileOp::Replaced { count: n, .. } => {
                         let matches = if *n == 1 { "match" } else { "matches" };
-                        format!("Replaced {n} {matches} in {}", count(rels.len(), "file"))
+                        (format!("Replaced {n} {matches} in {}", of()), "Replace")
                     }
                     FileOp::ReplaceUndone { .. } => {
-                        format!("Undid a replace in {}", count(rels.len(), "file"))
+                        (format!("Undid a replace in {}", of()), "Undo of a replace")
                     }
-                    FileOp::Mkdir => format!("Made the folder {files}"),
+                    FileOp::Mkdir => (format!("Made the folder {files}"), "Creation of the folder"),
                     FileOp::ChangedOnDisk if rels.is_empty() => {
-                        "Changes on disk were missed: any file may have changed".to_owned()
+                        let missed = "Changes on disk were missed";
+                        (format!("{missed}: any file may have changed"), missed)
                     }
-                    FileOp::ChangedOnDisk => format!("{files} changed on disk"),
+                    FileOp::ChangedOnDisk => (format!("{files} changed on disk"), "Change of"),
                     FileOp::Conflict => {
                         let them = if rels.len() == 1 { "it" } else { "them" };
-                        format!("{files} changed on disk while you were editing {them}")
+                        let done = format!("{files} changed on disk while you were editing {them}");
+                        (done, "Change of")
                     }
-                }
+                };
+                (done, format!("{tried} {files}").trim_end().to_owned())
             }
             LogKind::Export { main, what, .. } => {
                 let main = main.as_deref().map_or("the sources", |m| m.as_str());
-                match what {
-                    ExportWhat::Pdf { dest } | ExportWhat::Zip { dest } => {
-                        format!("Exported {main} to {dest}")
+                let (how, dest) = match what {
+                    ExportWhat::Pdf { dest } | ExportWhat::Zip { dest } => ("", dest),
+                    ExportWhat::Bundle { dest, .. } => (" as a web page", dest),
+                    ExportWhat::Preview => {
+                        let done = format!("Made the browser preview of {main}");
+                        return (done, format!("Browser preview of {main}"));
                     }
-                    ExportWhat::Bundle { dest, .. } => {
-                        format!("Exported {main} as a web page to {dest}")
-                    }
-                    ExportWhat::Preview => format!("Made the browser preview of {main}"),
-                }
-            }
-        }
-    }
-
-    /// What was tried, as the start of a sentence that says how it ended.
-    fn tried(&self) -> String {
-        match self {
-            LogKind::Session { what } => match what {
-                SessionWhat::MainSet { rel } => format!("Choice of {rel} as the main file"),
-                _ => self.done(),
-            },
-            LogKind::Compile { main, .. } => {
-                format!("Compile of {}", names(main.as_slice()))
-            }
-            LogKind::File { op, rels } => {
-                let files = names(rels);
-                match op {
-                    FileOp::Saved => format!("Save of {files}"),
-                    FileOp::Created if rels.is_empty() => "Creation of a project".to_owned(),
-                    FileOp::Created => format!("Creation of {files}"),
-                    FileOp::Renamed { .. } => format!("Rename of {files}"),
-                    FileOp::Trashed => format!("Delete of {files}"),
-                    FileOp::Untrashed if rels.is_empty() => "Undo of a delete".to_owned(),
-                    FileOp::Untrashed => format!("Undo of the delete of {files}"),
-                    FileOp::Restored { .. } => {
-                        format!("Restore of an earlier version of {files}")
-                    }
-                    FileOp::Replaced { .. } => "Replace".to_owned(),
-                    FileOp::ReplaceUndone { .. } => "Undo of a replace".to_owned(),
-                    FileOp::Mkdir => format!("Creation of the folder {files}"),
-                    FileOp::ChangedOnDisk | FileOp::Conflict => self.done(),
-                }
-            }
-            LogKind::Export { main, what, .. } => {
-                let main = main.as_deref().map_or("the sources", |m| m.as_str());
-                match what {
-                    ExportWhat::Pdf { dest }
-                    | ExportWhat::Zip { dest }
-                    | ExportWhat::Bundle { dest, .. } => format!("Export of {main} to {dest}"),
-                    ExportWhat::Preview => format!("Browser preview of {main}"),
-                }
+                };
+                let done = format!("Exported {main}{how} to {dest}");
+                (done, format!("Export of {main} to {dest}"))
             }
         }
     }
@@ -413,7 +379,7 @@ impl LogKind {
             LogKind::Compile {
                 main: Some(main), ..
             } => format!("{main} failed: {reason}"),
-            _ => format!("{} failed: {reason}", self.tried()),
+            _ => format!("{} failed: {reason}", self.said().1),
         }
     }
 
@@ -434,25 +400,32 @@ impl LogKind {
     }
 }
 
-/// An entry that is not in the log yet.
-#[derive(Debug)]
-pub(crate) struct Draft {
-    level: Level,
-    actor: Actor,
-    root: Option<RootId>,
-    kind: LogKind,
-    error: Option<String>,
-    message: String,
+/// What a job writes, before it ran.
+impl From<&Export> for ExportWhat {
+    fn from(export: &Export) -> Self {
+        match export {
+            Export::Bundle(b) => ExportWhat::Bundle {
+                dest: b.path.clone(),
+                profile: b.profile,
+                widgets: None,
+                bytes: None,
+            },
+            Export::Preview { .. } => ExportWhat::Preview,
+        }
+    }
 }
 
-impl Draft {
+/// An entry gets its `seq` as it goes into the log.
+impl LogEntry {
     /// `kind` happened.
     pub(crate) fn new(actor: Actor, root: Option<RootId>, kind: LogKind) -> Self {
         Self {
+            seq: 0,
+            at: mfw_project::now_ms(),
             level: Level::Info,
             actor,
             root,
-            message: kind.done(),
+            message: kind.said().0,
             error: None,
             kind,
         }
@@ -478,14 +451,6 @@ impl Draft {
         }
     }
 
-    /// `kind` was cancelled.
-    fn cancelled(actor: Actor, root: RootId, kind: LogKind) -> Self {
-        Self {
-            message: format!("{} cancelled", kind.tried()),
-            ..Self::new(actor, Some(root), kind)
-        }
-    }
-
     pub(crate) fn warn(mut self) -> Self {
         self.level = Level::Warn;
         self
@@ -499,75 +464,68 @@ impl Draft {
 
     /// Files changed from outside the session.
     pub(crate) fn changed_on_disk(root: RootId, changes: Vec<WatchEvent>) -> Self {
-        let deleted = |c: &WatchEvent| c.change == WatchChange::Delete;
-        let gone = changes.iter().filter(|c| deleted(c)).count();
-        let all_gone = gone > 0 && gone == changes.len();
         let named: Vec<String> = changes
             .iter()
-            .map(|c| match deleted(c) && !all_gone {
-                true => format!("{} (deleted)", c.rel),
-                false => c.rel.to_string(),
+            .map(|c| match c.change {
+                WatchChange::Delete => format!("{} (deleted)", c.rel),
+                WatchChange::Create | WatchChange::Modify => c.rel.to_string(),
             })
             .collect();
         let rels = changes.into_iter().map(|c| c.rel).collect();
         let kind = LogKind::file(FileOp::ChangedOnDisk, rels);
-        let mut draft = Self::new(Actor::App, Some(root), kind);
-        if gone > 0 {
-            let what = if all_gone { "deleted" } else { "changed" };
-            draft.message = format!("{} {what} on disk", names(&named));
+        let mut entry = Self::new(Actor::App, Some(root), kind);
+        if !named.is_empty() {
+            entry.message = format!("{} changed on disk", names(&named));
         }
-        draft
+        entry
     }
 
-    /// The compile `job` of `main` ended as `o` after `secs`.
-    pub(crate) fn compiled(
+    /// The job `kind` ended as `outcome` after `secs`.
+    pub(crate) fn ended(
         actor: Actor,
         root: RootId,
-        job: &str,
-        main: Utf8UnixPathBuf,
-        o: &CompileOutcome,
+        mut kind: LogKind,
+        outcome: &JobOutcome,
         secs: f64,
     ) -> Self {
-        let kind = LogKind::Compile {
-            job: Some(job.to_owned()),
-            main: Some(main),
-            what: CompileWhat::Finished {
-                status: o.status,
-                secs,
-                problems: o.diagnostics.clone(),
-                more: 0,
-                missing: o.missing.clone(),
-            },
-        };
-        match o.status {
-            JobStatus::Cancelled => Self::cancelled(actor, root, kind),
-            JobStatus::Running | JobStatus::Success => Self::new(actor, Some(root), kind),
-            JobStatus::Failed | JobStatus::TimedOut => {
-                Self::failed(actor, Some(root), kind, why(o))
+        let (mut warnings, root) = (0, Some(root));
+        let reason = match outcome {
+            JobOutcome::Compile(o) => {
+                if let LogKind::Compile { what, .. } = &mut kind {
+                    *what = CompileWhat::Finished {
+                        status: o.status,
+                        secs,
+                        problems: o.diagnostics.clone(),
+                        more: 0,
+                        missing: o.missing.clone(),
+                    };
+                }
+                why(o)
             }
-        }
-    }
-
-    /// The export job `kind` ended as `o`.
-    pub(crate) fn exported(actor: Actor, root: RootId, kind: LogKind, o: &ExportOutcome) -> Self {
-        let Some(wrote) = &o.exported else {
-            return match o.status {
-                JobStatus::Cancelled => Self::cancelled(actor, root, kind),
-                _ => Self::failed(actor, Some(root), kind, first_line(&o.message)),
-            };
+            JobOutcome::Export(o) => {
+                if let Some(wrote) = &o.exported {
+                    warnings = wrote.warnings.len();
+                    if let LogKind::Export {
+                        what: ExportWhat::Bundle { widgets, bytes, .. },
+                        ..
+                    } = &mut kind
+                    {
+                        (*widgets, *bytes) = (Some(wrote.widgets), Some(wrote.bytes));
+                    }
+                }
+                first_line(&o.message)
+            }
         };
-        let mut kind = kind;
-        if let LogKind::Export {
-            what: ExportWhat::Bundle { widgets, bytes, .. },
-            ..
-        } = &mut kind
-        {
-            (*widgets, *bytes) = (Some(wrote.widgets), Some(wrote.bytes));
-        }
-        let draft = Self::new(actor, Some(root), kind);
-        match wrote.warnings.len() {
-            0 => draft,
-            n => draft.say(&format!(": {}", count(n, "warning"))).warn(),
+        match outcome.status() {
+            JobStatus::Cancelled => Self {
+                message: format!("{} cancelled", kind.said().1),
+                ..Self::new(actor, root, kind)
+            },
+            JobStatus::Failed | JobStatus::TimedOut => Self::failed(actor, root, kind, reason),
+            JobStatus::Running | JobStatus::Success if warnings > 0 => Self::new(actor, root, kind)
+                .say(&format!(": {}", count(warnings, "warning")))
+                .warn(),
+            JobStatus::Running | JobStatus::Success => Self::new(actor, root, kind),
         }
     }
 }
@@ -608,7 +566,7 @@ fn why(o: &CompileOutcome) -> String {
 }
 
 /// What `req` does, when it changes something: the kind of its entry, as far
-/// as the call says it.
+/// as the call says it. A delete that is not confirmed is only a question.
 pub(crate) fn planned(req: &Request) -> Option<LogKind> {
     let file = |op, rel: &mfw_project::fs::Rel| LogKind::file(op, vec![rel.clone().into()]);
     let export = |main: Option<&mfw_project::fs::Rel>, what| LogKind::Export {
@@ -638,7 +596,9 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
             file(FileOp::Renamed { to }, &p.old_rel)
         }
         Request::FileMkdir(p) => file(FileOp::Mkdir, &p.rel),
-        Request::FileTrash(p) => file(FileOp::Trashed, &p.rel),
+        Request::FileTrash(p) if p.confirm.as_deref() == Some(&*p.rel) => {
+            file(FileOp::Trashed, &p.rel)
+        }
         Request::FileUndoTrash(p) => {
             let rel = mfw_project::fs::trashed_rel(&p.token);
             LogKind::file(FileOp::Untrashed, rel.into_iter().collect())
@@ -684,23 +644,23 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
 }
 
 /// The entry of an operation that planned `kind` and answered `response`.
-/// None for one that started a job, which writes its own.
+/// None for one that started a job, which writes its own, or changed nothing.
 pub(crate) fn answered(
     actor: Actor,
     root: Option<RootId>,
     kind: LogKind,
     response: &Response,
-) -> Option<Draft> {
-    let draft = |kind| Draft::new(actor, root, kind);
+) -> Option<LogEntry> {
+    let done = |kind| LogEntry::new(actor, root, kind);
     Some(match response {
         Response::CompileStart(_) | Response::ExportBundle(_) | Response::ExportPreview(_) => {
             return None;
         }
         Response::FileSave(kept) => match kept.reason.and_then(|r| r.lost()) {
-            Some(why) => draft(kind)
+            Some(why) => done(kind)
                 .say(&format!(", but not in its history: {why}"))
                 .warn(),
-            None => draft(kind),
+            None => done(kind),
         },
         Response::ReplaceApply(r) => {
             let op = FileOp::Replaced {
@@ -709,7 +669,7 @@ pub(crate) fn answered(
             };
             let open = r.edits.iter().map(|e| &e.rel);
             let rels = r.written.iter().chain(open).cloned().collect();
-            draft(LogKind::file(op, rels))
+            done(LogKind::file(op, rels))
         }
         Response::ReplaceUndo(r) => {
             let LogKind::File { op, .. } = kind else {
@@ -717,7 +677,7 @@ pub(crate) fn answered(
             };
             let open = r.edits.iter().map(|e| &e.rel);
             let back = r.restored.iter().map(|f| &f.rel);
-            let undone = draft(LogKind::file(op, back.chain(open).cloned().collect()));
+            let undone = done(LogKind::file(op, back.chain(open).cloned().collect()));
             let left: Vec<_> = r.skipped.iter().map(|s| &s.rel).collect();
             if left.is_empty() {
                 undone
@@ -725,15 +685,16 @@ pub(crate) fn answered(
                 undone.say(&format!(", not in {}", names(&left))).warn()
             }
         }
+        Response::TemplateCreate(made) if !made.written => return None,
         Response::TemplateCreate(made) => {
-            draft(LogKind::file(FileOp::Created, vec![made.main.clone()]))
+            done(LogKind::file(FileOp::Created, vec![made.main.clone()]))
                 .say(&format!(" in {}", made.root))
         }
         Response::ExportPdf(wrote) => match &wrote.warning {
-            Some(warning) => draft(kind).say(&format!(": {warning}")).warn(),
-            None => draft(kind),
+            Some(warning) => done(kind).say(&format!(": {warning}")).warn(),
+            None => done(kind),
         },
-        _ => draft(kind),
+        _ => done(kind),
     })
 }
 
@@ -762,6 +723,15 @@ fn append(path: &Path, entry: &LogEntry) -> std::io::Result<File> {
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(line.as_bytes())?;
     Ok(file)
+}
+
+/// Says so on stderr. A closed one is no reason to panic, as `eprintln` would.
+fn cannot_write(path: &Path, e: &std::io::Error) {
+    let _ = writeln!(
+        std::io::stderr(),
+        "cannot write the log {}: {e}",
+        path.display()
+    );
 }
 
 #[derive(Default)]
@@ -801,28 +771,17 @@ impl Log {
 
     /// Writes and publishes an entry. Call it with no lock held. Two threads'
     /// entries may reach the file and the subscribers out of order; `seq` has it.
-    pub(crate) fn add(&self, draft: Draft) {
-        let mut kind = draft.kind;
-        kind.cut();
-        let entry = {
+    pub(crate) fn add(&self, mut entry: LogEntry) {
+        entry.kind.cut();
+        {
             let mut held = self.held();
             held.last += 1;
-            let entry = LogEntry {
-                seq: held.last,
-                at: mfw_project::now_ms(),
-                level: draft.level,
-                actor: draft.actor,
-                root: draft.root,
-                kind,
-                error: draft.error,
-                message: draft.message,
-            };
+            entry.seq = held.last;
             if held.entries.len() == HELD {
                 held.entries.pop_front();
             }
             held.entries.push_back(entry.clone());
-            entry
-        };
+        }
         if let LogSink::File { path } = &self.sink {
             self.write(path, &entry);
         }
@@ -843,7 +802,7 @@ impl Log {
         if let Err(e) = written
             && !self.failing.load(Ordering::Relaxed)
         {
-            eprintln!("cannot write the log {}: {e}", path.display());
+            cannot_write(path, &e);
         }
         self.failing.store(failed, Ordering::Relaxed);
     }
@@ -890,19 +849,12 @@ pub fn install_panic_hook(path: PathBuf) {
             message: first_line(panic.payload_as_str().unwrap_or("no message")),
             location,
         };
-        let kind = LogKind::Session { what };
         let entry = LogEntry {
-            seq: 0,
-            at: mfw_project::now_ms(),
             level: Level::Error,
-            actor: Actor::App,
-            root: None,
-            message: kind.done(),
-            error: None,
-            kind,
+            ..LogEntry::session(None, what)
         };
         if let Err(e) = append(&path, &entry).and_then(|file| file.sync_all()) {
-            eprintln!("cannot write the log {}: {e}", path.display());
+            cannot_write(&path, &e);
         }
         before(panic);
     }));
@@ -911,28 +863,18 @@ pub fn install_panic_hook(path: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{call, folder, try_call};
     use crate::{Attached, ClientKind, Service, ServiceConfig};
     use mfw_project::proc::{self, CancelToken, ChildSpec, Ended};
     use serde_json::{Value, json};
+    use std::cell::Cell;
     use std::time::{Duration, Instant};
 
-    fn call(by: &Attached, op: &str, params: Value) -> Result<Response, String> {
-        by.call(serde_json::from_value(json!({"op": op, "params": params})).unwrap())
-    }
-
-    /// An empty scratch folder.
-    fn folder(name: &str) -> PathBuf {
-        let dir = mfw_project::test_scratch::dir(name);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     /// The log's entries since it was last asked, as "level actor type/what: message".
-    fn news(cx: &Service, seen: &mut u64) -> Vec<String> {
-        let asked = serde_json::from_value(json!({"since": *seen, "max": HELD})).unwrap();
+    fn news(cx: &Service, seen: &Cell<u64>) -> Vec<String> {
+        let asked = serde_json::from_value(json!({"since": seen.get(), "max": HELD})).unwrap();
         let entries = cx.log().tail(&asked);
-        *seen = entries.last().map_or(*seen, |e| e.seq);
+        seen.set(entries.last().map_or(seen.get(), |e| e.seq));
         let told = entries.into_iter().map(|e| {
             let v = serde_json::to_value(&e).unwrap();
             let field = if v["kind"]["op"].is_null() {
@@ -948,9 +890,21 @@ mod tests {
         told.collect()
     }
 
+    /// The [`news`] up to the entry that is `wanted`, waiting for it.
+    fn until(cx: &Service, seen: &Cell<u64>, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+        let (t0, mut heard) = (Instant::now(), Vec::new());
+        while !heard.iter().any(|e: &String| wanted(e)) {
+            assert!(t0.elapsed().as_secs() < 20, "it never came: {heard:?}");
+            std::thread::sleep(Duration::from_millis(20));
+            heard.extend(news(cx, seen));
+        }
+        heard
+    }
+
     /// Every operation that changes something writes one entry, as the client
     /// that asked: what it did, or that it failed and why. One that only reads
-    /// writes none, even when it fails, and no entry holds a file's text.
+    /// writes none, even when it fails, nor does one that only asks to be
+    /// confirmed or that changed nothing. No entry holds a file's text.
     #[test]
     fn an_operation_that_changes_something_is_one_entry() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -960,11 +914,11 @@ mod tests {
         std::fs::write(dir.join("b.tex"), "b").unwrap();
         let window = &cx.attach(ClientKind::Window, "window");
         let agent = &cx.attach(ClientKind::Agent, "claude-code");
-        let Ok(Response::ProjectOpen(opened)) = call(window, "projectOpen", json!({"path": dir}))
+        let Response::ProjectOpen(opened) = call(window, "projectOpen", json!({"path": dir}))
         else {
             panic!("not opened");
         };
-        let seen = &mut 0;
+        let seen = &Cell::new(0);
         let version = env!("CARGO_PKG_VERSION");
         assert_eq!(
             news(cx, seen),
@@ -975,111 +929,66 @@ mod tests {
             ]
         );
 
-        let mut run = |by: &Attached, op: &str, params: Value| {
+        let run = |by: &Attached, op: &str, params: Value| {
             let mut params = params;
             if op != "templateCreate" {
                 params["rootId"] = json!(opened.root_id);
             }
-            let answer = call(by, op, params);
+            let answer = try_call(by, op, params);
             let news = news(cx, seen);
             assert!(news.iter().all(|e| !e.contains("SECRET")), "{news:?}");
             (answer, news)
         };
         let big = format!("SECRET{}", "x".repeat(2 * 1024 * 1024));
         let at = |name: &str| out.join(name).to_string_lossy().into_owned();
-        for (by, op, params, told) in [
-            (
-                agent,
-                "fileSave",
-                json!({"rel": "a.tex", "text": "SECRET two SECRET", "base": "SECRET one SECRET"}),
-                "info agent saved: Saved a.tex",
-            ),
-            (
-                window,
-                "fileSave",
-                json!({"rel": "a.tex", "text": "x", "base": "old"}),
-                "error user saved: Save of a.tex failed: changed on disk: reload or keep your edits first",
-            ),
-            (
-                window,
-                "fileSave",
-                json!({"rel": "new.tex", "text": "", "base": null}),
-                "info user created: Created new.tex",
-            ),
-            (
-                window,
-                "fileSave",
-                json!({"rel": "new.tex", "text": big, "base": ""}),
-                "warn user saved: Saved new.tex, but not in its history: it is over 2 MB",
-            ),
-            (
-                window,
-                "fileRename",
-                json!({"oldRel": "a.tex", "newRel": "b.tex"}),
-                "error user renamed: Rename of a.tex failed: b.tex already exists: move or rename it first",
-            ),
-            (
-                window,
-                "fileRename",
-                json!({"oldRel": "b.tex", "newRel": "c.tex"}),
-                "info user renamed: Renamed b.tex to c.tex",
-            ),
-            (
-                window,
-                "fileMkdir",
-                json!({"rel": "sec"}),
-                "info user mkdir: Made the folder sec",
-            ),
-            (
-                window,
-                "mainSet",
-                json!({"rel": "a.tex"}),
-                "info user mainSet: The main file is a.tex",
-            ),
-            (
-                agent,
-                "packageAddInteractive",
-                json!({"mainRel": "sec/m.tex"}),
-                "info agent created: Created sec/maleficium-interactive.sty",
-            ),
-            (
-                agent,
-                "packageAddInteractive",
-                json!({"mainRel": "sec/m.tex"}),
-                "error agent created: Creation of sec/maleficium-interactive.sty failed: sec/maleficium-interactive.sty already exists; it is left as it is",
-            ),
-            (
-                window,
-                "replaceApply",
-                json!({"token": "r0"}),
-                "error user replaced: Replace failed: unknown or expired replace plan: preview again",
-            ),
-        ] {
-            assert_eq!(run(by, op, params).1, [told]);
+        let zip = json!({"dest": at("a.zip")});
+        let zipped = format!("info user zip: Exported the sources to {}", at("a.zip"));
+        #[rustfmt::skip]
+        let rows = [
+            (agent, "fileSave", json!({"rel": "a.tex", "text": "SECRET two SECRET", "base": "SECRET one SECRET"}), "info agent saved: Saved a.tex"),
+            (window, "fileSave", json!({"rel": "a.tex", "text": "x", "base": "old"}), "error user saved: Save of a.tex failed: changed on disk: reload or keep your edits first"),
+            (window, "fileSave", json!({"rel": "new.tex", "text": "", "base": null}), "info user created: Created new.tex"),
+            (window, "fileSave", json!({"rel": "new.tex", "text": big, "base": ""}), "warn user saved: Saved new.tex, but not in its history: it is over 2 MB"),
+            (window, "fileRename", json!({"oldRel": "a.tex", "newRel": "b.tex"}), "error user renamed: Rename of a.tex failed: b.tex already exists: move or rename it first"),
+            (window, "fileRename", json!({"oldRel": "b.tex", "newRel": "c.tex"}), "info user renamed: Renamed b.tex to c.tex"),
+            (window, "fileMkdir", json!({"rel": "sec"}), "info user mkdir: Made the folder sec"),
+            (window, "mainSet", json!({"rel": "a.tex"}), "info user mainSet: The main file is a.tex"),
+            (agent, "packageAddInteractive", json!({"mainRel": "sec/m.tex"}), "info agent created: Created sec/maleficium-interactive.sty"),
+            (agent, "packageAddInteractive", json!({"mainRel": "sec/m.tex"}), "error agent created: Creation of sec/maleficium-interactive.sty failed: sec/maleficium-interactive.sty already exists; it is left as it is"),
+            (window, "replaceApply", json!({"token": "r0"}), "error user replaced: Replace failed: unknown or expired replace plan: preview again"),
+            (window, "exportZip", zip.clone(), &zipped),
+            (window, "exportZip", zip, ""),
+            (agent, "fileTrash", json!({"rel": "c.tex"}), ""),
+            (window, "fileRead", json!({"rel": "gone.tex"}), ""),
+        ];
+        for (by, op, params, told) in rows {
+            let want: Vec<&str> = Some(told).into_iter().filter(|t| !t.is_empty()).collect();
+            assert_eq!(run(by, op, params).1, want);
         }
-        let (_, told) = run(window, "exportZip", json!({"dest": at("a.zip")}));
-        let exported = format!("info user zip: Exported the sources to {}", at("a.zip"));
-        assert_eq!(told, [exported]);
-        let (_, told) = run(window, "exportZip", json!({"dest": at("a.zip")}));
-        assert!(told[0].starts_with("error user zip: Export of the sources to "));
-        let (made, told) = run(window, "templateCreate", json!({"template": "welcome"}));
-        let Ok(Response::TemplateCreate(made)) = made else {
-            panic!("{made:?}");
+        let welcome = || run(window, "templateCreate", json!({"template": "welcome"}));
+        let (Ok(Response::TemplateCreate(made)), told) = welcome() else {
+            panic!("no welcome");
         };
         let created = format!("info user created: Created welcome.tex in {}", made.root);
         assert_eq!(told, [created]);
+        assert!(welcome().1.is_empty(), "it was there");
 
         // What takes the answer of an earlier call.
-        let confirmed = json!({"rel": "c.tex", "confirm": "c.tex"});
+        let sty = "sec/maleficium-interactive.sty";
+        let confirmed = json!({"rel": sty, "confirm": sty});
         let (gone, told) = run(agent, "fileTrash", confirmed);
-        assert_eq!(told, ["info agent trashed: Deleted c.tex"]);
+        assert_eq!(told, [format!("info agent trashed: Deleted {sty}")]);
         let Ok(Response::FileTrash(gone)) = gone else {
             panic!("{gone:?}");
         };
+        std::fs::remove_dir(dir.join("sec")).unwrap();
+        until(cx, seen, |e| e.contains("sec (deleted)"));
         let undo = json!({"token": gone.token});
         for told in [
-            "info agent untrashed: Brought back c.tex",
-            "error agent untrashed: Undo of the delete of c.tex failed: no longer in the trash: c.tex",
+            format!("info agent untrashed: Brought back {sty}"),
+            format!(
+                "error agent untrashed: Undo of the delete of {sty} failed: no longer in the trash: {sty}"
+            ),
         ] {
             assert_eq!(run(agent, "fileUndoTrash", undo.clone()).1, [told]);
         }
@@ -1097,9 +1006,10 @@ mod tests {
             "{told:?}"
         );
 
-        let (gone, told) = run(window, "fileRead", json!({"rel": "gone.tex"}));
-        gone.unwrap_err();
-        assert!(told.is_empty(), "{told:?}");
+        // The folder that the undo made again is the agent's too.
+        std::fs::write(dir.join("last.tex"), "x").unwrap();
+        let heard = until(cx, seen, |e| e.contains("last.tex"));
+        assert!(!heard.iter().any(|e| e.contains("sec")), "{heard:?}");
     }
 
     /// A replace names how many matches in how many files, and its undo how
@@ -1113,19 +1023,19 @@ mod tests {
         let root = cx.roots().open(&dir.to_string_lossy()).unwrap();
         let agent = &cx.attach(ClientKind::Agent, "agent");
         let plan = json!({"rootId": root, "query": {"pattern": "old"}, "replacement": "new"});
-        let Ok(Response::ReplacePreview(plan)) = call(agent, "replacePreview", plan) else {
+        let Response::ReplacePreview(plan) = call(agent, "replacePreview", plan) else {
             panic!("no plan");
         };
-        let seen = &mut 0;
+        let seen = &Cell::new(0);
         news(cx, seen);
         let apply = json!({"rootId": root, "token": plan.token});
-        let Ok(Response::ReplaceApply(done)) = call(agent, "replaceApply", apply) else {
+        let Response::ReplaceApply(done) = call(agent, "replaceApply", apply) else {
             panic!("not replaced");
         };
         let told = "info agent replaced: Replaced 3 matches in 2 files";
         assert_eq!(news(cx, seen), [told]);
         let undo = json!({"rootId": root, "batch": done.batch});
-        call(agent, "replaceUndo", undo).unwrap();
+        call(agent, "replaceUndo", undo);
         let told = "info agent replaceUndone: Undid a replace in 2 files";
         assert_eq!(news(cx, seen), [told]);
         for (rev, told) in [
@@ -1179,26 +1089,25 @@ mod tests {
             agent,
             "fileStat",
             json!({"rootId": root, "rel": "main.tex"}),
-        )
-        .unwrap();
-        let seen = &mut 0;
+        );
+        let seen = &Cell::new(0);
         news(cx, seen);
         let start = || {
             let started = call(agent, "compileStart", json!({"rootId": root}));
-            let Ok(Response::CompileStart(started)) = started else {
+            let Response::CompileStart(started) = started else {
                 panic!("{started:?}");
             };
             started.job
         };
         let end = |job: &str| {
             let poll = json!({"job": job, "waitMs": 30_000});
-            let Ok(Response::JobPoll(record)) = call(agent, "jobPoll", poll) else {
+            let Response::JobPoll(record) = call(agent, "jobPoll", poll) else {
                 panic!("no record");
             };
             record.outcome.expect("it ended")
         };
         // Seconds vary.
-        let mut told = || -> Vec<String> {
+        let told = || -> Vec<String> {
             let digits = |c: char| c.is_ascii_digit() || c == '.';
             let timeless = |e: String| match e.split_once(" in ") {
                 Some((what, rest)) => format!("{what} in N{}", rest.trim_start_matches(digits)),
@@ -1234,7 +1143,7 @@ mod tests {
         std::fs::write(paper.join("main.tex"), "y").unwrap();
         let queued = start();
         assert_ne!(hanging, queued);
-        call(agent, "jobCancel", json!({"job": hanging})).unwrap();
+        call(agent, "jobCancel", json!({"job": hanging}));
         end(&hanging);
         end(&queued);
         let on_disk = |e: &String| !e.contains("OnDisk");
@@ -1247,7 +1156,7 @@ mod tests {
         let dest = dir.join("web").to_string_lossy().into_owned();
         let bundle =
             json!({"rootId": root, "mainRel": "main.tex", "dest": dest, "profile": "folder"});
-        let Ok(Response::ExportBundle(job)) = call(agent, "exportBundle", bundle) else {
+        let Response::ExportBundle(job) = call(agent, "exportBundle", bundle) else {
             panic!("no export");
         };
         end(&job.job);
@@ -1263,7 +1172,7 @@ mod tests {
         bytes.push(0);
         std::fs::write(dir.join("engine.new"), bytes).unwrap();
         std::fs::rename(dir.join("engine.new"), &engine).unwrap();
-        call(agent, "compileStart", json!({"rootId": root})).unwrap_err();
+        try_call(agent, "compileStart", json!({"rootId": root})).unwrap_err();
         assert_eq!(
             told(),
             [
@@ -1285,30 +1194,21 @@ mod tests {
         }
         let window = &cx.attach(ClientKind::Window, "window");
         let open = call(window, "projectOpen", json!({"path": dir}));
-        let Ok(Response::ProjectOpen(open)) = open else {
+        let Response::ProjectOpen(open) = open else {
             panic!("{open:?}");
         };
         let typed = json!({"rootId": open.root_id, "rel": "a.tex", "text": "typed"});
-        call(window, "bufferSync", typed).unwrap();
-        let seen = &mut 0;
+        call(window, "bufferSync", typed);
+        let seen = &Cell::new(0);
         news(cx, seen);
-        // Waits for the entry `want`, and returns those before it.
-        let mut until = |want: &str| {
-            let (t0, mut heard) = (Instant::now(), Vec::new());
-            while !heard.iter().any(|e| e == want) {
-                assert!(t0.elapsed().as_secs() < 20, "no {want}: {heard:?}");
-                std::thread::sleep(Duration::from_millis(20));
-                heard.extend(news(cx, seen));
-            }
-            heard
-        };
+        let until = |want: &str| until(cx, seen, |e| e == want);
         std::fs::write(dir.join("b.tex"), "y").unwrap();
         let heard = until("info app changedOnDisk: b.tex changed on disk");
         assert!(heard.iter().all(|e| !e.contains("conflict")), "{heard:?}");
         std::fs::write(dir.join("a.tex"), "y").unwrap();
         until("warn app conflict: a.tex changed on disk while you were editing it");
         std::fs::remove_file(dir.join("b.tex")).unwrap();
-        until("info app changedOnDisk: b.tex deleted on disk");
+        until("info app changedOnDisk: b.tex (deleted) changed on disk");
 
         let moved = folder("log-watch-moved");
         std::fs::rename(dir, moved.join("away")).unwrap();
@@ -1352,7 +1252,7 @@ mod tests {
             path: blocked.join("log.jsonl"),
         };
         let cx = &Service::new(config);
-        assert_eq!(news(cx, &mut 0).len(), 1);
+        assert_eq!(news(cx, &Cell::new(0)).len(), 1);
     }
 
     /// Only the newest entries are held.
@@ -1361,7 +1261,7 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch());
         for n in 0..HELD {
             let name = n.to_string();
-            let left = Draft::session(None, SessionWhat::AgentLeft { name });
+            let left = LogEntry::session(None, SessionWhat::AgentLeft { name });
             cx.log().add(if n % 2 == 0 { left } else { left.warn() });
         }
         let seqs = |asked: Value| -> Vec<u64> {
