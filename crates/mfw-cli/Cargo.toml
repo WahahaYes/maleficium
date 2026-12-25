@@ -28,7 +28,7 @@ tokio = { version = "1.53.1", features = ["rt-multi-thread", "io-std", "io-util"
 tokio-util = "0.7.19"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = ["Win32_System_StationsAndDesktops", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 mfw-service = { path = "../mfw-service", features = ["test-support"] }
