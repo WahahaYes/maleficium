@@ -96,6 +96,7 @@ jobs:
               - 'scripts/linux-deps.txt'
               - 'scripts/linux-engine-deps.txt'
               - 'e2e/package-smoke.py'
+              - 'e2e/mcp_client.py'
               - 'rust-toolchain.toml'
               - 'package-lock.json'
               - '.github/workflows/**'
