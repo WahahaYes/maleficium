@@ -1,9 +1,13 @@
 //! The app's one window.
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use mfw_project::Dirs;
 use mfw_project::dirs::path_hash;
 use tauri::utils::config::WindowConfig;
-use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, Runtime, Url, WebviewWindow, WebviewWindowBuilder};
 
 pub const MAIN: &str = "main";
 
@@ -20,13 +24,35 @@ pub fn open_main<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<W
         browser_accelerator_keys: false,
         ..WindowConfig::default()
     };
-    let window = WebviewWindowBuilder::from_config(app, &config)?;
+    let window =
+        WebviewWindowBuilder::from_config(app, &config)?.on_new_window(|url, _| open_outside(&url));
     let window = if cfg!(target_os = "macos") {
         window.profile_identifier(path_hash(dirs.data()))
     } else {
         window.data_directory(dirs.data().join("webview"))
     };
     window.build()
+}
+
+/// Opens a web or mail address that a page asks a new window for in the
+/// system's own program for it, at most one a second: on Windows and macOS a
+/// script may ask without a click. The app opens no window.
+fn open_outside<R: Runtime>(url: &Url) -> NewWindowResponse<R> {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    if matches!(url.scheme(), "http" | "https" | "mailto") {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            *last = Some(Instant::now());
+            // A quote, which a mail address may hold, ends an argument on Windows.
+            let url = url.as_str().replace('"', "%22");
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(e) = open::that_detached(&url) {
+                    eprintln!("cannot open {url}: {e}");
+                }
+            });
+        }
+    }
+    NewWindowResponse::Deny
 }
 
 /// Brings the main window to the front, and says whether there is one. `token`
