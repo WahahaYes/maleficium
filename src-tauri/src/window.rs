@@ -3,14 +3,16 @@
 use mfw_project::Dirs;
 use mfw_project::dirs::path_hash;
 use tauri::utils::config::WindowConfig;
-use tauri::{AppHandle, Runtime, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
+
+const MAIN: &str = "main";
 
 /// Opens the main window. What its page stores is `dirs`' own: a folder in the
 /// data folder, and on macOS, where WebKit picks the place, a profile named
 /// for the data folder.
 pub fn open_main<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<WebviewWindow<R>> {
     let config = WindowConfig {
-        label: "main".to_owned(),
+        label: MAIN.to_owned(),
         title: "Maleficium".to_owned(),
         width: 800.0,
         height: 600.0,
@@ -25,4 +27,12 @@ pub fn open_main<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<W
         window.data_directory(dirs.data().join("webview"))
     };
     window.build()
+}
+
+/// Brings the main window to the front, and says whether there is one.
+pub fn show_main<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.get_webview_window(MAIN).is_some_and(|window| {
+        let shown = window.show().and_then(|()| window.unminimize());
+        shown.and_then(|()| window.set_focus()).is_ok()
+    })
 }

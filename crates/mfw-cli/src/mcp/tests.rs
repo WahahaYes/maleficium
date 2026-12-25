@@ -430,7 +430,7 @@ async fn a_client_shakes_hands_in_one_write_and_compiles() {
         panic!("{running:?}");
     };
     let (near, far) = tokio::io::duplex(1 << 16);
-    let server = tokio::spawn(async move { serve(far, &cx).await });
+    let server = tokio::spawn(async move { serve(far, &cx, &CancellationToken::new()).await });
     let mut client = Client {
         lines: tokio::io::BufReader::new(near).lines(),
     };

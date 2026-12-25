@@ -17,7 +17,6 @@ pub use compile::{CompileOutcome, JobStatus};
 pub struct ServiceConfig {
     pub dirs: Dirs,
     pub engine: EngineCfg,
-    pub mode: session::SessionMode,
     /// Whether this is the app's session, which other processes join.
     pub hosted: bool,
     pub log: log::LogSink,
@@ -37,7 +36,6 @@ impl ServiceConfig {
         Self {
             dirs: Dirs::scratch(),
             engine: mfw_project::testing::fake_engine_cfg(),
-            mode: session::SessionMode::Private,
             hosted: false,
             log: log::LogSink::Memory,
         }
@@ -192,7 +190,11 @@ impl Service {
         &self.0.config.engine
     }
     pub(crate) fn mode(&self) -> session::SessionMode {
-        self.0.config.mode
+        if self.0.config.hosted {
+            session::SessionMode::Window
+        } else {
+            session::SessionMode::Private
+        }
     }
     /// The folders projects are opened at.
     pub fn roots(&self) -> &Roots {

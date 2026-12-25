@@ -1,3 +1,4 @@
+use mfw_cli::host::Host;
 use mfw_service::{ClientKind, Service, ServiceConfig};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::PageLoadEvent;
@@ -6,8 +7,9 @@ mod article;
 mod commands;
 mod window;
 
-/// Runs the editor window on `config` until it closes.
-pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
+/// Runs the editor window on `config` until it closes. Agents share its
+/// session through `host`, and another launch shows it.
+pub fn run(config: ServiceConfig, host: Host) -> anyhow::Result<()> {
     let dirs = config.dirs.clone();
     let service = Service::new(config);
     let builder = tauri::Builder::default()
@@ -34,13 +36,18 @@ pub fn run(config: ServiceConfig) -> anyhow::Result<()> {
             eprintln!("cannot load the page again: {e}");
         }
     });
-    builder
-        .build(tauri::generate_context!())?
-        .run(move |_, event| {
-            if let tauri::RunEvent::Exit = event {
-                service.shutdown();
-            }
-        });
+    let app = builder.build(tauri::generate_context!())?;
+    let handle = app.handle().clone();
+    let hosting = host.serve(service, move |_| window::show_main(&handle));
+    let mut hosting = Some(hosting);
+    app.run(move |_, event| {
+        // However the app ends: the window closed, Quit, a restart.
+        if let tauri::RunEvent::Exit = event
+            && let Some(hosting) = hosting.take()
+        {
+            hosting.quit();
+        }
+    });
     Ok(())
 }
 

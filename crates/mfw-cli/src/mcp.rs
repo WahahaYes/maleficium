@@ -18,6 +18,7 @@ use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 mod tests;
@@ -649,8 +650,9 @@ impl ServerHandler for Server {
     }
 }
 
-/// Serves `service` to the agent at the other end of `stream` until it hangs up.
-pub async fn serve<S>(stream: S, service: &Service) -> anyhow::Result<()>
+/// Serves `service` to the agent at the other end of `stream` until it hangs
+/// up. After `stop` its calls get 2 s to be answered.
+pub async fn serve<S>(stream: S, service: &Service, stop: &CancellationToken) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -658,17 +660,17 @@ where
         service: service.clone(),
         client: OnceLock::new(),
     };
-    server.serve(stream).await?.waiting().await?;
+    // rmcp cancels the token it gets once the agent is gone.
+    let stop = stop.child_token();
+    server.serve_with_ct(stream, stop).await?.waiting().await?;
     Ok(())
 }
 
 /// Serves `service` over the process's stdin and stdout, then stops its jobs.
 pub fn serve_stdio(service: &Service) -> anyhow::Result<()> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
+    let runtime = crate::runtime()?;
     let stdio = tokio::io::join(tokio::io::stdin(), tokio::io::stdout());
-    let served = runtime.block_on(serve(stdio, service));
+    let served = runtime.block_on(serve(stdio, service, &CancellationToken::new()));
     service.shutdown();
     served
 }
