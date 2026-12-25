@@ -12,9 +12,9 @@ export function useMainFile() {
   const [mainCandidates, setMainCandidates] = useState<string[]>([]);
 
   /**
-   * What a scan that finds several files goes by: the one a magic comment named
-   * for the file last opened, the project's own one, also while it is gone, and
-   * the one showing.
+   * What a scan that finds several files goes by: the one that the magic comment
+   * of the .tex file last opened names, the project's own one, also while it is
+   * gone, and the one showing.
    */
   const known = useRef<{ magic?: string; own?: string; shown?: string }>({});
 
@@ -27,42 +27,35 @@ export function useMainFile() {
 
   /** The newest resolve: an older one that answers late changes nothing. */
   const newest = useRef(0);
-  const resolve = useCallback(
-    async (r: string, rootId: string, opened: string | null, again: boolean) => {
-      const turn = ++newest.current;
-      const res = await resolveMainFileTauri(rootId, opened);
-      // A resolve for a root that is no longer open never touches the open
-      // project's main file.
-      if (r !== workspace.get().project?.root) return null;
-      if (turn !== newest.current) return res.mainFile;
-      const { source, candidates } = res;
-      const k = known.current;
-      if (!again) k.magic = undefined;
-      // A file that came does not change what Compile builds.
-      const kept = [k.magic, k.own, k.shown].find((f) => f && candidates.includes(f));
-      const main = (source === 'scan' && kept) || res.mainFile;
-      k.shown = main ?? undefined;
-      if (source === 'magic') k.magic = k.shown;
-      else if (source === 'config' || !k.own) k.own = k.shown;
-      setMainFileState(main);
-      setMainSource(source);
-      setMainCandidates(candidates);
-      return main;
-    },
-    [],
-  );
-  const resolveMain = useCallback(
-    (r: string, rootId: string, opened: string | null) => resolve(r, rootId, opened, false),
-    [resolve],
-  );
+  const resolveMain = useCallback(async (r: string, rootId: string, opened: string | null) => {
+    const turn = ++newest.current;
+    const res = await resolveMainFileTauri(rootId, opened);
+    // A resolve for a root that is no longer open never touches the open
+    // project's main file.
+    if (r !== workspace.get().project?.root) return null;
+    if (turn !== newest.current) return res.mainFile;
+    const { source, candidates } = res;
+    const k = known.current;
+    if (opened?.endsWith('.tex')) k.magic = undefined;
+    // A file that came does not change what Compile builds.
+    const kept = [k.magic, k.own, k.shown].find((f) => f && candidates.includes(f));
+    const main = (source === 'scan' && kept) || res.mainFile;
+    k.shown = main ?? undefined;
+    if (source === 'magic') k.magic = k.shown;
+    else if (source === 'config' || !k.own) k.own = k.shown;
+    setMainFileState(main);
+    setMainSource(source);
+    setMainCandidates(candidates);
+    return main;
+  }, []);
 
   /** Resolve again: a file came, went or was renamed. */
   const refreshMain = useCallback(() => {
     const { project, active } = workspace.get();
     if (!project) return;
     const opened = active?.kind === 'text' ? active.path : null;
-    void resolve(project.root, project.rootId, opened, true);
-  }, [resolve]);
+    void resolveMain(project.root, project.rootId, opened);
+  }, [resolveMain]);
 
   // Someone chose a main file, in this window or not.
   const projectId = useWorkspace((w) => w.project?.rootId);
