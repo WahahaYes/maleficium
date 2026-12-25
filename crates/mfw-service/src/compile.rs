@@ -1546,6 +1546,44 @@ mod tests {
         (id, root)
     }
 
+    /// A start's prechecks see what a client wrote right before it, which the
+    /// project's watcher has not told of yet.
+    #[test]
+    fn prechecks_see_the_files_as_just_written() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let (id, root) = settled(cx, "just-written");
+        let text = "\\usepackage{maleficium-interactive}";
+        std::fs::write(root.join("main.tex"), text).unwrap();
+        // The listing of a bundle without the package.
+        let cache = mfw_project::engine::cache_dir(cx.dirs());
+        let listing = cache.file_name().unwrap().to_str().unwrap();
+        let data = cache.join("bundles/data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join(format!("{listing}.index")), "article.cls 0 1\n").unwrap();
+
+        let by = &cx.attach(ClientKind::Window, "test");
+        let call = |op: &str, mut params: serde_json::Value| {
+            params["rootId"] = serde_json::json!(id);
+            crate::testing::call(by, op, params)
+        };
+        call("fileStat", serde_json::json!({"rel": "main.tex"}));
+        crate::session::last_change(cx, id).expect("it is watched");
+        let missing = || match call("compileStart", serde_json::json!({})) {
+            Response::CompileStart(started) => started.prechecks.len(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(missing(), 1);
+        let main = serde_json::json!({"mainRel": "main.tex"});
+        call("packageAddInteractive", main);
+        assert_eq!(missing(), 0, "added");
+        let sty = "maleficium-interactive.sty";
+        call("fileTrash", serde_json::json!({"rel": sty, "confirm": sty}));
+        assert_eq!(missing(), 1, "deleted");
+        let save = serde_json::json!({"rel": "main.tex", "text": "x", "base": text});
+        call("fileSave", save);
+        assert_eq!(missing(), 0, "no longer asked for");
+    }
+
     /// One slot per main: with a watcher and nothing changed, a second
     /// start joins the running job; after an edit, or once it is cancelled,
     /// it queues one run, which later starts join; without a watcher it
