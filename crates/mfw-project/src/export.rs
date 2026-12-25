@@ -110,15 +110,11 @@ pub fn hidden_beside(out: &Path, what: &str) -> PathBuf {
     }
 }
 
-/// Writes `out` whole or not at all: `fill` writes a file beside it, which then
-/// takes its place, so a failed export leaves what was there. The new file has
-/// the permissions of the one it replaces, where the disk keeps any; they must
-/// let it be written.
-fn write(
-    out: &Path,
-    overwrite: bool,
-    fill: impl FnOnce(&mut File) -> std::io::Result<u64>,
-) -> Result<u64, String> {
+/// Writes `bytes` to `out` whole or not at all: they go to a file beside it,
+/// which then takes its place, so a failed export leaves what was there. The new
+/// file has the permissions of the one it replaces, where the disk keeps any;
+/// they must let it be written.
+fn write(out: &Path, overwrite: bool, bytes: &[u8]) -> Result<(), String> {
     let stage = hidden_beside(out, "partial");
     let failed = |e| format!("cannot write {}: {e}", out.display());
     let held = match File::options().write(true).open(out) {
@@ -135,16 +131,16 @@ fn write(
         // necro-allow rust/swallowed-error: a disk that keeps no permissions has none to lose
         let _ = file.set_permissions(held);
     }
-    let written = fill(&mut file)
-        .and_then(|bytes| fs::sync(&file).map(|()| bytes))
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| fs::sync(&file))
         .map_err(failed);
     // Closed before it is renamed.
     drop(file);
-    let written = written.and_then(|bytes| {
+    let written = written.and_then(|()| {
         // It may have appeared since the export began.
         check_overwrite(out, overwrite)?;
-        std::fs::rename(&stage, out).map_err(failed)?;
-        Ok(bytes)
+        std::fs::rename(&stage, out).map_err(failed)
     });
     if written.is_err() {
         // necro-allow rust/swallowed-error: the caller gets the first error; a failure leaves the hidden file beside the destination
@@ -154,8 +150,9 @@ fn write(
 }
 
 /// Copy main_rel's compiled pdf to `dest`, over what is there only when
-/// `overwrite`. Returns when the pdf copied was written too, where
-/// the platform tells.
+/// `overwrite`. Refused while the engine writes that pdf, or when it was stopped
+/// in the middle of it. Returns when the pdf copied was written too, where the
+/// platform tells.
 pub fn pdf(
     p: &Project,
     main_rel: &Utf8UnixPath,
@@ -175,12 +172,19 @@ pub fn pdf(
         ));
     }
     check_overwrite(&out, overwrite)?;
-    let mut file = File::open(&pdf).map_err(|e| format!("export failed: {e}"))?;
-    let written = file.metadata().and_then(|m| m.modified()).ok();
-    let bytes = write(&out, overwrite, |to| std::io::copy(&mut file, to))?;
+    let modified = || std::fs::metadata(&pdf).and_then(|m| m.modified()).ok();
+    let written = modified();
+    let bytes = std::fs::read(&pdf).map_err(|e| format!("export failed: {e}"))?;
+    // The engine writes the pdf in place, from its start to this mark.
+    if !bytes.trim_ascii_end().ends_with(b"%%EOF") || modified() != written {
+        return Err(format!(
+            "the compiled pdf of {main_rel} is not whole: wait for a running compile to end, or compile again"
+        ));
+    }
+    write(&out, overwrite, &bytes)?;
     let exported = Exported {
         path: out.to_string_lossy().to_string(),
-        bytes,
+        bytes: bytes.len() as u64,
         files: Vec::new(),
         warning: None,
     };
@@ -227,13 +231,10 @@ pub fn zip(p: &Project, dest: &str, overwrite: bool) -> Result<Exported, String>
         entries.push((rel.clone(), data));
     }
     let zip = zip_stored(&entries)?;
-    let bytes = write(&out, overwrite, |to| {
-        to.write_all(&zip)?;
-        Ok(zip.len() as u64)
-    })?;
+    write(&out, overwrite, &zip)?;
     Ok(Exported {
         path: out.to_string_lossy().to_string(),
-        bytes,
+        bytes: zip.len() as u64,
         files: files.into_iter().map(Utf8UnixPathBuf::from).collect(),
         warning: None,
     })
@@ -411,14 +412,14 @@ mod tests {
         assert!(pdf(false).unwrap_err().contains("no compiled pdf"));
         let o = outputs::outputs_of(p, main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
-        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 test").unwrap();
-        assert_eq!(pdf(false).unwrap().0.bytes, 13);
-        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
-        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-2").unwrap();
+        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 %%EOF").unwrap();
+        assert_eq!(pdf(false).unwrap().0.bytes, 14);
+        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 %%EOF");
+        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-2%%EOF\n").unwrap();
         assert!(pdf(false).unwrap_err().contains("already exists"));
-        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
-        assert_eq!(pdf(true).unwrap().0.bytes, 6);
-        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-2");
+        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 %%EOF");
+        assert_eq!(pdf(true).unwrap().0.bytes, 12);
+        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-2%%EOF\n");
         // Only a name of its type is taken, in any letter case.
         let named = |name| {
             let dest = out.with_file_name(name);
@@ -452,7 +453,7 @@ mod tests {
         let pdf = o.outdir.join(&o.pdf_name);
         let e = pdf_to(&pdf, true).unwrap_err();
         assert!(e.contains("is the compiled pdf itself"), "{e}");
-        assert_eq!(std::fs::read(&pdf).unwrap(), b"%PDF-2");
+        assert_eq!(std::fs::read(&pdf).unwrap(), b"%PDF-2%%EOF\n");
         let _ = std::fs::remove_file(out);
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
