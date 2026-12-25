@@ -5,7 +5,6 @@
 //! waits for the page, which may also keep the window. One that crashed or
 //! hangs never answers.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -16,6 +15,9 @@ use tauri_plugin_dialog::{
 
 /// How long the page may take to say that it heard the request.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How long the page saves before it asks the user: `SAVES_MS` in
+/// `quit.tauri.ts`.
+const SAVES: Duration = Duration::from_secs(10);
 const CLOSE: &str = "Close Without Saving";
 
 /// What the app does once the window is closed.
@@ -29,8 +31,34 @@ pub enum Next {
 
 /// The window is asked to close, and the page has not kept it.
 struct Closing {
+    /// The last request, or the page's answer to it.
     since: Instant,
     next: Next,
+    page: Page,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    /// Not asked, or the user waits on.
+    Idle,
+    Asked,
+    /// It saves the open files, or asks the user.
+    Heard,
+}
+
+impl Closing {
+    fn new(next: Next) -> Self {
+        Self {
+            since: Instant::now(),
+            next,
+            page: Page::Idle,
+        }
+    }
+
+    fn turn(&mut self, page: Page) {
+        self.since = Instant::now();
+        self.page = page;
+    }
 }
 
 static CLOSING: Mutex<Option<Closing>> = Mutex::new(None);
@@ -39,13 +67,17 @@ fn closing() -> MutexGuard<'static, Option<Closing>> {
     CLOSING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether the window is about to close. One that is still there after
-/// [`PATIENCE`] has a question on show.
+/// Whether the window is about to close. One that is there for longer has a
+/// question on show.
 pub fn is_near() -> bool {
-    let closing = closing();
-    closing
-        .as_ref()
-        .is_some_and(|c| c.since.elapsed() < PATIENCE)
+    closing().as_ref().is_some_and(|c| {
+        let longest = if c.page == Page::Heard {
+            SAVES
+        } else {
+            PATIENCE
+        };
+        c.since.elapsed() < longest
+    })
 }
 
 /// What to do now that the window is closed.
@@ -53,14 +85,12 @@ pub fn done() -> Next {
     closing().take().map_or(Next::RunOn, |c| c.next)
 }
 
-/// The close request that waits for the page's answer; 0 when none does.
-static WAITING: AtomicU64 = AtomicU64::new(0);
-static LAST: AtomicU64 = AtomicU64::new(0);
-
 /// The page says that it heard the request to close.
 #[tauri::command]
 pub fn close_heard() {
-    WAITING.store(0, Ordering::Relaxed);
+    if let Some(closing) = closing().as_mut() {
+        closing.turn(Page::Heard);
+    }
 }
 
 /// The page keeps the window: a file could not be saved, and the user stays.
@@ -83,12 +113,12 @@ pub fn restart<R: Runtime>(app: AppHandle<R>) -> tauri::Result<()> {
 
 fn close<R: Runtime>(app: &AppHandle<R>, next: Next) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window(crate::window::MAIN) else {
+        crate::window::end(app);
         app.exit(0);
         return Ok(());
     };
     // A window that closes already does this then.
-    let since = Instant::now();
-    closing().get_or_insert(Closing { since, next }).next = next;
+    closing().get_or_insert_with(|| Closing::new(next)).next = next;
     window.close().inspect_err(|_| close_kept())
 }
 
@@ -98,21 +128,27 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if !matches!(event, WindowEvent::CloseRequested { .. }) {
         return;
     }
-    closing().get_or_insert_with(|| Closing {
-        since: Instant::now(),
-        next: Next::RunOn,
-    });
-    let request = LAST.fetch_add(1, Ordering::Relaxed) + 1;
-    // An earlier request that still waits asks for both.
-    let first = WAITING.compare_exchange(0, request, Ordering::Relaxed, Ordering::Relaxed);
-    if first.is_err() {
-        return;
-    }
+    let request = {
+        let mut closing = closing();
+        let closing = closing.get_or_insert_with(|| Closing::new(Next::RunOn));
+        // An earlier request that still waits asks for both.
+        if closing.page == Page::Asked {
+            return;
+        }
+        closing.turn(Page::Asked);
+        closing.since
+    };
     let app = window.app_handle().clone();
     let label = window.label().to_owned();
     std::thread::spawn(move || {
         std::thread::sleep(PATIENCE);
-        let waits = || WAITING.load(Ordering::Relaxed) == request;
+        // Not once the page answered, or the window closed and another opened.
+        let waits = || {
+            let closing = closing();
+            closing
+                .as_ref()
+                .is_some_and(|c| c.page == Page::Asked && c.since == request)
+        };
         let Some(window) = app.get_webview_window(&label).filter(|_| waits()) else {
             return;
         };
@@ -144,8 +180,11 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             }
         }
         // The next request asks again.
-        if waits() {
-            WAITING.store(0, Ordering::Relaxed);
+        if let Some(closing) = closing().as_mut()
+            && closing.page == Page::Asked
+            && closing.since == request
+        {
+            closing.page = Page::Idle;
         }
     });
 }

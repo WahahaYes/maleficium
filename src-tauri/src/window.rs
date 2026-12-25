@@ -80,13 +80,18 @@ pub fn open<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<bool> {
     built.map(|_| true)
 }
 
+/// Has the app take no window from now on.
+pub fn end<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<Main>().life.end();
+}
+
 /// Lets go of what the closed window held, and says what the app does now.
 pub fn closed<R: Runtime>(app: &AppHandle<R>) -> Next {
     let main = app.state::<Main>();
     let next = closing::done();
     // A launch that finds no window must not open one in an app that ends.
     if next != Next::RunOn {
-        main.life.end();
+        end(app);
     }
     let held = main.held().take();
     drop(held);
