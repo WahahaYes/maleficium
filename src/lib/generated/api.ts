@@ -65,10 +65,6 @@ export type OutputInfo = {
  */
 stamp: OutputStamp | null, 
 /**
- * Whether a previous compile left a pdf.
- */
-fresh: boolean, 
-/**
  * The pdf's absolute path, when there is one.
  */
 pdfPath: string | null, diagnostics: Diagnostics, 

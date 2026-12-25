@@ -225,7 +225,7 @@ export async function exportPreview(rootId: string, mainRel: string): Promise<Jo
 /** Whether a previous compile left a pdf. Never throws. */
 export async function outputsFresh(rootId: string, mainRel: string): Promise<boolean> {
   try {
-    return (await request('outputInfo', { rootId, mainRel, logTail: null })).fresh;
+    return (await request('outputInfo', { rootId, mainRel, logTail: null })).stamp !== null;
   } catch {
     // Main file no longer resolvable: nothing to warm, the next Compile reports why.
     return false;

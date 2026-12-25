@@ -1115,8 +1115,6 @@ pub struct LastCompile {
 pub struct OutputInfo {
     /// `None` when no compile has left a pdf.
     pub stamp: Option<OutputStamp>,
-    /// Whether a previous compile left a pdf.
-    pub fresh: bool,
     /// The pdf's absolute path, when there is one.
     pub pdf_path: Option<String>,
     pub diagnostics: Diagnostics,
@@ -1143,7 +1141,6 @@ pub(crate) fn output_info(
     let stamp = outputs::output_stamp(&o)?;
     let pdf = o.outdir.join(&o.pdf_name);
     Ok(OutputInfo {
-        fresh: stamp.is_some(),
         pdf_path: stamp
             .is_some()
             .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
@@ -1418,11 +1415,11 @@ mod tests {
             r#"{"compile": [{"out": "a"}, {"out": "b"}, {"out": "c"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF-1"}}]}"#,
         );
         let none = output_info(cx, id, main, Some(5)).unwrap();
-        assert!(!none.fresh && !none.diagnostics.compiled && none.last.is_none());
+        assert!(!none.diagnostics.compiled && none.last.is_none());
         assert_eq!((none.stamp, none.pdf_path, none.log), (None, None, None));
         let compiled = compile(cx, id).compiled();
         let info = output_info(cx, id, main, Some(2)).unwrap();
-        assert!(info.fresh && info.diagnostics.compiled);
+        assert!(info.diagnostics.compiled);
         assert_eq!(info.last.unwrap().status, JobStatus::Success);
         assert_eq!(info.stamp.unwrap().bytes, 6);
         assert_eq!(info.log.as_deref(), Some("b\nc"));
