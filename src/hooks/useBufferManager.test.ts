@@ -112,6 +112,18 @@ it('two saves of one file take turns, and the second writes the newest text', as
   waiting.shift()?.();
   expect(await closed).toBe(null);
   expect(disk.get('t.tex')).toBe('one two three');
+
+  // One that fails does not stop the next.
+  workspace.openBuffer('/p/t.tex', 'stale');
+  const refused = saveOpen('/p/t.tex');
+  const next = saveOpen('/p/t.tex');
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  waiting.shift()?.();
+  await expect(refused).rejects.toBe('changed on disk');
+  disk.set('t.tex', 'stale');
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  waiting.shift()?.();
+  expect(await next).toBe(false);
 });
 
 it('quitting saves every file and closes none, and asks when one cannot be saved', async () => {

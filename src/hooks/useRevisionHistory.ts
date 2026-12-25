@@ -17,6 +17,7 @@ import {
   type RevisionRow,
 } from '../lib/history.view';
 import { relUnder } from '../lib/paths';
+import { inTurn } from '../lib/saveOpen';
 import { relInProject as relInWorkspace, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -92,16 +93,14 @@ export function useRevisionHistory() {
       if (!projectId || !fileName || !rel) return;
       setRestoringRev(rev);
       try {
-        let bytes: Uint8Array;
-        try {
-          bytes = await history.restoreRevision(projectId, rel, rev);
-        } catch (e) {
-          workspace.setStatus(`${rel} not restored: ${errorText(e, 120)}`);
-          return;
-        }
-        const text = new TextDecoder().decode(bytes);
-        workspace.reload(fileName, text);
+        await inTurn(fileName, async () => {
+          const bytes = await history.restoreRevision(projectId, rel, rev);
+          workspace.reload(fileName, new TextDecoder().decode(bytes));
+        });
         workspace.setStatus('restored ' + rel);
+      } catch (e) {
+        workspace.setStatus(`${rel} not restored: ${errorText(e, 120)}`);
+        return;
       } finally {
         setRestoringRev(null);
       }
