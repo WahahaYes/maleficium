@@ -7,7 +7,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use mfw_papers::bundle::{BundleProfile, Export};
 use mfw_project::Dirs;
@@ -858,7 +858,7 @@ impl Log {
     }
 
     fn held(&self) -> MutexGuard<'_, Held> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+        mfw_project::lock(&self.held)
     }
 
     /// Writes and publishes an entry. Call it with no lock held. Two threads'

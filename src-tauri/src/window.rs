@@ -1,6 +1,6 @@
 //! The app's one window, which opens and closes while the app runs.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use mfw_cli::life::{Life, Stay};
@@ -46,11 +46,11 @@ impl Main {
     }
 
     fn held(&self) -> MutexGuard<'_, Option<Held>> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+        mfw_project::lock(&self.held)
     }
 
     fn showing(&self) -> MutexGuard<'_, ()> {
-        self.showing.lock().unwrap_or_else(PoisonError::into_inner)
+        mfw_project::lock(&self.showing)
     }
 
     /// The window as a client of the session.
@@ -164,7 +164,7 @@ fn build<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<WebviewWi
 fn open_outside<R: Runtime>(url: &Url) -> NewWindowResponse<R> {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     if matches!(url.scheme(), "http" | "https" | "mailto") {
-        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut last = mfw_project::lock(&LAST);
         if last.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
             *last = Some(Instant::now());
             // A quote, which a mail address may hold, ends an argument on Windows.

@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
@@ -162,7 +162,7 @@ pub(crate) fn is_watched(cx: &Service, root: RootId) -> bool {
 
 /// Start the project's watcher when it has none, or the one it has ended.
 fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
-    let one = starting.lock().unwrap_or_else(PoisonError::into_inner);
+    let one = mfw_project::lock(starting);
     let root = p.id();
     if is_watched(cx, root) {
         return Watch::Watching;
@@ -473,7 +473,7 @@ pub(crate) struct Bus(Arc<Mutex<HashMap<u64, Sender<SessionEvent>>>>);
 
 impl Bus {
     fn senders(&self) -> MutexGuard<'_, HashMap<u64, Sender<SessionEvent>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        mfw_project::lock(&self.0)
     }
 
     pub(crate) fn publish(&self, event: &SessionEvent) {

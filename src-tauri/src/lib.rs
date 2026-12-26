@@ -3,10 +3,11 @@ use anyhow::Context;
 use closing::Next;
 use mfw_cli::host::{Host, Hosting};
 use mfw_cli::life::{Life, WAIT};
+use mfw_project::lock;
 use mfw_service::{Service, ServiceConfig};
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -190,10 +191,6 @@ static PAGE: Mutex<Option<tauri::Url>> = Mutex::new(None);
 
 fn page() -> MutexGuard<'static, Option<tauri::Url>> {
     lock(&PAGE)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Refuses to load the window's page a second time, since a reload drops

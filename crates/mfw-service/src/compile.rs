@@ -574,9 +574,9 @@ impl Default for Jobs {
 }
 
 impl Jobs {
-    /// The registry, locked; a poisoned lock still holds it.
+    /// The registry, locked.
     fn reg(&self) -> MutexGuard<'_, Registry> {
-        self.reg.lock().unwrap_or_else(PoisonError::into_inner)
+        mfw_project::lock(&self.reg)
     }
 
     /// Whether no job runs or waits to.

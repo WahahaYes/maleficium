@@ -5,7 +5,7 @@
 //! waits for the page, which may also keep the window. One that crashed or
 //! hangs never answers.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
@@ -64,7 +64,7 @@ impl Closing {
 static CLOSING: Mutex<Option<Closing>> = Mutex::new(None);
 
 fn closing() -> MutexGuard<'static, Option<Closing>> {
-    CLOSING.lock().unwrap_or_else(PoisonError::into_inner)
+    mfw_project::lock(&CLOSING)
 }
 
 /// Whether the window is about to close. One that is there for longer has a

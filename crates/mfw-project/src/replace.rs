@@ -8,7 +8,7 @@
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::io::Read;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use crate::history::ReplaceUndone;
 use crate::watch::OwnWrites;
@@ -31,7 +31,7 @@ pub struct Plans(Mutex<Vec<(String, Held)>>);
 
 impl Plans {
     fn held(&self) -> MutexGuard<'_, Vec<(String, Held)>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock(&self.0)
     }
 }
 
