@@ -6,7 +6,6 @@
 // the list is always the way back.
 
 import { useCallback, useEffect, useState } from 'react';
-import { errorText } from '../lib/errorText';
 import { historyStore } from '../lib/history';
 import {
   buildRevisionRows,
@@ -101,7 +100,7 @@ export function useRevisionHistory() {
         await changeFiles(() => onceSaved(fileName, restore));
         workspace.setStatus('restored ' + rel);
       } catch (e) {
-        workspace.setStatus(`${rel} not restored: ${errorText(e)}`);
+        workspace.setStatus(`${rel} not restored: ${String(e)}`);
         return;
       } finally {
         setRestoringRev(null);

@@ -64,7 +64,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
       // Undo Delete puts back what the disk holds.
       await changeFiles(() => onceSaved(path, remove));
     } catch (e) {
-      workspace.setStatus('delete failed: ' + errorText(e));
+      workspace.setStatus('delete failed: ' + String(e));
       return;
     }
     workspace.setStatus(`deleted ${path} (Edit → Undo Delete restores it)`);
