@@ -72,6 +72,8 @@ export interface ActionGroups {
     forwardSync: Run;
     zoom: (a: ZoomAction) => void;
   };
+  /** useTexFiles. */
+  texFiles: { remove: Run };
   /** useExport. */
   exporter: {
     exportPdfAs: Run;

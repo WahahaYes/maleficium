@@ -15,6 +15,7 @@ import type { PreviewSource } from '../lib/preview-bus';
 import { joinPath, relUnder } from '../lib/paths';
 import { saveOpen } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
+import { needsTexFiles } from '../lib/texFiles';
 import { compileOf, isOpen } from '../lib/session';
 import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
@@ -79,10 +80,11 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
 
   /**
    * Compile `file`, or with null the main file as it is once the compile
-   * starts. Resolves once the session told of it. `saved` says that the disk has
-   * every text.
+   * starts. Resolves once the session told of it. `asked` says that the user
+   * asked for it: then it downloads the TeX files when they are missing, and
+   * what the checks find pops up. `saved` says that the disk has every text.
    */
-  async function start(file: string | null, { popup = false, saved = false } = {}): Promise<void> {
+  async function start(file: string | null, { asked = false, saved = false } = {}): Promise<void> {
     const { project, buffers } = workspace.get();
     if (!project) {
       workspace.setStatus(NO_TEX_FILE);
@@ -106,9 +108,14 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
         const waited = new Promise((done) => setTimeout(done, SYNC_WAIT_MS));
         await Promise.race([Promise.allSettled([syncOverlays(), reportView()]), waited]);
       }
+      const missing = asked ? null : await needsTexFiles();
       if (left(rootId)) return;
       if (stopped.aborted) {
         workspace.setStatus('compile cancelled');
+        return;
+      }
+      if (missing) {
+        workspace.setStatus(missing);
         return;
       }
       const { job, mainRel, joined } = await request('compileStart', { rootId, mainRel: rel });
@@ -116,7 +123,7 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
       await jobTold(job);
       compiledByHand(rootId, file && mainRel);
       if (stopped.aborted) await cancelJob(job).catch(() => {});
-      if (!popup) return;
+      if (!asked) return;
       // The job it joined has other findings now, and that event may come later.
       if (joined) await readSession();
       const compile = heardOf(rootId)?.compiles.find((c) => c.job.id === job);
@@ -196,9 +203,9 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
     view,
     status,
     mainCompiling,
-    compile: () => start(null, { popup: true }),
+    compile: () => start(null, { asked: true }),
     handleCompileFile: async (path: string) => {
-      if (path.endsWith('.tex')) await start(path, { popup: true });
+      if (path.endsWith('.tex')) await start(path, { asked: true });
       else workspace.setStatus(NO_TEX_FILE);
     },
     warmCompile,

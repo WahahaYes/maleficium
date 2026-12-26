@@ -3,7 +3,12 @@
 // Every file goes to the service, which confines it to its project.
 
 import { homeDir } from '@tauri-apps/api/path';
-import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import {
+  ask,
+  message as say,
+  open as openDialog,
+  save as saveDialog,
+} from '@tauri-apps/plugin-dialog';
 import { projectPath } from './fs-provider';
 import type { DialogProvider, DirEntry, FileStat, FsProvider } from './fs-provider';
 import { blob, request } from './service.tauri';
@@ -56,4 +61,5 @@ export const desktopDialog: DialogProvider = {
   },
   confirm: ({ title, message, okLabel }) =>
     ask(message, { title, kind: 'warning', okLabel, cancelLabel: 'Cancel' }),
+  refuse: async ({ title, message }) => void (await say(message, { title, kind: 'warning' })),
 };

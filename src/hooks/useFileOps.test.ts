@@ -64,6 +64,7 @@ const noDialog = {
   openDirectory: async () => null,
   saveFile: async () => null,
   confirm: async () => false,
+  refuse: async () => {},
 };
 
 /** An open project with main.tex showing, over the app workspace. */

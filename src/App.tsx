@@ -52,6 +52,7 @@ import { useFileOps } from './hooks/useFileOps';
 import { useRevisionHistory } from './hooks/useRevisionHistory';
 import { useBufferSync } from './hooks/useBufferSync';
 import { useSynctex } from './hooks/useSynctex';
+import { useTexFiles } from './hooks/useTexFiles';
 import { useViewReport } from './hooks/useViewReport';
 
 const wholeWorkspace = (s: WorkspaceState) => s;
@@ -151,7 +152,12 @@ export default function App({
     refreshRevisionCount: history.refreshRevisionCount,
     compileAfterSave,
   });
-  const compiling = status.phase === 'compiling';
+  const compiling = status.phase === 'compiling' || status.phase === 'installing';
+  const texFiles = useTexFiles({
+    canCompile: mainDoc !== null,
+    compiling: mainCompiling,
+    compile,
+  });
   const previewDoc = usePreviewDoc(view);
   const pdfUrl = previewDoc?.pdfUrl ?? null;
   const { reloadTree, listFiles, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
@@ -288,6 +294,7 @@ export default function App({
       forwardSync: handleForwardSync,
       zoom: requestZoom,
     },
+    texFiles,
     exporter,
     dialogs,
   };
@@ -495,6 +502,7 @@ export default function App({
         settings={{ prefs, onPrefs, precheckPopup, onPrecheckPopup: setPrecheckPopup }}
         history={history}
         exporter={exporter}
+        texFiles={texFiles}
         templates={{ openRoot: (r, main) => openRoot(r, { main }) }}
         conflicts={{
           labels: conflicts.map((c) => relInProject(c) ?? c),

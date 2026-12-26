@@ -39,6 +39,7 @@ function service(channel: { current?: Channel<SessionEvent> }) {
       written.push(params.rel);
       return { op, result: { status: 'unchanged' } };
     }
+    if (op === 'sessionInfo') return { op, result: {} };
     if (op !== 'exportPdf' && op !== 'exportZip' && op !== 'exportBundle') throw new Error(op);
     const { dest, overwrite } = params;
     // Tauri rejects with the service's error as a plain string.
@@ -79,6 +80,7 @@ function exporter(picked: string, replace: boolean) {
         asked.push(message);
         return replace;
       },
+      refuse: async () => {},
     },
   });
   const held: { hook?: ReturnType<typeof useExport> } = {};

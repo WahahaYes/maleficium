@@ -6,6 +6,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { openArticle } from '../lib/article.tauri';
 import type { ArticleAnchor } from '../lib/generated/api';
+import { needsTexFiles } from '../lib/texFiles';
 import { workspace } from '../lib/workspace';
 
 export function useArticle(projectId: string | null) {
@@ -38,6 +39,12 @@ export function useArticle(projectId: string | null) {
     const own = ++latest.current;
     const left = () => own !== latest.current || rootId !== workspace.get().project?.rootId;
     try {
+      const missing = await needsTexFiles();
+      if (left()) return;
+      if (missing) {
+        setError(missing);
+        return;
+      }
       await builds.current.get(rootId);
       if (left()) return;
       const build = openArticle({ rootId, mainRel });

@@ -640,6 +640,13 @@ export const COMMANDS = [
     run: (g) => g.project.openWelcome(),
   },
   {
+    id: 'help.remove-tex-files',
+    section: 'help',
+    group: 'tex',
+    label: 'Remove TeX Files…',
+    run: (g) => g.texFiles.remove(),
+  },
+  {
     id: 'help.about',
     section: 'help',
     group: 'about',

@@ -9,13 +9,13 @@ it.each<[string, Partial<Progress>, string | null]>([
   ['nothing before the engine tells', {}, null],
   [
     'the download of the TeX files',
-    { phase: 'tex-files', texFiles: { step: 'download', done: 5, total: 11 } },
-    'downloading the TeX files 45%',
+    { phase: 'tex-files', texFiles: { step: 'download', done: 411_600_000, total: 1_506_521_641 } },
+    'downloading the TeX files: 412 MB of 1.5 GB',
   ],
   [
     'an install by another process',
     { phase: 'tex-files', texFiles: { step: 'waiting', done: 0, total: 0 } },
-    'waiting for the TeX files',
+    'waiting for another install or removal of the TeX files',
   ],
   ['a TeX pass', { phase: 'tex', pass: 1 }, 'TeX pass 1'],
   [

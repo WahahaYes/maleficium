@@ -49,6 +49,8 @@ export interface DialogProvider {
   }): Promise<string | null>;
   /** Ask with a button named `okLabel` and Cancel: whether the user chose the first. */
   confirm(opts: { title: string; message: string; okLabel: string }): Promise<boolean>;
+  /** Say why something the user asked for was not done. */
+  refuse(opts: { title: string; message: string }): Promise<void>;
 }
 
 let fsImpl: FsProvider | null = null;
