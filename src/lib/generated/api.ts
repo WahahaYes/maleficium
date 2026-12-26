@@ -259,24 +259,29 @@ job: string,
 mainRel: string, joined: boolean, 
 /**
  * The prechecks' findings, which inform and never block. None does not
- * mean nothing is missing: packages are checked only once a compile has
- * cached the package list, and a failed check reports nothing. An export
- * has none.
+ * mean nothing is missing: packages are checked only once the TeX files
+ * are installed, and a failed check reports nothing. An export has none.
  */
 prechecks: Array<Finding>, 
+/**
+ * The TeX files are not on this computer: the job installs them first.
+ */
+texInstall?: TexInstall, 
 /**
  * Files of the project whose unsaved text, in any client, differs from
  * the disk the job reads.
  */
 unsaved: Array<string>, };
 
+export type TexInstall = { downloadBytes: number, installedBytes: number, };
+
+export type TexFiles = { step: TexStep, done: number, total: number, };
+
+export type TexStep = "waiting" | "download" | "check" | "unpack";
+
 export type JobStatus = "success" | "failed" | "timed-out" | "cancelled";
 
 export type Progress = { 
-/**
- * Nothing was cached: it downloads the TeX support files.
- */
-firstCompile: boolean, 
 /**
  * `None` until the engine reports a phase.
  */
@@ -290,13 +295,9 @@ detail?: string,
  */
 pass: number, 
 /**
- * Files downloaded so far, and the latest one.
+ * Where the install is, in the phase `tex-files`.
  */
-fetched: number, file?: string, 
-/**
- * Downloads that failed so far.
- */
-fetchFailed: number, };
+texFiles?: TexFiles, };
 
 export type CompileOutcome = { status: JobStatus, 
 /**
@@ -308,8 +309,7 @@ failure: CompileFailure | null,
  */
 message: string, 
 /**
- * The dependency the run lacked, when that is why it failed (or the
- * bundle changed under a clean run).
+ * The dependency the run lacked, when that is why it failed.
  */
 missing: MissingDependency | null, 
 /**
@@ -422,7 +422,7 @@ export type SessionWhat = { "type": "started", version: string, pid: number, dat
 /**
  * The source file's name and the line.
  */
-location: string, } | { "type": "projectOpened", path: string, } | { "type": "projectClosed" } | { "type": "mainSet", rel: string, } | { "type": "agentConnected", name: string, } | { "type": "agentLeft", name: string, } | { "type": "updated" } | { "type": "watchUnavailable", reason: string, } | { "type": "problem", message: string, } | { "type": "viewing", rel?: Rel, preview?: PreviewShown, };
+location: string, } | { "type": "projectOpened", path: string, } | { "type": "projectClosed" } | { "type": "mainSet", rel: string, } | { "type": "agentConnected", name: string, } | { "type": "agentLeft", name: string, } | { "type": "updated" } | { "type": "texInstalling" } | { "type": "texInstalled" } | { "type": "watchUnavailable", reason: string, } | { "type": "problem", message: string, } | { "type": "viewing", rel?: Rel, preview?: PreviewShown, };
 
 export type PreviewShown = { "type": "ok", main: Rel, 
 /**
@@ -462,7 +462,7 @@ widgets?: number, bytes?: number, } | { "type": "preview" };
 
 export type Actor = "user" | "agent" | "app";
 
-export type CompileFailure = "spawn-failed" | "engine-error" | "missing-dependency" | "cancelled";
+export type CompileFailure = "spawn-failed" | "engine-error" | "tex-files" | "missing-dependency" | "cancelled";
 
 export type BundleProfile = "folder" | "single-file";
 

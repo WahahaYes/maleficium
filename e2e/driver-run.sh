@@ -5,7 +5,7 @@
 # artifact homes.
 #
 # WARM_ONLY=1 stops after the first compile, and MCP_ROOT_OVERRIDE drives an
-# existing folder in place.
+# existing folder in place. The TeX files are the app's, or MFW_TEX's.
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,8 +28,8 @@ cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p mfw-cli --bin maleficium
 [ -x "$BIN" ] || fail "maleficium-cli missing after build: $BIN"
 
 if [ -n "${MCP_ROOT_OVERRIDE:-}" ]; then
-  # Drive a caller-owned tree in place (e.g. pre-warming the engine
-  # cache the app will open). Porcelain baseline is taken as-is.
+  # Drive a caller-owned tree in place (e.g. to compile what the app will
+  # open). Porcelain baseline is taken as-is.
   ROOT="$MCP_ROOT_OVERRIDE"
   [ -d "$ROOT" ] || fail "override root missing: $ROOT"
   cd "$ROOT"
@@ -48,21 +48,14 @@ porcelain() { git status --porcelain; }
 export MCP_BIN="$BIN" MCP_ROOT="$ROOT"
 export DEVROOT
 
-# The cache dir holds the engine cache and the output shards: keep it in OS
-# tmp, reused across runs so only the first run pays the cold bundle
-# download.
+# The cache dir holds the LaTeX format and the output shards: keep it in OS
+# tmp, reused across runs so only the first run builds the format.
 export MFW_CACHE_DIR="${DRIVER_CACHE:-${TMPDIR:-/tmp}/maleficium-driver-cache-$(id -u)}/io.github.wahahayes.maleficium"
 # The data dir (trash) is per run: the scratch dir holds it.
 export MFW_DATA_DIR="$SCRATCH/data"
-BUNDLE_DIGEST="$(sh "$DEVROOT/scripts/pins.sh" bundle.digest)" || fail "pinned bundle digest not found"
-export ENGINE_CACHE="$MFW_CACHE_DIR/maleficium-tectonic/$BUNDLE_DIGEST"
-export BUNDLE_DIGEST
-# A cold cache means the first compile downloads the bundle's support files.
-if [ -f "$ENGINE_CACHE/bundles/data/$BUNDLE_DIGEST.index" ]; then WARM_CACHE=1; else WARM_CACHE=0; fi
-export WARM_CACHE
 
 python3 - "$SCRATCH" <<'EOF'
-import json, os, shutil, subprocess, sys, tempfile, time, zipfile
+import json, os, subprocess, sys, time, zipfile
 scratch = sys.argv[1]
 BIN = os.environ["MCP_BIN"]
 ROOT = os.environ["MCP_ROOT"]
@@ -77,8 +70,8 @@ from mcp_client import McpClient
 
 class Project:
     """One server with a project granted to it."""
-    def __init__(self, root, argv=(), env=None):
-        self.mcp = McpClient([*argv, BIN, "--mcp"], "driver", env=env)
+    def __init__(self, root, argv=()):
+        self.mcp = McpClient([*argv, BIN, "--mcp"], "driver")
         self.granted = self.grant(root)
 
     def grant(self, root):
@@ -115,16 +108,12 @@ started, sc = drv.compile("main.tex")
 check("compile succeeds", sc["status"] == "success", sc)
 check("paper start names the main file it compiles", started.get("mainRel") == "main.tex", started)
 prog = sc.get("progress") or {}
-check("paper poll reports the phase reached and downloads", prog.get("phase") in ("writing", "xdvipdfmx", "tex") and isinstance(prog.get("fetched"), int), prog)
+check("paper poll reports the phase reached and the passes", prog.get("phase") in ("writing", "xdvipdfmx", "tex") and prog.get("pass", 0) >= 1, prog)
 again = drv.bare("paper", "poll", job=started.get("job", ""))
 check("a finished compile answers a later poll the same", again.get("outcome") == sc.get("outcome"), again)
 if os.environ.get("WARM_ONLY") == "1":
     drv.mcp.close()
     sys.exit(1 if fails else 0)
-EC = os.environ["ENGINE_CACHE"]
-pinned = os.path.join(EC, "bundles", "hashes", "https,58,,47,,47,data1b.fullyjustified.net,47,tlextras-2022.0r0.tar")
-check("engine cache is app-owned under OS tmp", EC.startswith(tempfile.gettempdir()) and os.path.isdir(EC), EC)
-check("compile resolved the pinned bundle", os.path.isfile(pinned) and open(pinned).read().strip() == os.environ["BUNDLE_DIGEST"], pinned)
 out = drv.call("paper", "output", mainRel="main.tex")
 st1 = out.get("stamp")
 check("output stamp names the compiled pdf", bool(st1) and st1.get("bytes", 0) > 0, st1)
@@ -226,70 +215,16 @@ check("pre-compile checks flag biber and shell escape", ("external-tool", "biber
 check("the compile itself stops at the first of them", ts.get("missing") == {"file": "nopkga.sty", "reason": "not-in-bundle"}, ts)
 os.remove(ROOT + "/three.tex")
 
-# ---- offline-first: -C first, typed missing dependencies, true offline ----
-first_lines = sc.get("lines") or []
-if os.environ["WARM_CACHE"] == "1":
-    check("warm compile runs from the cache first", "note: using only cached resource files" in first_lines, first_lines[:3])
-else:
-    check("cold compile resolves the bundle online first", first_lines[:1] == ["first compile: downloading TeX support files"] and "note: using only cached resource files" not in first_lines and any(l.startswith("note: downloading ") for l in first_lines), first_lines[:3])
 drv.mcp.close()
 
-def session(cache, offline):
-    # A second server with its own cache home; offline ones run in a fresh
-    # network namespace (no routes, so the engine cannot fetch).
-    return Project(ROOT, ["unshare", "-rn"] if offline else [], dict(os.environ, MFW_CACHE_DIR=cache))
-
-has_netns = subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode == 0
-if not has_netns:
-    print("skip: true-offline proofs (unshare -rn unavailable: no unprivileged network namespaces)")
+# ---- the TeX files are here: no compile needs the network ----
+if subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode == 0:
+    off = Project(ROOT, ["unshare", "-rn"])
+    _, r = off.compile("main.tex")
+    check("a compile with no network succeeds", r["status"] == "success" and bool(r.get("pdfPath")), r)
+    off.mcp.close()
 else:
-    xc = os.path.join(scratch, "xc")
-    ec = os.path.join(xc, "maleficium-tectonic", os.environ["BUNDLE_DIGEST"])
-    shutil.copytree(os.environ["ENGINE_CACHE"], ec, symlinks=True)
-    index = set(l.split(" ", 1)[0] for l in open(os.path.join(ec, "bundles", "data", os.environ["BUNDLE_DIGEST"] + ".index")))
-    cached = set(os.listdir(os.path.join(ec, "bundles", "data", os.environ["BUNDLE_DIGEST"])))
-    pick = next((p for p in ["booktabs", "multirow", "tabularx", "enumitem", "xspace", "siunitx", "microtype"]
-                 if p + ".sty" in index and p + ".sty" not in cached), None)
-    check("an uncached bundle package exists to probe", pick is not None, sorted(cached)[:5])
-    with open(ROOT + "/pkg.tex", "w") as f:
-        f.write("\\documentclass{article}\n\\usepackage{%s}\n\\begin{document}\nx\n\\end{document}\n" % pick)
-    with open(ROOT + "/nib.tex", "w") as f:
-        f.write("\\documentclass{article}\n\\usepackage{nonexistentpkgxyz}\n\\begin{document}\nx\n\\end{document}\n")
-    not_cached = {"file": f"{pick}.sty", "reason": "not-cached"}
-    not_in_bundle = {"file": "nonexistentpkgxyz.sty", "reason": "not-in-bundle"}
-
-    off = session(xc, offline=True)
-    check("offline session grants the project", off.granted["ok"], off.granted)
-    _, r = off.compile("main.tex")
-    check("true-offline recompile succeeds from the cache", r["status"] == "success" and bool(r.get("pdfPath")), r)
-    _, r = off.compile("pkg.tex")
-    check("offline: an uncached bundle package is not-cached", r["status"] == "failed" and r.get("missing") == not_cached, r)
-    d = off.call("paper", "output", mainRel="pkg.tex")
-    check("diagnostics report the missing dependency", d["ok"] and d["diagnostics"]["missing"] == not_cached, d)
-    _, r = off.compile("nib.tex")
-    check("offline: a package outside the bundle is not-in-bundle", r["status"] == "failed" and r.get("missing") == not_in_bundle, r)
-    off.mcp.close()
-
-    on = session(xc, offline=False)
-    _, r = on.compile("nib.tex")
-    check("online: not-in-bundle stops without fetching", r.get("missing") == not_in_bundle and not any(l.startswith("note: downloading") for l in r.get("lines") or []), r)
-    _, r = on.compile("pkg.tex")
-    lines = r.get("lines") or []
-    check("online: a cache miss is fetched by one online rerun", r["status"] == "success" and "note: using only cached resource files" in lines and f"note: downloading {pick}.sty" in lines, r)
-    on.mcp.close()
-
-    off = session(xc, offline=True)
-    _, r = off.compile("pkg.tex")
-    check("offline again: once fetched, it compiles offline", r["status"] == "success", r)
-    off.mcp.close()
-
-    off = session(os.path.join(scratch, "xc-empty"), offline=True)
-    _, r = off.compile("main.tex")
-    lines = r.get("lines") or []
-    check("offline with nothing cached tries online, then reads cache-empty", r["status"] == "failed" and r.get("missing") == {"reason": "cache-empty"} and "first compile: downloading TeX support files" in lines and "offline: the online attempt failed" in lines, r)
-    off.mcp.close()
-    for f in ("pkg.tex", "nib.tex"):
-        os.remove(ROOT + "/" + f)
+    print("skip: a compile with no network (unshare -rn unavailable: no unprivileged network namespaces)")
 
 sys.exit(1 if fails else 0)
 EOF

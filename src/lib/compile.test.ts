@@ -4,13 +4,7 @@ import type { CompileOutcome } from './generated/api';
 import type { MissingReason } from './generated/structure';
 
 const REASONS: MissingReason[] = [
-  'not-cached',
-  'fetch-failed',
   'not-in-bundle',
-  'bundle-unreachable',
-  'bundle-invalid',
-  'cache-empty',
-  'bundle-changed',
   'system-font',
   'external-tool',
   'shell-escape-required',
@@ -20,19 +14,8 @@ describe('describeMissing', () => {
   it('names the file for every file-bearing reason', () => {
     for (const reason of REASONS) {
       const text = describeMissing({ file: 'booktabs.sty', reason });
-      expect(text.length).toBeGreaterThan(0);
-      if (!reason.startsWith('bundle-') && reason !== 'cache-empty') {
-        expect(text, reason).toContain('booktabs.sty');
-      }
+      expect(text, reason).toContain('booktabs.sty');
     }
-  });
-
-  it('tells apart fixable-by-network from not-fixable-by-network', () => {
-    expect(describeMissing({ file: 'x.sty', reason: 'not-in-bundle' })).toMatch(
-      /add it to your project folder/,
-    );
-    expect(describeMissing({ file: 'x.sty', reason: 'not-cached' })).toMatch(/network/);
-    expect(describeMissing({ reason: 'cache-empty' })).toMatch(/needs network/);
   });
 
   it('steers biber users to the bundled bibtex backend', () => {
@@ -53,7 +36,7 @@ describe('describeMissing', () => {
   it('offers to add only the package the app carries, when the bundle lacks it', () => {
     expect(canAddPackage('not-in-bundle', 'maleficium-interactive.sty')).toBe(true);
     expect(canAddPackage('not-in-bundle', 'myclass.cls')).toBe(false);
-    expect(canAddPackage('not-cached', 'maleficium-interactive.sty')).toBe(false);
+    expect(canAddPackage('system-font', 'maleficium-interactive.sty')).toBe(false);
     expect(canAddPackage('not-in-bundle', null)).toBe(false);
   });
 });
@@ -82,29 +65,17 @@ describe('compileLogText', () => {
 
   it('leads a failed log that lacks the sentence with it', () => {
     const r = run({
-      message: 'bundled tectonic failed: no network',
-      missing: { file: 'booktabs.sty', reason: 'not-cached' },
+      message: 'bundled tectonic failed: boom',
+      missing: { file: 'booktabs.sty', reason: 'not-in-bundle' },
     });
     expect(compileLogText(r, 'main.tex')).toBe(
-      `${describeMissing({ file: 'booktabs.sty', reason: 'not-cached' })}\nbundled tectonic failed: no network`,
+      `${describeMissing({ file: 'booktabs.sty', reason: 'not-in-bundle' })}\nbundled tectonic failed: boom`,
     );
   });
 
   it('shows the log alone when nothing is missing', () => {
     const r = run({ message: 'bundled tectonic failed: boom' });
     expect(compileLogText(r, 'main.tex')).toBe('bundled tectonic failed: boom');
-  });
-
-  it('keeps the sentence ahead of a successful compile', () => {
-    const r = run({
-      status: 'success',
-      pdfPath: '/tmp/main.pdf',
-      failure: null,
-      missing: { reason: 'bundle-changed' },
-    });
-    expect(compileLogText(r, 'main.tex')).toBe(
-      `${describeMissing({ reason: 'bundle-changed' })}\ncompiled main.tex`,
-    );
   });
 
   it('names the main file of a clean run, and says when the engine did not start', () => {

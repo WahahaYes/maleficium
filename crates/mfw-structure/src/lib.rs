@@ -1,7 +1,7 @@
 //! LaTeX documents and projects as data. For one text: its outline, symbols
 //! (labels, refs, cites, inputs, bibliographies, packages, fonts), bib keys,
 //! engine-log diagnostics, pre-compile dependency checks, and the engine
-//! console's fetch, phase and missing-dependency signals. For a project: the
+//! console's phase and missing-dependency signals. For a project: the
 //! index of every file's text and symbols, with search, replace,
 //! go-to-definition and the input graph over it.
 //!
@@ -29,8 +29,8 @@ pub use diagnostics::{
     Diagnostic, Severity, TexWarning, TexWarningKind, diagnostics, tex_warnings,
 };
 pub use engine::{
-    CompileLine, CompilePhase, CompileStream, FetchOutcome, LineSignal, MissingDependency,
-    MissingReason, line_signal, missing_dependency, missing_package_text, offline_reading,
+    CompileLine, CompilePhase, CompileStream, LineSignal, MissingDependency, MissingReason,
+    line_signal, missing_dependency, missing_package_text,
 };
 pub use files::{TEXT_EXTENSIONS, is_text_path};
 pub use index::{

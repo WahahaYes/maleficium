@@ -3,12 +3,21 @@
 use crate::engine::EngineCfg;
 use std::path::PathBuf;
 
-/// An engine config that runs [`fake_engine`].
+/// An engine config that runs [`fake_engine`] on [`tex_files`].
 pub fn fake_engine_cfg() -> EngineCfg {
     EngineCfg {
         exe: Some(fake_engine()),
+        tex: tex_files(),
         ..Default::default()
     }
+}
+
+/// A folder of TeX files that holds one, `article.cls`.
+pub fn tex_files() -> PathBuf {
+    let dir = crate::test_scratch::dir("tex-files");
+    std::fs::create_dir_all(&dir).expect("the TeX folder");
+    std::fs::write(dir.join("article.cls"), "").expect("a TeX file");
+    dir
 }
 
 /// The `fake-engine` binary: `FAKE_ENGINE`, else the one cargo built into

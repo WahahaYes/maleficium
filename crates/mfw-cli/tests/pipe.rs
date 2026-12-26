@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use mfw_project::endpoint::{self, Bound, Listener, Stream};
 use mfw_project::test_scratch::dir as scratch;
-use mfw_project::testing::fake_engine;
+use mfw_project::testing::{fake_engine, tex_files};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
@@ -48,6 +48,8 @@ impl App {
             .arg(case.dirs.data())
             .arg("--engine")
             .arg(fake_engine())
+            .arg("--tex")
+            .arg(tex_files())
             .args(mode)
             .env("PATH", std::env::join_paths(path).unwrap())
             .env("DISPLAY", display)

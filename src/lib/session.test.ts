@@ -78,7 +78,7 @@ const compile = (id: string, state: JobState, main = 'main.tex'): JobInfo => ({
   main,
   actor: 'agent',
   prechecks: [],
-  progress: { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 },
+  progress: { phase: null, pass: 0 },
   state,
 });
 const job = (rev: number, ...of: Parameters<typeof compile>): SessionEvent => ({

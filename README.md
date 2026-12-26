@@ -11,7 +11,7 @@ A fully local LaTeX editor, built in Rust and Tauri. It has an MCP server so AI 
 ## Why Maleficium
 
 - **Local and private.** No account, no cloud, no telemetry. Your projects stay in your folders ([privacy](PRIVACY.md)).
-- **Nothing else to install.** The TeX engine is bundled. After the first compile it works offline.
+- **Nothing else to install.** The TeX engine is bundled. The first compile downloads the TeX files, about 1.5 GB, and after that it works offline.
 - **Made to be changed.** Open source. Templates are folders, themes are VS Code theme files.
 
 ## Features

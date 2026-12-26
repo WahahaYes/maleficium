@@ -74,7 +74,13 @@ impl Given {
     fn run(&self, main: &str, export: Export) -> Result<BundleExported, String> {
         let main = Utf8UnixPath::new(main);
         export
-            .run(&self.p, &self.engine, main, &CancelToken::new())
+            .run(
+                &self.p,
+                &self.engine,
+                main,
+                &CancelToken::new(),
+                &mut |_| {},
+            )
             .map(|(exported, _)| exported)
     }
 
@@ -1195,7 +1201,14 @@ fn the_article_is_the_previews_page_without_the_pdf_in_a_folder_of_its_own() {
         &format!("{}reader|pdflink|top\n", recorded()),
     );
     let preview = p.preview();
-    let view = article_page(&p.p, &p.engine, main_tex(), &CancelToken::new()).unwrap();
+    let view = article_page(
+        &p.p,
+        &p.engine,
+        main_tex(),
+        &CancelToken::new(),
+        &mut |_| {},
+    )
+    .unwrap();
     // A preview open in a browser keeps its file.
     let html = std::fs::read_to_string(&preview.path).unwrap();
     assert!(html.contains("<body class=\"m-reader\">"));

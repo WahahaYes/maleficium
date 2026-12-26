@@ -40,10 +40,10 @@ pub struct Finding {
 }
 
 /// What the checks may ask of the caller. `None` means that check cannot run
-/// here (no cached bundle index, no font database) and is skipped.
+/// here (no font database) and is skipped.
 pub struct CheckEnv<'a> {
     /// Whether the TeX bundle carries a file name (e.g. `amsmath.sty`).
-    pub in_bundle: Option<&'a dyn Fn(&str) -> bool>,
+    pub in_bundle: &'a dyn Fn(&str) -> bool,
     /// Whether the project provides a file name the engine would find.
     pub in_project: &'a dyn Fn(&str) -> bool,
     /// Whether a font family (or font file) is installed.
@@ -92,10 +92,7 @@ pub fn precompile_checks(files: &[(String, &Symbols)], env: &CheckEnv) -> Vec<Fi
     for (path, s) in files {
         for p in &s.packages {
             let file = format!("{}.{}", p.name, if p.class { "cls" } else { "sty" });
-            if let Some(in_bundle) = env.in_bundle
-                && !(env.in_project)(&file)
-                && !in_bundle(&file)
-            {
+            if !(env.in_project)(&file) && !(env.in_bundle)(&file) {
                 push(at(CheckKind::NotInBundle, &file, path, p.line, None));
             }
             if !p.class && p.name == "biblatex" {
@@ -123,7 +120,7 @@ pub fn precompile_checks(files: &[(String, &Symbols)], env: &CheckEnv) -> Vec<Fi
             for f in &s.fonts {
                 let file_like = f.key.contains('.');
                 let found = if file_like {
-                    (env.in_project)(&f.key) || env.in_bundle.is_some_and(|b| b(&f.key))
+                    (env.in_project)(&f.key) || (env.in_bundle)(&f.key)
                 } else {
                     installed(&f.key)
                 };
@@ -164,7 +161,7 @@ mod tests {
         fonts: &'a dyn Fn(&str) -> bool,
     ) -> CheckEnv<'a> {
         CheckEnv {
-            in_bundle: Some(in_bundle),
+            in_bundle,
             in_project,
             font_installed: Some(fonts),
         }
@@ -261,14 +258,14 @@ mod tests {
     }
 
     #[test]
-    fn checks_without_an_index_or_font_database_are_skipped() {
+    fn fonts_are_not_checked_without_a_font_database() {
         let none = |_: &str| false;
         let e = CheckEnv {
-            in_bundle: None,
+            in_bundle: &none,
             in_project: &none,
             font_installed: None,
         };
-        let got = run("\\usepackage{nopkga}\n\\setmainfont{NoSuchFontXyz}\n", &e);
+        let got = run("\\setmainfont{NoSuchFontXyz}\n", &e);
         assert!(got.is_empty());
     }
 

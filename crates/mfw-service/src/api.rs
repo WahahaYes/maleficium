@@ -494,7 +494,7 @@ operations! {
         FileGraph via file_graph(FileGraphParams) -> FileGraph,
         LabelsRefs via labels_refs(LabelsRefsParams) -> LabelsRefs,
         Citations via citations(CitationsParams) -> Citations,
-        DocumentStructure via document_structure(DocumentStructureParams) -> DocumentStructure,
+        DocumentStructure via document_structure(DocumentStructureParams, actor) -> DocumentStructure,
         DefinitionAt via definition_at(DefinitionAtParams) -> Option<Lookup>,
         Macros via macros(MacrosParams) -> Vec<ProjectMacro>,
         SearchText via search_text(SearchTextParams) -> SearchResult,
@@ -511,7 +511,7 @@ operations! {
         ExportZip via export_zip(ExportZipParams) -> Exported,
         ExportBundle via export_bundle(ExportBundleParams, actor) -> JobStarted,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
-        ArticleBuild via article_build(ArticleBuildParams) -> ArticleView,
+        ArticleBuild via article_build(ArticleBuildParams, actor) -> ArticleView,
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
         LogTail via log_tail(LogTailParams) -> Vec<LogEntry>,
         ViewReport via view_report(ViewReportParams, actor) -> (),
@@ -658,9 +658,11 @@ fn export_preview(
     crate::compile::start_export(cx, p.root_id, &p.main_rel, export, actor)
 }
 
-fn article_build(cx: &Service, p: ArticleBuildParams) -> Result<ArticleView, String> {
+fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<ArticleView, String> {
     let project = &cx.project(p.root_id)?;
-    bundle::article_page(project, cx.engine(), &p.main_rel, cx.exit_token())
+    let cancel = cx.exit_token();
+    let mut log = crate::log::install(cx, actor, p.root_id, cancel);
+    bundle::article_page(project, cx.engine(), &p.main_rel, cancel, &mut |i| log(&i))
 }
 
 fn sync_forward(cx: &Service, p: SyncForwardParams) -> Result<ForwardHit, String> {
@@ -706,8 +708,9 @@ fn citations(cx: &Service, p: CitationsParams) -> Result<Citations, String> {
 fn document_structure(
     cx: &Service,
     p: DocumentStructureParams,
+    actor: Actor,
 ) -> Result<DocumentStructure, String> {
-    crate::document::document_structure(cx, p.root_id, &p.main_rel)
+    crate::document::document_structure(cx, p.root_id, &p.main_rel, actor)
 }
 
 fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
@@ -920,6 +923,9 @@ pub fn typescript() -> String {
         crate::document::WidgetRef::decl(&cfg),
         DocumentStructure::decl(&cfg),
         JobStarted::decl(&cfg),
+        mfw_project::tex::TexInstall::decl(&cfg),
+        mfw_project::tex::TexFiles::decl(&cfg),
+        mfw_project::tex::TexStep::decl(&cfg),
         crate::compile::JobStatus::decl(&cfg),
         crate::compile::Progress::decl(&cfg),
         crate::compile::CompileOutcome::decl(&cfg),

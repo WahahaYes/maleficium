@@ -1,10 +1,10 @@
-//! `dump --out <dir> --bundle <url> [--cache <dir>] [-C]`: generates latexml's
-//! kernel format dumps from the pinned bundle, exactly what
+//! `dump --out <dir> --tex <dir> --scratch <dir>`: generates latexml's kernel
+//! format dumps from the TeX files, exactly what
 //! `latexml_oxide --init=plain.tex` and `--init=latex.ltx` write:
 //! `plain.<year>.dump.txt`, `latex.<year>.dump.txt` and
 //! `texlive.<year>.version` in `<dir>`. The year is the one the `kpsewhich`
-//! mode reports (2022 for the pinned bundle), so `convert` picks the dumps up
-//! through `LATEXML_DUMP_DIR`. The build runs this once per bundle and latexml
+//! mode reports (2022), so `convert` picks the dumps up through
+//! `LATEXML_DUMP_DIR`. The build runs this once per set of TeX files and latexml
 //! version; the dumps are too large to commit.
 //!
 //! latexml's `dump_format` writes to `resources/dumps/` under the working
@@ -38,11 +38,8 @@ fn execute(args: Vec<OsString>) -> Result<(), String> {
         let mut value = |flag: &str| it.next().ok_or_else(|| format!("{flag} needs a value"));
         match a.to_str() {
             Some("--out") => out = Some(PathBuf::from(value("--out")?)),
-            Some("--cache") => session.cache = Some(PathBuf::from(value("--cache")?)),
-            Some("-b") | Some("--bundle") => {
-                session.bundle = Some(value("--bundle")?.to_string_lossy().into_owned())
-            }
-            Some("-C") | Some("--only-cached") => session.cached_only = true,
+            Some("--tex") => session.tex = Some(PathBuf::from(value("--tex")?)),
+            Some("--scratch") => session.scratch = Some(PathBuf::from(value("--scratch")?)),
             _ => return Err(format!("unknown argument {}", a.to_string_lossy())),
         }
     }
@@ -50,8 +47,7 @@ fn execute(args: Vec<OsString>) -> Result<(), String> {
         .map_err(|e| format!("bad --out: {e}"))?;
     std::fs::create_dir_all(&out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
 
-    let s = session::prepare(&session)?;
-    let work = s.scratch.join("work");
+    let work = session::prepare(&session)?.join("work");
     std::fs::create_dir_all(&work).map_err(|e| format!("cannot create {}: {e}", work.display()))?;
     std::env::set_current_dir(&work)
         .map_err(|e| format!("cannot enter {}: {e}", work.display()))?;

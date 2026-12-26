@@ -985,7 +985,7 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch());
         let dir = &folder("session-compiles");
         let script = [
-            json!({"compile": [{"err": "note: downloading a.sty"}, {"hang": "pipes-open"}]}),
+            json!({"compile": [{"err": "note: Running TeX ..."}, {"hang": "pipes-open"}]}),
             json!({"compile": [{"exit": 1}]}),
             json!({"compile": []}),
         ];
@@ -1014,8 +1014,8 @@ mod tests {
         let running = start("main.tex");
         infos.push(info(cx));
         let began = Instant::now();
-        while held(infos.last().unwrap(), id, &[])[0].progress.fetched == 0 {
-            assert!(began.elapsed().as_secs() < 30, "it downloads nothing");
+        while held(infos.last().unwrap(), id, &[])[0].progress.pass == 0 {
+            assert!(began.elapsed().as_secs() < 30, "it reports no pass");
             std::thread::sleep(Duration::from_millis(10));
             infos.push(info(cx));
         }
@@ -1030,7 +1030,7 @@ mod tests {
         };
         assert_eq!((&compile.id, compile.actor), (&running, Actor::Agent));
         assert!(matches!(compile.state, JobState::Running { since_ms } if since_ms > 0));
-        assert_eq!(compile.progress.file.as_deref(), Some("a.sty"));
+        assert_eq!(compile.progress.pass, 1);
 
         let waiting = start("main.tex");
         infos.push(info(cx));

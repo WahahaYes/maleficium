@@ -2,10 +2,11 @@
 //! server run as a killable child. `compile` is Tectonic's `-X compile` with
 //! the arguments the app uses and the same plain status lines on stderr;
 //! `convert` is latexml; `dump` generates latexml's format dumps;
-//! `synctex` answers forward and inverse SyncTeX queries; `kpsewhich` is the
-//! file finder latexml runs (the engine also answers as it when started under
-//! that name, see `session.rs`). With `MFW_ENDS_WITH_STDIN` set, it ends as
-//! soon as its stdin closes.
+//! `synctex` answers forward and inverse SyncTeX queries; `tex` installs the
+//! folder of TeX files the others read; `kpsewhich` is the file finder latexml
+//! runs (the engine also answers as it when started under that name, see
+//! `session.rs`). With `MFW_ENDS_WITH_STDIN` set, it ends as soon as its stdin
+//! closes.
 
 mod compile;
 mod convert;
@@ -14,6 +15,8 @@ mod graphics;
 mod kpsewhich;
 mod session;
 mod synctex;
+mod tex;
+mod tex_files;
 
 /// End this process and its children when stdin closes. The app sets
 /// `MFW_ENDS_WITH_STDIN` and holds the other end, so an app that is killed leaves
@@ -53,9 +56,10 @@ fn main() {
         Some("convert") => convert::run(args.collect()),
         Some("dump") => dump::run(args.collect()),
         Some("synctex") => synctex::run(args.collect()),
+        Some("tex") => tex::run(args.collect()),
         Some("kpsewhich") => kpsewhich::run(args.collect()),
         _ => {
-            eprintln!("usage: maleficium-engine compile|convert|dump|synctex|kpsewhich ...");
+            eprintln!("usage: maleficium-engine compile|convert|dump|synctex|tex|kpsewhich ...");
             2
         }
     };

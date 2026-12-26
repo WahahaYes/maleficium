@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use mfw_project::Dirs;
+use mfw_project::dirs::env_path;
 use mfw_project::engine::EngineCfg;
 use mfw_project::proc;
 use mfw_service::log::{self, LogSink};
@@ -47,6 +48,8 @@ options (before or after the mode):
        --cache-dir <dir>  keep the cache in <dir>
        --engine <path>    run this engine binary
        --dumps <dir>      hand the engine these format dumps
+       --tex <dir>        read the TeX files in <dir>, installed there when it is missing
+                          (a folder that is there needs its bundle's SHA256SUM file)
 ";
 
 /// One line per mode, then the options.
@@ -60,6 +63,8 @@ options (before or after the mode):
        --cache-dir <dir>  keep the cache in <dir>
        --engine <path>    run this engine binary
        --dumps <dir>      hand the engine these format dumps
+       --tex <dir>        read the TeX files in <dir>, installed there when it is missing
+                          (a folder that is there needs its bundle's SHA256SUM file)
 ";
 
 /// What a command line asks for.
@@ -75,13 +80,15 @@ enum Mode {
     Help,
 }
 
-/// `--data-dir`, `--cache-dir`, `--engine` and `--dumps`, as absolute paths.
+/// `--data-dir`, `--cache-dir`, `--engine`, `--dumps` and `--tex`, as absolute
+/// paths.
 #[derive(Debug, Default, PartialEq)]
 struct Options {
     data_dir: Option<PathBuf>,
     cache_dir: Option<PathBuf>,
     engine: Option<PathBuf>,
     dumps: Option<PathBuf>,
+    tex: Option<PathBuf>,
 }
 
 impl Options {
@@ -92,29 +99,21 @@ impl Options {
     /// The arguments of an app on the same folders and engine, whatever its
     /// environment. An engine found beside this executable is not among them:
     /// in an AppImage it is gone once this process ends, and the app finds its
-    /// own.
+    /// own. Nor is the pinned TeX folder: a newer app may pin another.
     fn args(&self) -> Vec<OsString> {
         let dirs = self.dirs();
-        let engine = self.engine(EngineCfg::named());
+        let or_env = |option: &Option<PathBuf>, key| option.clone().or_else(|| env_path(key));
         let named = [
-            ("--data-dir", Some(dirs.data())),
-            ("--cache-dir", Some(dirs.cache())),
-            ("--engine", engine.exe.as_deref()),
-            ("--dumps", engine.dumps.as_deref()),
+            ("--data-dir", Some(dirs.data().into())),
+            ("--cache-dir", Some(dirs.cache().into())),
+            ("--engine", or_env(&self.engine, "MFW_ENGINE")),
+            ("--dumps", or_env(&self.dumps, "MFW_DUMPS")),
+            ("--tex", or_env(&self.tex, "MFW_TEX")),
         ];
         let named = named
             .into_iter()
-            .filter_map(|(option, path)| Some([option.into(), path?.into()]));
+            .filter_map(|(option, path)| Some([option.into(), path?.into_os_string()]));
         named.flatten().collect()
-    }
-
-    /// `env` with these options over it.
-    fn engine(&self, env: EngineCfg) -> EngineCfg {
-        EngineCfg {
-            exe: self.engine.clone().or(env.exe),
-            dumps: self.dumps.clone().or(env.dumps),
-            precheck: None,
-        }
     }
 
     /// The environment's config with these options over it, its panics logged.
@@ -122,11 +121,18 @@ impl Options {
     /// open window never calls it, and leaves the log alone.
     fn session(&self, private: Option<String>) -> ServiceConfig {
         let dirs = self.dirs();
+        let env = EngineCfg::from_env(::dirs::data_local_dir());
+        let engine = EngineCfg {
+            exe: self.engine.clone().or(env.exe),
+            dumps: self.dumps.clone().or(env.dumps),
+            tex: self.tex.clone().unwrap_or(env.tex),
+            precheck: None,
+        };
         let path = log::file(&dirs);
         log::install_panic_hook(path.clone());
         ServiceConfig {
             dirs,
-            engine: self.engine(EngineCfg::from_env()),
+            engine,
             private,
             log: LogSink::File { path },
         }
@@ -145,6 +151,7 @@ fn parse(args: Vec<OsString>) -> Result<(Mode, Options), String> {
             Some("--cache-dir") => &mut options.cache_dir,
             Some("--engine") => &mut options.engine,
             Some("--dumps") => &mut options.dumps,
+            Some("--tex") => &mut options.tex,
             _ => {
                 rest.push(arg);
                 continue;
@@ -315,13 +322,14 @@ mod tests {
                 cache_dir: Some(config.dirs.cache().into()),
                 engine: config.engine.exe.filter(|p| p.ends_with("E")),
                 dumps: config.engine.dumps.filter(|p| p.ends_with("U")),
+                tex: Some(config.engine.tex).filter(|p| p.ends_with("T")),
             };
-            assert!(again.engine.is_some() && again.dumps.is_some());
+            assert!(again.engine.is_some() && again.dumps.is_some() && again.tex.is_some());
             assert_eq!(parse(args), Ok((Mode::Window, again)));
             Ok(())
         });
         let data = mfw_project::test_scratch::dir("window").join("D");
-        let mut args = ["--engine", "E", "--dumps", "U", "--data-dir"]
+        let mut args = ["--engine", "E", "--dumps", "U", "--tex", "T", "--data-dir"]
             .map(OsString::from)
             .to_vec();
         args.push(data.clone().into());
@@ -348,6 +356,7 @@ mod tests {
             cache_dir: path("C"),
             engine: path("E"),
             dumps: path("U"),
+            tex: path("T"),
             ..on_d()
         };
         let export = || Mode::Export(["p", "--out", "o"].map(OsString::from).into());
@@ -358,12 +367,12 @@ mod tests {
             ("--data-dir D --mcp", Mode::Mcp, on_d()),
             ("--mcp --data-dir D", Mode::Mcp, on_d()),
             (
-                "--dumps U --data-dir D --cache-dir C --engine E export p --out o",
+                "--dumps U --data-dir D --tex T --cache-dir C --engine E export p --out o",
                 export(),
                 all(),
             ),
             (
-                "export p --engine E --cache-dir C --out o --data-dir D --dumps U",
+                "export p --engine E --cache-dir C --out o --data-dir D --dumps U --tex T",
                 export(),
                 all(),
             ),

@@ -179,7 +179,10 @@ fn the_hints_and_the_gates_are_told() {
         hints(|a| a.destructive),
         ["file_mutate", "paper", "replace", "export_write"]
     );
-    assert_eq!(hints(|a| a.open_world), ["paper", "export_write"]);
+    assert_eq!(
+        hints(|a| a.open_world),
+        ["paper", "structure", "export_write"]
+    );
     let says = |tool: &str, text: &str| {
         let told = group(tool).unwrap().description();
         assert!(told.contains(text), "{told}");
@@ -188,6 +191,10 @@ fn the_hints_and_the_gates_are_told() {
     says("replace", "`preview` first, then `apply` its token");
     says("replace", "Nothing is written when a file changed");
     says("export_write", "unless `overwrite` is true");
+    says("structure", "cannot be cancelled, so tell the user");
+    for starts in ["paper", "export_write"] {
+        says(starts, tex_install!());
+    }
 }
 
 /// A result that is no object comes as `result`, and a wrong call says how

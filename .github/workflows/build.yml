@@ -444,7 +444,7 @@ jobs:
       - name: TeX bundle key
         id: bundle-key
         run: |
-          d=$(sh scripts/pins.sh bundle.digest)
+          d=$(sh scripts/pins.sh tex.sha256)
           t=$(sh scripts/pins.sh tectonic)
           echo "digest=$d" >> "$GITHUB_OUTPUT"
           echo "tectonic=$t" >> "$GITHUB_OUTPUT"
@@ -493,7 +493,7 @@ jobs:
       - name: TeX bundle key
         id: bundle-key
         run: |
-          d=$(sh scripts/pins.sh bundle.digest)
+          d=$(sh scripts/pins.sh tex.sha256)
           t=$(sh scripts/pins.sh tectonic)
           echo "digest=$d" >> "$GITHUB_OUTPUT"
           echo "tectonic=$t" >> "$GITHUB_OUTPUT"

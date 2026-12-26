@@ -1,9 +1,12 @@
 # Inputs pinned outside any lockfile, read by crates/mfw-project/build.rs and
 # scripts/pins.sh.
 
-# The TeX bundle every compile resolves against: an immutable direct URL,
-# never the relay redirect, so an upstream rotation cannot move it, and the
-# SHA-256 digest it must resolve to.
-[bundle]
-url = "https://data1b.fullyjustified.net/tlextras-2022.0r0.tar"
-digest = "6ffe055852f8faf66c0acbe1a7fb27f87b869a90bad1204f3bf4d9683f597c7c"
+# The TeX files every compile reads, installed once as one folder. The zip is
+# scripts/pack-tex.py's, on the tex release. The folder is named by the first
+# 16 digits of sha256. Sizes in bytes: the download, and the space the
+# folder takes on disk (du -sB1 on ext4).
+[tex]
+url = "https://github.com/WahahaYes/maleficium/releases/download/tex/tex-2022.0r0.zip"
+sha256 = "7e63c04fbd4b4f9d04a7d041b6191ea2f28237002d19afd9d88b35dcf261f2ae"
+download = 1506521641
+installed = 3102900224

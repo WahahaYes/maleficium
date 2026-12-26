@@ -224,7 +224,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   }
 
   // Restore-on-launch: the most recent project that still resolves, else
-  // the welcome tour (opened without starting the engine download). Runs
+  // the welcome tour (opened without compiling it). Runs
   // once, and gives way to a project the user opened meanwhile; recents are
   // pruned only when every one fails validation.
   const restoredRef = useRef(false);

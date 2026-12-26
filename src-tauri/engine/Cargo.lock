@@ -2180,12 +2180,15 @@ dependencies = [
  "latexml_post",
  "libc",
  "libz-sys",
+ "reqwest",
+ "sha2",
  "tectonic",
  "tectonic_bridge_core",
  "tectonic_bundles",
  "tectonic_errors",
  "tectonic_io_base",
  "tectonic_status_base",
+ "zip",
 ]
 
 [[package]]

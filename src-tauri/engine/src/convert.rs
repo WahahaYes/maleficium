@@ -1,10 +1,9 @@
-//! `convert <input.tex> --out <file.html> --bundle URL [--cache D] [--dumps D]
-//! --binding-dir D [--log F] [-C]`: latexml turns the paper into one HTML5
-//! document.
+//! `convert <input.tex> --out <file.html> --tex D --binding-dir D --scratch D
+//! [--dumps D] [--log F]`: latexml turns the paper into one HTML5 document.
 //!
 //! No TeX distribution is needed: `session::prepare` makes the engine answer
 //! latexml's `kpsewhich` calls from `--binding-dir` (the app's `.rhai`
-//! bindings), then the pinned bundle. The process runs in the
+//! bindings), then the folder of TeX files. The process runs in the
 //! input's directory so `\input` and relative figure paths resolve. Beside the
 //! source nothing is written: latexml's post-processing copies its stylesheets
 //! (`LaTeXML.css`, `ltx-article.css`, ...) into the destination's directory,
@@ -60,14 +59,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
             Some("--out") => out = Some(PathBuf::from(value(&mut it, "--out")?)),
             Some("--log") => log = Some(PathBuf::from(value(&mut it, "--log")?)),
             Some("--dumps") => dumps = Some(PathBuf::from(value(&mut it, "--dumps")?)),
-            Some("--cache") => session.cache = Some(PathBuf::from(value(&mut it, "--cache")?)),
+            Some("--tex") => session.tex = Some(PathBuf::from(value(&mut it, "--tex")?)),
+            Some("--scratch") => {
+                session.scratch = Some(PathBuf::from(value(&mut it, "--scratch")?))
+            }
             Some("--binding-dir") => {
                 session.bindings = Some(PathBuf::from(value(&mut it, "--binding-dir")?))
             }
-            Some("-b") | Some("--bundle") => {
-                session.bundle = Some(value(&mut it, "--bundle")?.to_string_lossy().into_owned())
-            }
-            Some("-C") | Some("--only-cached") => session.cached_only = true,
             Some(flag) if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
             _ if input.is_none() => input = Some(PathBuf::from(a)),
             _ => return Err(String::from("exactly one input file")),
@@ -129,7 +127,7 @@ fn execute(args: Vec<OsString>) -> Result<(), String> {
         }
     }
 
-    let _session = session::prepare(&a.session)?;
+    session::prepare(&a.session)?;
     // SAFETY: set before the conversion worker thread spawns, so nothing else touches the environment concurrently.
     unsafe {
         std::env::set_var("LATEXML_DUMP_DIR", &dumps);
@@ -322,14 +320,14 @@ mod tests {
 
     #[test]
     fn options_parse() {
-        let args = "p.tex --out o.html -b u --cache c -C --log l --binding-dir d"
+        let args = "p.tex --out o.html --tex t --scratch s --log l --binding-dir d"
             .split(' ')
             .map(OsString::from)
             .collect();
         let a = parse(args).unwrap();
         assert_eq!(a.input, PathBuf::from("p.tex"));
-        assert_eq!(a.session.bundle.as_deref(), Some("u"));
-        assert!(a.session.cached_only);
+        assert_eq!(a.session.tex, Some(PathBuf::from("t")));
+        assert_eq!(a.session.scratch, Some(PathBuf::from("s")));
         assert_eq!(a.session.bindings, Some(PathBuf::from("d")));
         assert!(parse(["p", "--out", "o"].map(OsString::from).to_vec()).is_err());
         assert_eq!(a.log, Some(PathBuf::from("l")));

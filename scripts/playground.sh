@@ -8,9 +8,7 @@
 #                     figures of every kind, restyled by reader.css; media
 #                     provenance in its NOTICE). It holds a copy of
 #                     maleficium-interactive.sty, as a project made from a
-#                     template does. The first compile fetches `subcaption`
-#                     from the TeX bundle, so allow the network once; later
-#                     ones are offline. File > Preview in Browser shows the
+#                     template does. File > Preview in Browser shows the
 #                     widgets.
 #   <dir>/<template>  one project per built-in template, made the way the
 #                     app makes one (the template's files minus template.json)

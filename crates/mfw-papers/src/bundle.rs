@@ -23,6 +23,7 @@ use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
 use mfw_project::engine::EngineCfg;
 use mfw_project::proc::{self, CancelToken};
+use mfw_project::tex::Install;
 use mfw_project::{Project, export, guard, outputs};
 
 use serde::{Deserialize, Serialize};
@@ -81,7 +82,8 @@ impl Export {
         }
     }
 
-    /// Exports `main_rel`'s last compile; `cancel` kills its conversion.
+    /// Exports `main_rel`'s last compile. `cancel` kills its conversion, or
+    /// the install of the TeX files before it, which `on` is told of.
     /// Returns when the compiled pdf it read was written too, where the
     /// platform tells.
     pub fn run(
@@ -90,11 +92,12 @@ impl Export {
         engine: &EngineCfg,
         main_rel: &Utf8UnixPath,
         cancel: &CancelToken,
+        on: &mut dyn FnMut(Install<'_>),
     ) -> Result<(BundleExported, Option<SystemTime>), String> {
         match self {
-            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, cancel, true),
+            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, cancel, true, on),
             Export::Preview { open } => {
-                let r = scratch_export(p, engine, main_rel, PREVIEWS, cancel)?;
+                let r = scratch_export(p, engine, main_rel, PREVIEWS, cancel, on)?;
                 if *open {
                     let path = &r.0.path;
                     proc::open_outside(path)
@@ -839,8 +842,9 @@ pub fn article_page(
     engine: &EngineCfg,
     main_rel: &Utf8UnixPath,
     cancel: &CancelToken,
+    on: &mut dyn FnMut(Install<'_>),
 ) -> Result<ArticleView, String> {
-    let page = scratch_export(p, engine, main_rel, ARTICLES, cancel)?
+    let page = scratch_export(p, engine, main_rel, ARTICLES, cancel, on)?
         .0
         .path;
     let html = std::fs::read_to_string(&page)
@@ -864,6 +868,7 @@ fn scratch_export(
     main_rel: &Utf8UnixPath,
     kind: &str,
     cancel: &CancelToken,
+    on: &mut dyn FnMut(Install<'_>),
 ) -> Result<(BundleExported, Option<SystemTime>), String> {
     let (root, dir) = (p.root(), scratch_dir(p, kind));
     if guard::within(&dir, root)? || guard::within(root, &dir)? {
@@ -890,6 +895,7 @@ fn scratch_export(
         },
         cancel,
         kind == PREVIEWS,
+        on,
     );
     if r.is_err() {
         // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the partial run, which the next run clears first
@@ -914,6 +920,7 @@ fn export_with(
     dest: &BundleDest,
     cancel: &CancelToken,
     offers_pdf: bool,
+    on: &mut dyn FnMut(Install<'_>),
 ) -> Result<(BundleExported, Option<SystemTime>), String> {
     let out = check_destination(p.root(), dest)?;
     let profile = dest.profile;
@@ -973,13 +980,8 @@ fn export_with(
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| format!("{main_rel} has no folder"))?;
-    let conversion = reflow::convert::article(
-        p.dirs(),
-        engine,
-        &main_canon,
-        &scratch.0.join("convert"),
-        cancel,
-    );
+    let conversion =
+        reflow::convert::article(engine, &main_canon, &scratch.0.join("convert"), cancel, on);
     let converted = conversion.html.map_err(|e| {
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;
