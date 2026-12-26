@@ -170,14 +170,12 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             .blocking_show_with_result();
         if pressed == MessageDialogResult::Custom(CLOSE.to_owned()) {
             // A page that answered meanwhile may be saving.
-            let closed = if waits() {
+            // necro-allow rust/swallowed-error: either fails only once the app ends
+            let _ = if waits() {
                 window.destroy()
             } else {
                 window.close()
             };
-            if let Err(e) = closed {
-                eprintln!("cannot close the window: {e}");
-            }
         }
         // The next request asks again.
         if let Some(closing) = closing().as_mut()

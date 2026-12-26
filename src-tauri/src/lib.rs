@@ -82,9 +82,8 @@ pub fn run(
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
         *page() = None;
-        if let Err(e) = webview.reload() {
-            eprintln!("cannot load the page again: {e}");
-        }
+        // It fails only once the app ends.
+        let _ = webview.reload();
     });
     let app = builder.build(context())?;
     #[cfg(target_os = "macos")]
@@ -126,10 +125,10 @@ pub fn run(
             has_visible_windows: false,
             ..
         } => {
-            let app = app.clone();
+            let (app, service) = (app.clone(), service.clone());
             std::thread::spawn(move || {
                 if let Err(e) = window::show(&app, None) {
-                    eprintln!("{e}");
+                    service.problem(None, e);
                 }
             });
         }

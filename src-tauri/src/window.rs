@@ -4,7 +4,6 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use mfw_cli::life::{Life, Stay};
-use mfw_project::Dirs;
 use mfw_project::dirs::path_hash;
 use mfw_service::{Attached, ClientKind, Service};
 use tauri::utils::config::WindowConfig;
@@ -90,10 +89,9 @@ fn open<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
     });
     *crate::page() = None;
     #[cfg(target_os = "macos")]
-    if let Err(e) = app.set_activation_policy(tauri::ActivationPolicy::Regular) {
-        eprintln!("cannot enter the Dock: {e}");
-    }
-    let built = build(app, main.service.dirs());
+    // It fails only once the app ends.
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    let built = build(app, &main.service);
     if built.is_err() {
         let held = main.held().take();
         drop(held);
@@ -127,18 +125,17 @@ pub fn closed<R: Runtime>(app: &AppHandle<R>) -> Next {
 /// An app without a window has no place in the macOS Dock.
 #[cfg(target_os = "macos")]
 fn leave_dock<R: Runtime>(app: &AppHandle<R>) {
-    if let Err(e) = app.set_activation_policy(tauri::ActivationPolicy::Accessory) {
-        eprintln!("cannot leave the Dock: {e}");
-    }
+    // It fails only once the app ends.
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
 #[cfg(not(target_os = "macos"))]
 fn leave_dock<R: Runtime>(_: &AppHandle<R>) {}
 
-/// Builds the main window. What its page stores is `dirs`' own: a folder in the
+/// Builds the main window. What its page stores is the session's own: a folder in the
 /// data folder, and on macOS, where WebKit picks the place, a profile named
 /// for the data folder.
-fn build<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<WebviewWindow<R>> {
+fn build<R: Runtime>(app: &AppHandle<R>, service: &Service) -> tauri::Result<WebviewWindow<R>> {
     let config = WindowConfig {
         label: MAIN.to_owned(),
         title: "Maleficium".to_owned(),
@@ -148,8 +145,9 @@ fn build<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<WebviewWi
         browser_accelerator_keys: false,
         ..WindowConfig::default()
     };
-    let window =
-        WebviewWindowBuilder::from_config(app, &config)?.on_new_window(|url, _| open_outside(&url));
+    let (dirs, service) = (service.dirs(), service.clone());
+    let window = WebviewWindowBuilder::from_config(app, &config)?
+        .on_new_window(move |url, _| open_outside(&service, &url));
     let window = if cfg!(target_os = "macos") {
         window.profile_identifier(path_hash(dirs.data()))
     } else {
@@ -161,7 +159,7 @@ fn build<R: Runtime>(app: &AppHandle<R>, dirs: &Dirs) -> tauri::Result<WebviewWi
 /// Opens a web or mail address that a page asks a new window for in the
 /// system's own program for it, at most one a second: on Windows and macOS a
 /// script may ask without a click. The app opens no window.
-fn open_outside<R: Runtime>(url: &Url) -> NewWindowResponse<R> {
+fn open_outside<R: Runtime>(service: &Service, url: &Url) -> NewWindowResponse<R> {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     if matches!(url.scheme(), "http" | "https" | "mailto") {
         let mut last = mfw_project::lock(&LAST);
@@ -169,9 +167,11 @@ fn open_outside<R: Runtime>(url: &Url) -> NewWindowResponse<R> {
             *last = Some(Instant::now());
             // A quote, which a mail address may hold, ends an argument on Windows.
             let url = url.as_str().replace('"', "%22");
+            let service = service.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(e) = open::that_detached(&url) {
-                    eprintln!("cannot open {url}: {e}");
+                    // Its text may name the address, which is the document's.
+                    service.problem(None, format!("a link did not open: {}", e.kind()));
                 }
             });
         }
