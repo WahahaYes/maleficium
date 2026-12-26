@@ -222,8 +222,9 @@ impl Compiled {
 /// What a failure message starts with when the engine's stderr follows.
 pub const FAILED: &str = "bundled tectonic failed: ";
 
-/// The failure message: the first 500 bytes of the engine's stderr, or the
-/// flow's own account when it stopped before spawning. A missing
+/// The failure message: the first 500 bytes of the engine's stderr from its
+/// first error on, past the warnings of downloads it retried, or the flow's
+/// own account when it stopped before spawning. A missing
 /// external tool is named instead: the engine's own "No such file or
 /// directory" reads as if the engine itself were missing.
 pub fn failure_text(c: &Compiled) -> String {
@@ -255,13 +256,14 @@ pub fn failure_text(c: &Compiled) -> String {
     if c.lines.is_empty() {
         return String::from("no TeX support files are cached yet and there is no network");
     }
-    let tail = c
+    let stderr: Vec<&str> = c
         .lines
         .iter()
         .filter(|l| l.stream == CompileStream::Stderr)
         .map(|l| l.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+        .collect();
+    let first_error = stderr.iter().position(|l| l.starts_with("error:"));
+    let tail = stderr[first_error.unwrap_or(0)..].join("\n");
     let mut end = 500.min(tail.len());
     while !tail.is_char_boundary(end) {
         end -= 1;
@@ -673,6 +675,11 @@ mod tests {
                 file: Some("booktabs.sty".into()),
                 reason: MissingReason::NotCached,
             })
+        );
+        // The message starts at the error, not at the downloads tried for it.
+        assert_eq!(
+            failure_text(&c),
+            format!("{FAILED}error: main.tex:3: ! LaTeX Error: File `booktabs.sty' not found.")
         );
     }
 
