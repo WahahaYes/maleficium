@@ -14,7 +14,6 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 use mfw_structure::{FileView, patterns};
 use serde::Serialize;
 use std::path::{Component, Path, PathBuf};
-use std::sync::PoisonError;
 use ts_rs::TS;
 
 /// Where the resolved main file came from.
@@ -150,7 +149,7 @@ fn moved(path: &Utf8UnixPath, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Option<
 /// Have what the main file goes by follow a rename in the project.
 pub fn follow_rename(p: &Project, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Result<(), String> {
     {
-        let mut main = p.main.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut main = crate::lock(&p.main);
         let MainFile {
             opened, scanned, ..
         } = &mut *main;
@@ -169,7 +168,7 @@ pub fn follow_rename(p: &Project, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Res
 /// The user opened `rel`. Only a `.tex` file counts, and not the one that the
 /// comment of the last one names: that is the same document.
 pub fn opened(p: &Project, rel: &Utf8UnixPath) {
-    let mut main = p.main.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut main = crate::lock(&p.main);
     let is_named = main.now.source == MainSource::Magic && main.now.rel.as_deref() == Some(rel);
     if rel.extension() == Some("tex") && !is_named {
         main.opened = Some(rel.to_owned());
@@ -180,7 +179,7 @@ pub fn opened(p: &Project, rel: &Utf8UnixPath) {
 /// `tell` gets one that changed before the next can be resolved. While the
 /// author's choice cannot be read, the main file stays.
 pub fn resolve(p: &Project, tell: impl FnOnce(&MainResolution)) -> MainResolution {
-    let mut main = p.main.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut main = crate::lock(&p.main);
     let chosen = match roots::chosen_main(p) {
         Err(_) if main.now.rel.is_some() => return main.now.clone(),
         chosen => chosen.unwrap_or_default(),

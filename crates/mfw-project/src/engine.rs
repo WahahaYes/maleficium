@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use mfw_structure::{
@@ -160,10 +160,7 @@ pub(crate) fn bundle_files(cache: &Path) -> Option<Arc<HashSet<String>>> {
     let path = index_path(cache);
     let meta = std::fs::metadata(&path).ok()?;
     let key = (path.clone(), meta.len(), meta.modified().ok());
-    let mut memo = INDEX
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut memo = crate::lock(INDEX.get_or_init(|| Mutex::new(None)));
     if let Some((k, names)) = memo.as_ref()
         && *k == key
     {

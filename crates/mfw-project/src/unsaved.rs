@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
@@ -47,7 +47,7 @@ impl Text {
 
 impl Unsaved {
     fn texts(&self) -> MutexGuard<'_, Vec<Text>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock(&self.0)
     }
 
     /// The texts as they are now.

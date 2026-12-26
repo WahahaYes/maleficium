@@ -34,6 +34,8 @@ pub use fs::Project;
 pub use roots::RootId;
 pub use unsaved::Unsaved;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 /// Epoch milliseconds now.
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -41,4 +43,9 @@ pub fn now_ms() -> u64 {
         // Saturates: u64 milliseconds last 584 million years.
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
+}
+
+/// Locks `mutex`. After a panic under the lock it holds what was left there.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

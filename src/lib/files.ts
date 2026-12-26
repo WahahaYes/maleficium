@@ -72,29 +72,8 @@ export async function loadPreviewBytes(path: string): Promise<Uint8Array> {
   return await fs().readBytes(path);
 }
 
-/** Files/dirs never shown in the tree (build artifacts + trash). */
-const HIDDEN_EXACT = new Set(['.git', '.maleficium-trash', 'out']);
-const HIDDEN_SUFFIX = ['.aux', '.log', '.fls', '.fdb_latexmk', '.synctex.gz'];
-
 /** Bytes above which the editor shows an honest placeholder instead of full text. */
 export const LARGE_FILE_BYTES = 500_000;
-
-export function isHiddenName(name: string): boolean {
-  if (HIDDEN_EXACT.has(name)) return true;
-  if (name.startsWith('.') && name !== '.maleficium.json' && name !== '.gitignore') return true;
-  return HIDDEN_SUFFIX.some((s) => name.endsWith(s));
-}
-
-/** Sort dirs-first, case-insensitive (deterministic: tie-break by raw name). */
-export function sortTreeEntries<T extends { name: string; type: string }>(entries: T[]): T[] {
-  return [...entries].sort((a, b) => {
-    const aDir = a.type === 'dir' ? 0 : 1;
-    const bDir = b.type === 'dir' ? 0 : 1;
-    if (aDir !== bDir) return aDir - bDir;
-    const c = a.name.toLowerCase().localeCompare(b.name.toLowerCase());
-    return c !== 0 ? c : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-  });
-}
 
 export async function openProject(): Promise<string | null> {
   const path = await dialog().openDirectory();
@@ -118,16 +97,14 @@ export async function renamePath(oldPath: string, newName: string): Promise<stri
   return full;
 }
 
-/** Single-level listing for lazy tree expansion (metadata only, sorted). Throws when unreadable. */
+/** One folder's entries as the service lists them. Throws when unreadable. */
 export async function listDir1Level(dir: string): Promise<TreeEntry[]> {
   const entries = await fs().listDir(dir);
-  const out: TreeEntry[] = [];
-  for (const entry of entries) {
-    if (isHiddenName(entry.name)) continue;
-    const fullPath = joinPath(dir, entry.name);
-    out.push({ name: entry.name, path: fullPath, type: entry.isDirectory ? 'dir' : 'file' });
-  }
-  return sortTreeEntries(out);
+  return entries.map(({ name, isDirectory }) => ({
+    name,
+    path: joinPath(dir, name),
+    type: isDirectory ? 'dir' : 'file',
+  }));
 }
 
 /** The files of `rels` (root-relative) whose own name contains `query`, in any letter case. */
@@ -138,14 +115,24 @@ export function matchNames(rels: readonly string[], query: string): string[] {
   return rels.filter((rel) => fold(baseName(rel)).includes(q));
 }
 
-/** The tree of the folder `dir` with only the files `rels` (relative to it) and the folders that hold them. */
+/** Letter case aside, as the service lists a folder. */
+function byName(a: TreeEntry, b: TreeEntry): number {
+  const [x, y] = [a.name.toLowerCase(), b.name.toLowerCase()];
+  if (x === y) return a.name < b.name ? -1 : 1;
+  return x < y ? -1 : 1;
+}
+
+/**
+ * The tree of the folder `dir` with only the files `rels` (relative to it) and the folders that hold
+ * them, folders first.
+ */
 export function treeOf(dir: string, rels: readonly string[]): TreeEntry[] {
-  const entries: TreeEntry[] = [];
+  const files: TreeEntry[] = [];
   const folders = new Map<string, string[]>();
   for (const rel of rels) {
     const cut = rel.indexOf('/');
     if (cut < 0) {
-      entries.push({ name: rel, path: joinPath(dir, rel), type: 'file' });
+      files.push({ name: rel, path: joinPath(dir, rel), type: 'file' });
       continue;
     }
     const name = rel.slice(0, cut);
@@ -153,11 +140,11 @@ export function treeOf(dir: string, rels: readonly string[]): TreeEntry[] {
     inside.push(rel.slice(cut + 1));
     folders.set(name, inside);
   }
-  for (const [name, inside] of folders) {
+  const dirs = [...folders].map(([name, inside]): TreeEntry => {
     const path = joinPath(dir, name);
-    entries.push({ name, path, type: 'dir', children: treeOf(path, inside) });
-  }
-  return sortTreeEntries(entries);
+    return { name, path, type: 'dir', children: treeOf(path, inside) };
+  });
+  return [...dirs.sort(byName), ...files.sort(byName)];
 }
 
 export async function loadTex(path: string): Promise<string> {

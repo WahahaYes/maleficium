@@ -158,7 +158,11 @@ mod tests {
     fn a_later_session_finds_a_project_and_its_main_file() {
         let dirs = &own_dirs("roots-later");
         let (_, root) = project("roots-later-proj", &[("ch/main.tex", "")]);
-        let open = || Project::open(&root.to_string_lossy(), dirs, &Default::default()).unwrap();
+        let open = || {
+            let p = Project::open(&root.to_string_lossy(), dirs, &Default::default()).unwrap();
+            p.remember().unwrap();
+            p
+        };
         let id = open().id;
         let main = Utf8UnixPath::new("ch/main.tex");
         set_association(
@@ -202,12 +206,11 @@ mod tests {
             .collect();
         std::fs::create_dir_all(dirs.data()).unwrap();
         std::fs::write(file(dirs), serde_json::to_vec(&full).unwrap()).unwrap();
-        let opened = Project::open(&root.to_string_lossy(), dirs, &Default::default())
-            .unwrap()
-            .id;
+        let opened = Project::open(&root.to_string_lossy(), dirs, &Default::default()).unwrap();
+        opened.remember().unwrap();
         let left = load(dirs).unwrap();
         assert_eq!(left.len(), MAX_REMEMBERED);
-        let kept = [id(0), id(1), opened].map(|id| left.contains_key(&id));
+        let kept = [id(0), id(1), opened.id].map(|id| left.contains_key(&id));
         assert_eq!(kept, [false, true, true]);
     }
 
@@ -219,7 +222,8 @@ mod tests {
             for n in 0..8 {
                 s.spawn(move || {
                     let (_, root) = project(&format!("roots-shared-{n}"), &[]);
-                    Project::open(&root.to_string_lossy(), dirs, &Default::default()).unwrap()
+                    let p = Project::open(&root.to_string_lossy(), dirs, &Default::default());
+                    p.unwrap().remember().unwrap();
                 });
             }
         });
