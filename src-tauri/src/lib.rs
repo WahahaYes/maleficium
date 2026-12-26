@@ -1,12 +1,12 @@
 #[cfg(target_os = "linux")]
 use anyhow::Context;
 use closing::Next;
-use mfw_cli::host::Host;
+use mfw_cli::host::{Host, Hosting};
 use mfw_cli::life::{Life, WAIT};
 use mfw_service::{Service, ServiceConfig};
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -95,24 +95,29 @@ pub fn run(
         app
     };
     let mut host = Some(host);
-    let mut hosting = None;
+    let hosting = Arc::new(Mutex::new(None));
     let mut restarts = false;
     app.run(move |app, event| match event {
         RunEvent::Ready => {
             let Some(host) = host.take() else { return };
-            // Before the host serves, so another launch finds it open.
-            if window && let Err(why) = window::open(app) {
-                // Behind the dialog, macOS may still ask for a window.
-                window::end(app);
-                return refuse(app, why);
-            }
             let (shows, exits) = (app.clone(), app.clone());
-            hosting = Some(host.serve(
+            *lock(&hosting) = Some(host.serve(
                 service.clone(),
                 life.clone(),
                 move |asked| window::show(&shows, asked.token),
                 move || exits.exit(0),
             ));
+            if window {
+                let (app, hosting) = (app.clone(), hosting.clone());
+                std::thread::spawn(move || {
+                    if let Err(why) = window::start(&app) {
+                        // The dialog may stay up for long, and the next launch
+                        // gets the endpoint now.
+                        quit(&hosting);
+                        refuse(&app, why);
+                    }
+                });
+            }
         }
         // The Dock and Finder focus the app, but leave a minimized window so.
         #[cfg(target_os = "macos")]
@@ -136,9 +141,7 @@ pub fn run(
             Next::Restart => restarts = true,
         },
         RunEvent::Exit => {
-            if let Some(hosting) = hosting.take() {
-                hosting.quit();
-            }
+            quit(&hosting);
             if restarts {
                 restart(app, &args);
             }
@@ -146,6 +149,14 @@ pub fn run(
         _ => {}
     });
     Ok(())
+}
+
+/// Ends the session, or waits until the one who ends it already is done.
+fn quit(hosting: &Mutex<Option<Hosting>>) {
+    let mut hosting = lock(hosting);
+    if let Some(hosting) = hosting.take() {
+        hosting.quit();
+    }
 }
 
 /// Starts the app that is installed now with `args`.
@@ -178,7 +189,11 @@ fn refuse(app: &AppHandle, why: String) {
 static PAGE: Mutex<Option<tauri::Url>> = Mutex::new(None);
 
 fn page() -> MutexGuard<'static, Option<tauri::Url>> {
-    PAGE.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&PAGE)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Refuses to load the window's page a second time, since a reload drops

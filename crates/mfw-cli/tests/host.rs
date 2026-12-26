@@ -189,7 +189,8 @@ fn agents_work_in_the_hosts_session() {
     assert_eq!(one.line(), None);
 }
 
-/// An agent is answered while a launch still opens the window.
+/// An agent is answered while the window opens, and a launch waits for the
+/// window for longer than it does for an answer.
 #[test]
 fn agents_are_answered_while_the_window_opens() {
     let case = Case::new("host-opening");
@@ -205,10 +206,12 @@ fn agents_are_answered_while_the_window_opens() {
     let hosting = case.become_host().serve(case.service(), life, show, || ());
     let mut agent = case.client();
     agent.shake_hands("agent");
+    let patience = Duration::from_secs(1);
     thread::scope(|s| {
-        let launch = s.spawn(|| hand_off(&case.dirs, true, PATIENCE).unwrap());
+        let launch = s.spawn(|| hand_off(&case.dirs, true, patience).unwrap());
         opening.recv_timeout(DEADLINE).unwrap();
         agent.call(3, "session", json!({"action": "info"})).unwrap();
+        thread::sleep(patience * 2);
         answered.send(()).unwrap();
         assert!(launch.join().unwrap().is_none(), "the window opened");
     });

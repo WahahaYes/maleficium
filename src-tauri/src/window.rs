@@ -22,8 +22,9 @@ pub struct Main {
     life: Life,
     /// There from before the window opens until [`closed`].
     held: Mutex<Option<Held>>,
-    /// Held to show the window, so that two launches do not both open one. The
-    /// main thread never waits for it, since opening waits for the main thread.
+    /// Held to open or show the window, so that two launches do not both open
+    /// one. The main thread never waits for it, since opening waits for the main
+    /// thread.
     showing: Mutex<()>,
 }
 
@@ -48,6 +49,10 @@ impl Main {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn showing(&self) -> MutexGuard<'_, ()> {
+        self.showing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The window as a client of the session.
     pub fn client(&self) -> Result<Attached, String> {
         let held = self.held();
@@ -56,10 +61,25 @@ impl Main {
     }
 }
 
-/// Opens the main window, and says whether it did: not once the app ends. An
-/// error says why it cannot open.
-pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+/// Opens the window the app is started with, unless another launch did. An
+/// error says why it cannot open, and the app then takes no window any more.
+///
+/// Not for the main thread, as [`show`].
+pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let main = app.state::<Main>();
+    let _showing = main.showing();
+    // Before a launch that waits for this one opens a window in an app that ends.
+    open(app).map(drop).inspect_err(|_| end(app))
+}
+
+/// Opens the main window when there is none, and says whether there is one: not
+/// once the app ends. An error says why it cannot open. For the one that holds
+/// `showing`.
+fn open<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+    let main = app.state::<Main>();
+    if main.held().is_some() {
+        return Ok(true);
+    }
     let Some(stay) = main.life.stay() else {
         return Ok(false);
     };
@@ -167,12 +187,8 @@ fn open_outside<R: Runtime>(url: &Url) -> NewWindowResponse<R> {
 /// Not for the main thread, which opens the window meanwhile.
 pub fn show<R: Runtime>(app: &AppHandle<R>, token: Option<String>) -> Result<bool, String> {
     let main = app.state::<Main>();
-    let _showing = main.showing.lock().unwrap_or_else(PoisonError::into_inner);
-    let is_open = main.held().is_some();
-    if is_open && closing::is_near() {
-        return Ok(false);
-    }
-    if !is_open && !open(app)? {
+    let _showing = main.showing();
+    if closing::is_near() || !open(app)? {
         return Ok(false);
     }
     let window = app.get_webview_window(MAIN);
