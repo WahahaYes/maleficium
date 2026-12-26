@@ -11,16 +11,18 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { useExport } from './useExport';
-import { setProviders, type FsProvider } from '../lib/fs-provider';
+import { bindProjectRoot, setProviders, type FsProvider } from '../lib/fs-provider';
 import { PASS_OVERWRITE, type Request, type SessionEvent } from '../lib/generated/api';
 import { workspace } from '../lib/workspace';
 
 /** What is on the disk the service writes to. */
 let taken: Set<string>;
-/** Each export the service took: its destination. */
+/** Each file the service saved and export it took: its path. */
 let written: string[];
 /** What the service warns of in the pdf it exports. */
 let warning: string | undefined;
+/** Whether the project's files refuse a save. */
+let locked: boolean;
 /** The questions the app asked. */
 let asked: string[];
 
@@ -32,7 +34,12 @@ function service(channel: { current?: Channel<SessionEvent> }) {
       return null;
     }
     const { op, params } = (args as { req: Request }).req;
-    if (op !== 'exportPdf' && op !== 'exportBundle') throw new Error(op);
+    if (op === 'fileSave') {
+      if (locked) throw 'write failed';
+      written.push(params.rel);
+      return { op, result: { status: 'unchanged' } };
+    }
+    if (op !== 'exportPdf' && op !== 'exportZip' && op !== 'exportBundle') throw new Error(op);
     const { dest, overwrite } = params;
     // Tauri rejects with the service's error as a plain string.
     if (taken.has(dest) && !overwrite) throw `${dest} already exists: ${PASS_OVERWRITE}`;
@@ -85,6 +92,7 @@ beforeEach(() => {
   taken = new Set();
   written = [];
   warning = undefined;
+  locked = false;
   asked = [];
   service(channel);
 });
@@ -112,4 +120,18 @@ it('asks once before it replaces what the save dialog did not ask about, and say
   warning = 'this PDF is older';
   await exporter('/out/paper.PDF', false).exportPdfAs();
   expect(said()).toMatch(/exported pdf to .*: this PDF is older$/);
+});
+
+it('saves every open file before the zip, and exports none when one cannot be saved', async () => {
+  bindProjectRoot('p1', '/p');
+  workspace.openBuffer('/p/ch.tex', 'old');
+  workspace.setText('/p/ch.tex', 'replaced');
+  workspace.openBuffer('/p/main.tex', 'showing');
+  locked = true;
+  await exporter('/out/p.zip', false).exportZipAs();
+  expect(written).toEqual([]);
+  expect(said()).toBe('export zip failed: save failed: /p/ch.tex (write failed)');
+  locked = false;
+  await exporter('/out/p.zip', false).exportZipAs();
+  expect(written).toEqual(['ch.tex', '/out/p.zip']);
 });

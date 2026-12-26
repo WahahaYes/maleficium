@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { FileHistory } from './file-history';
 import { sortTreeEntries, isHiddenName, LARGE_FILE_BYTES } from './files';
 import {
-  getOrCreateBuffer,
   updateBuffer,
   markSaved,
   changesDisk,
@@ -57,8 +56,7 @@ describe('buffers dirty tracking', () => {
     expect(edited).not.toBe(m);
   });
   it('dirty survives unrelated updates until saved', () => {
-    const first = getOrCreateBuffer(new Map(), '/a.tex', 'a');
-    const edited = updateBuffer(new Map([['/a.tex', first]]), '/a.tex', 'a2');
+    const edited = updateBuffer(reloadBuffer(new Map(), '/a.tex', 'a'), '/a.tex', 'a2');
     edited.set('/b.tex', { value: 'b', dirty: false, disk: 'b', version: 0 });
     expect(edited.get('/a.tex')?.dirty).toBe(true);
     const saved = markSaved(edited, '/a.tex', 'a2');

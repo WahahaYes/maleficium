@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { acknowledgeDisk, getOrCreateBuffer, markSaved, updateBuffer } from './buffers';
+import { acknowledgeDisk, markSaved, reloadBuffer, updateBuffer } from './buffers';
 import {
   decideExternal,
   holdWrites,
@@ -15,11 +15,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { invoke } from '@tauri-apps/api/core';
 
-function loaded(text: string) {
-  const m = new Map();
-  getOrCreateBuffer(m, '/p/a.tex', text);
-  return m;
-}
+const loaded = (text: string) => reloadBuffer(new Map(), '/p/a.tex', text);
 
 beforeEach(() => {
   vi.resetAllMocks();

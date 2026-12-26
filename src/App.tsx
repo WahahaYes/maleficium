@@ -212,6 +212,7 @@ export default function App({
     pdfUrl,
     source: previewDoc?.source ?? null,
     compilePhase,
+    select: handleSelect,
     viewportRef,
   });
   const outline = useOutline(tex, fileName);

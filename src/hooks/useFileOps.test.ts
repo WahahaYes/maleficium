@@ -35,7 +35,7 @@ function memoryFs(files: Map<string, string>): FsProvider {
       const out: DirEntry[] = [];
       for (const p of files.keys()) {
         if (p.startsWith(dir + '/') && !p.slice(dir.length + 1).includes('/')) {
-          out.push({ name: p.slice(dir.length + 1), isDirectory: false, isFile: true });
+          out.push({ name: p.slice(dir.length + 1), isDirectory: false });
         }
       }
       return out;
@@ -47,7 +47,7 @@ function memoryFs(files: Map<string, string>): FsProvider {
       files.set(to, v);
     },
     async stat(p) {
-      return files.has(p) ? { size: files.get(p)!.length, isDirectory: false, isFile: true } : null;
+      return files.has(p) ? { size: files.get(p)!.length, isDirectory: false } : null;
     },
   };
 }

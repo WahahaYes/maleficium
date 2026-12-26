@@ -23,7 +23,7 @@ describe('main-file adapter', () => {
         params: { rootId: '1a2b3c4d', openedAbs: '/r/ch.tex' },
       },
     });
-    expect(res).toMatchObject({ mainFile: '/r/main.tex', source: 'scan' });
+    expect(res).toMatchObject({ main: '/r/main.tex', source: 'scan' });
   });
   it('stores the association as a rel under the root id', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'mainSet', result: null });
