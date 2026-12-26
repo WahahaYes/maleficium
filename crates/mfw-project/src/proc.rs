@@ -23,6 +23,9 @@ pub const UPDATED: &str = "Maleficium was updated: restart it, or reconnect an a
 
 /// How often the runner checks for exit, the deadline and cancel.
 const POLL: Duration = Duration::from_millis(50);
+/// How soon an opener that cannot open anything ends.
+#[cfg(target_os = "linux")]
+const OPENER_FAILS: Duration = Duration::from_millis(250);
 /// How long readers may keep draining once the child is gone.
 const READER_GRACE: Duration = Duration::from_secs(2);
 /// Lines queued between the readers and the caller; a full queue blocks
@@ -227,15 +230,7 @@ fn spawn(spec: &ChildSpec) -> Result<(Child, Tree), String> {
 
 fn command(spec: &ChildSpec) -> Command {
     let mut cmd = Command::new(&spec.program);
-    if let Some(image) = std::env::var_os("APPDIR") {
-        for (name, value) in std::env::vars_os() {
-            match outside(Path::new(&image), &value) {
-                Some(rest) if rest == value => &mut cmd,
-                Some(rest) => cmd.env(name, rest),
-                None => cmd.env_remove(name),
-            };
-        }
-    }
+    leave_image(&mut cmd);
     cmd.args(&spec.args)
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&spec.cwd)
@@ -243,9 +238,24 @@ fn command(spec: &ChildSpec) -> Command {
     cmd
 }
 
-/// `value`, a path or a list of them, without what lies in `image`, the folder
-/// an AppImage is mounted at: its libraries and modules break the programs of
-/// the system. `None` when nothing is left.
+/// Drops the paths in the AppImage this process is in, or was started from,
+/// from what `cmd` inherits: its libraries and modules break the programs of
+/// the system.
+fn leave_image(cmd: &mut Command) {
+    let (Some(image), Some(_)) = (env_path("APPDIR"), env_path("APPIMAGE")) else {
+        return;
+    };
+    for (name, value) in std::env::vars_os() {
+        match outside(&image, &value) {
+            Some(rest) if rest == value => {}
+            Some(rest) => _ = cmd.env(name, rest),
+            None => _ = cmd.env_remove(name),
+        }
+    }
+}
+
+/// `value`, a path or a list of them, without what lies in `image`. `None` when
+/// nothing is left.
 fn outside(image: &Path, value: &OsStr) -> Option<OsString> {
     let paths = || std::env::split_paths(value);
     if !paths().any(|path| path.starts_with(image)) {
@@ -258,15 +268,49 @@ fn outside(image: &Path, value: &OsStr) -> Option<OsString> {
 
 /// Opens `target`, a file or an address, in the user's program for it. The
 /// error does not name it.
+#[cfg(not(target_os = "linux"))]
 pub fn open_outside(target: &str) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    {
-        let mut xdg_open = ChildSpec::new("xdg-open", "/");
-        xdg_open.args = vec![target.into()];
-        spawn_detached(&xdg_open)
-    }
-    #[cfg(not(target_os = "linux"))]
     open::that_detached(target).map_err(|e| e.kind().to_string())
+}
+
+/// Opens `target`, a file or an address, in the user's program for it, with the
+/// first of the system's openers that does not fail at once. The error does not
+/// name it.
+#[cfg(target_os = "linux")]
+pub fn open_outside(target: &str) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let mut why = String::from("no program opens it");
+    for mut opener in open::commands(target) {
+        leave_image(&mut opener);
+        opener
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        let mut child = match opener.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                why = e.kind().to_string();
+                continue;
+            }
+        };
+        let end = Instant::now() + OPENER_FAILS;
+        let ended = loop {
+            match child.try_wait() {
+                Ok(None) if Instant::now() < end => std::thread::sleep(POLL),
+                ended => break ended,
+            }
+        };
+        match ended {
+            Ok(Some(status)) if !status.success() => why = status.to_string(),
+            Ok(Some(_)) => return Ok(()),
+            _ => {
+                reap(child);
+                return Ok(());
+            }
+        }
+    }
+    Err(why)
 }
 
 /// Starts `spec` so that it outlives this process and whatever ends the tree
@@ -292,11 +336,15 @@ fn detach(mut cmd: Command) -> std::io::Result<()> {
             _ => Ok(()),
         });
     }
-    let mut child = cmd.spawn()?;
-    // Reaps it when it ends before this process does.
+    reap(cmd.spawn()?);
+    Ok(())
+}
+
+/// Reaps `child` when it ends before this process does.
+#[cfg(unix)]
+fn reap(mut child: Child) {
     // necro-allow rust/swallowed-error: without the thread it is reaped when this process ends
     let _ = std::thread::Builder::new().spawn(move || child.wait());
-    Ok(())
 }
 
 #[cfg(windows)]

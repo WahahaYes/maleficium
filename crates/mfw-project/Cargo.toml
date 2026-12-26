@@ -17,6 +17,8 @@ dunce = "1.0.5"
 mfw-structure = { path = "../mfw-structure" }
 # The file watcher (one notify thread per project).
 notify = "9"
+# A file or a link opens in the user's program for it.
+open = "5.4.4"
 # Whether two paths are one file or folder on disk.
 same-file = "1.0.6"
 schemars = "1.2.2"
@@ -28,9 +30,6 @@ ts-rs = "12.0.1"
 typed-path = { version = "0.13.0", features = ["serde"] }
 libc = { version = "0.2.189", optional = true }
 tokio = { version = "1.53.1", features = ["io-util", "net", "time"], optional = true }
-
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-open = "5.4.4"
 
 # Tree kill: the child's process group.
 [target.'cfg(unix)'.dependencies]

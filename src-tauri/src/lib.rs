@@ -165,6 +165,15 @@ fn restart(app: &AppHandle, args: &[OsString]) -> ! {
     let mut env = app.env();
     env.args_os.truncate(1);
     env.args_os.extend_from_slice(args);
+    // Without the paths of the AppImage's mount, which the new app would pass on.
+    #[cfg(target_os = "linux")]
+    if let Ok(exe) = tauri::process::current_binary(&env) {
+        let mut next = mfw_project::proc::ChildSpec::new(exe, ".");
+        next.args = args.to_vec();
+        if mfw_project::proc::spawn_detached(&next).is_ok() {
+            std::process::exit(0);
+        }
+    }
     tauri::process::restart(&env)
 }
 
