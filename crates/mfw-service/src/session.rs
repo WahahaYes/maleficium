@@ -478,8 +478,6 @@ pub(crate) struct Overlay {
     client: u64,
     root: RootId,
     rel: Utf8UnixPathBuf,
-    /// The file's canonical path, by which other projects that hold it know it.
-    path: PathBuf,
     text: String,
 }
 
@@ -492,7 +490,6 @@ fn newest(all: &[Overlay], root: RootId, rel: &Utf8UnixPath) -> Option<String> {
 /// text laid before it again.
 pub(crate) fn sync_buffer(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
     let (root, rel) = (p.root_id, Utf8UnixPathBuf::from(p.rel));
-    let path = guard::resolved(&cx.project(root)?.root().join(rel.as_str()));
     let mut all = cx.overlays();
     all.retain(|o| (o.client, o.root, &o.rel) != (client, root, &rel));
     let shown = p.text.clone().or_else(|| newest(&all, root, &rel));
@@ -501,7 +498,6 @@ pub(crate) fn sync_buffer(cx: &Service, p: BufferSyncParams, client: u64) -> Res
         client,
         root,
         rel,
-        path,
         text,
     }));
     Ok(())
@@ -522,10 +518,14 @@ pub(crate) fn release(cx: &Service, client: u64, root: Option<RootId>) {
 /// The files of `p` with a text, laid in any project, that is not, byte for
 /// byte, what the disk holds. One that cannot be read counts.
 pub(crate) fn unsaved(cx: &Service, p: &Project) -> Vec<Utf8UnixPathBuf> {
-    let here = |o: &Overlay| Some((rel_to(p.root(), &o.path).ok()?, o.text.clone()));
-    let mut texts: Vec<_> = cx.overlays().iter().filter_map(here).collect();
-    texts.retain(|(rel, text)| read_bytes(p, rel).ok().as_deref() != Some(text.as_bytes()));
-    let rels: BTreeSet<_> = texts.into_iter().map(|(rel, _)| rel).collect();
+    let copied = |o: &Overlay| (o.root, o.rel.clone(), o.text.clone());
+    let texts: Vec<_> = cx.overlays().iter().map(copied).collect();
+    let differs = |(root, rel, text): (RootId, Utf8UnixPathBuf, String)| {
+        let file = guard::resolved(&cx.project(root).ok()?.root().join(rel.as_str()));
+        let rel = rel_to(p.root(), &file).ok()?;
+        (read_bytes(p, &rel).ok().as_deref() != Some(text.as_bytes())).then_some(rel)
+    };
+    let rels: BTreeSet<_> = texts.into_iter().filter_map(differs).collect();
     rels.into_iter().collect()
 }
 
@@ -932,6 +932,14 @@ mod tests {
             assert_eq!(unsaved(inner), [inner.2]);
             assert_eq!(unsaved(outer), [outer.2]);
             lay((outer.0, outer.1, "link/main.tex"), None);
+            // One laid over a file that then becomes a link is of the file it leads to.
+            let (main, b) = (paper.join("main.tex"), paper.join("b.tex"));
+            lay(inner, Some("x"));
+            std::fs::rename(&main, &b).unwrap();
+            std::os::unix::fs::symlink("b.tex", &main).unwrap();
+            assert_eq!(unsaved(outer), ["paper/b.tex"]);
+            std::fs::rename(&b, &main).unwrap();
+            lay(inner, None);
         }
 
         let compile = |(by, id, rel): Named| {
