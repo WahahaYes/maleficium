@@ -931,7 +931,7 @@ mod tests {
 
     /// A file is one file, whichever project names it: here one of a folder that
     /// is open as a project and of the project around it. Each says that the
-    /// other has unsaved text of it, and neither replaces, undoes nor deletes under that.
+    /// other has unsaved text of it, and none replaces, undoes or deletes under that.
     /// Clients hear of its pdf in both, and an export from one knows how the last compile
     /// from the other ended.
     #[test]
