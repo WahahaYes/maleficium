@@ -9,17 +9,21 @@ import { request } from '../lib/service.tauri';
 const SETTLED_MS = 500;
 
 /** One that does not arrive leaves the log and the main file as they were. */
-const send = (rootId: string, rel: string | null, preview: PreviewShown | null) =>
-  request('viewReport', { rootId, rel, preview }).then(
+const send = (
+  rootId: string,
+  shown: { rel: string | null; opened: boolean; preview: PreviewShown | null },
+) =>
+  request('viewReport', { rootId, ...shown }).then(
     () => {},
     () => {},
   );
 
 /**
- * Tells which file of the project shows, once it has settled. The returned
+ * Tells which file of the project shows, once it has settled, and whether the
+ * user `opened` it or it shows because another one closed. The returned
  * function tells it at once and resolves when the session has it.
  */
-export function useViewReport(projectId: string | null, rel: string | null) {
+export function useViewReport(projectId: string | null, rel: string | null, opened: boolean) {
   const due = useRef<(() => void) | null>(null);
   const sent = useRef(Promise.resolve());
   useEffect(() => {
@@ -27,7 +31,7 @@ export function useViewReport(projectId: string | null, rel: string | null) {
     const tell = () => {
       stop();
       // One after the other, so an older one never lands last.
-      sent.current = sent.current.then(() => send(projectId, rel, null));
+      sent.current = sent.current.then(() => send(projectId, { rel, opened, preview: null }));
     };
     const t = setTimeout(tell, SETTLED_MS);
     const stop = () => {
@@ -36,7 +40,7 @@ export function useViewReport(projectId: string | null, rel: string | null) {
     };
     due.current = tell;
     return stop;
-  }, [projectId, rel]);
+  }, [projectId, rel, opened]);
   return useCallback(async () => {
     due.current?.();
     await sent.current;
@@ -55,9 +59,8 @@ export function reportPreview({ rootId, mainRel }: PreviewSource, stamp: string,
   if (telling === lastTold) return;
   lastTold = telling;
   const why = error instanceof Error ? error.message : String(error);
-  void send(
-    rootId,
-    null,
-    failed ? { type: 'failed', main: mainRel, error: why } : { type: 'ok', main: mainRel, stamp },
-  );
+  const preview: PreviewShown = failed
+    ? { type: 'failed', main: mainRel, error: why }
+    : { type: 'ok', main: mainRel, stamp };
+  void send(rootId, { rel: null, opened: false, preview });
 }

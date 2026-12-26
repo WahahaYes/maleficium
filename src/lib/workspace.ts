@@ -32,7 +32,8 @@ export interface WorkspaceState {
   /** Every open document by path. */
   buffers: Map<string, BufferState>;
   /** The document showing; null when none is open. */
-  active: { path: string; kind: ViewKind } | null;
+  /** With `fellBack`, because another one closed: the user did not open it. */
+  active: { path: string; kind: ViewKind; fellBack?: true } | null;
   /** The status line. */
   status: string;
 }
@@ -85,7 +86,9 @@ export const transitions = {
 
   /** Show a kept buffer, a preview, or a large-file placeholder. */
   activate: (s: WorkspaceState, path: string, kind: ViewKind = 'text'): WorkspaceState =>
-    s.active?.path === path && s.active.kind === kind ? s : { ...s, active: { path, kind } },
+    s.active?.path === path && s.active.kind === kind && !s.active.fellBack
+      ? s
+      : { ...s, active: { path, kind } },
 
   /** Edit the active document. */
   edit: (s: WorkspaceState, text: string): WorkspaceState =>
@@ -123,7 +126,7 @@ export const transitions = {
     if (s.active?.path !== path) return withBuffers(s, buffers);
     const rest = [...buffers.keys()];
     if (rest.length === 0) return { ...s, buffers, active: null };
-    return { ...s, buffers, active: { path: rest[rest.length - 1], kind: 'text' } };
+    return { ...s, buffers, active: { path: rest[rest.length - 1], kind: 'text', fellBack: true } };
   },
 
   setStatus: (s: WorkspaceState, status: string): WorkspaceState =>

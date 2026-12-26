@@ -770,6 +770,11 @@ export type ViewReportParams = {
  */
 rel: Rel | null, 
 /**
+ * Whether the user opened it or switched to it. Without it, it shows
+ * because another one closed.
+ */
+opened: boolean, 
+/**
  * How its preview took a pdf.
  */
 preview: PreviewShown | null, 

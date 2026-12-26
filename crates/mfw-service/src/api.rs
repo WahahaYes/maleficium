@@ -291,6 +291,10 @@ params! {
     ViewReportParams {
         /// The file the window shows now.
         rel: Option<Rel>,
+        /// Whether the user opened it or switched to it. Without it, it shows
+        /// because another one closed.
+        #[serde(default)]
+        opened: bool,
         /// How its preview took a pdf.
         preview: Option<PreviewShown>,
         /// The project of both. A report does not hold it open.
@@ -542,7 +546,7 @@ fn log_tail(cx: &Service, p: LogTailParams) -> Result<Vec<LogEntry>, String> {
 }
 
 fn view_report(cx: &Service, p: ViewReportParams, actor: Actor) -> Result<(), String> {
-    if let (Some(root), Some(rel)) = (p.root_id, &p.rel) {
+    if let (true, Some(root), Some(rel)) = (p.opened, p.root_id, &p.rel) {
         crate::session::viewed(cx, root, rel);
     }
     let entry = LogEntry::viewing(actor, p.root_id, p.rel, p.preview);

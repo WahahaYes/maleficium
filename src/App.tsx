@@ -111,7 +111,7 @@ export default function App({
   const history = useRevisionHistory();
 
   const syncOverlays = useBufferSync(projectId, buffers, relInProject);
-  const reportView = useViewReport(projectId, relInProject(fileName));
+  const reportView = useViewReport(projectId, relInProject(fileName), !ws.active?.fellBack);
 
   const { mainFile, mainDoc, mainSource, mainCandidates, chooseMain } = useMainFile();
   const handleSelect = useFileSelection({

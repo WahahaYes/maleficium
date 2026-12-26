@@ -48,7 +48,8 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
       return { op, result: resolution() };
     case 'viewReport':
       // The comment of the only chapter names its main file.
-      if (params.rel === 'ch.tex') choose(params.rootId!, 'thesis.tex');
+      if (params.opened)
+        choose(params.rootId!, params.rel === 'ch.tex' ? 'thesis.tex' : 'main.tex');
       return { op, result: null };
     case 'compileStart':
       running = { root: params.rootId, main: params.mainRel ?? main! };
@@ -99,7 +100,7 @@ function Host() {
   const mainFile = useMainFile();
   const { project, active } = useWorkspace((w) => w);
   const rel = active && relInProject(workspace.get(), active.path);
-  const reportView = useViewReport(project?.rootId ?? null, rel);
+  const reportView = useViewReport(project?.rootId ?? null, rel, !active?.fellBack);
   const compile = useCompile({
     mainDoc: mainFile.mainDoc,
     syncOverlays: async () => {},
@@ -148,6 +149,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await step(() => react.unmount());
   workspace.drop('/a/ch.tex');
+  workspace.drop('/a/other.tex');
   tell({ event: 'projectClosed', root: 'a' });
 });
 
@@ -198,6 +200,33 @@ it.each<[string, (() => unknown)[], string | null]>([
     'the main file of the chapter opened just before the compile',
     [() => workspace.openBuffer('/a/ch.tex', ''), () => void hooks.compile(), end],
     'a/thesis.tex',
+  ],
+  [
+    'the main file of a chapter that closed onto its neighbour',
+    [
+      () => workspace.openBuffer('/a/other.tex', ''),
+      () => workspace.openBuffer('/a/ch.tex', ''),
+      () => void hooks.compile(),
+      end,
+      () => workspace.drop('/a/ch.tex'),
+      () => void hooks.compile(),
+      end,
+    ],
+    'a/thesis.tex',
+  ],
+  [
+    'the main file of the neighbour that a chapter closed onto, once it is opened',
+    [
+      () => workspace.openBuffer('/a/other.tex', ''),
+      () => workspace.openBuffer('/a/ch.tex', ''),
+      () => void hooks.compile(),
+      () => workspace.drop('/a/ch.tex'),
+      end,
+      () => workspace.activate('/a/other.tex'),
+      () => void hooks.compile(),
+      end,
+    ],
+    'a/main.tex',
   ],
 ])('the preview shows %s', async (_, steps, expected) => {
   for (const does of steps) await step(does);

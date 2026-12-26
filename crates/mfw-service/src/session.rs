@@ -236,7 +236,7 @@ pub(crate) fn operated(cx: &Service, root: RootId) {
     }
 }
 
-/// The window shows `rel` of `root`, which this does not open.
+/// The user opened `rel` of `root` in the window, which does not open `root`.
 pub(crate) fn viewed(cx: &Service, root: RootId, rel: &Utf8UnixPath) {
     let p = cx.projects().get(&root).map(|o| o.project.clone());
     if let Some(p) = p {
@@ -829,7 +829,8 @@ mod tests {
         let opened = open(&window, dir);
         let id = opened.root_id;
         let shows = |rel: &str| {
-            call(&window, "viewReport", json!({"rootId": id, "rel": rel}));
+            let shows = json!({"rootId": id, "rel": rel, "opened": true});
+            call(&window, "viewReport", shows);
         };
         let shown = std::cell::RefCell::new(opened.main);
         // The main file both have, as the window hears it and the agent compiles it.
@@ -886,7 +887,12 @@ mod tests {
             let rename = json!({"rootId": id, "oldRel": from, "newRel": to});
             call(&window, "fileRename", rename);
         };
-        let steps: [(&str, &dyn Fn(), &str); 9] = [
+        let neighbour = || {
+            let shows = json!({"rootId": id, "rel": "appendix.tex"});
+            call(&window, "viewReport", shows);
+        };
+        let steps: [(&str, &dyn Fn(), &str); 10] = [
+            ("a tab closes onto its neighbour", &neighbour, "thesis.tex"),
             ("the main file is deleted", &trash, "appendix.tex"),
             ("the delete is undone", &undo, "thesis.tex"),
             (
