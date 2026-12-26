@@ -136,7 +136,8 @@ impl Install {
         let tmp = self.beside(".tmp");
         remove_dir(&tmp)?;
         if let Err(e) = unpack(&part, &tmp).and_then(|()| put_in_place(&tmp, &self.dir)) {
-            remove_dir(&tmp)?;
+            // necro-allow rust/swallowed-error: the caller gets the first error; the next run deletes a folder that stays
+            let _ = remove_dir(&tmp);
             return Err(e);
         }
         delete_zip(&part);
@@ -280,7 +281,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Unpacks the zip into the new folder `tmp` and flushes it to the disk.
+/// Unpacks the zip into the new folder `tmp`. On unix, flushes the files to the
+/// disk.
 fn unpack(part: &Path, tmp: &Path) -> Result<(), String> {
     let bad = |e: zip::result::ZipError| format!("cannot unpack {}: {e}", part.display());
     let file = File::open(part).map_err(|e| cannot("read", part, &e))?;
