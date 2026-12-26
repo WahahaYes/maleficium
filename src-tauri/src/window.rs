@@ -68,7 +68,15 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let main = app.state::<Main>();
     let _showing = main.showing();
     // Before a launch that waits for this one opens a window in an app that ends.
-    open(app).map(drop).inspect_err(|_| end(app))
+    open(app).inspect_err(|_| end(app))?;
+    // Windows puts it behind the others when the app that Restart ended, and not
+    // the user, started this one.
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window(MAIN) {
+        // The user can still click it.
+        let _ = window.set_focus();
+    }
+    Ok(())
 }
 
 /// Opens the main window when there is none, and says whether there is one: not
