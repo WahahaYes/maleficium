@@ -68,7 +68,7 @@ stamp: OutputStamp | null,
  */
 pdfPath: string | null, diagnostics: Diagnostics, 
 /**
- * How this session's last compile ended.
+ * How this session's last compile ended, from whichever project.
  */
 last?: LastCompile, 
 /**

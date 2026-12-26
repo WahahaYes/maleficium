@@ -404,6 +404,8 @@ struct Registry {
     /// By a main file's canonical path, when the pdf that its last compile that
     /// ran left was written, and whether that compile succeeded.
     left: HashMap<PathBuf, (SystemTime, bool)>,
+    /// By the same path, how the last compile to finish ended.
+    last: HashMap<PathBuf, CompileOutcome>,
 }
 
 impl Registry {
@@ -414,6 +416,9 @@ impl Registry {
             return;
         };
         bus.publish(&job.event(id, JobUpdate::Done(outcome.clone())));
+        if let (Task::Compile(out), JobOutcome::Compile(ended)) = (&job.task, &outcome) {
+            self.last.insert(out.main(), ended.clone());
+        }
         job.outcome = Some(outcome);
         let Some(slot) = self.slots.get_mut(&job.slot) else {
             return;
@@ -1032,22 +1037,6 @@ pub(crate) fn poll(
     }
 }
 
-/// How this session's last compile of `main_rel` ended; `None` before one has.
-pub(crate) fn last_outcome(
-    cx: &Service,
-    root_id: RootId,
-    main_rel: &Utf8UnixPath,
-) -> Result<Option<CompileOutcome>, String> {
-    let main = structure::main_of(&cx.project(root_id)?, main_rel)?;
-    let reg = cx.jobs().reg();
-    let slot = reg.slots.get(&SlotKey::Compile(root_id, main));
-    let last = slot.and_then(|s| reg.jobs.get(s.finished.back()?));
-    Ok(match last.and_then(|j| j.outcome.as_ref()) {
-        Some(JobOutcome::Compile(o)) => Some(o.clone()),
-        _ => None,
-    })
-}
-
 /// Whether the pdf an export read, last written at `written`, is older than
 /// this session's last compile of `main` (canonical) that ran, from whichever
 /// project: that compile left a newer one, or left this one and did not succeed.
@@ -1111,7 +1100,7 @@ pub struct OutputInfo {
     /// The pdf's absolute path, when there is one.
     pub pdf_path: Option<String>,
     pub diagnostics: Diagnostics,
-    /// How this session's last compile ended.
+    /// How this session's last compile ended, from whichever project.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last: Option<LastCompile>,
@@ -1133,6 +1122,7 @@ pub(crate) fn output_info(
     let o = outputs::outputs_of(p, main_rel)?;
     let stamp = outputs::output_stamp(&o)?;
     let pdf = o.outdir.join(&o.pdf_name);
+    let last = cx.jobs().reg().last.get(&o.main()).cloned();
     Ok(OutputInfo {
         pdf_path: stamp
             .is_some()
@@ -1140,7 +1130,7 @@ pub(crate) fn output_info(
             .transpose()?,
         stamp,
         diagnostics: diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
-        last: last_outcome(cx, root_id, main_rel)?.map(|o| LastCompile {
+        last: last.map(|o| LastCompile {
             status: o.status,
             failure: o.failure,
             message: o.message,
@@ -1440,8 +1430,6 @@ mod tests {
         assert_eq!(live.status(), None, "{live:?}");
         let rec = poll_until(cx, &job, |_| false).compiled();
         assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
-        let last = last_outcome(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
-        assert_eq!(last.as_ref(), Some(&rec), "the last run's outcome is kept");
         let heard: Vec<JobUpdate> = events
             .try_iter()
             .filter(|event| matches!(event, SessionEvent::Job { .. }))

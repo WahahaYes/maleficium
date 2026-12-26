@@ -533,6 +533,7 @@ pub(crate) fn unsaved(cx: &Service, p: &Project) -> Vec<Utf8UnixPathBuf> {
 mod tests {
     use super::*;
     use crate::api::Response;
+    use crate::compile::JobStatus;
     use crate::testing::{call, folder, try_call};
     use crate::{Attached, ServiceConfig};
     use serde_json::json;
@@ -954,10 +955,15 @@ mod tests {
         let both = |pdf| BTreeMap::from([inner, outer].map(|(_, id, rel)| ((id, rel.into()), pdf)));
         compile(outer);
         assert_eq!(told(), both(true));
-        compile(outer);
+        compile(inner);
+        let info = json!({"rootId": outer.1, "mainRel": outer.2, "logTail": null});
+        let Response::OutputInfo(info) = call(&agent, "outputInfo", info) else {
+            panic!("no info");
+        };
+        assert_eq!(info.last.unwrap().status, JobStatus::Failed);
         let dest = folder("session-overlap-out").join("a.pdf");
-        let export = json!({"rootId": inner.1, "mainRel": inner.2, "dest": dest});
-        let Response::ExportPdf(exported) = call(&window, "exportPdf", export) else {
+        let export = json!({"rootId": outer.1, "mainRel": outer.2, "dest": dest});
+        let Response::ExportPdf(exported) = call(&agent, "exportPdf", export) else {
             panic!("not exported");
         };
         assert!(exported.warning.is_some(), "the last compile failed");
