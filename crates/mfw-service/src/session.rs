@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
@@ -37,7 +37,7 @@ pub struct ProjectInfo {
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Watch {
     Watching,
-    /// No [`SessionEvent::FilesChanged`] comes, and no compile is joined.
+    /// No [`SessionEvent::FilesChanged`] comes.
     Unavailable {
         reason: String,
     },
@@ -117,15 +117,18 @@ fn watch_of(watching: Option<&Result<Arc<Watching>, String>>) -> Watch {
     Watch::Unavailable { reason }
 }
 
+/// Whether the project's watcher still answers, once it has told of every change
+/// it heard of so far.
+pub(crate) fn is_watched(cx: &Service, root: RootId) -> bool {
+    let watching = cx.projects().get(&root).and_then(|o| o.watching.clone());
+    watching.is_some_and(|w| w.is_ok_and(|w| w.flush()))
+}
+
 /// Start the project's watcher when it has none, or the one it has ended.
 fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
     let one = starting.lock().unwrap_or_else(PoisonError::into_inner);
     let root = p.id();
-    let had = cx.projects().get(&root).and_then(|o| o.watching.clone());
-    if had
-        .as_ref()
-        .is_some_and(|w| w.as_ref().is_ok_and(|w| w.flush().is_some()))
-    {
+    if is_watched(cx, root) {
         return Watch::Watching;
     }
     // The watcher is the session's own: it must not keep the session alive.
@@ -275,12 +278,6 @@ pub(crate) fn sweep(cx: &Service, now: Instant) {
         let what = SessionWhat::ProjectClosed;
         cx.log().add(LogEntry::session(Some(root), what));
     }
-}
-
-/// When the project's watcher, flushed, last saw a change; `None` without one.
-pub(crate) fn last_change(cx: &Service, root: RootId) -> Option<SystemTime> {
-    let watching = cx.projects().get(&root)?.watching.clone()?.ok()?;
-    watching.flush()
 }
 
 /// This session, its clients, and every project open in it, by path.
@@ -743,7 +740,7 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         let watch = || info(cx).unwrap().projects.pop().unwrap().project.watch;
-        assert_eq!(last_change(cx, id), None, "it notices");
+        assert!(!is_watched(cx, id), "it notices");
         assert!(matches!(watch(), Watch::Unavailable { .. }));
         assert_eq!(open(&b, dir).watch, Watch::Watching);
         std::fs::write(dir.join("again.tex"), "x").unwrap();
@@ -1050,7 +1047,7 @@ mod tests {
         std::fs::write(dir.join("main.tex"), "\\ref{old}").unwrap();
         let by = &cx.attach(ClientKind::Agent, "agent");
         let id = open(by, dir).root_id;
-        last_change(cx, id).expect("it is watched");
+        assert!(is_watched(cx, id));
         // The keys that main.tex refers to, and the files.
         let seen = || {
             let main = json!({"rootId": id, "mainRel": "main.tex"});

@@ -1342,7 +1342,7 @@ mod tests {
         std::fs::rename(dir, moved.join("away")).unwrap();
         std::fs::create_dir(dir).unwrap();
         std::fs::write(dir.join("c.tex"), "x").unwrap();
-        crate::session::last_change(cx, open.root_id);
+        assert!(!crate::session::is_watched(cx, open.root_id));
         until(
             "warn app watchUnavailable: Changes on disk are not noticed: the project folder was moved or replaced",
         );

@@ -4,10 +4,9 @@
 //! The thread resolves every batch against the project's root, re-reads the
 //! index entries (`live::touch`) and reports the changes: those whose path
 //! still holds what a client wrote ([`OwnWrites`]) as that client's, the rest
-//! as nobody's. Each thread also records when it last saw a shown path
-//! change, and [`Watching::flush`] processes its pending batch on demand, so a
-//! caller can tell whether anything changed since a given time. Without a
-//! watcher the index does not go stale either: its reads stat-walk the root.
+//! as nobody's. [`Watching::flush`] processes its pending batch on demand and
+//! tells whether the thread still answers. Without a watcher the index does not
+//! go stale either: its reads stat-walk the root.
 //!
 //! When the system says it dropped events, the index is read again and the
 //! change is reported with no paths: any file may have changed. The same
@@ -19,7 +18,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use typed_path::Utf8UnixPathBuf;
 
 use notify::event::{ModifyKind, RenameMode};
@@ -102,12 +101,11 @@ pub struct Watching {
     ended: Arc<AtomicBool>,
 }
 
-/// What a watcher thread receives: a raw event, a flush to answer, once its
-/// pending batch is processed, with when it last saw a shown path change (its
-/// start, before any), or the end.
+/// What a watcher thread receives: a raw event, a flush to answer once its
+/// pending batch is processed, or the end.
 enum Msg {
     Event(Result<Event, notify::Error>),
-    Flush(mpsc::Sender<SystemTime>),
+    Flush(mpsc::Sender<()>),
     Stop,
 }
 
@@ -274,7 +272,6 @@ pub fn start(
     watcher
         .watch(root, notify::RecursiveMode::Recursive)
         .map_err(|e| failed(&e))?;
-    let started = SystemTime::now();
     let (thread_root, dirs) = (root.clone(), p.dirs.clone());
     let (own, thread_indexes) = (own.clone(), indexes.clone());
     let ended = Arc::new(AtomicBool::new(false));
@@ -292,15 +289,15 @@ pub fn start(
             live::set_watched(&thread_indexes, p.id, true);
             let batch = |events| {
                 if folder_at(&p.root) == folder {
-                    let changed = process_batch(&p, &own, &thread_indexes, &on_change, events);
-                    return ControlFlow::Continue(changed);
+                    process_batch(&p, &own, &thread_indexes, &on_change, events);
+                    return ControlFlow::Continue(());
                 }
                 live::set_watched(&thread_indexes, p.id, false);
                 over.store(true, Ordering::Release);
                 on_change(None, Vec::new());
                 ControlFlow::Break(())
             };
-            run_loop(batch, started, rx, watcher)
+            run_loop(batch, rx, watcher)
         })
         .map_err(|e| failed(&e))?;
     Ok(Watching { inbox, ended })
@@ -312,12 +309,12 @@ impl Watching {
         self.ended.load(Ordering::Acquire)
     }
 
-    /// Process the pending batch now and return when the watcher last saw a
-    /// shown path change; `None` when it has ended or did not answer.
-    pub fn flush(&self) -> Option<SystemTime> {
+    /// Process the pending batch now. False when the watcher has ended or did
+    /// not answer.
+    pub fn flush(&self) -> bool {
         let (ack, acked) = mpsc::channel();
-        self.inbox.send(Msg::Flush(ack)).ok()?;
-        acked.recv_timeout(Duration::from_secs(2)).ok()
+        self.inbox.send(Msg::Flush(ack)).is_ok()
+            && acked.recv_timeout(Duration::from_secs(2)).is_ok()
     }
 }
 
@@ -329,22 +326,14 @@ impl Drop for Watching {
 }
 
 /// Collects events for [`DEBOUNCE_MS`], then gives them to `batch`, which says
-/// whether a shown path changed, or that the watch is over.
+/// whether the watch goes on.
 fn run_loop(
-    batch: impl Fn(Vec<Result<Event, notify::Error>>) -> ControlFlow<(), bool>,
-    started: SystemTime,
+    batch: impl Fn(Vec<Result<Event, notify::Error>>) -> ControlFlow<()>,
     rx: mpsc::Receiver<Msg>,
     _watcher: RecommendedWatcher,
 ) {
     let mut pending = Vec::new();
     let mut since = Instant::now();
-    let mut last_change = started;
-    let mut process = |pending: &mut Vec<_>| {
-        if batch(std::mem::take(pending))? {
-            last_change = SystemTime::now();
-        }
-        ControlFlow::Continue(last_change)
-    };
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(Msg::Event(ev)) => {
@@ -355,16 +344,16 @@ fn run_loop(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Ok(Msg::Flush(ack)) => {
-                let ControlFlow::Continue(changed) = process(&mut pending) else {
+                if batch(std::mem::take(&mut pending)).is_break() {
                     break;
-                };
+                }
                 // necro-allow rust/swallowed-error: a flush that gave up waiting has no one to tell
-                let _ = ack.send(changed);
+                let _ = ack.send(());
             }
             Ok(Msg::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
         let due = !pending.is_empty() && since.elapsed() >= Duration::from_millis(DEBOUNCE_MS);
-        if due && process(&mut pending).is_break() {
+        if due && batch(std::mem::take(&mut pending)).is_break() {
             break;
         }
     }
@@ -380,14 +369,14 @@ fn change_of(kind: &EventKind) -> Option<WatchChange> {
     }
 }
 
-/// Apply one batch; true when it changed a shown path, or may have.
+/// Apply one batch.
 fn process_batch(
     p: &Project,
     own: &OwnWrites,
     indexes: &Indexes,
     on_change: &impl Fn(Option<u64>, Vec<WatchEvent>),
     events: Vec<Result<Event, notify::Error>>,
-) -> bool {
+) {
     let (root_id, root) = (p.id, &p.root);
     let missed = |e: &Result<Event, _>| e.as_ref().map_or(true, Event::need_rescan);
     let missed = events.iter().any(missed);
@@ -452,7 +441,7 @@ fn process_batch(
         }
     }
     if order.is_empty() && quiet.is_empty() {
-        return missed;
+        return;
     }
     // Every change, hidden ones included, is what the disk now holds.
     let changed: BTreeSet<_> = order.iter().chain(&quiet).collect();
@@ -464,7 +453,6 @@ fn process_batch(
     // Hidden paths (build outputs, version control) are never shown, so a
     // change there is nothing to react to.
     order.retain(|rel| !rel.split('/').any(crate::fs::is_hidden_name));
-    let shown = !order.is_empty();
     let mut by_writer: BTreeMap<Option<u64>, Vec<WatchEvent>> = BTreeMap::new();
     for rel in order {
         if let Some(change) = kinds.remove(&rel) {
@@ -482,7 +470,6 @@ fn process_batch(
     for (writer, changes) in by_writer {
         on_change(writer, changes);
     }
-    shown || missed
 }
 
 #[cfg(test)]
@@ -648,8 +635,7 @@ mod tests {
         let batch = |events| {
             // The watcher may still be reporting its last batch elsewhere.
             let heard = Arc::<Mutex<Heard>>::default();
-            let changed = process_batch(p, &s.own, &s.indexes, &hear_in(heard.clone()), events);
-            assert!(changed);
+            process_batch(p, &s.own, &s.indexes, &hear_in(heard.clone()), events);
             heard.lock().unwrap().clone()
         };
         let dropped = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
@@ -673,10 +659,7 @@ mod tests {
         let came = || ch(EventKind::Create(notify::event::CreateKind::Folder));
         let held = || ch(EventKind::Modify(ModifyKind::Any));
         for (events, shown) in [(vec![came(), held()], 1), (vec![held()], 0)] {
-            assert_eq!(
-                process_batch(p, &s.own, &s.indexes, &on_change, events),
-                shown > 0
-            );
+            process_batch(p, &s.own, &s.indexes, &on_change, events);
             let changes = std::mem::take(&mut *last.lock().unwrap());
             assert_eq!(changes.len(), shown);
             assert!(changes.iter().all(|c| c.change == WatchChange::Create));

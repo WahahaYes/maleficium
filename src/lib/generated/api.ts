@@ -231,7 +231,7 @@ export type DocumentStructure = { source: string, revision: string, main: string
 
 export type JobStarted = { 
 /**
- * The job to poll: a new one, or the one it joined.
+ * The job to poll: a new one, or the queued one it joined.
  */
 job: string, 
 /**

@@ -236,13 +236,6 @@ pub fn file_graph(
     }))
 }
 
-/// Every file a main file's graph reaches, root-relative and uncapped.
-pub fn graph_rels(p: &Project, indexes: &Indexes, main: &Utf8UnixPath) -> Vec<String> {
-    live::with(p, indexes, |l| {
-        Document::walk(&l.index, main.as_str()).files
-    })
-}
-
 /// Label definitions and reference uses across the document.
 pub fn labels_refs(
     p: &Project,
