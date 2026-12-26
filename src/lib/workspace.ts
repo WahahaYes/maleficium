@@ -31,8 +31,10 @@ export interface WorkspaceState {
   project: Project | null;
   /** Every open document by path. */
   buffers: Map<string, BufferState>;
-  /** The document showing; null when none is open. */
-  /** With `fellBack`, because another one closed: the user did not open it. */
+  /**
+   * The document showing; null when none is open. With `fellBack` it shows
+   * because another one closed: the user did not open it.
+   */
   active: { path: string; kind: ViewKind; fellBack?: true } | null;
   /** The status line. */
   status: string;
