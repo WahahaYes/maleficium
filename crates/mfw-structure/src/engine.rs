@@ -21,7 +21,7 @@ pub enum FetchOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum MissingReason {
-    /// In the bundle but not cached, and the run could not fetch.
+    /// In the bundle but not cached, and there is no network to fetch it.
     NotCached,
     /// A fetch was attempted and failed (offline or server down).
     FetchFailed,
@@ -109,7 +109,6 @@ const BUNDLE_UNREACHABLE: &str =
 const BUNDLE_INVALID: &str = "doesn't specify a valid bundle";
 const FORMAT_INPUT_MISSING: &str = r#"failed to open input file "tectonic-format-latex.tex""#;
 const TOOL_NOT_FOUND: &str = "error: No such file or directory (os error 2)";
-const CACHED_ONLY: &str = "note: using only cached resource files";
 const TRANSCRIPT_OPENS: &str = "its output follows:";
 
 /// Extensions of TeX support files the bundle carries; a missing file with
@@ -263,32 +262,26 @@ pub fn missing_dependency<S: AsRef<str>>(
     {
         return found(Some(tool), MissingReason::ExternalTool);
     }
-    let failed_fetch = first(&lines, &patterns::FETCH_FAILED);
+    let failed: Vec<String> = lines
+        .iter()
+        .filter_map(|l| patterns::FETCH_FAILED.captures(l).map(|m| m[1].to_string()))
+        .collect();
     // TeX's own miss (a file or a font's metrics), or the engine's miss of a
-    // file it reads directly (a format input, when the cache was left partly
-    // fetched).
-    if let Some(file) = first(&lines, &patterns::FILE_NOT_FOUND)
+    // file it reads directly (a format input).
+    let missed = first(&lines, &patterns::FILE_NOT_FOUND)
         .or_else(|| missing_font(&lines))
-        .or_else(|| first(&lines, &patterns::INPUT_UNOPENED))
-    {
-        return if in_bundle(&file) {
-            if has(CACHED_ONLY) {
-                found(Some(file), MissingReason::NotCached)
-            } else if failed_fetch.as_deref() == Some(file.as_str()) {
-                found(Some(file), MissingReason::FetchFailed)
-            } else {
-                None
-            }
-        } else if support_file(&file) {
-            found(Some(file), MissingReason::NotInBundle)
-        } else {
-            None
-        };
+        .or_else(|| first(&lines, &patterns::INPUT_UNOPENED));
+    if let Some(file) = missed.as_ref().filter(|f| !in_bundle(f)) {
+        return support_file(file).then(|| MissingDependency {
+            file: Some(file.clone()),
+            reason: MissingReason::NotInBundle,
+        });
     }
-    failed_fetch.map(|f| MissingDependency {
-        file: Some(f),
-        reason: MissingReason::FetchFailed,
-    })
+    // A file TeX went on without may be why it failed later.
+    let file = missed
+        .filter(|f| failed.contains(f))
+        .or_else(|| failed.first().cloned())?;
+    found(Some(file), MissingReason::FetchFailed)
 }
 
 /// The one sentence for a package or class the pinned bundle does not carry:
@@ -344,6 +337,19 @@ mod tests {
         Some((Some(f.to_string()), r))
     }
 
+    /// What the engine prints of a file it cannot download.
+    fn no_network(file: &str) -> String {
+        format!(
+            "note: downloading {file}
+warning: failure fetching \"{file}\" from network (1/3)
+caused by: error sending request for url (https://data1b.fullyjustified.net/tlextras-2022.0r0.tar)
+caused by: client error (Connect)
+caused by: dns error
+warning: open of input {file} failed
+caused by: failed to download \"{file}\"; please check your network connection."
+        )
+    }
+
     const TRANSCRIPT: &str = "error: something bad happened inside XeTeX; its output follows:
 
 ===============================================================================
@@ -355,37 +361,23 @@ No pages of output.
 error: the XeTeX engine had an unrecoverable error
 caused by: halted on potentially-recoverable error as specified";
 
+    /// The file TeX stopped at is named, whichever download failed first.
     #[test]
-    fn cached_only_miss_of_a_bundle_file_is_not_cached() {
-        let c = format!(
-            "note: \"version 2\" Tectonic command-line interface activated
-note: using only cached resource files
-note: Running TeX ...
+    fn a_miss_that_could_not_be_fetched_is_fetch_failed() {
+        for before in ["", &no_network("amsmath.sty")] {
+            let c = format!(
+                "note: Running TeX ...
+{before}
+{}
 error: main.tex:3: ! LaTeX Error: File `booktabs.sty' not found.
-{TRANSCRIPT}"
-        );
-        assert_eq!(
-            verdict(&c, false),
-            file("booktabs.sty", MissingReason::NotCached)
-        );
-    }
-
-    #[test]
-    fn online_miss_that_could_not_fetch_is_fetch_failed() {
-        let c = format!(
-            "note: Running TeX ...
-warning: failure fetching \"booktabs.sty\" from network (1/3)
-caused by: error sending request for url (https://data1b.fullyjustified.net/tlextras-2022.0r0.tar)
-caused by: dns error
-warning: open of input booktabs.sty failed
-caused by: failed to download \"booktabs.sty\"; please check your network connection.
-error: main.tex:3: ! LaTeX Error: File `booktabs.sty' not found.
-{TRANSCRIPT}"
-        );
-        assert_eq!(
-            verdict(&c, false),
-            file("booktabs.sty", MissingReason::FetchFailed)
-        );
+{TRANSCRIPT}",
+                no_network("booktabs.sty")
+            );
+            assert_eq!(
+                verdict(&c, false),
+                file("booktabs.sty", MissingReason::FetchFailed)
+            );
+        }
     }
 
     const FONT_TRANSCRIPT: &str = "error: something bad happened inside XeTeX; its output follows:
@@ -400,50 +392,52 @@ error: the XeTeX engine had an unrecoverable error
 caused by: halted on potentially-recoverable error as specified";
 
     #[test]
-    fn cached_only_miss_of_a_bundled_tfm_is_not_cached() {
+    fn a_bundled_tfm_that_could_not_be_fetched_is_fetch_failed() {
         for miss in [
             "Font OT1/cmr/m/n/17.28=cmr17 at 17.28pt not loadable: Metric (TFM) file or installed font not found.",
             "! Font \\x=cmr17 scaled 1200 not loadable: Metric (TFM) file not found.",
             "! Font \\x=cmr17.tfm not loadable: Metric (TFM) file not found.",
         ] {
             let c = format!(
-                "note: using only cached resource files
-note: Running TeX ...
+                "note: Running TeX ...
+{}
 error: main.tex:5: {miss}
-{FONT_TRANSCRIPT}"
+{FONT_TRANSCRIPT}",
+                no_network("cmr17.tfm")
             );
             assert_eq!(
                 verdict(&c, false),
-                file("cmr17.tfm", MissingReason::NotCached),
+                file("cmr17.tfm", MissingReason::FetchFailed),
                 "{miss}"
             );
         }
     }
 
     #[test]
-    fn cached_only_miss_of_a_bundled_opentype_font_is_not_cached() {
+    fn a_bundled_opentype_font_that_could_not_be_fetched_is_fetch_failed() {
         for miss in [
             "Font TU/lmr/m/it/8=[lmroman8-italic]:mapping=tex-text; at 8.0pt not loadable: Metric (TFM) file or installed font not found.",
             "! Font \\x=[lmroman8-italic.otf] not loadable: Metric (TFM) file or installed font not found.",
         ] {
             let c = format!(
-                "note: using only cached resource files
-note: Running TeX ...
+                "note: Running TeX ...
+{}
 error: main.tex:90: {miss}
-{FONT_TRANSCRIPT}"
+{FONT_TRANSCRIPT}",
+                no_network("lmroman8-italic.otf")
             );
             assert_eq!(
                 verdict(&c, false),
-                file("lmroman8-italic.otf", MissingReason::NotCached),
+                file("lmroman8-italic.otf", MissingReason::FetchFailed),
                 "{miss}"
             );
         }
     }
 
     #[test]
-    fn cached_only_miss_of_bundled_glyphs_is_not_cached() {
-        let c = "note: using only cached resource files
-note: Running TeX ...
+    fn bundled_glyphs_that_could_not_be_fetched_are_fetch_failed() {
+        let c = no_network("cmmi10.pfb")
+            + "
 note: Running xdvipdfmx ...
 warning: Tectonic unable to generate PK font \"cmmi10.pfb\" (dpi 600) on-the-fly
 warning: Could not locate a virtual/physical font for TFM \"cmmi10\".
@@ -457,8 +451,8 @@ error: something bad happened inside xdvipdfmx; its output follows:
 error: the xdvipdfmx engine had an unrecoverable error
 caused by: Cannot proceed without .vf or \"physical\" font for PDF output...";
         assert_eq!(
-            verdict(c, false),
-            file("cmmi10.pfb", MissingReason::NotCached)
+            verdict(&c, false),
+            file("cmmi10.pfb", MissingReason::FetchFailed)
         );
     }
 
@@ -467,35 +461,19 @@ caused by: Cannot proceed without .vf or \"physical\" font for PDF output...";
         let whole = "error: main.tex:5: Font OT1/cmr/m/n/17.28=cmr17 at 17.28pt not loadable: Metric (TFM) file or installed font not found.";
         for at in [40, 79] {
             let (a, b) = whole.split_at(at);
-            let c = format!("note: using only cached resource files\n{a}\n{b}\n{FONT_TRANSCRIPT}");
+            let c = format!("{}\n{a}\n{b}\n{FONT_TRANSCRIPT}", no_network("cmr17.tfm"));
             assert_eq!(
                 verdict(&c, false),
-                file("cmr17.tfm", MissingReason::NotCached),
+                file("cmr17.tfm", MissingReason::FetchFailed),
                 "split at {at}"
             );
         }
     }
 
     #[test]
-    fn an_online_tfm_miss_that_could_not_fetch_is_fetch_failed() {
-        let c = format!(
-            "note: Running TeX ...
-warning: failure fetching \"cmr17.tfm\" from network (1/3)
-caused by: failed to download \"cmr17.tfm\"; please check your network connection.
-error: main.tex:5: Font OT1/cmr/m/n/17.28=cmr17 at 17.28pt not loadable: Metric (TFM) file or installed font not found.
-{FONT_TRANSCRIPT}"
-        );
-        assert_eq!(
-            verdict(&c, false),
-            file("cmr17.tfm", MissingReason::FetchFailed)
-        );
-    }
-
-    #[test]
     fn a_font_the_bundle_lacks_is_not_fetchable() {
         let c = format!(
-            "note: using only cached resource files
-error: main.tex:2: ! Font \\x=nofontxyz not loadable: Metric (TFM) file or installed font not found.
+            "error: main.tex:2: ! Font \\x=nofontxyz not loadable: Metric (TFM) file or installed font not found.
 {FONT_TRANSCRIPT}"
         );
         assert_eq!(
@@ -512,28 +490,23 @@ error: main.tex:2: ! Font \\x=nofontxyz not loadable: Metric (TFM) file or insta
             "! Font \\x=cmr17 not loadable: Bad metric (TFM) file.",
             "! Font \\x=cmr17 not loaded: Not enough room left.",
         ] {
-            let c = format!(
-                "note: using only cached resource files\nerror: main.tex:2: {miss}\n{TRANSCRIPT}"
-            );
+            let c = format!("error: main.tex:2: {miss}\n{TRANSCRIPT}");
             assert_eq!(verdict(&c, false), None, "{miss}");
         }
-        let transcript_only = format!("note: using only cached resource files\n{FONT_TRANSCRIPT}");
-        assert_eq!(verdict(&transcript_only, false), None);
+        assert_eq!(verdict(FONT_TRANSCRIPT, false), None);
     }
 
     #[test]
     fn a_support_file_absent_from_the_index_is_not_in_bundle() {
-        for mode in ["note: using only cached resource files\n", ""] {
-            let c = format!(
-                "{mode}note: Running TeX ...
+        let c = format!(
+            "note: Running TeX ...
 error: main.tex:3: ! LaTeX Error: File `nonexistentpkgxyz.sty' not found.
 {TRANSCRIPT}"
-            );
-            assert_eq!(
-                verdict(&c, false),
-                file("nonexistentpkgxyz.sty", MissingReason::NotInBundle)
-            );
-        }
+        );
+        assert_eq!(
+            verdict(&c, false),
+            file("nonexistentpkgxyz.sty", MissingReason::NotInBundle)
+        );
     }
 
     #[test]
@@ -547,8 +520,7 @@ error: main.tex:3: ! LaTeX Error: File `nonexistentpkgxyz.sty' not found.
 
     #[test]
     fn unreachable_bundle_with_or_without_a_panic() {
-        let pinned = "note: using only cached resource files
-error: this bundle isn't cached, and we couldn't get it from the internet. Error: error sending request for url (https://data1b.fullyjustified.net/tlextras-2022.0r0.tar.index.gz)";
+        let pinned = "error: this bundle isn't cached, and we couldn't get it from the internet. Error: error sending request for url (https://data1b.fullyjustified.net/tlextras-2022.0r0.tar.index.gz)";
         let panic = "thread 'main' (290337) panicked at src/config.rs:154:18:
 called `Result::unwrap()` on an `Err` value: this bundle isn't cached, and we couldn't get it from the internet. Error: error sending request for url (https://relay.fullyjustified.net/default_bundle_v33.tar.index.gz)";
         for c in [pinned, panic] {
@@ -569,27 +541,24 @@ called `Result::unwrap()` on an `Err` value: this bundle isn't cached, and we co
     }
 
     #[test]
-    fn cached_only_without_format_inputs_is_cache_empty() {
-        let c = "note: using only cached resource files
-note: generating format \"latex\"
-error: failed to open input file \"tectonic-format-latex.tex\"";
-        assert_eq!(verdict(c, false), Some((None, MissingReason::CacheEmpty)));
-    }
-
-    #[test]
-    fn a_partly_fetched_cache_is_not_cached() {
-        let c = "note: \"version 2\" Tectonic command-line interface activated
-note: using only cached resource files
-note: generating format \"latex\"
-error: failed to open input file \"hyph-el-monoton.tex\"";
-        let lines: Vec<&str> = c.lines().collect();
-        let in_index = |f: &str| f == "hyph-el-monoton.tex";
+    fn an_unfetched_format_input_is_named_and_the_first_means_an_empty_cache() {
+        let run = |input: &str| {
+            let c = format!(
+                "note: generating format \"latex\"
+{}
+error: failed to open input file \"{input}\"",
+                no_network(input)
+            );
+            let lines: Vec<&str> = c.lines().collect();
+            missing_dependency(&lines, false, &|_| true).map(|m| (m.file, m.reason))
+        };
         assert_eq!(
-            missing_dependency(&lines, false, &in_index),
-            Some(MissingDependency {
-                file: Some("hyph-el-monoton.tex".into()),
-                reason: MissingReason::NotCached
-            })
+            run("tectonic-format-latex.tex"),
+            Some((None, MissingReason::CacheEmpty))
+        );
+        assert_eq!(
+            run("hyph-el-monoton.tex"),
+            file("hyph-el-monoton.tex", MissingReason::FetchFailed)
         );
     }
 
@@ -634,13 +603,17 @@ error: No such file or directory (os error 2)";
     }
 
     #[test]
-    fn a_fetch_failure_without_a_tex_error_is_fetch_failed() {
-        let c = "caused by: failed to download \"cmr10.tfm\"; please check your network connection.
-error: the XeTeX engine had an unrecoverable error";
-        assert_eq!(
-            verdict(c, false),
-            file("cmr10.tfm", MissingReason::FetchFailed)
-        );
+    fn a_failure_after_a_failed_fetch_names_that_file() {
+        for error in [
+            "error: the XeTeX engine had an unrecoverable error",
+            "error: graphics.sty:105: Package graphics Error: No driver specified.",
+        ] {
+            let c = format!("{}\n{error}", no_network("graphics.cfg"));
+            assert_eq!(
+                verdict(&c, false),
+                file("graphics.cfg", MissingReason::FetchFailed)
+            );
+        }
     }
 
     #[test]
@@ -695,21 +668,6 @@ caused by: failed to download \"x.sty\"; please check your network connection.";
         assert_eq!(
             offline_reading(failed(Some("nope.sty"), MissingReason::NotInBundle)),
             failed(Some("nope.sty"), MissingReason::NotInBundle)
-        );
-    }
-
-    #[test]
-    fn route_without_transit_is_a_fetch_failure() {
-        let c = "note: Running TeX ...
-warning: failure fetching \"booktabs.sty\" from network (1/3)
-caused by: error sending request for url (https://data1b.fullyjustified.net/tlextras-2022.0r0.tar)
-caused by: dns error: failed to lookup address information
-warning: failure fetching \"booktabs.sty\" from network (2/3)
-caused by: failed to download \"booktabs.sty\"; please check your network connection.
-error: main.tex:3: ! LaTeX Error: File `booktabs.sty' not found.";
-        assert_eq!(
-            verdict(c, false),
-            file("booktabs.sty", MissingReason::FetchFailed)
         );
     }
 

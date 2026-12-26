@@ -130,7 +130,7 @@ st1 = out.get("stamp")
 check("output stamp names the compiled pdf", bool(st1) and st1.get("bytes", 0) > 0, st1)
 check("diagnostics after a clean compile", out["ok"] and out["diagnostics"]["compiled"] and ROOT not in json.dumps(out), out)
 time.sleep(1.1)
-drv.compile("main.tex")
+_, warm = drv.compile("main.tex")
 st2 = drv.call("paper", "output", mainRel="main.tex").get("stamp")
 check("an MCP recompile moves the output stamp", bool(st2) and st2 != st1, f"{st1} -> {st2}")
 pdf = sc.get("pdfPath") or ""
@@ -226,12 +226,13 @@ check("pre-compile checks flag biber and shell escape", ("external-tool", "biber
 check("the compile itself stops at the first of them", ts.get("missing") == {"file": "nopkga.sty", "reason": "not-in-bundle"}, ts)
 os.remove(ROOT + "/three.tex")
 
-# ---- offline-first: -C first, typed missing dependencies, true offline ----
-first_lines = sc.get("lines") or []
-if os.environ["WARM_CACHE"] == "1":
-    check("warm compile runs from the cache first", "note: using only cached resource files" in first_lines, first_lines[:3])
-else:
-    check("cold compile resolves the bundle online first", first_lines[:1] == ["first compile: downloading TeX support files"] and "note: using only cached resource files" not in first_lines and any(l.startswith("note: downloading ") for l in first_lines), first_lines[:3])
+# ---- the cache: downloads only what it lacks, typed missing dependencies, true offline ----
+def downloads(rec):
+    return [l for l in rec.get("lines") or [] if l.startswith(("note: downloading ", "note: prefetching "))]
+if os.environ["WARM_CACHE"] == "0":
+    first_lines = sc.get("lines") or []
+    check("cold compile downloads the support files", first_lines[:1] == ["first compile: downloading TeX support files"] and downloads(sc), first_lines[:3])
+check("warm compile downloads nothing", warm["status"] == "success" and not downloads(warm), warm)
 drv.mcp.close()
 
 def session(cache, offline):
@@ -272,10 +273,9 @@ else:
 
     on = session(xc, offline=False)
     _, r = on.compile("nib.tex")
-    check("online: not-in-bundle stops without fetching", r.get("missing") == not_in_bundle and not any(l.startswith("note: downloading") for l in r.get("lines") or []), r)
+    check("online: not-in-bundle stops without fetching", r.get("missing") == not_in_bundle and not downloads(r), r)
     _, r = on.compile("pkg.tex")
-    lines = r.get("lines") or []
-    check("online: a cache miss is fetched by one online rerun", r["status"] == "success" and "note: using only cached resource files" in lines and f"note: downloading {pick}.sty" in lines, r)
+    check("online: a file the cache lacks is downloaded", r["status"] == "success" and f"note: downloading {pick}.sty" in downloads(r), r)
     on.mcp.close()
 
     off = session(xc, offline=True)
