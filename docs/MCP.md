@@ -73,6 +73,8 @@ The server uses the same core as the editor. It has 11 tools, and each takes an 
 
 A session starts with `session` `grant`, which returns the `rootId` that the other tools take. The id still works in later sessions. A compile, a `bundle` and a `preview` run as jobs: the tool returns a `job` at once, and `paper` `poll` waits up to 60 seconds for it to finish.
 
+The project has one main file for you and your agents. `paper` `start` compiles it when the agent names no file: the one you chose, else the one that the `%!TEX root` comment of the `.tex` file you opened last names, else one with a `\documentclass`. `session` `grant` and `info` give it as `main`.
+
 Agents write text with their own file tools.
 
 ### The app and its agents
