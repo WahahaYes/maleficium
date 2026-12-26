@@ -1,7 +1,7 @@
 // saveOpen.ts — saving open documents, one save of a file at a time.
 
 import { changesDisk } from './buffers';
-import { saveTex } from './files';
+import { saveFailure, saveTex } from './files';
 import { workspace } from './workspace';
 
 /** What was last asked for of each file, while it runs or waits. */
@@ -58,4 +58,22 @@ export function saveOpen(path: string): Promise<boolean> {
     workspace.markSaved(path, buf.value);
     return changesDisk(buf, buf.value);
   });
+}
+
+/**
+ * Run `work`, which replaces or removes the file `path`, in its turn and once
+ * no unsaved text of the file is left: what was typed is saved first, also
+ * while this waited. Rejects without running it when that cannot be saved.
+ */
+export async function onceSaved<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const unsaved = () => workspace.get().buffers.get(path)?.dirty;
+  for (;;) {
+    try {
+      if (unsaved()) await saveOpen(path);
+    } catch (e) {
+      throw saveFailure(path, e);
+    }
+    const done = await inTurn(path, async () => (unsaved() ? null : { result: await work() }));
+    if (done) return done.result;
+  }
 }

@@ -17,7 +17,7 @@ import {
   type RevisionRow,
 } from '../lib/history.view';
 import { relUnder } from '../lib/paths';
-import { inTurn } from '../lib/saveOpen';
+import { changeFiles, onceSaved } from '../lib/saveOpen';
 import { relInProject as relInWorkspace, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -86,20 +86,22 @@ export function useRevisionHistory() {
   }, [fileName, history, projectId, root]);
 
   // Restore writes the revision back to disk; the store keeps the replaced
-  // state as a revision of its own, so the list is the way back.
+  // state, with what was typed last, as a revision of its own, so the list is
+  // the way back.
   const restoreRevision = useCallback(
     async (rev: string) => {
       const rel = fileName ? relInProject(fileName) : null;
       if (!projectId || !fileName || !rel) return;
       setRestoringRev(rev);
       try {
-        await inTurn(fileName, async () => {
+        const restore = async () => {
           const bytes = await history.restoreRevision(projectId, rel, rev);
           workspace.reload(fileName, new TextDecoder().decode(bytes));
-        });
+        };
+        await changeFiles(() => onceSaved(fileName, restore));
         workspace.setStatus('restored ' + rel);
       } catch (e) {
-        workspace.setStatus(`${rel} not restored: ${errorText(e, 120)}`);
+        workspace.setStatus(`${rel} not restored: ${errorText(e)}`);
         return;
       } finally {
         setRestoringRev(null);

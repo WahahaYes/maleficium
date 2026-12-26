@@ -2,17 +2,25 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
+vi.mock('./useWorkspace', () => ({
+  useWorkspace: (select: (s: WorkspaceState) => unknown) => select(workspace.get()),
+}));
+
 vi.mock('@tauri-apps/api/path', () => ({
   appDataDir: vi.fn(async () => '/app/data'),
   appCacheDir: vi.fn(async () => '/app/cache'),
 }));
 
 import { invoke } from '@tauri-apps/api/core';
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
 import { useFileOps, type UseFileOpsDeps } from './useFileOps';
+import { useRevisionHistory } from './useRevisionHistory';
 import { bindProjectRoot, setProviders, type DirEntry, type FsProvider } from '../lib/fs-provider';
 import { FileHistory } from '../lib/file-history';
+import { setHistoryStore } from '../lib/history';
 import { inTurn } from '../lib/saveOpen';
-import { workspace } from '../lib/workspace';
+import { workspace, type WorkspaceState } from '../lib/workspace';
 
 /** Flat in-memory filesystem: path → text. Directories are implicit. */
 function memoryFs(files: Map<string, string>): FsProvider {
@@ -187,6 +195,67 @@ describe('useFileOps delete → undo', () => {
     await ops().handleUndo();
     expect(said()).toBe('undo failed: nothing to undo');
     expect(state.reloads).toBe(1);
+  });
+});
+
+describe('restoring a revision', () => {
+  const restored = vi.fn(async () => new TextEncoder().encode('old body'));
+  /** The hook over the open file with unsaved text, and the texts saved. */
+  function typing(save: () => unknown) {
+    harness();
+    bindProjectRoot('p1', '/p');
+    workspace.openBuffer('/p/fig.tex', 'fig body');
+    workspace.edit('typed');
+    restored.mockClear();
+    setHistoryStore({
+      list: async () => ({
+        revisions: [],
+        retention: {
+          maxRevisionsPerFile: 1,
+          maxHistoryBytesPerProject: 1,
+          minRevisionsKeptPerFile: 1,
+          snapshotMaxFileBytes: 1,
+          revisions: 0,
+          bytes: 0,
+        },
+      }),
+      restoreRevision: restored,
+    });
+    vi.mocked(invoke)
+      .mockReset()
+      .mockImplementation(async () => save());
+    let hook!: ReturnType<typeof useRevisionHistory>;
+    const Probe = () => {
+      hook = useRevisionHistory();
+      return null;
+    };
+    renderToString(createElement(Probe));
+    return hook;
+  }
+  const fig = () => workspace.get().buffers.get('/p/fig.tex')?.value;
+
+  it('saves what is typed first, so history keeps it', async () => {
+    const order: string[] = [];
+    restored.mockImplementationOnce(async () => {
+      order.push('restore');
+      return new TextEncoder().encode('old body');
+    });
+    const hook = typing(() => {
+      order.push('save');
+      return { op: 'fileSave', result: { status: 'recorded' } };
+    });
+    await hook.restoreRevision('3');
+    expect(order).toEqual(['save', 'restore']);
+    expect(fig()).toBe('old body');
+    expect(said()).toBe('restored fig.tex');
+  });
+
+  it('restores nothing over text that cannot be saved', async () => {
+    const hook = typing(() => Promise.reject('read-only'));
+    await hook.restoreRevision('3');
+    expect(restored).not.toHaveBeenCalled();
+    expect(fig()).toBe('typed');
+    expect(said()).toBe('fig.tex not restored: save failed: /p/fig.tex (read-only)');
   });
 });
 
