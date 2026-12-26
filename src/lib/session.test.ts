@@ -1,12 +1,12 @@
 import { expect, it } from 'vitest';
-import type { OutputStamp, SessionEvent } from './generated/api';
+import type { JobInfo, JobState, OutputStamp, SessionEvent } from './generated/api';
 import { decideExternal } from './externalChange';
 import { previewOf } from './preview-bus';
 import { LINES_KEPT, reduceSession, type SessionState } from './session';
 
 const root = 'r1';
 const after = (...events: Parameters<typeof reduceSession>[1][]): SessionState =>
-  events.reduce(reduceSession, new Map());
+  events.reduce<SessionState>((s, e, n) => reduceSession(s, e, n + 1), new Map());
 const changed = (rel: string, change: 'create' | 'modify' | 'delete'): SessionEvent => ({
   event: 'filesChanged',
   root,
@@ -54,28 +54,94 @@ it('holds the newest main file of each open project, in whatever order they come
   });
   const heard = after(main('main.tex', 2), main('answered late.tex', 1));
   expect(heard.get(root)!.main!.rel).toBe('main.tex');
-  expect(reduceSession(heard, { event: 'projectClosed', root }).size).toBe(0);
+  expect(reduceSession(heard, { event: 'projectClosed', root }, 9).size).toBe(0);
 });
 
-const line = (job: string, text: string, of = root): SessionEvent => ({
-  event: 'jobLine',
-  root: of,
-  job,
-  text,
+const line = (job: string, text: string): SessionEvent => ({ event: 'jobLine', root, job, text });
+const running: JobState = { type: 'running', sinceMs: 7 };
+const ended: JobState = {
+  type: 'ended',
+  outcome: {
+    kind: 'compile',
+    status: 'success',
+    failure: null,
+    message: '',
+    missing: null,
+    diagnostics: [],
+    truncated: 0,
+    pdfPath: '/out/main.pdf',
+  },
+};
+const compile = (id: string, state: JobState, main = 'main.tex'): JobInfo => ({
+  id,
+  kind: 'compile',
+  main,
+  actor: 'agent',
+  prechecks: [],
+  progress: { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 },
+  state,
+});
+const job = (rev: number, ...of: Parameters<typeof compile>): SessionEvent => ({
+  event: 'job',
+  root,
+  rev,
+  job: compile(...of),
+});
+const read = (rev: number, ...compiles: JobInfo[]) =>
+  ({ event: 'compilesRead', root, rev, compiles }) as const;
+
+it.each<[string, Parameters<typeof reduceSession>[1][], string[]]>([
+  [
+    'the last that ended of each main file',
+    [job(1, 'j1', ended), job(2, 'j2', ended, 'b.tex'), job(3, 'j3', ended)],
+    ['j2 ended', 'j3 ended'],
+  ],
+  [
+    'one that runs beside the last that ended',
+    [job(1, 'j1', ended), job(2, 'j2', running)],
+    ['j1 ended', 'j2 running'],
+  ],
+  [
+    'what an event told before the older list came',
+    [job(2, 'j1', running), job(3, 'j1', ended), read(2, compile('j1', running))],
+    ['j1 ended'],
+  ],
+  [
+    'the list over the events it is newer than, before and after it',
+    [job(1, 'j1', running), read(4, compile('j2', ended)), job(2, 'j1', ended)],
+    ['j2 ended'],
+  ],
+  [
+    'the newest list, though an older one comes after it',
+    [read(4, compile('j2', ended)), read(1, compile('j1', running))],
+    ['j2 ended'],
+  ],
+  [
+    'nothing of a project that closed, and what is read once it is open again',
+    [
+      job(1, 'j1', running),
+      { event: 'projectClosed', root },
+      read(5, compile('j2', { type: 'waiting' })),
+    ],
+    ['j2 waiting'],
+  ],
+])('holds of the compiles %s', (_, events, held) => {
+  const { compiles } = after(...events).get(root)!;
+  expect(compiles.map((c) => `${c.job.id} ${c.job.state.type}`).sort()).toEqual(held);
 });
 
-it('keeps the last lines of the newest compile of each project', () => {
-  const heard = after(
-    line('j1', 'old'),
-    line('j2', 'new'),
-    line('j1', 'late'),
-    line('j4', 'theirs', 'r2'),
-  );
-  expect(heard.get(root)!.transcript).toMatchObject({ job: 'j2', lines: ['new'] });
-  expect(heard.get('r2')!.transcript).toMatchObject({ job: 'j4', lines: ['theirs'] });
+it('keeps the last lines of each compile it holds', () => {
   const many = Array.from({ length: LINES_KEPT + 5 }, (_, n) => line('j1', `${n}`));
-  const { lines } = after(...many).get(root)!.transcript!;
-  expect([lines.length, lines[0]]).toEqual([LINES_KEPT, '5']);
+  const { compiles } = after(
+    job(1, 'j1', running),
+    job(2, 'j2', running, 'b.tex'),
+    ...many,
+    line('j2', 'beside'),
+    job(3, 'j1', ended),
+    read(3, compile('j1', ended), compile('j2', running, 'b.tex')),
+  ).get(root)!;
+  const [{ lines }, beside] = compiles;
+  expect([lines.length, lines[0], beside.lines]).toEqual([LINES_KEPT, '5', ['beside']]);
 });
 
 const first: OutputStamp = { path: '/out/main.pdf', mtimeMs: 1, bytes: 10 };
@@ -92,7 +158,7 @@ it.each<[string, SessionEvent, 'stays' | 'reloads' | 'empties']>([
   const before = after(output('main.tex', first));
   const shown = previewOf(before.get(root)?.outputs, source);
   expect(shown).toMatchObject({ source, pdfUrl: '/out/main.pdf' });
-  const now = previewOf(reduceSession(before, event).get(root)?.outputs, source);
+  const now = previewOf(reduceSession(before, event, 9).get(root)?.outputs, source);
   if (then === 'reloads') expect(now!.stamp).not.toBe(shown!.stamp);
   else expect(now).toEqual(then === 'stays' ? shown : null);
 });

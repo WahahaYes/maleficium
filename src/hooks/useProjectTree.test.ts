@@ -90,6 +90,8 @@ beforeEach(() => {
         return { op, result: id };
       case 'outputInfo':
         return { op, result: { stamp: null } };
+      case 'sessionInfo':
+        return { op, result: { projects: [], updated: false, rev: 0 } };
       case 'templateCreate':
         return { op, result: { root: `/${id}`, main: `${id}.tex` } };
       case 'syncInverse':
@@ -122,7 +124,7 @@ function windowHooks(synced: Promise<void> = Promise.resolve()) {
     const { handleInverseSync } = useSynctex({
       pdfUrl: '/out/a.pdf',
       source: { rootId: 'a', rootPath: '/a', mainRel: 'a.tex' },
-      compilePhase: 'idle',
+      compiling: false,
       select,
       viewportRef: { current: null },
     });

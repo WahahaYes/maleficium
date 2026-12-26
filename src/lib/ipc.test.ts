@@ -6,8 +6,8 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 import { invoke, type Channel } from '@tauri-apps/api/core';
-import { compileJob, exportBundle, exportJob, exportPreview, refusedOutcome } from './compile';
-import type { JobKind, JobState, Progress, SessionEvent } from './generated/api';
+import { exportBundle, exportJob, exportPreview } from './compile';
+import type { SessionEvent } from './generated/api';
 
 describe('paper bundle export adapter', () => {
   it('starts a job with the profile and cap', async () => {
@@ -60,111 +60,39 @@ describe('preview in browser', () => {
 });
 
 describe('job adapter', () => {
-  // The session channel is subscribed once per window and kept.
-  let channel: Channel<SessionEvent> | null = null;
-  const progress: Progress = {
-    firstCompile: false,
-    phase: null,
-    pass: 0,
-    fetched: 0,
-    fetchFailed: 0,
-  };
-  const send = (id: string, state: JobState, kind: JobKind = 'compile', fetched = 0) =>
-    channel!.onmessage({
-      event: 'job',
-      root: '1a2b3c4d',
-      rev: 1,
-      job: {
-        id,
-        kind,
-        main: 'main.tex',
-        actor: 'user',
-        prechecks: [],
-        progress: { ...progress, fetched },
-        state,
-      },
-    });
-  const running: JobState = { type: 'running', sinceMs: 1 };
-  const outcome = { ...refusedOutcome(''), status: 'success' as const, failure: null };
-  const startedJob = {
-    job: 'job-1',
-    mainRel: 'main.tex',
-    joined: false,
-    prechecks: [],
-    unsaved: [],
-  };
-  /** The backend: `onStart` runs as compileStart is asked, `ops` answers the rest. */
-  const backend = (onStart: () => void, ops: Record<string, () => unknown> = {}) =>
-    vi.mocked(invoke).mockImplementation((cmd, args) => {
+  it('follows an export to its outcome, even one that ends before the start answers', async () => {
+    let channel: Channel<SessionEvent> | null = null;
+    const exported = { status: 'success' as const, message: '', exported: null };
+    const end = (id: string, message: string) =>
+      channel!.onmessage({
+        event: 'job',
+        root: '1a2b3c4d',
+        rev: 1,
+        job: {
+          id,
+          kind: 'bundle',
+          main: 'main.tex',
+          actor: 'user',
+          prechecks: [],
+          progress: { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 },
+          state: { type: 'ended', outcome: { kind: 'export', ...exported, message } },
+        },
+      });
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
       if (cmd === 'subscribe') {
         channel = (args as { channel: Channel<SessionEvent> }).channel;
-        return Promise.resolve(null);
-      }
-      const { op } = (args as { req: { op: string } }).req;
-      if (op === 'compileStart' || op === 'exportBundle') {
-        onStart();
-        return Promise.resolve({ op, result: startedJob });
-      }
-      return Promise.resolve({ op, result: ops[op]!() });
-    });
-
-  it('follows its own job to the outcome, even one that ends before the start answers', async () => {
-    backend(() => {
-      send('job-1', { type: 'waiting' });
-      send('job-2', running, 'compile', 7);
-      send('job-1', running, 'compile', 3);
-      send('job-1', { type: 'ended', outcome: { kind: 'compile', ...outcome } });
-    });
-    const fetched: number[] = [];
-    const started = vi.fn();
-    const r = await compileJob('1a2b3c4d', 'main.tex', {
-      started,
-      progress: (p) => fetched.push(p.fetched),
-      cancelAsked: () => false,
-    });
-    expect(started).toHaveBeenCalledWith(startedJob);
-    expect(fetched).toEqual([3]);
-    expect(r).toMatchObject({ status: 'success' });
-    vi.mocked(invoke).mockReset();
-  });
-
-  it('stops a job whose cancel was asked before its start answered', async () => {
-    const cancelled = { ...refusedOutcome('compile cancelled'), status: 'cancelled' as const };
-    backend(() => {}, {
-      jobCancel: () => {
-        const ended = { kind: 'compile' as const, ...cancelled, failure: 'cancelled' as const };
-        send('job-1', { type: 'ended', outcome: ended });
         return null;
-      },
+      }
+      end('job-2', "another client's");
+      end('job-1', 'mine');
+      const { op } = (args as { req: { op: string } }).req;
+      return { op, result: { job: 'job-1' } };
     });
-    const r = await compileJob('1a2b3c4d', 'main.tex', {
-      started: () => {},
-      progress: () => {},
-      cancelAsked: () => true,
-    });
-    expect(invoke).toHaveBeenCalledWith('call', {
-      req: { op: 'jobCancel', params: { job: 'job-1' } },
-    });
-    expect(r).toMatchObject({ status: 'cancelled' });
-    vi.mocked(invoke).mockReset();
-  });
-
-  it('follows an export job to its outcome on the same channel', async () => {
-    const exported = { status: 'success' as const, message: '', exported: null };
-    backend(() =>
-      send('job-1', { type: 'ended', outcome: { kind: 'export', ...exported } }, 'bundle'),
-    );
     const started = vi.fn();
-    const r = await exportJob(
-      () => exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder', true),
-      {
-        started,
-        progress: () => {},
-        cancelAsked: () => false,
-      },
-    );
-    expect(started).toHaveBeenCalledWith(startedJob);
-    expect(r).toMatchObject({ kind: 'export', ...exported });
+    const start = () => exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder', true);
+    const r = await exportJob(start, started);
+    expect(started).toHaveBeenCalledWith('job-1');
+    expect(r).toMatchObject({ kind: 'export', message: 'mine' });
     vi.mocked(invoke).mockReset();
   });
 });

@@ -2,30 +2,29 @@ import { useCallback, useMemo } from 'react';
 import { anchorForLine } from '../lib/article';
 import type { PreviewSource } from '../lib/preview-bus';
 import { useArticle } from './useArticle';
+import { usePreviewDoc } from './usePreviewDoc';
 
 // The Article tab's page for the project's main file, and the caret's section
 // in it.
 export function useArticleSync({
   mainDoc,
   projectId,
-  previewStamp,
   currentLine,
   sections,
 }: {
   /** The project's main file. */
   mainDoc: PreviewSource | null;
   projectId: string | null;
-  /** The preview's stamp: each new pdf has its own. */
-  previewStamp: string | null;
   currentLine: number;
   /** The active buffer's outline sections. */
   sections: { line: number; title: string }[];
 }) {
   const article = useArticle(projectId);
   const { load, anchors } = article;
+  const stamp = usePreviewDoc(mainDoc)?.stamp ?? null;
   const loadNow = useCallback(() => {
-    if (mainDoc) void load(mainDoc.rootId, mainDoc.mainRel, previewStamp);
-  }, [mainDoc, load, previewStamp]);
+    if (mainDoc) void load(mainDoc.rootId, mainDoc.mainRel, stamp);
+  }, [mainDoc, load, stamp]);
 
   // Forward-only sync: the caret line's section maps to the article anchor
   // the frame scrolls to. The article names the same headings the outline
@@ -34,5 +33,5 @@ export function useArticleSync({
     () => anchorForLine(currentLine, sections, anchors),
     [currentLine, sections, anchors],
   );
-  return { article, loadNow, anchor };
+  return { article, stamp, loadNow, anchor };
 }

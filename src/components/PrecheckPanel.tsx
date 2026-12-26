@@ -17,7 +17,7 @@ import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import CloseIcon from '@mui/icons-material/Close';
 import type { CheckKind } from '../lib/generated/structure';
-import type { PrecheckFindings } from '../hooks/useCompile';
+import type { PrecheckFindings } from '../lib/precheckPanel';
 import { canAddPackage } from '../lib/compile';
 
 const KIND_LABEL: Record<CheckKind, string> = {

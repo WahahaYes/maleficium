@@ -49,10 +49,7 @@ interface Places {
 
 /** What the engine printed for a compile, as far as the window still has it. */
 function Transcript({ job, root }: { job: string; root: string }) {
-  const lines = useSession((s) => {
-    const kept = s.get(root)?.transcript;
-    return kept?.job === job ? kept.lines : null;
-  });
+  const lines = useSession((s) => s.get(root)?.compiles.find((c) => c.job.id === job)?.lines);
   const top = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     // Its result is no cleanup: Chromium returns a promise.
@@ -60,7 +57,7 @@ function Transcript({ job, root }: { job: string; root: string }) {
   }, []);
   return (
     <div ref={top}>
-      {lines ? (
+      {lines?.length ? (
         <pre>{lines.join('\n')}</pre>
       ) : (
         <div className="quiet">This compile's output is not here.</div>

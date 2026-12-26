@@ -1,179 +1,552 @@
-import { createElement } from 'react';
-import { renderToString } from 'react-dom/server';
-import { expect, it, vi } from 'vitest';
+import { act, createElement, useEffect, useLayoutEffect } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
+  convertFileSrc: (token: string) => token,
   Channel: class {
     onmessage: (e: unknown) => void = () => {};
   },
 }));
-vi.mock('../lib/autoCompile', async (load) => {
-  const real = await load<typeof import('../lib/autoCompile')>();
-  return { ...real, stepAuto: vi.fn(real.stepAuto) };
-});
-vi.mock('./useWorkspace', () => ({
-  useWorkspace: (select: (s: WorkspaceState) => unknown) => select(workspace.get()),
-}));
-vi.mock('./useLatest', () => ({ useLatest: (rendered: unknown) => ({ current: rendered }) }));
 
 import { invoke, type Channel } from '@tauri-apps/api/core';
+import { useArticleSync } from './useArticleSync';
 import { useBufferSync } from './useBufferSync';
 import { useCompile } from './useCompile';
-import { stepAuto } from '../lib/autoCompile';
+import { useMainFile } from './useMainFile';
+import { usePreviewDoc } from './usePreviewDoc';
+import { heardMain, readSession } from './useSession';
+import { useViewReport } from './useViewReport';
+import { useWorkspace } from './useWorkspace';
+import { shouldLoadArticle } from '../lib/article';
 import { bindProjectRoot } from '../lib/fs-provider';
-import type { Request, SessionEvent } from '../lib/generated/api';
+import type {
+  Actor,
+  CompileOutcome,
+  JobInfo,
+  MainResolution,
+  Request,
+  SessionEvent,
+} from '../lib/generated/api';
+import type { Finding } from '../lib/generated/structure';
 import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
-import { relInProject, workspace, type WorkspaceState } from '../lib/workspace';
+import { relInProject, workspace } from '../lib/workspace';
 
-/** The compiles the service was asked for, each as `project/file`, or `project` for its main file. */
-let started: string[] = [];
 let channel: Channel<SessionEvent>;
+/** The main file the service has, in every project. */
+let main: string | null;
+let rev = 0;
+/** What the service says of it, which each time is newer. */
+const resolution = (): MainResolution => ({
+  rel: main,
+  source: 'config',
+  candidates: [],
+  rev: ++rev,
+});
+/** The compiles the service was asked for, and how many events told of them. */
+let jobs: { root: string; job: JobInfo }[] = [];
+let jobRev = 0;
+/** What the checks before a compile find. */
+let prechecks: Finding[];
+/** What holds back the answer to a start. */
+let answers: Promise<void>;
+/** The articles that were built. */
+let articles: string[];
+/** What the index has of each file that is not saved. */
+const laid = new Map<string, string | null>();
+/** What holds back the index. */
+let indexed: () => Promise<unknown>;
+
+const tell = (e: SessionEvent) => channel.onmessage(e);
+/** A job is in `state` now, which the window hears of unless `silent`. */
+function move(entry: (typeof jobs)[number], state: JobInfo['state'], silent = false) {
+  entry.job = { ...entry.job, state };
+  jobRev += 1;
+  if (!silent) tell({ event: 'job', root: entry.root, rev: jobRev, job: entry.job });
+}
+const inState = (type: JobInfo['state']['type'], file: string) =>
+  jobs.find(({ root, job }) => `${root}/${job.main}` === file && job.state.type === type);
+const NOW = 1_000_000;
+
+/** `actor` asks for a compile of `file`, as `project/file`: it runs, waits behind one, or is that. */
+function start(file: string, actor: Actor = 'agent', silent = false): string {
+  const waits = inState('waiting', file);
+  if (waits) return waits.job.id;
+  const [root, rel] = file.split('/');
+  const progress = { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 };
+  const job: JobInfo = {
+    id: `j${jobs.length + 1}`,
+    kind: 'compile',
+    main: rel,
+    actor,
+    prechecks,
+    progress,
+    state: { type: 'waiting' },
+  };
+  const entry = { root, job };
+  const behind = inState('running', file);
+  jobs.push(entry);
+  move(entry, behind ? job.state : { type: 'running', sinceMs: NOW }, silent);
+  return job.id;
+}
+
+/** The compile of `file` that runs ends, and the one behind it begins. */
+function end(file: string, status: CompileOutcome['status'] = 'success', silent = false) {
+  const pdfPath = `/out/${file}.pdf`;
+  const good = status === 'success';
+  if (good && !silent) wrote(file);
+  const outcome = {
+    kind: 'compile' as const,
+    status,
+    failure: good ? null : ('engine-error' as const),
+    message: good ? '' : `${status}: ${file}`,
+    missing: null,
+    diagnostics: [],
+    truncated: 0,
+    pdfPath: good ? pdfPath : null,
+  };
+  move(inState('running', file)!, { type: 'ended', outcome }, silent);
+  const next = inState('waiting', file);
+  if (next) move(next, { type: 'running', sinceMs: NOW }, silent);
+}
+let writes = 0;
+/** A compile of `file` wrote its pdf. */
+function wrote(file: string) {
+  const [root, rel] = file.split('/');
+  const stamp = { path: `/out/${file}.pdf`, mtimeMs: ++writes, bytes: 1 };
+  tell({ event: 'outputChanged', root, main: rel, stamp });
+}
+/** `rel` becomes the main file, or it is told again: chosen by anyone, or found. */
+function choose(root: string, rel: string | null) {
+  main = rel;
+  tell({ event: 'mainChanged', root, main: resolution() });
+}
+/** The compiles asked for and not yet begun or ended, and those that run. */
+const open = () =>
+  jobs
+    .filter(({ job }) => job.state.type !== 'ended')
+    .map(({ root, job }) => `${root}/${job.main} ${job.state.type}`);
 
 vi.mocked(invoke).mockImplementation(async (command, args) => {
   if (command === 'subscribe') {
     channel = (args as { channel: Channel<SessionEvent> }).channel;
     return null;
   }
+  if (command === 'article_open') {
+    const { params } = args as { params: { rootId: string; mainRel: string } };
+    articles.push(`${params.rootId}/${params.mainRel}`);
+    return { token: `${articles.length}`, anchors: [] };
+  }
   const { op, params } = (args as { req: Request }).req;
-  if (op === 'fileSave') return { op, result: { stored: false, reason: 'unchanged' } };
-  if (op === 'jobCancel') return { op, result: true };
-  if (op !== 'compileStart') throw new Error(op);
-  started.push(params.rootId + (params.mainRel ? `/${params.mainRel}` : ''));
-  const job = `j${started.length}`;
-  return { op, result: { job, mainRel: 'main.tex', joined: false, prechecks: [], unsaved: [] } };
+  switch (op) {
+    case 'sessionInfo': {
+      const compiles = (root: string) => jobs.filter((j) => j.root === root).map((j) => j.job);
+      const projects = ['a', 'b'].map((rootId) => ({
+        rootId,
+        main: { ...resolution(), rev: 0 },
+        compiles: compiles(rootId),
+      }));
+      return { op, result: { projects, updated: false, rev: jobRev } };
+    }
+    case 'outputInfo':
+      return { op, result: { stamp: null } };
+    case 'mainSet':
+      main = params.rel;
+      return { op, result: resolution() };
+    case 'viewReport':
+      // The comment of the only chapter names its main file.
+      if (params.opened && main)
+        choose(params.rootId!, params.rel === 'ch.tex' ? 'thesis.tex' : 'main.tex');
+      return { op, result: null };
+    case 'compileStart': {
+      if (!params.mainRel && !main) throw 'no main file';
+      const mainRel = params.mainRel ?? main!;
+      const job = start(`${params.rootId}/${mainRel}`, 'user');
+      await answers;
+      return { op, result: { job, mainRel, joined: false, prechecks, unsaved: [] } };
+    }
+    case 'jobCancel': {
+      const { root, job } = jobs.find((j) => j.job.id === params.job)!;
+      const entry = inState(job.state.type, `${root}/${job.main}`)!;
+      if (job.state.type === 'waiting') jobs = jobs.filter((j) => j !== entry);
+      else end(`${root}/${job.main}`, 'cancelled');
+      return { op, result: null };
+    }
+    case 'fileSave':
+      return { op, result: { status: 'unchanged' } };
+  }
+  return { op, result: [] };
 });
 
-/** The hook's auto-compile scheduler as its last input left it. */
-const auto = () => vi.mocked(stepAuto).mock.results.slice(-1)[0].value.state;
+type Window = ReturnType<typeof useMainFile> & ReturnType<typeof useCompile>;
+let hooks: Window;
+/** The pdf on show, as `project/file`. */
+let shown: string | null;
+/** How the status line reads. */
+const line = () => `${hooks.status.phase}: ${hooks.status.message}`;
+const relOf = (path: string) => relInProject(workspace.get(), path);
 
-const settle = () => new Promise((done) => setTimeout(done, 5));
-
-/** The last compile ends. */
-async function end() {
-  const [root] = started[started.length - 1].split('/');
-  channel.onmessage({
-    event: 'job',
-    root,
-    rev: 1,
-    job: {
-      id: `j${started.length}`,
-      kind: 'compile',
-      main: 'main.tex',
-      actor: 'user',
-      prechecks: [],
-      progress: { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 },
-      state: {
-        type: 'ended',
-        outcome: {
-          kind: 'compile',
-          status: 'success',
-          message: '',
-          failure: null,
-          missing: null,
-          diagnostics: [],
-          truncated: 0,
-          pdfPath: `/out/${root}.pdf`,
-        },
-      },
-    },
+/** The window with its Article tab open. */
+function Host() {
+  const mainFile = useMainFile();
+  const { project, active, buffers } = useWorkspace((w) => w);
+  const projectId = project?.rootId ?? null;
+  const reportView = useViewReport(projectId, active && relOf(active.path), !active?.fellBack);
+  const syncOverlays = useBufferSync(projectId, buffers, relOf);
+  const compile = useCompile({ mainDoc: mainFile.mainDoc, syncOverlays, reportView });
+  const doc = usePreviewDoc(compile.view);
+  const { article, stamp, loadNow } = useArticleSync({
+    mainDoc: mainFile.mainDoc,
+    projectId,
+    currentLine: 1,
+    sections: [],
   });
-  await settle();
+  const busy = compile.mainCompiling || article.loading;
+  const loads = shouldLoadArticle(true, article.stamp, stamp, busy);
+  useEffect(() => {
+    if (loads) loadNow();
+  }, [loads, loadNow]);
+  useLayoutEffect(() => {
+    hooks = { ...mainFile, ...compile };
+    shown = doc && `${doc.source.rootId}/${doc.source.mainRel}`;
+  });
+  return null;
 }
 
-type Hook = ReturnType<typeof useCompile>;
-/** The project opens, which compiles its main file. */
-const open = (hook: Hook, rootId = 'a') =>
-  void hook.warmCompile('main.tex', { rootId, path: `/${rootId}` }, true);
+/** React draws nothing here, so an element that takes listeners is enough. */
+function element() {
+  const el = { nodeType: 1, tagName: 'DIV', addEventListener: () => {} };
+  return Object.assign(el, { ownerDocument: el }) as unknown as HTMLElement;
+}
 
-it.each<[string, string[], (hook: Hook) => void, string[]]>([
-  ['the project opened meanwhile compiles next', ['c', 'a'], open, ['c', 'a']],
-  ['of several, the one still open', ['c', 'b', 'a'], open, ['c', 'a']],
-  ['one left and opened again compiles again', ['a', 'b', 'a'], open, ['a', 'a']],
-  ['a run of the open project answers its open', ['a'], open, ['a']],
-  [
-    'a file compiled by hand waits its turn',
-    ['c', 'a'],
-    (hook) => void hook.handleCompileFile('/a/other.tex'),
-    ['c', 'a/other.tex'],
-  ],
-  [
-    'one Cancel stops the run and the one waiting',
-    ['a', 'b', 'a'],
-    (hook) => {
-      open(hook);
-      void hook.cancel();
-    },
-    ['a'],
-  ],
-])('%s', async (_, opens, ask, compiled) => {
-  vi.stubGlobal('requestAnimationFrame', () => 0);
-  started = [];
-  let hook!: Hook;
-  const Host = () => {
-    hook = useCompile({
-      mainDoc: null,
-      syncOverlays: async () => {},
-      reportView: async () => {},
-    });
-    return null;
-  };
-  renderToString(createElement(Host));
-
-  for (const [n, rootId] of opens.entries()) {
+const step = (does: () => unknown, ms = 5) =>
+  act(async () => {
+    does();
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+/** Project `rootId` opens, as useProjectTree opens one. */
+const openProject = (rootId: string) =>
+  step(() => {
     workspace.setProject({ root: `/${rootId}`, rootId, watched: true });
-    if (n < opens.length - 1) open(hook, rootId);
-    else ask(hook);
-    await settle();
-  }
-  ask(hook);
-  await settle();
-  // A save while the engine runs waits for its end, and for one compile only.
-  hook.compileAfterSave('/a/main.tex');
-  expect(auto()).toMatchObject({ running: true, queued: true });
-  for (let n = 1; n <= compiled.length; n++) await end();
-  expect(started).toEqual(compiled);
-  expect(auto().running).toBe(false);
-  expect(auto().dueAt !== null).toBe(compiled.length === 1);
-});
+    heardMain(rootId, resolution());
+    readSession();
+    workspace.setStatus('opened');
+    void hooks.warmCompile('main.tex', false);
+  });
 
-it.each([
-  ['once the index has the saved text', () => settle(), null],
-  ['though the index refuses it', () => Promise.reject(new Error('no index')), 'unsaved'],
-  ['though the index never answers', () => new Promise(() => {}), 'unsaved'],
-])('a compile starts %s', async (_, answer, shown) => {
+let react: Root;
+beforeEach(async () => {
+  vi.useFakeTimers({ now: NOW });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} });
   vi.stubGlobal('requestAnimationFrame', () => 0);
-  started = [];
-  const laid = new Map<string, string | null>();
-  let slow = false;
   const index: Partial<ProjectIndexProvider> = {
     bufferSync: async (_root, rel, text) => {
-      if (slow) await answer();
+      await indexed();
       laid.set(rel, text);
     },
   };
   setProjectIndex(index as ProjectIndexProvider);
-  bindProjectRoot('s', '/s');
-  workspace.setProject({ root: '/s', rootId: 's', watched: true });
-  workspace.openBuffer('/s/main.tex', 'on disk');
-  workspace.setText('/s/main.tex', 'unsaved');
-  let hook!: ReturnType<typeof useCompile>;
-  let sync!: ReturnType<typeof useBufferSync>;
-  const Host = () => {
-    const rel = (path: string) => relInProject(workspace.get(), path);
-    sync = useBufferSync('s', workspace.get().buffers, rel);
-    hook = useCompile({ mainDoc: null, syncOverlays: sync, reportView: async () => {} });
-    return null;
-  };
-  renderToString(createElement(Host));
-  await sync();
-  expect(laid.get('main.tex')).toBe('unsaved');
+  bindProjectRoot('a', '/a');
+  main = 'main.tex';
+  jobs = [];
+  prechecks = [];
+  answers = Promise.resolve();
+  indexed = async () => {};
+  articles = [];
+  react = createRoot(element());
+  await step(() => react.render(createElement(Host)));
+  await openProject('a');
+  await step(() => void hooks.compile());
+  await step(() => end('a/main.tex'));
+  expect(shown).toBe('a/main.tex');
+});
 
-  slow = true;
-  workspace.setText('/s/main.tex', 'saved by the compile');
-  const compiled = hook.compile();
-  await vi.waitFor(() => expect(started).toEqual(['s']), 3000);
-  expect(laid.get('main.tex')).toBe(shown);
-  await end();
-  await compiled;
+afterEach(async () => {
+  await step(() => react.unmount());
+  for (const path of workspace.get().buffers.keys()) workspace.drop(path);
+  for (const root of ['a', 'b']) tell({ event: 'projectClosed', root });
+  vi.useRealTimers();
+});
+
+it.each<[string, (() => unknown)[], string | null]>([
+  ['nothing until another main file has a pdf', [() => hooks.chooseMain('/a/b.tex')], null],
+  [
+    'the pdf another main file has from before',
+    [() => wrote('a/b.tex'), () => hooks.chooseMain('/a/b.tex')],
+    'a/b.tex',
+  ],
+  [
+    'another main file once an agent compiles it',
+    [() => choose('a', 'b.tex'), () => wrote('a/b.tex')],
+    'a/b.tex',
+  ],
+  [
+    'nothing until a renamed main file compiles again',
+    [() => choose('a', 'paper.tex'), () => void hooks.compile()],
+    null,
+  ],
+  ['nothing once the only main file is deleted', [() => choose('a', null)], null],
+  [
+    'the new main file when it was chosen while the old one compiled',
+    [
+      () => void hooks.compile(),
+      () => choose('a', 'b.tex'),
+      () => wrote('a/b.tex'),
+      () => end('a/main.tex'),
+    ],
+    'a/b.tex',
+  ],
+  [
+    'a file compiled by hand, also when the main file is found another way',
+    [
+      () => void hooks.handleCompileFile('/a/ch.tex'),
+      () => end('a/ch.tex'),
+      () => choose('a', 'main.tex'),
+    ],
+    'a/ch.tex',
+  ],
+  [
+    'the main file that changed while another file compiled by hand',
+    [
+      () => void hooks.handleCompileFile('/a/ch.tex'),
+      () => choose('a', 'b.tex'),
+      () => wrote('a/b.tex'),
+      () => end('a/ch.tex'),
+    ],
+    'a/b.tex',
+  ],
+  [
+    'the main file chosen after a file was compiled by hand, and chosen back',
+    [
+      () => void hooks.handleCompileFile('/a/ch.tex'),
+      () => end('a/ch.tex'),
+      () => choose('a', 'b.tex'),
+      () => choose('a', 'main.tex'),
+    ],
+    'a/main.tex',
+  ],
+  [
+    'the main file again once it compiles after a file compiled by hand',
+    [
+      () => void hooks.handleCompileFile('/a/ch.tex'),
+      () => end('a/ch.tex'),
+      () => void hooks.compile(),
+    ],
+    'a/main.tex',
+  ],
+  [
+    'a chapter compiled by hand as it opens, though its comment names another main file',
+    [
+      () => {
+        workspace.openBuffer('/a/ch.tex', '');
+      },
+      () => void hooks.handleCompileFile('/a/ch.tex'),
+      () => end('a/ch.tex'),
+    ],
+    'a/ch.tex',
+  ],
+  [
+    'the main file of the chapter opened just before the compile',
+    [
+      () => workspace.openBuffer('/a/ch.tex', ''),
+      () => void hooks.compile(),
+      () => end('a/thesis.tex'),
+    ],
+    'a/thesis.tex',
+  ],
+  [
+    'the main file of a chapter that closed onto its neighbour',
+    [
+      () => workspace.openBuffer('/a/other.tex', ''),
+      () => workspace.openBuffer('/a/ch.tex', ''),
+      () => void hooks.compile(),
+      () => end('a/thesis.tex'),
+      () => workspace.drop('/a/ch.tex'),
+      () => void hooks.compile(),
+      () => end('a/thesis.tex'),
+    ],
+    'a/thesis.tex',
+  ],
+  [
+    'the main file of the neighbour that a chapter closed onto, once it is opened',
+    [
+      () => workspace.openBuffer('/a/other.tex', ''),
+      () => workspace.openBuffer('/a/ch.tex', ''),
+      () => void hooks.compile(),
+      () => workspace.drop('/a/ch.tex'),
+      () => end('a/thesis.tex'),
+      () => workspace.activate('/a/other.tex'),
+      () => void hooks.compile(),
+      () => end('a/main.tex'),
+    ],
+    'a/main.tex',
+  ],
+])('the preview shows %s', async (_, steps, expected) => {
+  for (const does of steps) await step(does);
+  expect(shown).toBe(expected);
+});
+
+it("an agent's compile of the document on view shows like the window's own", async () => {
+  expect(line()).toBe('success: compiled main.tex');
+  expect(hooks.status.title).toBe('/out/a/main.tex.pdf');
+  await step(() => workspace.setStatus('saved'));
+  expect(line()).toBe('idle: saved');
+  await step(() => start('a/main.tex'));
+  expect(hooks.status).toMatchObject({ phase: 'compiling', since: NOW });
+  await step(() => workspace.setStatus('save failed'));
+  expect(line()).toBe('compiling: save failed');
+  await step(() => end('a/main.tex', 'failed'));
+  expect(line()).toBe('failure: failed: a/main.tex');
+  // One of another file says nothing here.
+  await step(() => start('a/b.tex'));
+  await step(() => end('a/b.tex'));
+  expect(line()).toBe('failure: failed: a/main.tex');
+});
+
+it('Cancel stops the compiles of the document on view, whoever asked, and no other', async () => {
+  await step(() => start('a/b.tex'));
+  await step(() => start('a/main.tex'));
+  await step(() => void hooks.compile());
+  expect(open()).toEqual(['a/b.tex running', 'a/main.tex running', 'a/main.tex waiting']);
+  await step(() => void hooks.cancel());
+  expect(open()).toEqual(['a/b.tex running']);
+  expect(line()).toBe('failure: cancelled: a/main.tex');
+
+  // Pressed before the start answered.
+  let answer!: () => void;
+  answers = new Promise((done) => (answer = done));
+  await step(() => void hooks.compile());
+  await step(() => end('a/main.tex'));
+  await step(() => start('a/main.tex'));
+  expect(hooks.status.phase).toBe('compiling');
+  await step(() => void hooks.cancel());
+  await step(answer);
+  expect(open()).toEqual(['a/b.tex running']);
+  // And before the session was asked.
+  await step(() => workspace.openBuffer('/a/main.tex', 'on disk'));
+  await step(() => workspace.setText('/a/main.tex', 'typed'), 600);
+  indexed = () => new Promise(() => {});
+  await step(() => void hooks.compile());
+  const asked = jobs.length;
+  await step(() => void hooks.cancel(), 2000);
+  expect(jobs).toHaveLength(asked);
+  expect(line()).toBe('idle: compile cancelled');
+});
+
+it('the article follows the main file alone, once for each pdf', async () => {
+  expect(articles).toEqual(['a/main.tex']);
+  await step(() => void hooks.handleCompileFile('/a/ch.tex'));
+  await step(() => end('a/ch.tex'));
+  expect([shown, articles.length]).toEqual(['a/ch.tex', 1]);
+  await step(() => start('a/main.tex'));
+  await step(() => wrote('a/main.tex'));
+  expect(articles).toHaveLength(1);
+  await step(() => end('a/main.tex'));
+  expect(articles).toEqual(['a/main.tex', 'a/main.tex']);
+  await step(() => start('a/main.tex'));
+  await step(() => end('a/main.tex', 'failed'));
+  expect(articles).toHaveLength(2);
+});
+
+it('saves compile once they settle, and those made during a compile once more after it', async () => {
+  await step(() => workspace.openBuffer('/a/main.tex', ''));
+  await step(() => {}, 600);
+  const save = () => hooks.compileAfterSave('/a/main.tex');
+  await step(save, 900);
+  await step(save, 900);
+  expect(open()).toEqual([]);
+  await step(() => {}, 200);
+  expect(open()).toEqual(['a/main.tex running']);
+  // The compile that runs is an agent's.
+  await step(() => end('a/main.tex'));
+  await step(() => start('a/main.tex'));
+  await step(save, 1100);
+  await step(save, 1100);
+  expect(open()).toEqual(['a/main.tex running', 'a/main.tex waiting']);
+  await step(() => end('a/main.tex'));
+  expect(open()).toEqual(['a/main.tex running']);
+  await step(() => end('a/main.tex'), 5000);
+  expect(open()).toEqual([]);
+
+  await step(save, 100);
+  await step(() => workspace.drop('/a/main.tex'), 2000);
+  expect(open()).toEqual([]);
+  await step(() => workspace.openBuffer('/a/main.tex', ''));
+  await step(() => hooks.setAutoCompile(false));
+  await step(save, 2000);
+  expect(open()).toEqual([]);
+});
+
+it('a compile stays with its project, and one that nobody told of is found', async () => {
+  await step(() => void hooks.compile());
+  await openProject('b');
+  expect([shown, line()]).toEqual([
+    null,
+    'idle: preview will build on first Compile (no cached output)',
+  ]);
+  await step(() => end('a/main.tex'));
+  expect(line()).toMatch(/^idle: preview/);
+  // Begun while no window heard of it.
+  start('b/main.tex', 'agent', true);
+  await openProject('a');
+  expect(shown).toBe('a/main.tex');
+  await openProject('b');
+  expect(hooks.status).toMatchObject({ phase: 'compiling', since: NOW });
+  end('b/main.tex', 'failed', true);
+  await step(readSession);
+  expect(hooks.status.phase).toBe('idle');
+});
+
+it('a file compiled by hand leaves the view when its project opens again', async () => {
+  await step(() => void hooks.handleCompileFile('/a/ch.tex'));
+  await step(() => end('a/ch.tex'));
+  await openProject('b');
+  await openProject('a');
+  expect(shown).toBe('a/main.tex');
+});
+
+it("the warnings pop up once for the window's own compile, and are there for any", async () => {
+  prechecks = [{ kind: 'not-in-bundle', name: 'nopkg.sty', path: 'main.tex', line: 3 }];
+  await step(() => start('a/main.tex'));
+  expect([hooks.precheck?.findings, hooks.precheckOpen]).toEqual([prechecks, false]);
+  await step(() => end('a/main.tex'));
+  await step(() => void hooks.compile());
+  expect(hooks.precheckOpen).toBe(true);
+  await step(() => hooks.closePrecheck(false));
+  await step(() => end('a/main.tex'));
+  await step(() => void hooks.compile());
+  expect(hooks.precheckOpen).toBe(false);
+  await step(() => hooks.openPrecheck());
+  expect(hooks.precheckOpen).toBe(true);
+  await step(() => end('a/main.tex'));
+  prechecks = [];
+  await step(() => start('a/main.tex'));
+  expect([hooks.precheck, hooks.precheckOpen]).toEqual([null, false]);
+});
+
+it('without a main file a compile says so, and saves say nothing', async () => {
+  await step(() => choose('a', null));
+  await step(() => void hooks.compile());
+  expect(line()).toBe('idle: compile failed: no main file');
+  await step(() => workspace.setStatus('saved'));
+  await step(() => workspace.openBuffer('/a/notes.txt', ''));
+  await step(() => hooks.compileAfterSave('/a/notes.txt'), 2000);
+  expect(line()).toBe('idle: saved');
+});
+
+it.each([
+  ['once the index has the saved text', async () => {}, null],
+  ['though the index refuses it', () => Promise.reject(new Error('no index')), 'unsaved'],
+  ['though the index never answers', () => new Promise(() => {}), 'unsaved'],
+])('a compile starts %s', async (_, answer, has) => {
+  await step(() => workspace.openBuffer('/a/main.tex', 'on disk'), 600);
+  await step(() => workspace.setText('/a/main.tex', 'unsaved'), 600);
+  expect(laid.get('main.tex')).toBe('unsaved');
+  indexed = answer;
+  await step(() => workspace.setText('/a/main.tex', 'saved by the compile'));
+  await step(() => void hooks.compile(), 1100);
+  expect(open()).toEqual(['a/main.tex running']);
+  expect(laid.get('main.tex')).toBe(has);
 });

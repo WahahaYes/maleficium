@@ -41,3 +41,20 @@ export function store(): AppStore {
   if (!impl) throw new Error('app store not configured');
   return impl;
 }
+
+/** Whether a switch that starts on is on. */
+export function loadSwitch(key: string): boolean {
+  try {
+    return store().get(key) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function saveSwitch(key: string, on: boolean) {
+  try {
+    store().set(key, String(on));
+  } catch {
+    // No app store configured: the setting lasts for this session only.
+  }
+}

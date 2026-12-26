@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Progress } from './generated/api';
-import { progressLabel } from './compileProgress';
+import { progressLabel } from './compileStatus';
 
 const NONE: Progress = { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 };
 

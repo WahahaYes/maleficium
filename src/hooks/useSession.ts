@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { errorText } from '../lib/errorText';
 import type { LogEntry, MainResolution, SessionEvent } from '../lib/generated/api';
 import { addEntries, LOG_HELD } from '../lib/logView';
+import { moment } from '../lib/moment';
 import { request, subscribe } from '../lib/service.tauri';
 import { reduceSession, type SessionState } from '../lib/session';
 import { workspace } from '../lib/workspace';
@@ -9,6 +10,8 @@ import { workspace } from '../lib/workspace';
 let state: SessionState = new Map();
 let log: readonly LogEntry[] = [];
 let updated = false;
+/** The jobs this window was told of. */
+const told = new Set<string>();
 const readers = new Set<() => void>();
 let asked = false;
 let listening = true;
@@ -17,9 +20,9 @@ let listening = true;
 const RETRY_MS = 1000;
 
 function take(e: Parameters<typeof reduceSession>[1]) {
-  const next = reduceSession(state, e);
-  if (next === state) return;
-  state = next;
+  if (e.event === 'job') told.add(e.job.id);
+  if (e.event === 'compilesRead') for (const { id } of e.compiles) told.add(id);
+  state = reduceSession(state, e, moment());
   readers.forEach((changed) => changed());
 }
 
@@ -39,6 +42,20 @@ function hear(e: SessionEvent) {
   else take(e);
 }
 
+/** Ask how the open projects are now: what the events do not tell, or told before they were heard. */
+export function readSession() {
+  request('sessionInfo', {}).then(
+    ({ projects, rev, updated }) => {
+      for (const { rootId: root, main, compiles } of projects) {
+        heardMain(root, main);
+        take({ event: 'compilesRead', root, rev, compiles });
+      }
+      if (updated) takeUpdated();
+    },
+    (e: unknown) => workspace.setStatus('could not read the session: ' + errorText(e)),
+  );
+}
+
 /** Subscribe to the session's events, again until it works. */
 function listen() {
   // What was logged, and whether the app was updated, before the events came.
@@ -54,13 +71,7 @@ function listen() {
       request('logTail', tail).then(takeLog, (e: unknown) =>
         workspace.setStatus('could not read the log: ' + errorText(e)),
       );
-      request('sessionInfo', {}).then(
-        (info) => {
-          for (const p of info.projects) heardMain(p.rootId, p.main);
-          if (info.updated) takeUpdated();
-        },
-        (e: unknown) => workspace.setStatus('could not read the session: ' + errorText(e)),
-      );
+      readSession();
     },
     (e: unknown) => {
       if (listening) workspace.setStatus('no live updates from the session: ' + errorText(e));
@@ -105,9 +116,28 @@ export function heardMain(root: string, main: MainResolution) {
   take({ event: 'mainChanged', root, main });
 }
 
-/** The main file of `root` as last heard, root-relative. */
-export function mainOf(root: string): string | null {
-  return state.get(root)?.main?.rel ?? null;
+/** What this window has heard of the project `root`. */
+export const heardOf = (root: string) => state.get(root);
+
+/** Resolves once `test` holds for what this window has heard of the session. */
+export function heard(test: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const look = () => {
+      if (!test()) return;
+      readers.delete(look);
+      resolve();
+    };
+    readers.add(look);
+    look();
+  });
+}
+
+/** Resolves once this window was told of `job`. */
+export const jobTold = (job: string) => heard(() => told.has(job));
+
+/** This window compiled `file` of `root` by hand, or with null its main file. */
+export function compiledByHand(root: string, file: string | null) {
+  take({ event: 'compiledByHand', root, file });
 }
 
 /** The changed files of `root` were looked at. */

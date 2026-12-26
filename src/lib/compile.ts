@@ -5,96 +5,34 @@ import type {
   CompileOutcome,
   ExportOutcome,
   Exported,
-  JobInfo,
   JobOutcome,
   JobStarted,
-  Progress,
 } from './generated/api';
 
-/** A compile that never ran: refused at its start, or with nothing to start. */
-export function refusedOutcome(message: string): CompileOutcome {
-  return {
-    status: 'failed',
-    failure: 'engine-error',
-    message,
-    missing: null,
-    diagnostics: [],
-    truncated: 0,
-    pdfPath: null,
-  };
-}
-
-/** Whether a compile left its pdf. */
-export function compiledOk(o: CompileOutcome): boolean {
-  return o.status === 'success' && o.pdfPath !== null;
-}
-
-/** What a job's follower hears before its outcome. */
-export type JobFollow = {
-  /** The start's answer: the job and, for a compile, its prechecks. */
-  started: (s: JobStarted) => void;
-  /** How far the running job is, each time it tells. */
-  progress: (p: Progress) => void;
-  /** A cancel asked before the start answered stops the job once it has an id. */
-  cancelAsked: () => boolean;
-};
-
-/**
- * Start a job with `start` and follow it on the session's events to its
- * outcome. Rejects when the start is refused.
- */
-async function followJob(start: () => Promise<JobStarted>, on: JobFollow): Promise<JobOutcome> {
-  let job: string | null = null;
-  const early: JobInfo[] = [];
-  let settle: (o: JobOutcome) => void = () => {};
-  const done = new Promise<JobOutcome>((resolve) => {
-    settle = resolve;
-  });
-  const take = ({ progress, state }: JobInfo) => {
-    if (state.type === 'running') on.progress(progress);
-    else if (state.type === 'ended') settle(state.outcome);
-  };
+/** Start an export job with `start`, tell its id, and follow it to its outcome. */
+export async function exportJob(
+  start: () => Promise<JobStarted>,
+  started: (job: string) => void,
+): Promise<ExportOutcome> {
+  const ended = new Map<string, JobOutcome>();
+  let look = () => {};
   // Subscribed before the start: a short job can end before it answers.
   const off = await subscribe((e) => {
-    if (e.event !== 'job') return;
-    if (job === null) early.push(e.job);
-    else if (e.job.id === job) take(e.job);
+    if (e.event !== 'job' || e.job.state.type !== 'ended') return;
+    ended.set(e.job.id, e.job.state.outcome);
+    look();
   });
   try {
-    const started = await start();
-    job = started.job;
-    on.started(started);
-    for (const j of early) if (j.id === job) take(j);
-    if (on.cancelAsked()) {
-      await cancelJob(job).catch(() => {
-        /* already settled: its outcome is on its way */
-      });
+    const { job } = await start();
+    started(job);
+    for (;;) {
+      const outcome = ended.get(job);
+      if (outcome?.kind === 'export') return outcome;
+      await new Promise<void>((resolve) => (look = resolve));
     }
-    return await done;
   } finally {
     off();
   }
-}
-
-/** Compile `mainRel`, or with null the project's main file, and follow the job to its outcome. */
-export async function compileJob(
-  rootId: string,
-  mainRel: string | null,
-  on: JobFollow,
-): Promise<CompileOutcome> {
-  const o = await followJob(() => request('compileStart', { rootId, mainRel }), on);
-  if (o.kind !== 'compile') throw new Error('the job is not a compile');
-  return o;
-}
-
-/** Start an export job with `start` and follow it to its outcome. */
-export async function exportJob(
-  start: () => Promise<JobStarted>,
-  on: JobFollow,
-): Promise<ExportOutcome> {
-  const o = await followJob(start, on);
-  if (o.kind !== 'export') throw new Error('the job is not an export');
-  return o;
 }
 
 /** Stop a job, for everyone following it. */
@@ -147,29 +85,16 @@ export function describeMissing(m: MissingDependency): string {
   }
 }
 
-/** Whether a failed compile's message already carries the sentence for its missing dependency. */
-function logNamesMissing(r: CompileOutcome): boolean {
-  return !compiledOk(r) && r.missing !== null && r.message.includes(describeMissing(r.missing));
-}
-
 /**
- * The compile status line: the main file a run compiled, or its failure. The
- * sentence for a missing dependency (a drift warning included) leads the line,
- * unless a failed run's log already says it. The pdf path is app-internal, so
- * it stays out of the line (see `compileLogTitle`).
+ * How a compile of `main` ended, in words. The sentence for a missing dependency
+ * (a drift warning included) comes first, unless a failed run's message already
+ * says it. The pdf path is app-internal, so it stays out.
  */
-export function compileLogText(r: CompileOutcome, mainRel?: string | null): string {
-  const body = compiledOk(r) ? (mainRel ? 'compiled ' + mainRel : 'compiled') : r.message;
-  if (!r.missing || logNamesMissing(r)) return body;
-  return `${describeMissing(r.missing)}\n${body}`;
-}
-
-/** The latest successful run: its status line and the pdf it wrote. */
-export type CompiledOutput = { text: string; pdfUrl: string };
-
-/** The tooltip for a status line: the pdf path while it shows that run's line. */
-export function compileLogTitle(log: string, out: CompiledOutput | null): string | undefined {
-  return out && log === out.text ? out.pdfUrl : undefined;
+export function compileLogText(r: CompileOutcome, main: string): string {
+  let body = r.status === 'success' ? 'compiled ' + main : r.message;
+  if (r.failure === 'spawn-failed') body += ' (engine sidecar failed to start)';
+  const missing = r.missing && describeMissing(r.missing);
+  return missing && !body.includes(missing) ? `${missing}\n${body}` : body;
 }
 
 /** main_rel's compiled pdf; rejects before any compile left one. */
