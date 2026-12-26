@@ -100,12 +100,11 @@ impl App {
     /// private session that says so.
     fn started_an_app(&self, info: &Value) {
         if cfg!(windows) {
-            assert_eq!(info["mode"], "private");
             assert_eq!(info["pid"], self.process.id());
             let why = info["reason"].as_str().unwrap();
             assert!(why.contains("its job keeps it"), "{why}");
         } else {
-            assert_eq!(info["mode"], "window");
+            assert_eq!(info["reason"], Value::Null);
             assert_ne!(info["pid"], self.process.id());
         }
     }
@@ -181,7 +180,6 @@ fn an_agent_joins_the_app_and_outlives_it() {
     agent.send("\nHELLO\nSHOW {\"token\": null}\n[1]\n\u{feff} ");
     agent.shake_hands("one");
     let info = agent.info(3);
-    assert_eq!(info["mode"], "window");
     assert_eq!(info["reason"], Value::Null);
     assert_eq!(info["pid"], app.process.id());
     assert_eq!(info["clients"][0]["name"], "one");
@@ -236,7 +234,7 @@ fn two_agents_at_once_start_one_app() {
     });
     let [(mut one, _), (mut two, _)] = agents;
     let info = one.info(3);
-    assert_eq!(info["mode"], "window");
+    assert_eq!(info["reason"], Value::Null);
     assert_ne!(info["pid"], one.process.id());
     assert_eq!(info["clients"].as_array().unwrap().len(), 2);
     assert_eq!(two.info(3)["pid"], info["pid"]);
@@ -254,7 +252,6 @@ fn an_agent_without_a_display_has_a_private_session() {
     let mut agent = App::start(&case, MALEFICIUM, "", &["--mcp"]);
     agent.shake_hands("blind");
     let info = agent.info(3);
-    assert_eq!(info["mode"], "private");
     assert_eq!(info["reason"], "there is no display to open the app on");
 }
 
@@ -267,15 +264,14 @@ fn a_private_session_compiles_beside_the_app() {
     let mut private = App::alone(&case);
     private.shake_hands("private");
     let info = private.info(3);
-    assert_eq!(info["mode"], "private");
     assert_eq!(info["pid"], private.process.id());
     assert_eq!(info["reason"], "maleficium-cli has no app to start");
     let _app = App::open(&case);
-    assert_eq!(private.info(3)["mode"], "private");
+    assert_eq!(private.info(3)["pid"], private.process.id());
     // One that cannot start the app still joins it.
     let mut joined = App::alone(&case);
     joined.shake_hands("joined");
-    assert_eq!(joined.info(3)["mode"], "window");
+    assert_eq!(joined.info(3)["reason"], Value::Null);
 
     let whole = format!("%PDF{}", "x".repeat(100_000));
     let pdf = json!({"path": "{outdir}/main.pdf", "text": whole});
@@ -387,7 +383,6 @@ fn an_app_that_does_not_answer_is_left_alone() {
     let mut agent = App::agent(&case);
     agent.shake_hands("alone");
     let info = agent.info(3);
-    assert_eq!(info["mode"], "private");
     let why = "cannot join the app: it does not answer";
     assert_eq!(info["reason"], why);
     assert_eq!(agent.hang_up(), (vec![], String::new()));
@@ -399,8 +394,8 @@ fn an_app_that_does_not_answer_is_left_alone() {
 fn the_pipe_ends_with_its_agent() {
     let case = Case::new("pipe-ends");
     let info = json!({"action": "info"});
-    for mode in ["private", "window"] {
-        let _app = (mode == "window").then(|| App::open(&case));
+    for mode in ["private", "joined"] {
+        let _app = (mode == "joined").then(|| App::open(&case));
         let mut agent = App::alone(&case);
         agent.shake_hands("in");
         for id in 3..20 {
@@ -411,7 +406,7 @@ fn the_pipe_ends_with_its_agent() {
 
         let mut agent = App::alone(&case);
         agent.shake_hands("out");
-        assert_eq!(agent.info(3)["mode"], mode);
+        assert_eq!(agent.info(3)["reason"].is_null(), mode == "joined");
         // The next answer has the reader close its end, and one after it finds
         // that. Stdin stays open.
         agent.lines = None;

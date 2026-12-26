@@ -9,7 +9,7 @@ use typed_path::Utf8UnixPath;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use mfw_structure::{Disk, FileView, ProjectIndex, Unindexed};
@@ -56,6 +56,19 @@ fn live_of(indexes: &Indexes, root_id: RootId) -> Arc<Mutex<Live>> {
             }))
         })
         .clone()
+}
+
+/// The index, locked. After a panic under the lock it may be half changed, so
+/// the next read takes every file from disk again; the unsaved texts stay.
+fn lock(live: &Mutex<Live>) -> MutexGuard<'_, Live> {
+    live.lock().unwrap_or_else(|poisoned| {
+        live.clear_poison();
+        let mut l = poisoned.into_inner();
+        l.built = false;
+        // No file has this stamp.
+        l.stamps.values_mut().for_each(|s| *s = (u64::MAX, None));
+        l
+    })
 }
 
 pub(crate) fn rel_of(root: &Path, abs: &Path) -> Option<String> {
@@ -226,13 +239,13 @@ impl Live {
 
 /// Run `f` on the root's index, current as of now: built on first use, and
 /// stat-walked first unless a watcher keeps it current.
-pub fn with<T>(p: &Project, indexes: &Indexes, f: impl FnOnce(&Live) -> T) -> Result<T, String> {
+pub fn with<T>(p: &Project, indexes: &Indexes, f: impl FnOnce(&Live) -> T) -> T {
     let live = live_of(indexes, p.id);
-    let mut l = live.lock().map_err(|_| "index lock poisoned".to_string())?;
+    let mut l = lock(&live);
     if !l.built || !l.watched {
         l.walk(&p.root);
     }
-    Ok(f(&l))
+    f(&l)
 }
 
 /// The text of `rel` as indexed, and the file's view.
@@ -252,7 +265,7 @@ pub(crate) fn indexed_text<'a>(
 /// walks the root either way: what was read before may be out of date.
 pub(crate) fn set_watched(indexes: &Indexes, root_id: RootId, watched: bool) {
     let live = live_of(indexes, root_id);
-    let mut l = live.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut l = lock(&live);
     l.watched = watched;
     l.built = false;
 }
@@ -260,7 +273,7 @@ pub(crate) fn set_watched(indexes: &Indexes, root_id: RootId, watched: bool) {
 /// Have the next read walk the root: changes to it were missed, or not told yet.
 pub(crate) fn walk_again(indexes: &Indexes, root_id: RootId) {
     let live = live_of(indexes, root_id);
-    live.lock().unwrap_or_else(PoisonError::into_inner).built = false;
+    lock(&live).built = false;
 }
 
 /// Drop the root's index. A later read builds it again.
@@ -271,11 +284,7 @@ pub fn close(indexes: &Indexes, root_id: RootId) {
 
 /// Apply a batch of changed paths (absolute or root-relative). An index not
 /// built yet reads them when it is.
-pub(crate) fn touch<S: AsRef<str>>(
-    p: &Project,
-    indexes: &Indexes,
-    paths: &[S],
-) -> Result<(), String> {
+pub(crate) fn touch<S: AsRef<str>>(p: &Project, indexes: &Indexes, paths: &[S]) {
     let rels: Vec<String> = paths
         .iter()
         .filter_map(|path| {
@@ -288,11 +297,10 @@ pub(crate) fn touch<S: AsRef<str>>(
         })
         .collect();
     let live = live_of(indexes, p.id);
-    let mut l = live.lock().map_err(|_| "index lock poisoned".to_string())?;
+    let mut l = lock(&live);
     if l.built {
         l.touch(&p.root, &rels);
     }
-    Ok(())
 }
 
 /// Lay an unsaved buffer over `rel`, or lift it (`None`).
@@ -311,10 +319,7 @@ pub fn overlay(
         return Err(format!("forbidden path (outside project): {}", rel));
     }
     let live = live_of(indexes, root_id);
-    live.lock()
-        .map_err(|_| "index lock poisoned".to_string())?
-        .index
-        .set_overlay(rel.as_str(), text);
+    lock(&live).index.set_overlay(rel.as_str(), text);
     Ok(())
 }
 
@@ -328,7 +333,6 @@ mod tests {
         with(p, indexes, |l| {
             l.index.iter().map(|f| f.rel.to_string()).collect()
         })
-        .unwrap()
     }
 
     #[test]
@@ -352,8 +356,7 @@ mod tests {
                 Some(Unindexed::NotText)
             );
             assert_eq!(l.index.get("ch/a.tex").unwrap().text, Some("y"));
-        })
-        .unwrap();
+        });
     }
 
     #[test]
@@ -365,8 +368,7 @@ mod tests {
         std::fs::write(dir.join("b.tex"), "new").unwrap();
         with(p, indexes, |l| {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("two, longer"))
-        })
-        .unwrap();
+        });
         std::fs::remove_file(dir.join("b.tex")).unwrap();
         assert_eq!(rels(p, indexes), ["a.tex"]);
     }
@@ -385,35 +387,55 @@ mod tests {
         // No batch yet: a watched index is not re-walked.
         with(p, indexes, |l| {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("one"))
-        })
-        .unwrap();
+        });
         touch(
             p,
             indexes,
             &[dir.join("a.tex").to_string_lossy().into_owned()],
-        )
-        .unwrap();
+        );
         with(p, indexes, |l| {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("changed!"))
-        })
-        .unwrap();
+        });
         std::fs::remove_dir_all(dir.join("d")).unwrap();
-        touch(p, indexes, &["d".to_string()]).unwrap();
+        touch(p, indexes, &["d".to_string()]);
         assert_eq!(rels(p, indexes), ["a.tex"]);
         std::fs::create_dir_all(dir.join("e/f")).unwrap();
         std::fs::write(dir.join("e/f/g.tex"), "g").unwrap();
-        touch(p, indexes, &["e".to_string()]).unwrap();
+        touch(p, indexes, &["e".to_string()]);
         assert_eq!(rels(p, indexes), ["a.tex", "e/f/g.tex"]);
         // A rename that only changes letter case leaves one entry, under the
         // new name, though the old one may still open the file.
         for (from, to) in [("a.tex", "A.tex"), ("A.tex", "a.tex"), ("e", "E")] {
             std::fs::rename(dir.join(from), dir.join(to)).unwrap();
-            touch(p, indexes, &[from, to]).unwrap();
+            touch(p, indexes, &[from, to]);
         }
         assert_eq!(rels(p, indexes), ["E/f/g.tex", "a.tex"]);
         std::fs::rename(dir.join("E"), dir.join("e")).unwrap();
-        touch(p, indexes, &["e", "E"]).unwrap();
+        touch(p, indexes, &["e", "E"]);
         assert_eq!(rels(p, indexes), ["a.tex", "e/f/g.tex"]);
+
+        // A reader that panics, here in the middle of a change, leaves the index
+        // to be read again, under the unsaved text laid over it.
+        overlay(
+            indexes,
+            p.id,
+            Utf8UnixPath::new("a.tex"),
+            Some("typed".into()),
+        )
+        .unwrap();
+        let live = live_of(indexes, p.id);
+        let half = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut l = live.lock().unwrap();
+            l.index.set_disk("a.tex", Disk::Text("half".into()));
+            l.index.remove("e/f/g.tex");
+            panic!("a reader");
+        }));
+        assert!(half.is_err());
+        assert_eq!(rels(p, indexes), ["a.tex", "e/f/g.tex"]);
+        let text = |l: &Live| l.index.get("a.tex").unwrap().text.map(str::to_owned);
+        assert_eq!(with(p, indexes, text).as_deref(), Some("typed"));
+        overlay(indexes, p.id, Utf8UnixPath::new("a.tex"), None).unwrap();
+        assert_eq!(with(p, indexes, text).as_deref(), Some("changed!"));
 
         // A link that leaves the project is never read, whether it was there
         // from the start or took the place of a folder. One that stays inside
@@ -430,12 +452,11 @@ mod tests {
             std::fs::remove_dir_all(dir.join("e/f")).unwrap();
             symlink(&outside, dir.join("e/f")).unwrap();
             std::fs::write(dir.join("a.tex"), "changed again").unwrap();
-            touch(p, indexes, &["link/g.tex", "e/f/g.tex", "inner.tex"]).unwrap();
+            touch(p, indexes, &["link/g.tex", "e/f/g.tex", "inner.tex"]);
             assert_eq!(rels(p, indexes), ["a.tex"]);
             with(p, indexes, |l| {
                 assert_eq!(l.index.get("a.tex").unwrap().text, Some("changed again"))
-            })
-            .unwrap();
+            });
         }
     }
 
@@ -452,8 +473,7 @@ mod tests {
         .unwrap();
         with(p, indexes, |l| {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("buf"))
-        })
-        .unwrap();
+        });
         for bad in crate::test_scratch::escapes() {
             assert!(
                 overlay(indexes, p.id, Utf8UnixPath::new(bad), Some("y".into())).is_err(),
@@ -472,8 +492,7 @@ mod tests {
                 l.index.get("bad.tex").unwrap().unindexed,
                 Some(Unindexed::NotUtf8)
             )
-        })
-        .unwrap();
+        });
     }
 
     /// Budget pin: cold build of a synthetic 3000-file project and, when
@@ -494,10 +513,10 @@ mod tests {
             }
         }
         let t = Instant::now();
-        let n = with(p, indexes, |l| l.index.len()).unwrap();
+        let n = with(p, indexes, |l| l.index.len());
         let cold = t.elapsed().as_millis();
         let t = Instant::now();
-        with(p, indexes, |l| l.index.maps().labels.len()).unwrap();
+        with(p, indexes, |l| l.index.maps().labels.len());
         let rewalk = t.elapsed().as_millis();
         println!(
             "index budget: synthetic {n} files cold {cold} ms, stat re-walk + maps {rewalk} ms"
@@ -512,7 +531,7 @@ mod tests {
             let (id, dirs) = (RootId::of(&root), p.dirs);
             let p = &Project { id, root, dirs };
             let t = Instant::now();
-            let n = with(p, indexes, |l| l.index.len()).unwrap();
+            let n = with(p, indexes, |l| l.index.len());
             let ms = t.elapsed().as_millis();
             println!("index budget: TVCG ref {n} files cold {ms} ms");
             assert!(ms < 10_000, "TVCG cold build {ms} ms over the 10 s cap");

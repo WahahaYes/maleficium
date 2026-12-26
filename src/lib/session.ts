@@ -46,8 +46,6 @@ export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): S
   const project = s.get(e.root) ?? HEARD_NOTHING;
   const becomes = (now: Partial<SessionProject>) => new Map(s).set(e.root, { ...project, ...now });
   switch (e.event) {
-    case 'projectOpened':
-      return becomes({});
     case 'projectClosed': {
       const rest = new Map(s);
       rest.delete(e.root);

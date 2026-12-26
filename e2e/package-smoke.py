@@ -265,7 +265,7 @@ def shared_session(name, app, env=None):
             app_lives(window)
             time.sleep(0.2)
         agent = connect()
-        expect(session(agent)["mode"] == "window", session(agent))
+        expect(session(agent)["reason"] is None, session(agent))
         return window, agent
 
     def ends(pid):
@@ -302,7 +302,7 @@ def shared_session(name, app, env=None):
                 time.sleep(0.2)
             agent = connect()
             info = session(agent)
-        expect(info["mode"] == "window" and [c["kind"] for c in info["clients"]] == ["agent"], info)
+        expect(info["reason"] is None and [c["kind"] for c in info["clients"]] == ["agent"], info)
         return agent, info
 
     def app_lives(window):
@@ -394,7 +394,7 @@ def shared_session(name, app, env=None):
             tool(agent, "paper", action="cancel", job=job)
             ends(info["pid"])
             now = session(agent)
-            expect(now["pid"] != info["pid"] and (now["mode"] == "window" or kept(now)), now)
+            expect(now["pid"] != info["pid"] and (now["reason"] is None or kept(now)), now)
             info = now
             agent.close()
 
@@ -402,7 +402,7 @@ def shared_session(name, app, env=None):
             with step(9, "a killed private session takes its engine along", 60):
                 ends(info["pid"])
                 agent = connect(dict(env or os.environ, DISPLAY="", WAYLAND_DISPLAY=""))
-                expect(session(agent)["mode"] == "private", session(agent))
+                expect(session(agent)["reason"], session(agent))
                 engine_ends_with(agent.p, agent, dir)
 
         with step(10, "a killed app takes its engine along", 60):

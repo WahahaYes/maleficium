@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
@@ -132,41 +132,40 @@ impl Roots {
         }
     }
 
+    fn opened(&self) -> MutexGuard<'_, HashMap<RootId, PathBuf>> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Open the folder at `path`; its id.
     pub fn open(&self, path: &str) -> Result<RootId, String> {
         let root = guard::canonical_root(path)?;
         let id = RootId::of(&root);
-        self.add(id, root)?;
+        self.add(id, root);
         Ok(id)
     }
 
     /// Opens `root` as `id` and remembers it. A project that cannot be
     /// remembered is still open in this session.
-    fn add(&self, id: RootId, root: PathBuf) -> Result<(), String> {
-        let mut open = self.open.lock().map_err(|_| "roots lock poisoned")?;
-        open.insert(id, root.clone());
-        drop(open);
+    fn add(&self, id: RootId, root: PathBuf) {
+        self.opened().insert(id, root.clone());
         let dirs = &self.dirs;
         if let Err(e) = remember(&Project { id, root, dirs }, None) {
             eprintln!("project {id} is open but not remembered: {e}");
         }
-        Ok(())
     }
 
     /// The canonical folder of the project `id`. One an earlier session opened
     /// is opened again if its folder still has that id.
     pub fn get(&self, id: RootId) -> Result<PathBuf, String> {
-        let open = self.open.lock().map_err(|_| "roots lock poisoned")?;
-        if let Some(root) = open.get(&id) {
-            return Ok(root.clone());
+        if let Some(root) = self.opened().get(&id).cloned() {
+            return Ok(root);
         }
-        drop(open);
         let root = load(&self.dirs)?
             .remove(&id)
             .and_then(|r| guard::canonical_root(r.path.to_str()?).ok())
             .filter(|root| RootId::of(root) == id)
             .ok_or_else(|| format!("unknown project root: {id}"))?;
-        self.add(id, root.clone())?;
+        self.add(id, root.clone());
         Ok(root)
     }
 

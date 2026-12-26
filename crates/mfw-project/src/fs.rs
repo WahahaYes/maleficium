@@ -672,7 +672,7 @@ pub fn rename_path(
     Ok(())
 }
 
-/// Create a project directory and its missing parents.
+/// Create a project directory in a folder that exists; one already there is fine.
 pub fn make_dir(p: &Project, own: &OwnWrites, rel: &Utf8UnixPath) -> Result<(), String> {
     let abs = resolve_write(p, rel.as_str())?;
     let mut own = own.changing(p);
