@@ -1060,13 +1060,17 @@ mod tests {
         assert!(rename_path(p, own, path("sub/c.tex"), path("sub/b.tex")).is_err());
         assert_eq!(read_bytes(p, path("sub/b.tex")).unwrap(), b"hello");
         rename_path(p, own, path("sub/b.tex"), path("sub/B.tex")).unwrap();
-        let mut names: Vec<_> = list_dir(p, path("sub"))
-            .unwrap()
-            .into_iter()
-            .map(|e| e.name)
-            .collect();
-        names.sort();
-        assert_eq!(names, ["B.tex", "c.tex"]);
+        // Folders come first, then by name whatever the letter case, and what a
+        // compile leaves is not listed.
+        for folder in ["sub/z", "sub/out"] {
+            make_dir(p, own, path(folder)).unwrap();
+        }
+        for file in ["sub/a.tex", "sub/c.aux"] {
+            save(p, own, path(file), b"", None).unwrap();
+        }
+        let listed = list_dir(p, path("sub")).unwrap();
+        let names: Vec<_> = listed.iter().map(|e| &*e.name).collect();
+        assert_eq!(names, ["z", "a.tex", "B.tex", "c.tex"]);
         // Where case tells two files apart, one never replaces the other, in
         // a folder that cannot be listed or entered either.
         #[cfg(target_os = "linux")]
