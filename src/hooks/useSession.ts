@@ -10,7 +10,11 @@ let state: SessionState = new Map();
 let log: readonly LogEntry[] = [];
 let updated = false;
 const readers = new Set<() => void>();
-let listening = false;
+let asked = false;
+let listening = true;
+
+/** How long after a subscribe that failed the next one comes. */
+const RETRY_MS = 1000;
 
 function take(e: Parameters<typeof reduceSession>[1]) {
   const next = reduceSession(state, e);
@@ -35,28 +39,40 @@ function hear(e: SessionEvent) {
   else take(e);
 }
 
-/** The first reader subscribes to the session's events, for every reader. */
+/** Subscribe to the session's events, again until it works. */
+function listen() {
+  // What was logged, and whether the app was updated, before the events came.
+  const tail = { since: null, kinds: null, minLevel: null, rootId: null, max: LOG_HELD };
+  subscribe(hear).then(
+    () => {
+      const root = workspace.get().project?.rootId;
+      if (!listening && root) {
+        // Any file of the open project may have changed unheard.
+        hear({ event: 'filesChanged', root, changes: [], origin: 'external' });
+      }
+      listening = true;
+      request('logTail', tail).then(takeLog, (e: unknown) =>
+        workspace.setStatus('could not read the log: ' + errorText(e)),
+      );
+      request('sessionInfo', {}).then(
+        (info) => info.updated && takeUpdated(),
+        (e: unknown) => workspace.setStatus('could not look for an update: ' + errorText(e)),
+      );
+    },
+    (e: unknown) => {
+      if (listening) workspace.setStatus('no live updates from the session: ' + errorText(e));
+      listening = false;
+      setTimeout(listen, RETRY_MS);
+    },
+  );
+}
+
+/** The first reader subscribes, for every reader. */
 function read(changed: () => void) {
   readers.add(changed);
-  if (!listening) {
-    listening = true;
-    // What was logged, and whether the app was updated, before the events came.
-    const tail = { since: null, kinds: null, minLevel: null, rootId: null, max: LOG_HELD };
-    subscribe(hear).then(
-      () => {
-        request('logTail', tail).then(takeLog, (e: unknown) =>
-          workspace.setStatus('could not read the log: ' + errorText(e)),
-        );
-        request('sessionInfo', {}).then(
-          (info) => info.updated && takeUpdated(),
-          (e: unknown) => workspace.setStatus('could not look for an update: ' + errorText(e)),
-        );
-      },
-      (e: unknown) => {
-        listening = false;
-        workspace.setStatus('no live updates from the session: ' + errorText(e));
-      },
-    );
+  if (!asked) {
+    asked = true;
+    listen();
   }
   return () => readers.delete(changed);
 }
@@ -76,7 +92,7 @@ export function useUpdated(): boolean {
   return useSyncExternalStore(read, () => updated);
 }
 
-/** Whether the session's events reach this window. */
+/** Whether the session's events reach this window, as far as it knows. */
 export function hearsSession() {
   return listening;
 }

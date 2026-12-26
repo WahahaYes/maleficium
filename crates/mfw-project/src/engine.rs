@@ -14,7 +14,7 @@ use mfw_structure::{
 
 use crate::Dirs;
 use crate::dirs::env_path;
-use crate::outputs::{MainOutputs, clear, tex_log_file};
+use crate::outputs::MainOutputs;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 
 /// The engine binary, the format dumps it is handed, and the stale-install
@@ -319,9 +319,6 @@ pub fn compile(
     let cache = cache_dir(dirs);
     std::fs::create_dir_all(&cache).map_err(|e| format!("engine cache unreachable: {}", e))?;
     std::fs::create_dir_all(&out.outdir).map_err(|e| format!("outdir unreachable: {}", e))?;
-    // A run that stops before TeX writes its transcript must not leave the
-    // last compile's warnings standing.
-    clear(&tex_log_file(&out.outdir, &out.main_file));
     compile_with(&cache, on_line, &mut |mode, emit| {
         run(
             &spec(out, &cache, mode, exe, engine),

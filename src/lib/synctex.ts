@@ -63,9 +63,8 @@ export function relTo(rootPath: string, abs: string): string | null {
 }
 
 /**
- * SyncTeX is unavailable without a rendered pdf, and while a compile runs:
- * the `.synctex.gz` is being rewritten, so any answer would describe the
- * previous document.
+ * SyncTeX is unavailable without a rendered pdf, and while a compile runs: an
+ * answer would describe the document before it.
  */
 export function syncAvailable(pdfUrl: string | null, compiling: boolean): boolean {
   return pdfUrl != null && pdfUrl !== '' && !compiling;

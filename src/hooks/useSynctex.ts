@@ -1,8 +1,8 @@
 // useSynctex.ts — forward and inverse SyncTeX between editor and preview.
 //
 // Owns the caret line, the preview page, and the flash counter. Both
-// directions are disabled while a compile runs: the .synctex.gz is being
-// rewritten, so any answer would describe the previous document.
+// directions are disabled while a compile runs: an answer would describe the
+// document before it.
 
 import { useState } from 'react';
 import { useLatest } from './useLatest';

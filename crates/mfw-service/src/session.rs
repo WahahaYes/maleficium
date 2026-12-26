@@ -789,16 +789,26 @@ mod tests {
     }
 
     /// Every compile that ran tells the clients once which pdf its main file
-    /// has, before the job's outcome. A failed compile leaves the earlier pdf.
-    /// A clean tells of each main file whose pdf went with it.
+    /// has, before the job's outcome. A failed compile leaves the earlier pdf, and
+    /// so does one stopped in the middle of its own, which nobody reads meanwhile.
+    /// A clean tells of each main file whose pdf went with it, and is refused
+    /// while any main file of the folder compiles.
     #[test]
     fn clients_hear_which_pdf_a_compile_or_a_clean_left() {
         let cx = &Service::new(ServiceConfig::scratch());
         let dir = &folder("session-output");
         std::fs::create_dir_all(dir.join("ch")).unwrap();
         let writes = |pdf: &str| json!({"compile": [{"write": {"path": format!("{{outdir}}/{pdf}"), "text": "%PDF"}}]});
-        let fails = r#"{"compile": [{"exit": 1}]}"#;
-        let script = format!("{}\n{fails}\n{}", writes("main.pdf"), writes("other.pdf"));
+        let half = json!({"path": "{outdir}/main.pdf", "text": "%PDF, cut off"});
+        let stops =
+            json!({"compile": [{"write_partial": half}, {"out": "half"}, {"hang": "pipes-open"}]});
+        let script = [
+            writes("main.pdf"),
+            json!({"compile": [{"exit": 1}]}),
+            stops,
+            writes("other.pdf"),
+        ];
+        let script = script.map(|entry| entry.to_string()).join("\n");
         std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
         let script = writes("deep.pdf").to_string();
         std::fs::write(dir.join("ch/fake-engine.jsonl"), script).unwrap();
@@ -811,13 +821,15 @@ mod tests {
         );
         let id = open(&window, dir).root_id;
         let events = window.subscribe();
+        let start = |main: &str| {
+            let main = json!({"rootId": id, "mainRel": main});
+            let Response::CompileStart(started) = call(&agent, "compileStart", main) else {
+                panic!("not started");
+            };
+            started.job
+        };
         // The pdfs heard of up to the end of the agent's compile.
-        let compile = |main: &str| {
-            call(
-                &agent,
-                "compileStart",
-                json!({"rootId": id, "mainRel": main}),
-            );
+        let ended = || {
             let mut heard = Vec::new();
             loop {
                 match events.recv_timeout(Duration::from_secs(30)).unwrap() {
@@ -833,6 +845,10 @@ mod tests {
                 }
             }
         };
+        let compile = |main: &str| {
+            start(main);
+            ended()
+        };
         let left = |main: &str| {
             let p = &cx.project(id).unwrap();
             let out = mfw_project::outputs::outputs_of(p, Utf8UnixPath::new(main)).unwrap();
@@ -842,6 +858,28 @@ mod tests {
         assert!(left("main.tex").is_some());
         assert_eq!(first, [("main.tex".to_owned(), left("main.tex"))]);
         assert_eq!(compile("main.tex"), first, "a failed compile");
+
+        let stopped = start("main.tex");
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(30)).unwrap();
+            if let SessionEvent::Job { update, .. } = event
+                && let JobUpdate::Line(line) = update
+                && line.text == "half"
+            {
+                break;
+            }
+        }
+        let shown =
+            json!({"op": "outputPdfBytes", "params": {"rootId": id, "mainRel": "main.tex"}});
+        let shown = window.blob(serde_json::from_value(shown).unwrap());
+        assert_eq!(shown.unwrap(), b"%PDF", "read while the engine writes");
+        for main in ["main.tex", "other.tex"] {
+            let clean = json!({"rootId": id, "mainRel": main});
+            let why = try_call(&window, "outputsClean", clean).unwrap_err();
+            assert!(why.contains("a compile or an export is running"), "{why}");
+        }
+        call(&agent, "jobCancel", json!({"job": stopped}));
+        assert_eq!(ended(), first, "a compile stopped in the pdf");
         for main in ["other.tex", "ch/deep.tex"] {
             assert!(left(main).is_none());
             let heard = compile(main);

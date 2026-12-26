@@ -149,31 +149,9 @@ fn write(out: &Path, overwrite: bool, bytes: &[u8]) -> Result<(), String> {
     written
 }
 
-/// The compiled pdf of `main_rel` at `pdf`, and when it was written, where the
-/// platform tells. Refused while the engine writes it, or when it was stopped in
-/// the middle of it.
-pub fn whole_pdf(
-    pdf: &Path,
-    main_rel: &Utf8UnixPath,
-) -> Result<(Vec<u8>, Option<SystemTime>), String> {
-    let modified = || std::fs::metadata(pdf).and_then(|m| m.modified()).ok();
-    let written = modified();
-    let bytes = std::fs::read(pdf).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => outputs::no_pdf(main_rel),
-        _ => format!("cannot read the compiled pdf of {main_rel}: {e}"),
-    })?;
-    // The engine writes the pdf in place, from its start to this mark.
-    if !bytes.trim_ascii_end().ends_with(b"%%EOF") || modified() != written {
-        return Err(format!(
-            "the compiled pdf of {main_rel} is not whole: wait for a running compile to end, or compile again"
-        ));
-    }
-    Ok((bytes, written))
-}
-
 /// Copy main_rel's compiled pdf to `dest`, over what is there only when
-/// `overwrite`. Refused when that pdf is not whole ([`whole_pdf`]). Returns when
-/// the pdf copied was written too, where the platform tells.
+/// `overwrite`. Returns when the pdf copied was written too, where the platform
+/// tells.
 pub fn pdf(
     p: &Project,
     main_rel: &Utf8UnixPath,
@@ -193,7 +171,7 @@ pub fn pdf(
         ));
     }
     check_overwrite(&out, overwrite)?;
-    let (bytes, written) = whole_pdf(&pdf, main_rel)?;
+    let (bytes, written) = outputs::read_pdf(&o, main_rel)?;
     write(&out, overwrite, &bytes)?;
     let exported = Exported {
         path: out.to_string_lossy().to_string(),

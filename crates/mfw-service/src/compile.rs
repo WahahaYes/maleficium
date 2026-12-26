@@ -569,44 +569,33 @@ fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) ->
     }
 }
 
-/// Dates `file` far in the past and returns the date the disk keeps: any
-/// later write changes it, however coarse the disk's clock is. `None`
-/// without the file.
-fn backdate(file: &std::path::Path) -> Option<SystemTime> {
-    let f = std::fs::File::options().write(true).open(file).ok()?;
-    if let Err(e) = f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000)) {
-        eprintln!("cannot backdate {}: {e}", file.display());
-    }
-    f.metadata().ok()?.modified().ok()
-}
-
-/// The engine's run, with the paper's sidecar as it leaves it. A sidecar that
-/// reads outlives a failed run; one that does not read is cleared first, so
-/// its error ends with this run.
+/// The engine's run, which writes into the emptied folder of `staged`.
 fn run_engine(
     cx: &Service,
-    out: &MainOutputs,
+    staged: &MainOutputs,
     cancel: &CancelToken,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<engine::Compiled, String> {
-    cx.engine().require_exe()?;
-    let sidecar = widgets::sidecar_file(out);
-    if widgets::recorded(out).is_err() {
-        outputs::clear(&sidecar);
-    }
-    let backdated = backdate(&sidecar);
-    let compiled = engine::compile(out, cx.dirs(), cx.engine(), cancel, on_line)?;
-    // A good run that wrote no sidecar: the document does not load the
-    // package, so the paper has no widgets.
-    let untouched = std::fs::metadata(&sidecar).and_then(|m| m.modified()).ok() == backdated;
-    if compiled.status == Ending::Success && untouched {
-        outputs::clear(&sidecar);
-    }
-    Ok(compiled)
+    outputs::unstage(staged)?;
+    engine::compile(staged, cx.dirs(), cx.engine(), cancel, on_line)
 }
 
-/// The one compile sequence: the engine, its log kept, and diagnostics after
-/// every compile.
+/// Makes what a run left in `staged` the outputs in `out`, or keeps those there
+/// when it did not end well (`whole`). A paper's sidecar that does not read ends
+/// with the run either way.
+fn keep(staged: &MainOutputs, out: &MainOutputs, whole: bool) -> Result<(), String> {
+    // A good run that wrote no sidecar: the document does not load the
+    // package, so the paper has no widgets.
+    let bare = whole && !widgets::sidecar_file(staged).is_file();
+    outputs::place(staged, out, whole)?;
+    if bare || (!whole && widgets::recorded(out).is_err()) {
+        outputs::clear(&widgets::sidecar_file(out));
+    }
+    Ok(())
+}
+
+/// The one compile sequence: the engine, its log and outputs kept, and
+/// diagnostics after every compile.
 fn sequence(
     cx: &Service,
     root_id: RootId,
@@ -615,7 +604,8 @@ fn sequence(
     cancel: &CancelToken,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> CompileOutcome {
-    let mut compiled = run_engine(cx, out, cancel, on_line);
+    let staged = out.staged();
+    let mut compiled = run_engine(cx, &staged, cancel, on_line);
     if cancel.is_cancelled() {
         compiled = Ok(cancelled_compile());
     }
@@ -623,6 +613,12 @@ fn sequence(
         settle(out, c);
     }
     let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone));
+    let whole = outcome.status == JobStatus::Success;
+    match keep(&staged, out, whole) {
+        Err(e) if whole => outcome = CompileOutcome::failed(CompileFailure::EngineError, e),
+        Err(e) => eprintln!("the run of {main_rel} was not cleared: {e}"),
+        Ok(()) => {}
+    }
     match diagnostics(cx, root_id, main_rel, usize::MAX) {
         Ok(d) => outcome.diagnostics = d.diagnostics,
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
@@ -944,7 +940,7 @@ fn locked(
 
 /// Remove the outputs of `main_rel`, which go with those of every main file in
 /// its folder, and tell the clients of each one whose pdf a compile here left.
-/// How many files went.
+/// How many files went. Refused while one of them compiles.
 pub(crate) fn clean(
     cx: &Service,
     root_id: RootId,
@@ -953,7 +949,9 @@ pub(crate) fn clean(
     let p = &cx.project(root_id)?;
     let main = structure::main_of(p, main_rel)?;
     let out = outputs::outputs_of(p, &main)?;
-    let removed = outputs::clean_outputs(p, &main)?;
+    // Held until the clients are told: no compile leaves a pdf in between.
+    let _locks = outputs::lock_beside(&out)?;
+    let removed = outputs::clean_outputs(&out)?;
     let mut mains = BTreeSet::from([out.main()]);
     let beside = |m: &&PathBuf| m.parent() == Some(&out.dir);
     mains.extend(cx.jobs().reg().left.keys().filter(beside).cloned());
@@ -1294,6 +1292,22 @@ mod tests {
             let kept = paper.and_then(|p| p.meta.language);
             assert_eq!(kept.as_deref(), language, "run {n}");
         }
+    }
+
+    /// A pdf that cannot be put in place fails the compile, which says so: a
+    /// folder in its place is refused as Windows refuses a pdf that a program
+    /// has open.
+    #[test]
+    fn a_pdf_that_cannot_be_replaced_fails_the_compile() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let script = r#"{"compile": [{"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;
+        let id = scripted(cx, "held-pdf", script);
+        let o = outputs::outputs_of(&cx.project(id).unwrap(), Utf8UnixPath::new("main.tex"));
+        std::fs::create_dir_all(o.unwrap().outdir.join("main.pdf")).unwrap();
+        let ended = compile(cx, id).compiled();
+        assert_eq!(ended.status, JobStatus::Failed);
+        assert_eq!(ended.failure, Some(CompileFailure::EngineError));
+        assert!(ended.message.starts_with("cannot replace"), "{ended:?}");
     }
 
     /// A widget's diagnostic is on the line its macro ends on, in the file it
@@ -1661,8 +1675,8 @@ mod tests {
     /// through its conversion. An export reads the compiled outputs under the
     /// outputs flock, waiting (cancellably) for a compile holding it, and
     /// converts without it. An export of a pdf older than the last
-    /// compile says so, and one of a pdf the engine is still writing, or was
-    /// stopped in, is refused.
+    /// compile says so. While the engine writes a pdf, and once it was stopped
+    /// there, an export has the pdf before it.
     #[test]
     fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1788,35 +1802,25 @@ mod tests {
         cancel(cx, &job).unwrap();
         assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
         expect(true, "cancelled while it ran");
-        // The engine is in the middle of the pdf, then stopped there: the
-        // earlier export stays. One it has written whole exports while it runs.
+        // The engine is in the middle of the pdf or has written it whole, then is
+        // stopped there. No run that did not end well leaves its pdf: the
+        // pdf before it exports, during the run and after.
         let writes = |step: &str| {
             let write = serde_json::json!({"path": "{outdir}/main.pdf", "text": "%PDF next%%EOF"});
             serde_json::json!({"compile": [{step: write}, {"out": "started"}, {"hang": "pipes-open"}]})
                 .to_string()
         };
-        let copied = |file: &str| std::fs::read(out.join(file)).unwrap();
-        for (step, holds) in [
-            ("write_partial", "%PDF other%%EOF"),
-            ("write", "%PDF next%%EOF"),
-        ] {
+        for step in ["write_partial", "write"] {
             play(&writes(step), 0);
             let job = run(cx, id).job;
             line(&job, "started");
-            let refused = || export_pdf().is_err_and(|e| e.contains("main.tex is not whole"));
-            let partial = step == "write_partial";
-            assert_eq!(refused(), partial, "{step}, running");
+            export_pdf().unwrap_or_else(|e| panic!("{step}, running: {e}"));
             cancel(cx, &job).unwrap();
             assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
-            assert_eq!(refused(), partial, "{step}, stopped");
-            for page in [folder(), bundle()] {
-                let done = exported(&start(page).job);
-                let refused = done.message.contains("main.tex is not whole");
-                assert_eq!(refused, partial, "{step}: {done:?}");
-                assert_eq!(done.exported.is_none(), partial, "{step}");
-            }
+            expect(true, step);
             for file in ["job.pdf", "job/paper.pdf"] {
-                assert_eq!(copied(file), holds.as_bytes(), "{step}: {file}");
+                let copied = std::fs::read(out.join(file)).unwrap();
+                assert_eq!(copied, b"%PDF other%%EOF", "{step}: {file}");
             }
         }
         play(good, 0);
