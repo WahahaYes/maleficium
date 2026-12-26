@@ -228,7 +228,8 @@ pub(crate) fn main_file(cx: &Service, p: &Project) -> MainResolution {
     resolve_main(cx, p)
 }
 
-/// Resolve the main file again after an operation that may have changed `root`. The index has that already, so no folder is walked.
+/// Resolve the main file again after an operation that may have changed `root`.
+/// The index has the change already, so no folder is walked.
 pub(crate) fn operated(cx: &Service, root: RootId) {
     let p = cx.projects().get(&root).map(|o| o.project.clone());
     if let Some(p) = p {
