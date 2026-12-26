@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveMainFileTauri, setMainFile } from '../lib/mainFile.tauri';
+import { sourceFor } from '../lib/preview-bus';
 import { workspace } from '../lib/workspace';
 import { useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
@@ -59,10 +60,20 @@ export function useMainFile() {
 
   // Someone chose a main file, in this window or not.
   const projectId = useWorkspace((w) => w.project?.rootId);
+  const root = useWorkspace((w) => w.project?.root);
   const chosen = useSession((s) => (projectId ? s.get(projectId)?.main : null));
   useEffect(() => {
     if (chosen) refreshMain();
   }, [chosen, refreshMain]);
+
+  /** The main file in its project: a new object each time it changes. */
+  const mainDoc = useMemo(
+    () =>
+      mainFile && root && projectId
+        ? sourceFor(mainFile, [{ rootId: projectId, path: root }])
+        : null,
+    [mainFile, root, projectId],
+  );
 
   /** Choose `path` as the project's main file. */
   async function chooseMain(path: string) {
@@ -74,6 +85,7 @@ export function useMainFile() {
 
   return {
     mainFile,
+    mainDoc,
     mainSource,
     mainCandidates,
     clearMain,

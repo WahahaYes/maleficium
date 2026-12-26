@@ -1,0 +1,195 @@
+import { act, createElement, useLayoutEffect } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(),
+  Channel: class {
+    onmessage: (e: unknown) => void = () => {};
+  },
+}));
+
+import { invoke, type Channel } from '@tauri-apps/api/core';
+import { useCompile } from './useCompile';
+import { useMainFile } from './useMainFile';
+import { usePreviewDoc } from './usePreviewDoc';
+import type { Request, SessionEvent } from '../lib/generated/api';
+import { workspace } from '../lib/workspace';
+
+let channel: Channel<SessionEvent>;
+/** The main file the service resolves, in every project. */
+let main: string | null;
+/** How many compiles started, and the newest one's project and file. */
+let jobs = 0;
+let running: { root: string; main: string };
+
+vi.mocked(invoke).mockImplementation(async (command, args) => {
+  if (command === 'subscribe') {
+    channel = (args as { channel: Channel<SessionEvent> }).channel;
+    return null;
+  }
+  const { op, params } = (args as { req: Request }).req;
+  switch (op) {
+    case 'mainResolve': {
+      const found = main && `/${params.rootId}/${main}`;
+      return { op, result: { main: found, source: 'config', candidates: [] } };
+    }
+    case 'mainSet':
+      choose(params.rootId, params.rel);
+      return { op, result: null };
+    case 'compileStart':
+      running = { root: params.rootId, main: params.mainRel! };
+      return {
+        op,
+        result: { job: `j${++jobs}`, mainRel: running.main, joined: false, prechecks: [] },
+      };
+  }
+  return { op, result: [] };
+});
+
+const tell = (e: unknown) => channel.onmessage(e as SessionEvent);
+/** `rel` becomes the main file: chosen in the window, or the old one was renamed. */
+function choose(root: string, rel: string) {
+  main = rel;
+  tell({ event: 'mainChanged', root, main: rel });
+}
+/** A compile of `rel` wrote its pdf. */
+const wrote = (root: string, rel: string) =>
+  tell({
+    event: 'outputChanged',
+    root,
+    main: rel,
+    stamp: { path: `/out/${root}/${rel}.pdf`, mtimeMs: 1, bytes: 1 },
+  });
+/** The newest compile of this window ends. */
+function end() {
+  wrote(running.root, running.main);
+  const update = { type: 'done', kind: 'compile', status: 'success', message: '', diagnostics: [] };
+  const pdfPath = `/out/${running.root}/${running.main}.pdf`;
+  tell({
+    event: 'job',
+    job: `j${jobs}`,
+    kind: 'compile',
+    ...running,
+    actor: 'user',
+    update: { ...update, pdfPath },
+  });
+}
+
+type Window = ReturnType<typeof useMainFile> & ReturnType<typeof useCompile>;
+let hooks: Window;
+/** The pdf on show, as `project/file`. */
+let shown: string | null;
+function Host() {
+  const mainFile = useMainFile();
+  const compile = useCompile({ ...mainFile, syncOverlays: async () => {} });
+  const doc = usePreviewDoc(
+    workspace.get().project?.rootId ?? null,
+    compile.built,
+    mainFile.mainDoc,
+  );
+  useLayoutEffect(() => {
+    hooks = { ...mainFile, ...compile };
+    shown = doc && `${doc.source.rootId}/${doc.source.mainRel}`;
+  });
+  return null;
+}
+
+/** React draws nothing here, so an element that takes listeners is enough. */
+function element() {
+  const el = { nodeType: 1, tagName: 'DIV', addEventListener: () => {} };
+  return Object.assign(el, { ownerDocument: el }) as unknown as HTMLElement;
+}
+
+const step = (does: () => unknown) =>
+  act(async () => {
+    does();
+    await new Promise((done) => setTimeout(done, 5));
+  });
+/** Project `rootId` opens, as useProjectTree opens one. */
+const open = (rootId: string) =>
+  step(() => {
+    workspace.setProject({ root: `/${rootId}`, rootId, watched: true });
+    hooks.clearMain();
+    void hooks.resolveMain(`/${rootId}`, rootId, null);
+  });
+
+let react: Root;
+beforeEach(async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} });
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  main = 'main.tex';
+  react = createRoot(element());
+  await step(() => react.render(createElement(Host)));
+  await open('a');
+  await step(() => void hooks.compile());
+  await step(end);
+  expect(shown).toBe('a/main.tex');
+});
+
+afterEach(async () => {
+  await step(() => react.unmount());
+  tell({ event: 'projectClosed', root: 'a' });
+});
+
+it.each<[string, (() => unknown)[], string | null]>([
+  ['nothing until another main file has a pdf', [() => hooks.chooseMain('/a/b.tex')], null],
+  [
+    'the pdf another main file has from before',
+    [() => wrote('a', 'b.tex'), () => hooks.chooseMain('/a/b.tex')],
+    'a/b.tex',
+  ],
+  [
+    'another main file once an agent compiles it',
+    [() => choose('a', 'b.tex'), () => wrote('a', 'b.tex')],
+    'a/b.tex',
+  ],
+  [
+    'nothing until a renamed main file compiles again',
+    [() => choose('a', 'paper.tex'), () => hooks.refreshMain(), () => void hooks.compile()],
+    null,
+  ],
+  [
+    'nothing once the only main file is deleted',
+    [() => (main = null), () => hooks.refreshMain()],
+    null,
+  ],
+  [
+    'the new main file when it was chosen while the old one compiled',
+    [() => void hooks.compile(), () => choose('a', 'b.tex'), () => wrote('a', 'b.tex'), end],
+    'a/b.tex',
+  ],
+  [
+    'a file compiled by hand, also when files change',
+    [() => void hooks.handleCompileFile('/a/ch.tex'), end, () => hooks.refreshMain()],
+    'a/ch.tex',
+  ],
+  [
+    'a file compiled by hand, though the main file changed meanwhile',
+    [() => void hooks.handleCompileFile('/a/ch.tex'), () => choose('a', 'b.tex'), end],
+    'a/ch.tex',
+  ],
+  [
+    'the main file chosen after a file was compiled by hand, and chosen back',
+    [
+      () => void hooks.handleCompileFile('/a/ch.tex'),
+      end,
+      () => choose('a', 'b.tex'),
+      () => choose('a', 'main.tex'),
+    ],
+    'a/main.tex',
+  ],
+])('the preview shows %s', async (_, steps, expected) => {
+  for (const does of steps) await step(does);
+  expect(shown).toBe(expected);
+});
+
+it('each project shows its own main file, also when opened again', async () => {
+  await step(() => void hooks.handleCompileFile('/a/ch.tex'));
+  await step(end);
+  await open('b');
+  expect(shown).toBeNull();
+  await open('a');
+  expect(shown).toBe('a/main.tex');
+});
