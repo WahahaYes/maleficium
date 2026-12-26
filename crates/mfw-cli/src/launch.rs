@@ -18,6 +18,9 @@ use crate::host::{HELLO, Hello, Host, LONGEST_LINE, NO, OK, SHOW, Show, is_token
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 /// How long it waits between two tries.
 pub(crate) const RETRY: Duration = Duration::from_millis(50);
+/// How long an app that answers has to show its window. The first one of an
+/// install can take over ten seconds on Windows.
+const WINDOW: Duration = Duration::from_secs(60);
 /// How long the system's own launcher may take to start the app.
 const LAUNCHER: Duration = Duration::from_secs(10);
 
@@ -25,7 +28,7 @@ const LAUNCHER: Duration = Duration::from_secs(10);
 /// with a `window`, or makes this process the host when there is none. An app
 /// that holds the endpoint without answering may be starting or ending, so both
 /// are tried again for as long as `patience`. One that answers is there, and
-/// gets the time it needs to open its window.
+/// gets [`WINDOW`] to show its window.
 ///
 /// Writes nothing to the data dir.
 pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<Option<Host>> {
@@ -44,7 +47,13 @@ pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<Opt
             if !window {
                 return Ok(None);
             }
-            if let Ok(shown) = show(&endpoint, &host).await {
+            let shown = tokio::time::timeout(WINDOW, show(&endpoint, &host)).await;
+            let shown = shown.unwrap_or_else(|_| {
+                let why =
+                    "Maleficium is already open on this data folder, and its window does not open";
+                Ok(Err(why.to_owned()))
+            });
+            if let Ok(shown) = shown {
                 return shown.map(|()| None).map_err(io::Error::other);
             }
             // It ends, or its window is about to close.
