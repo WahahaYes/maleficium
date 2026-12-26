@@ -238,6 +238,11 @@ fn command(spec: &ChildSpec) -> Command {
     cmd
 }
 
+/// The sentence in one of the engine's `error:` lines.
+pub(crate) fn error_line(line: &str) -> Option<String> {
+    Some(line.strip_prefix("error:")?.trim().to_string())
+}
+
 /// Drops the paths in the AppImage this process is in, or was started from,
 /// from what `cmd` inherits: its libraries and modules break the programs of
 /// the system.

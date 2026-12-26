@@ -22,11 +22,11 @@ path?: string, line: number, message: string, severity: Severity,
  */
 external: boolean, };
 
-export type MissingReason = "not-cached" | "fetch-failed" | "not-in-bundle" | "bundle-unreachable" | "bundle-invalid" | "cache-empty" | "bundle-changed" | "system-font" | "external-tool" | "shell-escape-required";
+export type MissingReason = "not-in-bundle" | "system-font" | "external-tool" | "shell-escape-required";
 
 export type MissingDependency = { file?: string, reason: MissingReason, };
 
-export type CompilePhase = "connect" | "first-compile" | "format" | "tex" | "bibliography" | "xdvipdfmx" | "writing";
+export type CompilePhase = "tex-files" | "format" | "tex" | "bibliography" | "xdvipdfmx" | "writing";
 
 export type CheckKind = "not-in-bundle" | "external-tool" | "shell-escape" | "system-font";
 

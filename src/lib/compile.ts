@@ -60,20 +60,8 @@ export async function addInteractivePackage(rootId: string, mainRel: string): Pr
 export function describeMissing(m: MissingDependency): string {
   const f = m.file ?? 'a file';
   switch (m.reason) {
-    case 'not-cached':
-      return `${f} is not cached yet and there is no network to fetch it`;
-    case 'fetch-failed':
-      return `could not download ${f}: check the network connection`;
     case 'not-in-bundle':
       return `${f} is not in the TeX bundle: add it to your project folder next to your main file.`;
-    case 'bundle-unreachable':
-      return 'the TeX bundle is not cached and cannot be reached';
-    case 'bundle-invalid':
-      return 'the TeX bundle location is not a bundle';
-    case 'cache-empty':
-      return 'the first compile needs network: no TeX support files are cached yet';
-    case 'bundle-changed':
-      return 'the TeX bundle changed upstream: this PDF may not match your sources';
     case 'system-font':
       return `font "${f}" is not installed on this machine`;
     case 'external-tool':
@@ -87,8 +75,8 @@ export function describeMissing(m: MissingDependency): string {
 
 /**
  * How a compile of `main` ended, in words. The sentence for a missing dependency
- * (a drift warning included) comes first, unless a failed run's message already
- * says it. The pdf path is app-internal, so it stays out.
+ * comes first, unless the message already says it. The pdf path is app-internal,
+ * so it stays out.
  */
 export function compileLogText(r: CompileOutcome, main: string): string {
   let body = r.status === 'success' ? 'compiled ' + main : r.message;

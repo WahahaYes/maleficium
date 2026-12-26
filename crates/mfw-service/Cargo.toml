@@ -24,6 +24,8 @@ mfw-structure = { path = "../mfw-structure" }
 dom_query = { version = "0.30", default-features = false }
 
 [dev-dependencies]
+# tests/papers.rs reads the TeX files where the app installs them.
+dirs = "7.0.0"
 dunce = "1.0.5"
 mfw-project = { path = "../mfw-project", features = ["test-support"] }
 # tests/papers.rs reads the pdfs' links.

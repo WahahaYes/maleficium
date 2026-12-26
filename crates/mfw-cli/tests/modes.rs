@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mfw_project::test_scratch::dir as scratch;
-use mfw_project::testing::fake_engine;
+use mfw_project::testing::{fake_engine, tex_files};
 use serde_json::json;
 
 /// How long the MCP test waits on the server before it fails.
@@ -194,6 +194,8 @@ fn export_ends_with_the_code_of_its_outcome() {
             .arg(&data)
             .arg("--engine")
             .arg(&engine)
+            .arg("--tex")
+            .arg(tex_files())
             .arg("export")
             .args(args.split_whitespace())
             .stdin(Stdio::null())

@@ -3,10 +3,10 @@
 //! undefined macros and missing files (`N undefined macros[\a, \b]`,
 //! `N missing files[x.sty]`) the detail lines may not carry.
 
-use mfw_project::Dirs;
 use mfw_project::convert::{self, Conversion, ConvertSpec};
-use mfw_project::engine::{self, EngineCfg};
+use mfw_project::engine::EngineCfg;
 use mfw_project::proc::CancelToken;
+use mfw_project::tex::Install;
 
 use std::path::Path;
 
@@ -23,13 +23,13 @@ const PACKAGES: [(&str, &str); 2] = [
 ];
 
 /// Convert `main` (a canonical `.tex` path) under `work`, an empty app-owned
-/// scratch directory; `cancel` stops it.
+/// scratch directory, as [`convert::run`] does.
 pub fn article(
-    dirs: &Dirs,
     engine: &EngineCfg,
     main: &Path,
     work: &Path,
     cancel: &CancelToken,
+    on: &mut dyn FnMut(Install<'_>),
 ) -> Conversion {
     let bindings = work.join("bindings");
     if let Err(e) = std::fs::create_dir_all(&bindings).and_then(|()| {
@@ -44,13 +44,11 @@ pub fn article(
     }
     let spec = ConvertSpec {
         engine,
-        cache: &engine::cache_dir(dirs),
-        bundle_url: engine::BUNDLE_URL,
         binding_dir: &bindings,
         input: main,
         out: work,
     };
-    convert::run(&spec, cancel)
+    convert::run(&spec, cancel, on)
 }
 
 /// The error lines of a conversion log: latexml writes one `Error:` or
@@ -215,11 +213,11 @@ mod tests {
             ]});
             std::fs::write(work.join("fake-engine.jsonl"), script.to_string()).unwrap();
             let c = article(
-                &Dirs::scratch(),
                 &engine,
                 &work.join("main.tex"),
                 &work,
                 &CancelToken::new(),
+                &mut |_| {},
             );
             assert_eq!(c.html.unwrap(), text);
         }

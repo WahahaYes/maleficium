@@ -141,6 +141,10 @@ fn run_job(client: &Attached, start: Request) -> Result<(Vec<String>, JobOutcome
     else {
         return Err("the request starts no job".to_owned());
     };
+    if let Some(install) = started.tex_install {
+        let gb = install.download_bytes as f64 / 1e9;
+        eprintln!("the TeX files are not on this computer: downloading {gb:.1} GB first");
+    }
     loop {
         let poll = Request::JobPoll(JobPollParams {
             job: started.job.clone(),

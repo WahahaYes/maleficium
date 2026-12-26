@@ -3,16 +3,19 @@ import type { JobState, Progress } from './generated/api';
 import { progressLabel, statusLine } from './compileStatus';
 import { compileOf } from './session';
 
-const NONE: Progress = { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 };
+const NONE: Progress = { phase: null, pass: 0 };
 
 it.each<[string, Partial<Progress>, string | null]>([
   ['nothing before the engine tells', {}, null],
-  ['no failed download', { fetchFailed: 1 }, null],
-  ['the online attempt', { phase: 'connect' }, 'connecting'],
   [
-    'a cold compile',
-    { firstCompile: true, phase: 'format', fetched: 2, file: 'latex.ltx' },
-    'first compile · format · 2 downloaded (latex.ltx)',
+    'the download of the TeX files',
+    { phase: 'tex-files', texFiles: { step: 'download', done: 5, total: 11 } },
+    'downloading the TeX files 45%',
+  ],
+  [
+    'an install by another process',
+    { phase: 'tex-files', texFiles: { step: 'waiting', done: 0, total: 0 } },
+    'waiting for the TeX files',
   ],
   ['a TeX pass', { phase: 'tex', pass: 1 }, 'TeX pass 1'],
   [

@@ -82,7 +82,7 @@ function start(file: string, actor: Actor = 'agent', silent = false): string {
     return waits.job.id;
   }
   const [root, rel] = file.split('/');
-  const progress = { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 };
+  const progress = { phase: null, pass: 0 };
   const job: JobInfo = {
     id: `j${++lastId}`,
     kind: 'compile',

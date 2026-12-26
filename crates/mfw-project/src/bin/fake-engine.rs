@@ -14,10 +14,10 @@
 //! `{"sleep_ms": n}`; `{"hang": "pipes-open"}` or `{"hang": "pipes-closed"}`;
 //! `{"spawn_holder": true}` (a grandchild holding stdout and stderr, whose
 //! pid is printed as `holder <pid>`); `{"spam": s}` (`s` on stdout
-//! nonstop until killed); `{"abort": true}`. In `path`, `{outdir}`, `{out}`, `{log}` and `{cwd}` stand for the
-//! `--outdir`, `--out` and `--log` arguments and the working directory; relative
-//! `copy` files resolve against the script's folder. A run with no `exit`
-//! step exits 0.
+//! nonstop until killed); `{"abort": true}`. In `path`, `{outdir}`, `{out}`,
+//! `{log}`, `{dir}` and `{cwd}` stand for the `--outdir`, `--out`, `--log` and
+//! `--dir` arguments and the working directory; relative `copy` files resolve
+//! against the script's folder. A run with no `exit` step exits 0.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -180,6 +180,7 @@ fn write(arg: &Value, argv: &[String], base: &Path, partial: bool) -> Result<(),
         ("{outdir}", "--outdir"),
         ("{out}", "--out"),
         ("{log}", "--log"),
+        ("{dir}", "--dir"),
     ] {
         if path.contains(name) {
             let v = flag(argv, f).ok_or_else(|| format!("{name} without {f}"))?;

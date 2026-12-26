@@ -243,7 +243,7 @@ fn fixture_papers() {
     let cache = env_path("MFW_CACHE_DIR").unwrap_or_else(|| data.join("cache"));
     let cx = Service::new(ServiceConfig {
         dirs: Dirs::new(&data, &cache),
-        engine: EngineCfg::from_env(),
+        engine: EngineCfg::from_env(dirs::data_local_dir()),
         private: Some("it is a test's".to_owned()),
         log: mfw_service::log::LogSink::Memory,
     });
@@ -395,7 +395,13 @@ fn export_to(
 ) -> Result<BundleExported, String> {
     let export = Export::Bundle(bundle_dest(dest, profile));
     let cancel = CancelToken::default();
-    let (exported, _) = export.run(&cx.project(id)?, cx.engine(), path(rel), &cancel)?;
+    let (exported, _) = export.run(
+        &cx.project(id)?,
+        cx.engine(),
+        path(rel),
+        &cancel,
+        &mut |_| {},
+    )?;
     Ok(exported)
 }
 

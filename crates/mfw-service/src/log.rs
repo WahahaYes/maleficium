@@ -14,16 +14,18 @@ use mfw_project::Dirs;
 use mfw_project::RootId;
 use mfw_project::engine::FAILED;
 use mfw_project::fs::Rel;
+use mfw_project::proc::CancelToken;
+use mfw_project::tex::{Install, TexStep};
 use mfw_project::watch::{WatchChange, WatchEvent};
 use mfw_structure::{Diagnostic, Finding, MissingDependency, Severity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
-use crate::Actor;
 use crate::api::{LogTailParams, Request, Response};
 use crate::compile::{CompileFailure, CompileOutcome, JobOutcome, JobStatus};
 use crate::session::{Bus, SessionEvent};
+use crate::{Actor, Service};
 
 /// How many entries a session holds, the newest.
 const HELD: usize = 1000;
@@ -153,6 +155,9 @@ pub enum SessionWhat {
         name: String,
     },
     Updated,
+    TexInstalling,
+    /// Or not: the message says that it was cancelled, or `error` why it failed.
+    TexInstalled,
     WatchUnavailable {
         reason: String,
     },
@@ -323,6 +328,11 @@ impl LogKind {
                     SessionWhat::AgentConnected { name } => format!("Agent connected: {name}"),
                     SessionWhat::AgentLeft { name } => format!("Agent left: {name}"),
                     SessionWhat::Updated => "Maleficium was updated".to_owned(),
+                    SessionWhat::TexInstalling => "Downloading the TeX files".to_owned(),
+                    SessionWhat::TexInstalled => {
+                        let tried = "Install of the TeX files".to_owned();
+                        return ("Installed the TeX files".to_owned(), tried);
+                    }
                     SessionWhat::WatchUnavailable { reason } => {
                         format!("Changes on disk are not noticed: {reason}")
                     }
@@ -608,6 +618,43 @@ impl LogEntry {
                 .warn(),
             JobStatus::Success => Self::new(actor, root, kind),
         }
+    }
+}
+
+/// Logs the install that a run of `actor` in `root` does first, as
+/// [`mfw_project::tex::ensure`] tells of it: its start and its end. The process
+/// that does the install logs it, not one that waits for it.
+pub(crate) fn install(
+    cx: &Service,
+    actor: Actor,
+    root: RootId,
+    cancel: &CancelToken,
+) -> impl FnMut(&Install<'_>) {
+    let mut began = false;
+    move |install| {
+        let kind = |what| LogKind::Session { what };
+        let new = |what| LogEntry::new(actor, Some(root), kind(what));
+        let entry = match install {
+            Install::At(at) if !began && at.step != TexStep::Waiting => {
+                began = true;
+                new(SessionWhat::TexInstalling)
+            }
+            Install::At(_) => return,
+            Install::Ended(Ok(())) if began => new(SessionWhat::TexInstalled),
+            Install::Ended(Err(_)) if began && cancel.is_cancelled() => {
+                let entry = new(SessionWhat::TexInstalled);
+                LogEntry {
+                    message: format!("{} cancelled", entry.kind.said().1),
+                    ..entry
+                }
+            }
+            Install::Ended(Err(why)) if !cancel.is_cancelled() => {
+                let kind = kind(SessionWhat::TexInstalled);
+                LogEntry::failed(actor, Some(root), kind, why.clone())
+            }
+            Install::Ended(_) => return,
+        };
+        cx.log().add(entry);
     }
 }
 

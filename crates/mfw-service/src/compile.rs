@@ -20,11 +20,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use mfw_structure::{
-    CompileLine, CompilePhase, CompileStream, Diagnostic, FetchOutcome, Finding, LineSignal,
-    MissingDependency, Severity,
+    CompileLine, CompilePhase, CompileStream, Diagnostic, Finding, LineSignal, MissingDependency,
+    Severity,
 };
 
-use crate::log::{CompileWhat, LogEntry, LogKind};
+use crate::log::{self, CompileWhat, LogEntry, LogKind};
 use crate::session::{Bus, JobKind, SessionEvent};
 use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Paper};
@@ -32,6 +32,7 @@ use mfw_project::engine::{self, Ending, failure_text};
 use mfw_project::outputs::{self, MainOutputs, OutputStamp};
 use mfw_project::proc::CancelToken;
 use mfw_project::structure::{self, Diagnostics};
+use mfw_project::tex::{self, Install, TexFiles, TexInstall};
 use mfw_project::{Project, RootId};
 
 /// The longest a [`poll`] waits for a running job to finish.
@@ -60,6 +61,8 @@ pub enum JobStatus {
 pub enum CompileFailure {
     SpawnFailed,
     EngineError,
+    /// The TeX files were not installed.
+    TexFiles,
     /// The engine could not get a dependency; the outcome's `missing` says which.
     MissingDependency,
     /// The run was cancelled or superseded before it finished.
@@ -75,8 +78,7 @@ pub struct CompileOutcome {
     pub failure: Option<CompileFailure>,
     /// The failure (or cancel) in a sentence; empty on success.
     pub message: String,
-    /// The dependency the run lacked, when that is why it failed (or the
-    /// bundle changed under a clean run).
+    /// The dependency the run lacked, when that is why it failed.
     pub missing: Option<MissingDependency>,
     /// The structure and widget diagnostics read after the compile: the first
     /// 100, errors before warnings when there are more.
@@ -191,7 +193,8 @@ pub struct JobRecord {
 ///
 /// The lines are no part of it. Each comes once, as a [`SessionEvent::JobLine`],
 /// and a client has those printed since it subscribed. An event for the progress
-/// comes only with a line that tells of a phase or a download.
+/// comes only with a line that tells of a phase, or from the install of the TeX
+/// files.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct JobInfo {
@@ -227,13 +230,11 @@ pub enum JobState {
     },
 }
 
-/// How far a job got: the latest phase its lines signalled, and the TeX
-/// support files it downloaded on the way.
+/// How far a job got: the latest phase its lines signalled, or the install of
+/// the TeX files before it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
-    /// Nothing was cached: it downloads the TeX support files.
-    pub first_compile: bool,
     /// `None` until the engine reports a phase.
     pub phase: Option<CompilePhase>,
     /// What the phase is about (a rerun's reason, a tool or file name).
@@ -242,40 +243,24 @@ pub struct Progress {
     pub detail: Option<String>,
     /// TeX passes so far.
     pub pass: u32,
-    /// Files downloaded so far, and the latest one.
-    pub fetched: u32,
+    /// Where the install is, in the phase `tex-files`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub file: Option<String>,
-    /// Downloads that failed so far.
-    pub fetch_failed: u32,
+    pub tex_files: Option<TexFiles>,
 }
 
 impl Progress {
     /// Fold one line's signal in.
     fn note(&mut self, signal: &LineSignal) {
-        match signal {
-            LineSignal::Phase {
-                phase: CompilePhase::FirstCompile,
-                ..
-            } => self.first_compile = true,
-            LineSignal::Phase { phase, detail } => {
-                self.phase = Some(*phase);
-                self.detail = detail.clone();
-                self.pass += u32::from(*phase == CompilePhase::Tex);
-            }
-            LineSignal::Fetch {
-                outcome: FetchOutcome::Fetched,
-                file,
-            } => {
-                self.fetched += 1;
-                self.file = Some(file.clone());
-            }
-            LineSignal::Fetch {
-                outcome: FetchOutcome::Failed,
-                ..
-            } => self.fetch_failed += 1,
-        }
+        self.phase = Some(signal.phase);
+        self.detail = signal.detail.clone();
+        self.pass += u32::from(signal.phase == CompilePhase::Tex);
+    }
+
+    /// The install before the job's own run is at `at`, or over.
+    fn install(&mut self, at: Option<TexFiles>) {
+        self.phase = at.map(|_| CompilePhase::TexFiles);
+        self.tex_files = at;
     }
 }
 
@@ -290,10 +275,13 @@ pub struct JobStarted {
     pub main_rel: Utf8UnixPathBuf,
     pub joined: bool,
     /// The prechecks' findings, which inform and never block. None does not
-    /// mean nothing is missing: packages are checked only once a compile has
-    /// cached the package list, and a failed check reports nothing. An export
-    /// has none.
+    /// mean nothing is missing: packages are checked only once the TeX files
+    /// are installed, and a failed check reports nothing. An export has none.
     pub prechecks: Vec<Finding>,
+    /// The TeX files are not on this computer: the job installs them first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tex_install: Option<TexInstall>,
     /// Files of the project whose unsaved text, in any client, differs from
     /// the disk the job reads.
     #[ts(as = "Vec<String>")]
@@ -492,6 +480,14 @@ impl Registry {
         });
         if let Some(signal) = &line.signal {
             tracked.progress.note(signal);
+            self.tell(id, bus);
+        }
+    }
+
+    /// The install before the run of `id` is at `at`, or over.
+    fn install(&mut self, id: &str, at: Option<TexFiles>, bus: &Bus) {
+        if let Some(tracked) = self.jobs.get_mut(id) {
+            tracked.progress.install(at);
             self.tell(id, bus);
         }
     }
@@ -723,7 +719,7 @@ fn sequence(
         ),
         Ok(()) => {}
     }
-    match diagnostics(p, main_rel) {
+    match diagnostics(cx, p, main_rel) {
         Ok(d) => (outcome.diagnostics, outcome.truncated) = (d.diagnostics, d.truncated),
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }
@@ -735,8 +731,12 @@ fn sequence(
 /// the first [`MAX_DIAGNOSTICS`], errors before warnings when there are more, and
 /// the rest counted in `truncated`. A paper that does not
 /// read ([`widgets::read`]) is one error, on the main file's first line.
-pub(crate) fn diagnostics(p: &Project, main_rel: &Utf8UnixPath) -> Result<Diagnostics, String> {
-    let mut d = structure::diagnostics(p, main_rel)?;
+pub(crate) fn diagnostics(
+    cx: &Service,
+    p: &Project,
+    main_rel: &Utf8UnixPath,
+) -> Result<Diagnostics, String> {
+    let mut d = structure::diagnostics(p, main_rel, &cx.engine().tex)?;
     let o = outputs::outputs_of(p, main_rel)?;
     if d.compiled && o.outdir.join(&o.pdf_name).is_file() {
         match widgets::read(p, main_rel) {
@@ -854,7 +854,7 @@ pub(crate) fn start(
     }
     let main = mfw_project::fs::rel_to(p.root(), &abs)?;
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
-    let prechecks = structure::precompile_checks(p, &main).unwrap_or_default();
+    let prechecks = structure::precompile_checks(p, &main, &cx.engine().tex).unwrap_or_default();
     let new = Job {
         id: cx.jobs().next_id(),
         slot: SlotKey::Compile(out.main()),
@@ -871,6 +871,7 @@ pub(crate) fn start(
         main_rel: main,
         joined,
         prechecks,
+        tex_install: tex::to_install(&cx.engine().tex),
         unsaved: mfw_project::unsaved::files(p),
     })
 }
@@ -903,6 +904,7 @@ pub(crate) fn start_export(
         main_rel: main_rel.to_owned(),
         joined,
         prechecks: Vec::new(),
+        tex_install: tex::to_install(&cx.engine().tex),
         unsaved: mfw_project::unsaved::files(p),
     })
 }
@@ -967,7 +969,8 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     Ok((id, false))
 }
 
-/// Run one job to its outcome, streaming its lines to `on_line`.
+/// Run one job to its outcome, streaming its lines to `on_line`. It installs
+/// the TeX files first when they are not there.
 fn run_task(cx: &Service, job: &Job, on_line: &mut dyn FnMut(&CompileLine)) -> JobOutcome {
     let Job {
         cancel,
@@ -978,15 +981,28 @@ fn run_task(cx: &Service, job: &Job, on_line: &mut dyn FnMut(&CompileLine)) -> J
     } = job;
     // Held to the end, though the session may close the project meanwhile.
     let p = cx.project(*root);
+    let mut logged = log::install(cx, job.actor, *root, cancel);
+    let on_install = &mut |install: Install<'_>| {
+        logged(&install);
+        let at = match install {
+            Install::At(at) => Some(at),
+            Install::Ended(_) => None,
+        };
+        cx.jobs().reg().install(&job.id, at, cx.bus());
+    };
     match task {
         Task::Compile(out) => JobOutcome::Compile(match p {
-            Ok(p) => locked(cx, &p, main, out, cancel, on_line),
+            Ok(p) => match tex::ensure(cx.engine(), cancel, on_install) {
+                Ok(()) => locked(cx, &p, main, out, cancel, on_line),
+                Err(_) if cancel.is_cancelled() => CompileOutcome::cancelled(),
+                Err(e) => CompileOutcome::failed(CompileFailure::TexFiles, e),
+            },
             Err(e) => CompileOutcome::failed(CompileFailure::SpawnFailed, e),
         }),
         Task::Export(export) => {
             let r = p.and_then(|p| {
                 let main = &structure::main_of(&p, main)?;
-                let (mut b, written) = export.run(&p, cx.engine(), main, cancel)?;
+                let (mut b, written) = export.run(&p, cx.engine(), main, cancel, on_install)?;
                 if outdated(cx, &p, main, written) {
                     let kind = BundleWarningKind::EarlierCompile;
                     let message = format!("the compiled PDF behind this page is older than the last compile of {main}: the text is from the source as it is now, and the rest may not match it");
@@ -1215,7 +1231,7 @@ pub(crate) fn output_info(
             .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
             .transpose()?,
         stamp,
-        diagnostics: diagnostics(p, main_rel)?,
+        diagnostics: diagnostics(cx, p, main_rel)?,
         last,
         log: log_lines
             .filter(|_| outputs::log_file(&o.outdir, &o.main_file).is_file())
@@ -1247,39 +1263,25 @@ mod tests {
     }
 
     #[test]
-    fn progress_follows_the_phase_and_counts_passes_and_downloads() {
+    fn progress_follows_the_phase_and_counts_passes() {
         let mut p = Progress::default();
-        for line in [
-            "note: downloading article.cls",
-            "note: downloading size10.clo",
-            "warning: failed to download \"x.sty\"; please check your network connection",
-            "note: Running TeX ...",
-            "plain text with no signal",
+        for (line, phase, detail, pass) in [
+            ("note: Running TeX ...", CompilePhase::Tex, None, 1),
+            ("plain text with no signal", CompilePhase::Tex, None, 1),
+            (
+                "note: Running BibTeX on main.aux ...",
+                CompilePhase::Bibliography,
+                Some("bibtex"),
+                1,
+            ),
+            ("note: Running TeX ...", CompilePhase::Tex, None, 2),
         ] {
             if let Some(signal) = mfw_structure::line_signal(line) {
                 p.note(&signal);
             }
+            let at = (p.phase, p.detail.as_deref(), p.pass);
+            assert_eq!(at, (Some(phase), detail, pass), "{line}");
         }
-        assert_eq!((p.fetched, p.fetch_failed), (2, 1));
-        assert_eq!(p.file.as_deref(), Some("size10.clo"));
-        let mut phase = |phase, detail: Option<&str>| {
-            let detail = detail.map(str::to_owned);
-            p.note(&LineSignal::Phase { phase, detail });
-            (p.first_compile, p.phase, p.detail.clone(), p.pass)
-        };
-        let tex = Some(CompilePhase::Tex);
-        assert_eq!(
-            phase(CompilePhase::FirstCompile, None),
-            (true, tex, None, 1)
-        );
-        let bibtex = (
-            true,
-            Some(CompilePhase::Bibliography),
-            Some("bibtex".to_owned()),
-            1,
-        );
-        assert_eq!(phase(CompilePhase::Bibliography, Some("bibtex")), bibtex);
-        assert_eq!(phase(CompilePhase::Tex, None), (true, tex, None, 2));
     }
 
     #[test]
@@ -1655,6 +1657,114 @@ mod tests {
         assert_eq!(cancel(cx, &job).unwrap_err(), "nothing to cancel");
     }
 
+    /// A session whose TeX folder is not there yet, and the engine's runs
+    /// `script` that install it, played beside it.
+    fn without_tex(name: &str, script: &[&str]) -> Service {
+        let beside = crate::testing::folder(&format!("tex-{name}"));
+        std::fs::write(beside.join("fake-engine.jsonl"), script.join("\n")).unwrap();
+        let mut config = ServiceConfig::scratch();
+        config.engine.tex = beside.join("tex");
+        Service::new(config)
+    }
+
+    const INSTALLS: &str = r#"{"tex": [{"out": "progress waiting 0 0"}, {"out": "progress download 5 10"}, {"sleep_ms": 1000}, {"write": {"path": "{dir}/article.cls", "text": ""}}]}"#;
+    const STUCK: &str = r#"{"tex": [{"out": "progress download 5 10"}, {"hang": "pipes-open"}]}"#;
+    const NO_ROOM: &str =
+        r#"{"tex": [{"err": "error: there is no room for the TeX files"}, {"exit": 1}]}"#;
+    const WRITES: &str =
+        r#"{"compile": [{"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;
+
+    /// What the session's log says of its TeX files.
+    fn told_of_tex(cx: &Service) -> Vec<String> {
+        let all = cx
+            .log()
+            .tail(&serde_json::from_value(serde_json::json!({})).unwrap());
+        let of_tex = |e: &LogEntry| {
+            let what = [
+                log::SessionWhat::TexInstalling,
+                log::SessionWhat::TexInstalled,
+            ];
+            matches!(&e.kind, LogKind::Session { what: w } if what.contains(w))
+        };
+        all.into_iter().filter(of_tex).map(|e| e.message).collect()
+    }
+
+    /// Polls `job` until its install downloads.
+    fn downloading(cx: &Service, job: &str) -> JobRecord {
+        let at = poll_until(cx, job, |r| {
+            r.progress.tex_files.is_some_and(|t| t.done > 0)
+        });
+        assert_eq!(at.status(), None, "{at:?}");
+        at
+    }
+
+    #[test]
+    fn a_first_compile_installs_the_tex_files_then_compiles() {
+        let cx = &without_tex("first", &[INSTALLS]);
+        let id = scripted(cx, "first-compile", WRITES);
+        let started = run(cx, id);
+        let install = started.tex_install.expect("the folder is not there");
+        assert!(install.download_bytes > 0 && install.installed_bytes > 0);
+        let progress = downloading(cx, &started.job).progress;
+        assert_eq!(
+            serde_json::to_value(&progress).unwrap(),
+            serde_json::json!({
+                "phase": "tex-files",
+                "pass": 0,
+                "texFiles": {"step": "download", "done": 5, "total": 10},
+            })
+        );
+        let ended = poll_until(cx, &started.job, |_| false);
+        assert_eq!(ended.progress.tex_files, None);
+        assert_eq!(ended.status(), Some(JobStatus::Success), "{ended:?}");
+        assert_eq!(told_of_tex(cx).len(), 2, "{:?}", told_of_tex(cx));
+
+        let next = run(cx, id);
+        assert_eq!(next.tex_install, None);
+        let ended = poll_until(cx, &next.job, |_| false);
+        assert_eq!(ended.status(), Some(JobStatus::Success), "{ended:?}");
+        assert_eq!(told_of_tex(cx).len(), 2);
+    }
+
+    #[test]
+    fn a_cancelled_or_failed_install_ends_the_compile_and_the_next_one_installs() {
+        let cx = &without_tex("again", &[STUCK, NO_ROOM, INSTALLS]);
+        let id = scripted(cx, "install-again", WRITES);
+        let job = run(cx, id).job;
+        downloading(cx, &job);
+        cancel(cx, &job).unwrap();
+        let ended = poll_until(cx, &job, |_| false).compiled();
+        assert_eq!(ended, CompileOutcome::cancelled());
+
+        let ended = compile(cx, id).compiled();
+        let why = "there is no room for the TeX files".to_owned();
+        assert_eq!(ended, CompileOutcome::failed(CompileFailure::TexFiles, why));
+
+        let ended = compile(cx, id).compiled();
+        assert_eq!(ended.status, JobStatus::Success, "{ended:?}");
+        let told = told_of_tex(cx);
+        assert_eq!(told.len(), 5, "{told:?}");
+        assert!(told[1].ends_with("cancelled"), "{told:?}");
+        assert!(
+            told[2].ends_with("there is no room for the TeX files"),
+            "{told:?}"
+        );
+    }
+
+    #[test]
+    fn two_projects_that_compile_at_once_both_install_first() {
+        let cx = &without_tex("both", &[INSTALLS]);
+        let jobs = ["one", "two"].map(|name| {
+            let id = scripted(cx, &format!("both-{name}"), WRITES);
+            run(cx, id)
+        });
+        for started in jobs {
+            assert!(started.tex_install.is_some());
+            let ended = poll_until(cx, &started.job, |_| false);
+            assert_eq!(ended.status(), Some(JobStatus::Success), "{ended:?}");
+        }
+    }
+
     /// Holds the outputs flock of `main.tex` of `id`, as a compile in
     /// another process would, until the file drops.
     fn hold_lock(cx: &Service, id: RootId) -> std::fs::File {
@@ -1670,17 +1780,12 @@ mod tests {
     /// the last start that joined it.
     #[test]
     fn prechecks_see_the_files_as_just_written() {
+        // The TeX files have no maleficium-interactive.sty.
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "just-written", r#"{"compile": [{"exit": 0}]}"#);
         let root = cx.project(id).unwrap().root().to_owned();
         let text = "\\usepackage{maleficium-interactive}";
         std::fs::write(root.join("main.tex"), text).unwrap();
-        // The listing of a bundle without the package.
-        let cache = mfw_project::engine::cache_dir(cx.dirs());
-        let listing = cache.file_name().unwrap().to_str().unwrap();
-        let data = cache.join("bundles/data");
-        std::fs::create_dir_all(&data).unwrap();
-        std::fs::write(data.join(format!("{listing}.index")), "article.cls 0 1\n").unwrap();
 
         let by = &cx.attach(ClientKind::Window, "test");
         let call = |op: &str, mut params: serde_json::Value| {

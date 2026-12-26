@@ -3,11 +3,8 @@
 //!
 //! The child runs under a timeout and dies when the caller's cancel token
 //! fires, and a crash or hang costs the caller its article, never the editor.
-//! The engine resolves every TeX file from the pinned bundle in the app-owned
-//! cache, the one the compile filled. A conversion never fetches, so the child
-//! always runs cached-only (`-C` and `MALEFICIUM_CACHED_ONLY=1`). Its stderr
-//! is noisy and is only kept for the failure message; the conversion log is
-//! `--log`.
+//! It reads the TeX files of a compile ([`tex::ensure`]). Its stderr is noisy
+//! and is only kept for the failure message; the conversion log is `--log`.
 //!
 //! Format dumps: the packaged engine finds `resources/dumps` in the app's
 //! resource directory itself (`engine/src/session.rs`, `resource_dir`;
@@ -22,19 +19,19 @@ use std::time::Duration;
 
 use crate::engine::EngineCfg;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
+use crate::tex::{self, Install};
 
 /// How long one conversion may run before it is killed.
 const TIMEOUT_SECS: u64 = 300;
 
 const OUT: &str = "article.html";
 const LOG: &str = "convert.log";
+/// The folder the engine works in.
+const SCRATCH: &str = "scratch";
 
 /// One conversion.
 pub struct ConvertSpec<'a> {
     pub engine: &'a EngineCfg,
-    /// The engine's cache, made if it is not there.
-    pub cache: &'a Path,
-    pub bundle_url: &'a str,
     /// The folder of latexml bindings the engine reads beside its own.
     pub binding_dir: &'a Path,
     /// The main file, by its canonical path.
@@ -52,30 +49,38 @@ pub struct Conversion {
     pub log: String,
 }
 
-/// Convert `spec.input`; `cancel` stops it.
-pub fn run(spec: &ConvertSpec, cancel: &CancelToken) -> Conversion {
-    run_within(spec, Duration::from_secs(TIMEOUT_SECS), cancel)
+/// Convert `spec.input`, installing the TeX files first when they are not
+/// there and telling `on` of it; `cancel` stops either.
+pub fn run(
+    spec: &ConvertSpec,
+    cancel: &CancelToken,
+    on: &mut dyn FnMut(Install<'_>),
+) -> Conversion {
+    match tex::ensure(spec.engine, cancel, on) {
+        Ok(()) => run_within(spec, Duration::from_secs(TIMEOUT_SECS), cancel),
+        Err(why) => failed(why),
+    }
 }
 
-/// [`run`], killed after `deadline`.
-fn run_within(spec: &ConvertSpec, deadline: Duration, cancel: &CancelToken) -> Conversion {
-    let failed = |why: String| Conversion {
+fn failed(why: String) -> Conversion {
+    Conversion {
         html: Err(why),
         log: String::new(),
-    };
+    }
+}
+
+/// The conversion alone, killed after `deadline`.
+fn run_within(spec: &ConvertSpec, deadline: Duration, cancel: &CancelToken) -> Conversion {
     let exe = match spec.engine.require_exe() {
         Ok(p) => p,
         Err(e) => return failed(e),
     };
-    if let Err(e) = std::fs::create_dir_all(spec.cache) {
-        return failed(format!("engine cache unreachable: {e}"));
-    }
     let mut reason = None;
     let ended = proc::run(&child(spec, exe), deadline, cancel, &mut |stream, line| {
         if stream == Stream::Stderr
-            && let Some(why) = line.strip_prefix("error:")
+            && let Some(why) = proc::error_line(line)
         {
-            reason = Some(why.trim().to_string());
+            reason = Some(why);
         }
     });
     finish(ended, reason, spec.out)
@@ -93,19 +98,14 @@ fn child(spec: &ConvertSpec, exe: &Path) -> ChildSpec {
         spec.out.join(LOG).into(),
         "--binding-dir".into(),
         spec.binding_dir.into(),
-        "-b".into(),
-        spec.bundle_url.into(),
-        "--cache".into(),
-        spec.cache.into(),
-        "-C".into(),
+        "--tex".into(),
+        (&spec.engine.tex).into(),
+        "--scratch".into(),
+        spec.out.join(SCRATCH).into(),
     ];
     if let Some(d) = &spec.engine.dumps {
         child.args.extend([OsString::from("--dumps"), d.into()]);
     }
-    child.env = vec![
-        ("TECTONIC_CACHE_DIR".into(), spec.cache.into()),
-        ("MALEFICIUM_CACHED_ONLY".into(), "1".into()),
-    ];
     child.precheck = spec.engine.precheck.clone();
     child
 }
@@ -140,8 +140,6 @@ mod tests {
     fn spec<'a>(engine: &'a EngineCfg, input: &'a Path, out: &'a Path) -> ConvertSpec<'a> {
         ConvertSpec {
             engine,
-            cache: Path::new("/c"),
-            bundle_url: "https://example.org/b.tar",
             binding_dir: Path::new("/b"),
             input,
             out,
@@ -149,11 +147,12 @@ mod tests {
     }
 
     #[test]
-    fn the_run_is_cached_only_with_its_own_log_and_the_given_bundle() {
+    fn the_run_writes_only_in_its_folder_and_reads_the_given_ones() {
         let exe = Path::new("/e/maleficium-engine");
         let main = Path::new("/p/paper/main.tex");
         let cfg = EngineCfg {
             dumps: Some(PathBuf::from("/d")),
+            tex: PathBuf::from("/t"),
             ..Default::default()
         };
         let run = child(&spec(&cfg, main, Path::new("/w")), exe);
@@ -169,17 +168,12 @@ mod tests {
             Path::new("/w").join("convert.log").as_os_str()
         );
         assert_eq!(after("--binding-dir"), "/b");
-        assert_eq!(after("-b"), "https://example.org/b.tar");
-        assert_eq!(after("--cache"), "/c");
-        assert_eq!(after("--dumps"), "/d");
-        assert!(run.args.iter().any(|a| a == "-C"));
+        assert_eq!(after("--tex"), "/t");
         assert_eq!(
-            run.env,
-            [
-                ("TECTONIC_CACHE_DIR".into(), "/c".into()),
-                ("MALEFICIUM_CACHED_ONLY".into(), "1".into())
-            ]
+            after("--scratch"),
+            Path::new("/w").join("scratch").as_os_str()
         );
+        assert_eq!(after("--dumps"), "/d");
         assert_eq!(run.cwd, Path::new("/p/paper"));
         let bare = child(&spec(&EngineCfg::default(), main, Path::new("/w")), exe);
         assert!(!bare.args.iter().any(|a| a == "--dumps"));
@@ -193,12 +187,8 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(paper.join("fake-engine.jsonl"), script).unwrap();
         let engine = crate::testing::fake_engine_cfg();
-        let (main, cache) = (paper.join("main.tex"), paper.join("cache"));
-        let spec = ConvertSpec {
-            cache: &cache,
-            ..spec(&engine, &main, &out)
-        };
-        run_within(&spec, deadline, &CancelToken::new())
+        let main = paper.join("main.tex");
+        run_within(&spec(&engine, &main, &out), deadline, &CancelToken::new())
     }
 
     #[test]

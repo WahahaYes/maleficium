@@ -101,14 +101,8 @@ patterns! {
     /// (1) `Reference` or `Citation`, (2) its key, (3) the input line,
     /// (4) the label.
     TEX_WARNING = r"LaTeX Warning: (?:(Reference|Citation) [`']([^']+)' on page \S+ undefined on input line (\d+)|Label `([^']+)' multiply defined)";
-    /// The engine starting a download: (1) the file.
-    DOWNLOADING = r"^note: downloading (\S.*)$";
-    /// A failed download: (1) the file.
-    FETCH_FAILED = r#"failed to download "([^"]+)"; please check your network connection"#;
     /// LaTeX's missing file error: (1) the file.
     FILE_NOT_FOUND = r"LaTeX Error: File `([^']+)' not found";
-    /// The engine failing to open an input file: (1) the file.
-    INPUT_UNOPENED = r#"^error: failed to open input file "([^"]+)""#;
     /// TeX's miss of a font's metrics: `Font \x=cmr17 not loadable: Metric
     /// (TFM) file not found`, or XeTeX's `... file or installed font not found`,
     /// with an optional `at 17.28pt`/`scaled 1200`. (1) the bare TFM name; a

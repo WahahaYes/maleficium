@@ -11,9 +11,10 @@ use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
-use crate::{Dirs, Project, engine, fs, live, outputs};
+use crate::{Project, fs, live, outputs, tex};
 use mfw_structure::graph::GraphEdge;
 use mfw_structure::graph::{Document, join_rel};
 use mfw_structure::{self as ms, ProjectIndex, Source};
@@ -368,12 +369,15 @@ fn font_families() -> Option<HashSet<String>> {
 /// Dependency checks over the whole document before compiling: every
 /// package or class neither the project nor the bundle provides, biblatex
 /// needing biber, shell escape, and fontspec fonts this machine lacks. A
-/// package is checked once a compile has cached the bundle index, a font
-/// where fontconfig lists the fonts. A file with no unsaved text over it is read
-/// as it is on disk now: a watcher tells of a write only a moment later.
-pub fn precompile_checks(p: &Project, main_rel: &Utf8UnixPath) -> Result<Vec<ms::Finding>, String> {
+/// package is checked once the TeX files are in `tex`, a font where fontconfig
+/// lists the fonts. A file with no unsaved text over it is read as it is on
+/// disk now: a watcher tells of a write only a moment later.
+pub fn precompile_checks(
+    p: &Project,
+    main_rel: &Utf8UnixPath,
+    tex: &Path,
+) -> Result<Vec<ms::Finding>, String> {
     let main = main_of(p, main_rel)?;
-    let bundle = engine::bundle_files(&engine::cache_dir(&p.dirs));
     live::walk_again(p);
     Ok(live::with(p, |l| {
         let ix = &l.index;
@@ -381,7 +385,6 @@ pub fn precompile_checks(p: &Project, main_rel: &Utf8UnixPath) -> Result<Vec<ms:
         let files: Vec<(String, &ms::Symbols)> = doc_symbols(&doc, ix)
             .map(|(r, s)| (r.to_string(), s))
             .collect();
-        let in_bundle = |f: &str| bundle.as_ref().is_some_and(|b| b.contains(f));
         let in_project = |f: &str| {
             !f.contains('/') && join_rel(&doc.main_dir, f).is_some_and(|r| ix.get(&r).is_some())
         };
@@ -393,9 +396,7 @@ pub fn precompile_checks(p: &Project, main_rel: &Utf8UnixPath) -> Result<Vec<ms:
                 .is_some_and(|fs| fs.contains(&f.to_lowercase()))
         };
         let env = ms::CheckEnv {
-            in_bundle: bundle
-                .is_some()
-                .then_some(&in_bundle as &dyn Fn(&str) -> bool),
+            in_bundle: &|f| !tex::lacks(tex, f),
             in_project: &in_project,
             font_installed: families
                 .is_some()
@@ -405,12 +406,16 @@ pub fn precompile_checks(p: &Project, main_rel: &Utf8UnixPath) -> Result<Vec<ms:
     }))
 }
 
-/// What the last compile reported: its last engine run's console (an earlier
-/// run it retried is not the document's problem) and TeX's transcript. Before
-/// any compile there is no engine log yet, so this returns `compiled: false`
-/// with empty diagnostics instead of failing with a filesystem error.
-/// Returns every one: `truncated` is 0.
-pub fn diagnostics(p: &Project, main_rel: &Utf8UnixPath) -> Result<Diagnostics, String> {
+/// What the last compile reported: the engine's console and TeX's transcript,
+/// and what it lacked beside the files in `tex`. Before any compile there is no
+/// engine log yet, so this returns `compiled: false` with empty diagnostics
+/// instead of failing with a filesystem error. Returns every one: `truncated`
+/// is 0.
+pub fn diagnostics(
+    p: &Project,
+    main_rel: &Utf8UnixPath,
+    tex: &Path,
+) -> Result<Diagnostics, String> {
     let o = outputs::outputs_of(p, main_rel)?;
     let main = fs::rel_to(&p.root, &o.dir.join(&o.main_file))?;
     if !outputs::log_file(&o.outdir, &o.main_file).is_file() {
@@ -425,19 +430,18 @@ pub fn diagnostics(p: &Project, main_rel: &Utf8UnixPath) -> Result<Diagnostics, 
         });
     }
     let log = outputs::engine_log(p, main_rel)?;
-    let last = engine::last_attempt(&log);
-    let tex = outputs::tex_log(p, main_rel)?;
+    let transcript = outputs::tex_log(p, main_rel)?;
     let (root, dir) = (p.root.to_string_lossy(), o.dir.to_string_lossy());
     let is_file = |rel: &Utf8UnixPath| p.root.join(rel.as_str()).is_file();
-    let mut diagnostics = ms::diagnostics(last, &root, &dir, &is_file);
-    diagnostics.extend(tex_log_warnings(p, main_rel, &tex)?);
+    let mut diagnostics = ms::diagnostics(&log, &root, &dir, &is_file);
+    diagnostics.extend(tex_log_warnings(p, main_rel, &transcript)?);
     Ok(Diagnostics {
         source: "disk".into(),
-        revision: ms::revision([("log", log.as_str()), ("tex", tex.as_str())]),
+        revision: ms::revision([("log", log.as_str()), ("tex", transcript.as_str())]),
         main,
         diagnostics,
         truncated: 0,
-        missing: missing_of(&p.dirs, last),
+        missing: missing_of(&log, tex),
         compiled: true,
     })
 }
@@ -495,23 +499,11 @@ fn tex_log_warnings(
     Ok(out)
 }
 
-/// What the compile that wrote `log` lacked: read from its console lines,
-/// else from the cache (an empty log with nothing cached means the compile
-/// stopped before spawning; a drifted digest distrusts a clean run).
-fn missing_of(dirs: &Dirs, log: &str) -> Option<ms::MissingDependency> {
-    use crate::engine::DigestCheck;
-    let cache = engine::cache_dir(dirs);
+/// What the compile that wrote `log` lacked.
+fn missing_of(log: &str, tex: &Path) -> Option<ms::MissingDependency> {
     let lines: Vec<&str> = log.lines().collect();
     let failed = lines.iter().any(|l| l.starts_with("error:"));
-    let in_bundle = |f: &str| engine::bundle_files(&cache).is_none_or(|n| n.contains(f));
-    let reason = match engine::check_digest(&cache) {
-        DigestCheck::Unresolved if lines.is_empty() => Some(ms::MissingReason::CacheEmpty),
-        DigestCheck::Changed(_) => Some(ms::MissingReason::BundleChanged),
-        _ => None,
-    };
-    ms::missing_dependency(&lines, !failed, &in_bundle)
-        .map(ms::offline_reading)
-        .or(reason.map(|reason| ms::MissingDependency { file: None, reason }))
+    ms::missing_dependency(&lines, !failed, &|f| !tex::lacks(tex, f))
 }
 
 #[cfg(test)]
@@ -540,7 +532,7 @@ mod tests {
         for (log, file) in logs.iter().zip(files) {
             std::fs::write(file(&o.outdir, &o.main_file), log).unwrap();
         }
-        let d = diagnostics(p, paper_main()).unwrap();
+        let d = diagnostics(p, paper_main(), &crate::testing::tex_files()).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
         d
     }
@@ -710,16 +702,16 @@ mod tests {
     }
 
     #[test]
-    fn diagnostics_skip_a_run_the_compile_retried() {
-        let (p, _) = &sample("st-retried");
-        let log = "note: using only cached resource files\n\
-             error: main.tex:1: ! LaTeX Error: File `beamer.cls' not found.\n\
-             trying online: fetching beamer.cls\n\
-             note: Running TeX ...\n\
-             note: Writing `main.pdf`";
-        let d = diagnosed(p, &[log]);
-        assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
-        assert_eq!(d.missing, None);
+    fn diagnostics_name_a_support_file_the_tex_files_lack() {
+        let (p, _) = &sample("st-missing");
+        for (file, lacked) in [("nope.cls", true), ("article.cls", false)] {
+            let log = format!("error: main.tex:1: ! LaTeX Error: File `{file}' not found.");
+            let missing = diagnosed(p, &[&log]).missing;
+            assert_eq!(
+                missing.map(|m| m.file == Some(file.into())),
+                lacked.then_some(true)
+            );
+        }
     }
 
     #[test]

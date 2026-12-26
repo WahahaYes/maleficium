@@ -74,7 +74,7 @@ describe('job adapter', () => {
           main: 'main.tex',
           actor: 'user',
           prechecks: [],
-          progress: { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 },
+          progress: { phase: null, pass: 0 },
           state: { type: 'ended', outcome: { kind: 'export', ...exported, message } },
         },
       });
