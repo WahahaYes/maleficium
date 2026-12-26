@@ -1772,7 +1772,8 @@ mod tests {
     /// Two projects that overlap share one main file, and its compiles run in
     /// the order they were asked for, whichever project asks. Each project joins
     /// only its own queued run, whose events carry that project and its path,
-    /// and a cancelled one ends at once.
+    /// and a cancelled one ends at once. However often one compiles, the last
+    /// compile of the other stays.
     #[test]
     fn compiles_of_one_file_take_turns_across_projects() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1816,6 +1817,16 @@ mod tests {
                 );
             }
         }
+
+        let theirs = ask(inner).job;
+        compile_status(cx, &theirs);
+        for _ in 0..=FINISHED_KEPT {
+            compile_status(cx, &ask(outer).job);
+        }
+        let (_, told) = compiles(cx);
+        let mut ended = told.iter().filter(|(root, _)| *root == inner);
+        assert_eq!(ended.next().map(|(_, job)| &job.id), Some(&theirs));
+        assert!(ended.next().is_none(), "only its last");
 
         std::fs::write(dir.join("fake-engine.jsonl"), HANG).unwrap();
         let [running, waiting, last] = [outer, inner, outer].map(|id| ask(id).job);
