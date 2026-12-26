@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::history::ReplaceUndone;
 use crate::watch::OwnWrites;
-use crate::{Project, RootId, fs, history, live};
+use crate::{Project, RootId, fs, history, live, unsaved};
 use mfw_structure::replace::{self, BufferEdit, Planned, ReplaceApplied, ReplacePreview};
 use mfw_structure::search::Query;
 
@@ -90,15 +90,14 @@ pub fn preview(
 
 /// Apply a previewed plan. Files named in `keep_open` are not written: their
 /// new text comes back in `edits` for the caller's open buffers. Refused when
-/// another is one of `unsaved`, the files somebody has unsaved text of. Every
-/// file, written or not, is in the returned history batch.
+/// another client has unsaved text of one of the others. Every file, written or
+/// not, is in the returned history batch.
 pub fn apply(
     p: &Project,
     own: &OwnWrites,
     plans: &Plans,
     token: &str,
     keep_open: &[Utf8UnixPathBuf],
-    unsaved: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceApplied, String> {
     let held = {
         let mut plans = plans.held();
@@ -124,26 +123,28 @@ pub fn apply(
         history::check_keepable(f.file.rel.as_str(), f.after.len())
             .map_err(|e| format!("nothing replaced, the new text of {e}"))?;
     }
-    // The index can lag behind the disk, and holds an unsaved buffer's text.
-    let mut targets = Vec::new();
-    let mut stale = Vec::new();
-    for f in held
-        .files
+    let written = held.files.iter();
+    let written = written.filter(|f| !keep_open.contains(&f.file.rel));
+    let targets: Vec<&Planned> = written.collect();
+    let abs = targets
         .iter()
-        .filter(|f| !keep_open.contains(&f.file.rel))
-    {
-        let abs = fs::resolve_in(p, f.file.rel.as_str())?;
+        .map(|f| fs::resolve_in(p, f.file.rel.as_str()));
+    let abs = abs.collect::<Result<Vec<_>, _>>()?;
+    // Each write refuses this again. Here nothing is written yet.
+    unsaved::spare(p, own.client, &abs).map_err(|e| format!("nothing replaced, {e}"))?;
+    // The index can lag behind the disk, and holds an unsaved buffer's text.
+    let mut stale = Vec::new();
+    for (f, abs) in targets.iter().zip(&abs) {
         let mut disk = Vec::new();
         std::fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(&abs)
+            .open(abs)
             .and_then(|mut file| file.read_to_end(&mut disk))
             .map_err(|e| format!("nothing replaced, cannot write {}: {e}", f.file.rel))?;
-        if disk != f.before.as_bytes() || unsaved.contains(&f.file.rel) {
+        if disk != f.before.as_bytes() {
             stale.push(f.file.rel.to_string());
         }
-        targets.push(f);
     }
     unchanged(&stale)?;
     let prior: Vec<(String, Vec<u8>)> = held
@@ -213,16 +214,14 @@ fn unchanged(stale: &[String]) -> Result<(), String> {
 }
 
 /// Undo a replace: every file of the batch as it was before, on disk or, for
-/// the files in `keep_open`, as `edits` for the caller's open buffers. Another
-/// one of `unsaved`, the files somebody has unsaved text of, is skipped.
+/// the files in `keep_open`, as `edits` for the caller's open buffers.
 pub fn undo(
     p: &Project,
     own: &OwnWrites,
     batch: &str,
     keep_open: &[Utf8UnixPathBuf],
-    unsaved: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceUndone, String> {
-    history::restore_batch(p, own, batch, keep_open, unsaved)
+    history::restore_batch(p, own, batch, keep_open)
 }
 
 #[cfg(test)]
@@ -257,11 +256,11 @@ mod tests {
 
         fn apply(&self, token: &str, open: &[Utf8UnixPathBuf]) -> Result<ReplaceApplied, String> {
             let (p, plans) = (&self.p, &self.plans);
-            apply(p, &self.own, plans, token, open, &[])
+            apply(p, &self.own, plans, token, open)
         }
 
         fn undo(&self, batch: &str, open: &[Utf8UnixPathBuf]) -> Result<ReplaceUndone, String> {
-            undo(&self.p, &self.own, batch, open, &[])
+            undo(&self.p, &self.own, batch, open)
         }
 
         fn read(&self, rel: &str) -> String {
@@ -382,9 +381,9 @@ mod tests {
         refused(&edit, "x outside");
         live::touch(&s.p, &["b.tex"]);
         let b = Utf8UnixPath::new("b.tex");
-        live::overlay(&s.p, b, Some("x unsaved".into())).unwrap();
+        unsaved::lay(&s.p, 0, b, Some("x unsaved".into())).unwrap();
         refused(&|| (), "x outside");
-        live::overlay(&s.p, b, None).unwrap();
+        unsaved::lay(&s.p, 0, b, None).unwrap();
         // So is what comes while the plan's texts go into history, which waits
         // here for its lock: an edit, or a link that leads out of the project.
         #[cfg(unix)]
@@ -452,7 +451,8 @@ mod tests {
     #[test]
     fn open_buffers_come_back_as_edits_and_join_the_batch() {
         let s = &session("rp-open", &[("a.tex", "x on disk"), ("b.tex", "x")]);
-        live::overlay(&s.p, Utf8UnixPath::new("a.tex"), Some("x unsaved".into())).unwrap();
+        let a = Utf8UnixPath::new("a.tex");
+        unsaved::lay(&s.p, 0, a, Some("x unsaved".into())).unwrap();
         let p = s.preview(&q("x"), "y");
         // The same file however the caller spells it.
         let open = [fs::project_path("./a.tex").unwrap()];

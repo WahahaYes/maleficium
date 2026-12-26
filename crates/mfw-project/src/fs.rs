@@ -14,7 +14,7 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 use crate::history::{RecordOutcome, RevisionSkipReason, Store};
 use crate::live::Live;
 use crate::watch::{Changing, OwnWrites};
-use crate::{Dirs, RootId, guard, roots};
+use crate::{Dirs, RootId, Unsaved, guard, roots};
 
 /// Entry kind for directory listings.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -37,33 +37,35 @@ pub(crate) fn is_hidden_name(name: &str) -> bool {
     SUFFIX.iter().any(|s| name.ends_with(s))
 }
 
-/// An open project: its id, its canonical folder, the app's dirs and its live
-/// index. Clones are the same project. Other crates get one from
-/// [`Project::open`] and [`Project::reopen`] alone, so its folder was granted.
+/// An open project: its id, its canonical folder, the app's dirs, its live index
+/// and the session's unsaved texts. Clones are the same project. Other crates get
+/// one from [`Project::open`] and [`Project::reopen`] alone, so its folder was
+/// granted.
 #[derive(Clone)]
 pub struct Project {
     pub(crate) id: RootId,
     pub(crate) root: Arc<Path>,
     pub(crate) dirs: Arc<Dirs>,
     pub(crate) live: Arc<Mutex<Live>>,
+    pub(crate) unsaved: Unsaved,
 }
 
 impl Project {
-    /// The one at the folder `path`.
-    pub fn open(path: &str, dirs: &Dirs) -> Result<Self, String> {
-        Ok(Self::used(guard::canonical_root(path)?, dirs))
+    /// The one at the folder `path`, whose files show the texts of `unsaved`.
+    pub fn open(path: &str, dirs: &Dirs, unsaved: &Unsaved) -> Result<Self, String> {
+        Ok(Self::used(guard::canonical_root(path)?, dirs, unsaved))
     }
 
     /// The one that an earlier [`Project::open`] gave `id`, if its folder still
     /// has that id.
-    pub fn reopen(id: RootId, dirs: &Dirs) -> Result<Self, String> {
-        Ok(Self::used(roots::remembered(id, dirs)?, dirs))
+    pub fn reopen(id: RootId, dirs: &Dirs, unsaved: &Unsaved) -> Result<Self, String> {
+        Ok(Self::used(roots::remembered(id, dirs)?, dirs, unsaved))
     }
 
     /// [`Project::at`], remembered as used now. One that cannot be remembered
     /// opens all the same.
-    fn used(root: PathBuf, dirs: &Dirs) -> Self {
-        let p = Self::at(root, dirs);
+    fn used(root: PathBuf, dirs: &Dirs, unsaved: &Unsaved) -> Self {
+        let p = Self::at(root, dirs, unsaved);
         if let Err(e) = roots::remember(&p, None) {
             eprintln!("project {} is open but not remembered: {e}", p.id);
         }
@@ -71,12 +73,13 @@ impl Project {
     }
 
     /// The one at `root`, a canonical folder. Its index is read on first use.
-    pub(crate) fn at(root: PathBuf, dirs: &Dirs) -> Self {
+    pub(crate) fn at(root: PathBuf, dirs: &Dirs, unsaved: &Unsaved) -> Self {
         Self {
             id: RootId::of(&root),
             root: root.into(),
             dirs: Arc::new(dirs.clone()),
             live: Default::default(),
+            unsaved: unsaved.clone(),
         }
     }
     pub fn id(&self) -> RootId {
@@ -348,7 +351,7 @@ pub fn trash_file(
     let home = trash_home(p);
     std::fs::create_dir_all(&home).map_err(|e| format!("trash home unreachable: {}", e))?;
     let own_rel = rel_to(&p.root, &abs)?;
-    let mut own = own.changing(p);
+    let mut own = own.changing(p, &[&abs])?;
     // The stamp only has to be free: two deletes can share a millisecond.
     let token = (crate::now_ms()..)
         .map(|stamp| trash_name(own_rel.as_str(), stamp))
@@ -451,8 +454,8 @@ pub(crate) fn write_over(
     new: &[u8],
     kept: bool,
 ) -> Result<(), String> {
-    let mut own = own.changing(p);
     let abs = resolve_write(p, rel)?;
+    let mut own = own.changing(p, &[&abs])?;
     let now = read_there(&abs).map_err(|e| format!("cannot read {rel}: {e}"))?;
     if now.as_deref() != Some(new) {
         if now.as_deref() != old {
@@ -545,7 +548,7 @@ pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, S
     if !occupied(&src) {
         return Err(format!("no longer in the trash: {rel}"));
     }
-    let mut own = own.changing(p);
+    let mut own = own.changing(p, &[&guard::resolved(&p.root.join(&rel))])?;
     if let Some(parent) = Path::new(&rel).parent() {
         create_dirs_inside(&p.root, &mut own, parent)?;
     }
@@ -697,7 +700,7 @@ pub fn rename_path(
 ) -> Result<(), String> {
     let from = resolve_own_entry(p, old_rel.as_str())?;
     let to = resolve_entry(p, new_rel.as_str())?;
-    let mut own = own.changing(p);
+    let mut own = own.changing(p, &[&from, &to])?;
     if !respells(&from, &to) {
         check_free(&to, new_rel.as_str())?;
     }
@@ -710,7 +713,8 @@ pub fn rename_path(
 /// Create a project directory in a folder that exists; one already there is fine.
 pub fn make_dir(p: &Project, own: &OwnWrites, rel: &Utf8UnixPath) -> Result<(), String> {
     let abs = resolve_write(p, rel.as_str())?;
-    let mut own = own.changing(p);
+    // A new folder changes no file.
+    let mut own = own.changing(p, &[])?;
     std::fs::create_dir_all(&abs).map_err(|e| format!("mkdir failed: {}", e))?;
     own.mark_settled(&abs);
     Ok(())

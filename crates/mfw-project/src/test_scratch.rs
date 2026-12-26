@@ -114,5 +114,6 @@ pub fn project(name: &str, files: &[(&str, &str)]) -> (crate::Project, PathBuf) 
         std::fs::write(file, text).unwrap();
     }
     let root = dunce::canonicalize(&dir).unwrap();
-    (crate::Project::at(root.clone(), &DIRS), root)
+    let p = crate::Project::at(root.clone(), &DIRS, &Default::default());
+    (p, root)
 }

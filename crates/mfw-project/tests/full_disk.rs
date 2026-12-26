@@ -30,7 +30,12 @@ fn a_failed_write_keeps_the_old_text() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("proj")).unwrap();
     let root = dir.join("proj");
-    let p = &Project::open(&root.to_string_lossy(), &Dirs::under(&dir.join("data"))).unwrap();
+    let p = &Project::open(
+        &root.to_string_lossy(),
+        &Dirs::under(&dir.join("data")),
+        &Default::default(),
+    )
+    .unwrap();
     let own = &OwnWrites::default();
     let plans = &Plans::default();
     let rel = Utf8UnixPath::new;
@@ -77,7 +82,7 @@ fn a_failed_write_keeps_the_old_text() {
         };
         let plan = replace::preview(p, plans, &q, &"y".repeat(2_000), None).unwrap();
         assert_eq!(plan.files.len(), 2);
-        replace::apply(p, own, plans, &plan.token, &[], &[]).unwrap_err()
+        replace::apply(p, own, plans, &plan.token, &[]).unwrap_err()
     };
     let e = replace();
     assert!(

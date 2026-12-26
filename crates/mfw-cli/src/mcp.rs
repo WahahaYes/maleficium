@@ -131,7 +131,7 @@ const GROUPS: &[Group] = &[
             action(
                 "undo",
                 RequestKind::FileUndoTrash,
-                "puts the file of a delete's `token` back and returns its absolute path as `result`. It is refused when a file is already there.",
+                "puts the file of a delete's `token` back and returns its absolute path as `result`. It is refused when a file is already there, and while the user's editor has unsaved text of it.",
             ),
         ],
         annotations: REPLACES,
@@ -282,7 +282,7 @@ const GROUPS: &[Group] = &[
             action(
                 "add_interactive_package",
                 RequestKind::PackageAddInteractive,
-                "writes maleficium-interactive.sty beside the main file and returns its path as `result`. It is refused when the file is already there.",
+                "writes maleficium-interactive.sty beside the main file and returns its path as `result`. It is refused when the file is already there, and while the user's editor has unsaved text of it.",
             ),
         ],
         annotations: Annotations {
