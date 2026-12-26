@@ -55,7 +55,9 @@ function focusEditorAfterEffects(view: EditorView) {
     if (!view.dom.isConnected) return;
     const before = document.activeElement;
     focusEditor(view);
-    if (!view.hasFocus && before instanceof HTMLElement) before.focus();
+    // Not view.hasFocus, which is false in a window behind another.
+    const taken = document.activeElement !== view.contentDOM;
+    if (taken && before instanceof HTMLElement) before.focus();
   });
 }
 
