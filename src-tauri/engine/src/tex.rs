@@ -147,7 +147,10 @@ impl Install {
     /// is about to do it.
     fn sweep(&self) {
         let part = self.part();
-        if part.exists() && self.lock_file().is_ok_and(|lock| lock.try_lock().is_ok()) {
+        if part.exists()
+            && let Ok(lock) = self.lock_file()
+            && lock.try_lock().is_ok()
+        {
             delete_zip(&part);
         }
     }
