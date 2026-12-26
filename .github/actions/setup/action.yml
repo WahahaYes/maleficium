@@ -1,7 +1,7 @@
 # One shared setup for the CI jobs that build or test the app: system
 # libraries, Python, the Rust toolchains and npm. Each job used to copy these
 # steps, drifting apart; the job keeps only what is truly its (the engine
-# fetch, vcpkg on Windows, prek hooks, playwright, the TeX bundle).
+# fetch, vcpkg on Windows, prek hooks, playwright).
 #  - system libraries: apt on Linux, Homebrew on macOS. The app's list lives
 #    in scripts/linux-deps.txt; the engine's, for jobs that build or lint
 #    src-tauri/engine (engine-deps), in scripts/linux-engine-deps.txt and

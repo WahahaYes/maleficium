@@ -19,7 +19,7 @@ The one smoke path for every OS. Only installing is per OS:
 Then the same checks everywhere:
   1. shared_session, on Linux for the .deb and the AppImage: an agent, the app's
      --mcp, starts the app, which ends after the agent; it compiles a page with
-     the bundled engine and looks a line up in it, there and then in the open
+     the bundled engine, the first one after installing the TeX files, and looks a line up in it, there and then in the open
      window's session; the first launch opens the
      welcome project; the app outlives a killed agent, a second launch leaves
      it to the open app, which outlives its window until the agent leaves; a
