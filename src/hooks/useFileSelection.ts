@@ -10,21 +10,11 @@ import { workspace } from '../lib/workspace';
 // workspace is read after every await, never held across one.
 export function useFileSelection({
   refreshRevisionCount,
-  resolveMain,
 }: {
   refreshRevisionCount: (path: string) => Promise<void>;
-  resolveMain: (root: string, rootId: string, opened: string | null) => Promise<string | null>;
 }) {
   // Latest tree selection wins: rapid clicks resolve out of order otherwise.
   const selectTokenRef = useRef(0);
-
-  const resolveMainFor = useCallback(
-    (path: string) => {
-      const { project } = workspace.get();
-      if (project && path.endsWith('.tex')) void resolveMain(project.root, project.rootId, path);
-    },
-    [resolveMain],
-  );
 
   const handleSelect = useCallback(
     async (path: string) => {
@@ -61,7 +51,6 @@ export function useFileSelection({
       if (kept) {
         workspace.activate(path, 'text');
         say('switched ' + path + (kept.dirty ? ' (unsaved changes)' : ''));
-        resolveMainFor(path);
         return;
       }
       say('loading ' + path);
@@ -79,14 +68,13 @@ export function useFileSelection({
         if (stale()) return;
         workspace.openBuffer(path, content);
         say('loaded ' + path);
-        resolveMainFor(path);
       } catch (e) {
         if (stale()) return;
         const failed = 'load failed: ' + errorText(e, 120);
         workspace.setStatus(unsaved ? `${unsaved}; ${failed}` : failed);
       }
     },
-    [refreshRevisionCount, resolveMainFor],
+    [refreshRevisionCount],
   );
   return handleSelect;
 }

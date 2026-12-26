@@ -13,12 +13,22 @@ import { invoke, type Channel } from '@tauri-apps/api/core';
 import { useCompile } from './useCompile';
 import { useMainFile } from './useMainFile';
 import { usePreviewDoc } from './usePreviewDoc';
-import type { Request, SessionEvent } from '../lib/generated/api';
+import { heardMain } from './useSession';
+import { useWorkspace } from './useWorkspace';
+import type { MainResolution, Request, SessionEvent } from '../lib/generated/api';
 import { workspace } from '../lib/workspace';
 
 let channel: Channel<SessionEvent>;
-/** The main file the service resolves, in every project. */
+/** The main file the service has, in every project. */
 let main: string | null;
+let rev = 0;
+/** What the service says of it, which each time is newer. */
+const resolution = (): MainResolution => ({
+  rel: main,
+  source: 'config',
+  candidates: [],
+  rev: ++rev,
+});
 /** How many compiles started, and the newest one's project and file. */
 let jobs = 0;
 let running: { root: string; main: string };
@@ -30,15 +40,13 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
   }
   const { op, params } = (args as { req: Request }).req;
   switch (op) {
-    case 'mainResolve': {
-      const found = main && `/${params.rootId}/${main}`;
-      return { op, result: { main: found, source: 'config', candidates: [] } };
-    }
+    case 'sessionInfo':
+      return { op, result: { projects: [], updated: false } };
     case 'mainSet':
-      choose(params.rootId, params.rel);
-      return { op, result: null };
+      main = params.rel;
+      return { op, result: resolution() };
     case 'compileStart':
-      running = { root: params.rootId, main: params.mainRel! };
+      running = { root: params.rootId, main: params.mainRel ?? main! };
       return {
         op,
         result: { job: `j${++jobs}`, mainRel: running.main, joined: false, prechecks: [] },
@@ -48,10 +56,10 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
 });
 
 const tell = (e: unknown) => channel.onmessage(e as SessionEvent);
-/** `rel` becomes the main file: chosen in the window, or the old one was renamed. */
-function choose(root: string, rel: string) {
+/** `rel` becomes the main file, or it is told again: chosen by anyone, or found. */
+function choose(root: string, rel: string | null) {
   main = rel;
-  tell({ event: 'mainChanged', root, main: rel });
+  tell({ event: 'mainChanged', root, main: resolution() });
 }
 /** A compile of `rel` wrote its pdf. */
 const wrote = (root: string, rel: string) =>
@@ -84,12 +92,12 @@ let hooks: Window;
 let shown: string | null;
 function Host() {
   const mainFile = useMainFile();
-  const compile = useCompile({ ...mainFile, syncOverlays: async () => {} });
-  const doc = usePreviewDoc(
-    workspace.get().project?.rootId ?? null,
-    compile.built,
-    mainFile.mainDoc,
-  );
+  const { project } = useWorkspace((w) => w);
+  const compile = useCompile({
+    mainDoc: mainFile.mainDoc,
+    syncOverlays: async () => {},
+  });
+  const doc = usePreviewDoc(project?.rootId ?? null, compile.built, mainFile.mainDoc);
   useLayoutEffect(() => {
     hooks = { ...mainFile, ...compile };
     shown = doc && `${doc.source.rootId}/${doc.source.mainRel}`;
@@ -112,8 +120,7 @@ const step = (does: () => unknown) =>
 const open = (rootId: string) =>
   step(() => {
     workspace.setProject({ root: `/${rootId}`, rootId, watched: true });
-    hooks.clearMain();
-    void hooks.resolveMain(`/${rootId}`, rootId, null);
+    heardMain(rootId, resolution());
   });
 
 let react: Root;
@@ -132,6 +139,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await step(() => react.unmount());
+  workspace.drop('/a/ch.tex');
   tell({ event: 'projectClosed', root: 'a' });
 });
 
@@ -149,22 +157,18 @@ it.each<[string, (() => unknown)[], string | null]>([
   ],
   [
     'nothing until a renamed main file compiles again',
-    [() => choose('a', 'paper.tex'), () => hooks.refreshMain(), () => void hooks.compile()],
+    [() => choose('a', 'paper.tex'), () => void hooks.compile()],
     null,
   ],
-  [
-    'nothing once the only main file is deleted',
-    [() => (main = null), () => hooks.refreshMain()],
-    null,
-  ],
+  ['nothing once the only main file is deleted', [() => choose('a', null)], null],
   [
     'the new main file when it was chosen while the old one compiled',
     [() => void hooks.compile(), () => choose('a', 'b.tex'), () => wrote('a', 'b.tex'), end],
     'a/b.tex',
   ],
   [
-    'a file compiled by hand, also when files change',
-    [() => void hooks.handleCompileFile('/a/ch.tex'), end, () => hooks.refreshMain()],
+    'a file compiled by hand, also when the main file is found another way',
+    [() => void hooks.handleCompileFile('/a/ch.tex'), end, () => choose('a', 'main.tex')],
     'a/ch.tex',
   ],
   [

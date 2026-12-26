@@ -14,7 +14,7 @@ export default function CompileButton({
   onCompile,
   onCancel,
 }: {
-  /** Human label of the working document (repo-relative basename chain). */
+  /** The file Compile builds. */
   targetLabel: string;
   compiling: boolean;
   onCompile: () => void;

@@ -76,14 +76,14 @@ async function followJob(start: () => Promise<JobStarted>, on: JobFollow): Promi
   }
 }
 
-/** Compile main_rel and follow its job to its outcome. */
+/** Compile `mainRel`, or with null the project's main file, and follow the job to its outcome. */
 export async function compileJob(
   rootId: string,
-  mainRel: string,
+  mainRel: string | null,
   on: JobFollow,
 ): Promise<CompileOutcome> {
   const o = await followJob(() => request('compileStart', { rootId, mainRel }), on);
-  if (o.kind !== 'compile') throw new Error(`job for ${mainRel} is not a compile`);
+  if (o.kind !== 'compile') throw new Error('the job is not a compile');
   return o;
 }
 

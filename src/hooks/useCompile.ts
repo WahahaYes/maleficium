@@ -22,13 +22,13 @@ import type { CompileOutcome, Progress } from '../lib/generated/api';
 import type { Finding } from '../lib/generated/structure';
 import { findingsKey, loadPrecheckPopup, savePrecheckPopup, shouldPop } from '../lib/precheckPanel';
 import { saveOpen } from '../lib/saveOpen';
-import { sourceFor, type PreviewSource, type SessionRoot } from '../lib/preview-bus';
-import { relUnder } from '../lib/paths';
+import type { PreviewSource, SessionRoot } from '../lib/preview-bus';
+import { joinPath, relUnder } from '../lib/paths';
 import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
 import { useWorkspace } from './useWorkspace';
 
-/** How long a compile waits for the index to have the saved text. */
+/** How long a compile waits for the session to have the saved text. */
 const SYNC_WAIT_MS = 1000;
 const NO_TEX_FILE = 'compile blocked: open a .tex file first';
 
@@ -49,7 +49,6 @@ export interface Built {
 }
 
 export interface UseCompileDeps {
-  mainFile: string | null;
   /** The main file in its project: a new object each time it changes. */
   mainDoc: PreviewSource | null;
   /** Gives the index the unsaved buffers as they are now. */
@@ -57,7 +56,7 @@ export interface UseCompileDeps {
 }
 
 export function useCompile(deps: UseCompileDeps) {
-  const { mainFile, mainDoc, syncOverlays } = deps;
+  const { mainDoc, syncOverlays } = deps;
 
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
@@ -88,10 +87,7 @@ export function useCompile(deps: UseCompileDeps) {
     else if (phaseRef.current === 'compiling') cancelAskedRef.current = true;
   };
 
-  /** What Compile builds: the main file, else the document showing. */
-  const mainRef = useLatest(mainFile);
   const mainDocRef = useLatest(mainDoc);
-  const compileTarget = () => mainRef.current ?? workspace.get().active?.path ?? null;
 
   // Auto-compile on save: the scheduler folds saves and every run's start
   // and finish; a timer wakes it when an armed run falls due.
@@ -133,21 +129,20 @@ export function useCompile(deps: UseCompileDeps) {
   // Every compile goes through here. Only warm-open sets `skipPersist` (the
   // target was just read from disk). A call while one is running waits, so
   // warm-open and a double Ctrl+R never start two engines; the gate is a ref
-  // so two calls in the same tick still collapse. `targetOf` is asked as the
-  // compile starts: the main file can change while it waits.
+  // so two calls in the same tick still collapse. Without a `file` the session
+  // compiles the project's main file as it is when the compile starts.
   const phaseRef = useRef<CompilePhase>('idle');
   /** The compile last asked for while another ran. */
   const wantedRef = useRef<{ rootId?: string; start: () => void } | null>(null);
   async function runCompile(
-    targetOf: () => string | null,
-    opts?: { skipPersist?: boolean; root?: SessionRoot; popup?: boolean; byHand?: boolean },
+    file: string | null,
+    opts?: { skipPersist?: boolean; root?: SessionRoot; popup?: boolean },
   ): Promise<void> {
     if (phaseRef.current === 'compiling') {
-      const start = () => void runCompile(targetOf, opts);
+      const start = () => void runCompile(file, opts);
       wantedRef.current = { rootId: workspace.get().project?.rootId, start };
       return;
     }
-    const target = targetOf();
     const main = mainDocRef.current;
     phaseRef.current = 'compiling';
     cancelAskedRef.current = false;
@@ -166,7 +161,7 @@ export function useCompile(deps: UseCompileDeps) {
       setOutcome(text);
       workspace.setStatus(text);
     };
-    if (noText || !target) {
+    if (noText || !project) {
       finish('failure');
       conclude(NO_TEX_FILE);
       return;
@@ -199,19 +194,17 @@ export function useCompile(deps: UseCompileDeps) {
       const waited = new Promise((done) => setTimeout(done, SYNC_WAIT_MS));
       await Promise.race([Promise.allSettled([syncOverlays()]), waited]);
     }
-    // The backend compiles by session root: a target outside every granted
-    // root fails here, never reaching the engine.
-    const src = sourceFor(target, project ? [project] : []);
-    // The session names a link by its target; the tree can compile the link.
-    let mainRel = src?.mainRel;
+    const asked = file && relUnder(project.path, file);
+    /** The file that compiles, as the session names it. */
+    let mainRel: string | null = null;
     let r: CompileOutcome;
     // The window can go to another project while files are saved or the engine works.
-    const left = () => src !== null && src.rootId !== workspace.get().project?.rootId;
-    if (!src) r = refusedOutcome('compile target is outside the project: ' + target);
+    const left = () => project.rootId !== workspace.get().project?.rootId;
+    if (file && !asked) r = refusedOutcome('compile target is outside the project: ' + file);
     else if (left()) r = refusedOutcome('another project was opened');
     else {
       try {
-        r = await compileJob(src.rootId, src.mainRel, {
+        r = await compileJob(project.rootId, asked, {
           // Pre-compile checks list every dependency problem at once; the
           // compile itself stops at the first. They inform, never block.
           started: ({ job, mainRel: named, prechecks }) => {
@@ -219,7 +212,11 @@ export function useCompile(deps: UseCompileDeps) {
             mainRel = named;
             if (left()) return;
             showFindings(
-              { target, rootPath: src.rootPath, findings: prechecks },
+              {
+                target: joinPath(project.path, named),
+                rootPath: project.path,
+                findings: prechecks,
+              },
               opts?.popup ?? !opts?.skipPersist,
             );
           },
@@ -227,24 +224,25 @@ export function useCompile(deps: UseCompileDeps) {
           cancelAsked: () => cancelAskedRef.current,
         });
       } catch (e) {
-        // Refused before the engine ran (target outside the root).
+        // Refused before the engine ran, as with no main file.
         r = refusedOutcome(String(e));
       }
     }
     jobRef.current = null;
     const here = !left();
     const pdf = compiledOk(r) ? r.pdfPath : null;
-    const logText = compileLogText(r, src?.mainRel);
+    const logText = compileLogText(r, mainRel);
     finish(!here ? 'idle' : pdf ? 'success' : 'failure');
     setCompileStart(null);
     if (here) {
       const spawnFailed = r.failure === 'spawn-failed';
       conclude(spawnFailed ? r.message + ' (engine sidecar failed to start)' : logText);
       setCompiled(pdf ? { text: logText, pdfUrl: pdf } : null);
-      if (pdf && src && mainRel) {
+      if (pdf && mainRel) {
         // A file compiled by hand shows, whatever became the main file meanwhile.
-        const shownFor = opts?.byHand ? mainDocRef.current : main;
-        setBuilt({ source: { ...src, mainRel }, main: shownFor });
+        const shownFor = file ? mainDocRef.current : main;
+        const { rootId, path: rootPath } = project;
+        setBuilt({ source: { rootId, rootPath, mainRel }, main: shownFor });
       }
     }
     // Every start gets its finish: the auto-run counts on it.
@@ -258,21 +256,15 @@ export function useCompile(deps: UseCompileDeps) {
   }
 
   async function compile(popup = true) {
-    await runCompile(compileTarget, { popup });
+    await runCompile(null, { popup });
   }
 
   useLayoutEffect(() => {
     autoFireRef.current = () => {
-      // A main file from before a root switch must never auto-fire: the
-      // backend would refuse it as outside the project.
-      const { project, buffers, active } = workspace.get();
-      if (mainFile && project && relUnder(project.root, mainFile) === null) {
-        return;
-      }
       const saved = savePathRef.current;
-      if (saved && !buffers.has(saved)) return;
-      const target = mainFile ?? active?.path;
-      if (!target) return;
+      if (saved && !workspace.get().buffers.has(saved)) return;
+      // Every save would say that there is no main file.
+      if (!mainDoc) return;
       void compile(false);
     };
   });
@@ -327,15 +319,14 @@ export function useCompile(deps: UseCompileDeps) {
   // project just created or opened by name. It pops no pre-compile
   // warnings. `project` is passed in because this closure has not seen the
   // new root yet.
-  async function warmCompile(mainAbsPath: string, project: SessionRoot, cold = false) {
-    const src = sourceFor(mainAbsPath, [project]);
-    const usable = src != null && (cold || (await outputsFresh(src.rootId, src.mainRel)));
+  async function warmCompile(mainRel: string, project: SessionRoot, cold = false) {
+    const usable = cold || (await outputsFresh(project.rootId, mainRel));
     if (project.rootId !== workspace.get().project?.rootId) return;
     if (!usable) {
       workspace.setStatus('preview will build on first Compile (no cached output)');
       return;
     }
-    await runCompile(() => mainRef.current ?? mainAbsPath, { skipPersist: true, root: project });
+    await runCompile(null, { skipPersist: true, root: project });
   }
 
   async function handleCompileFile(path: string) {
@@ -343,7 +334,7 @@ export function useCompile(deps: UseCompileDeps) {
       workspace.setStatus(NO_TEX_FILE);
       return;
     }
-    await runCompile(() => path, { byHand: true });
+    await runCompile(path);
   }
 
   useEffect(() => {

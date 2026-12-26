@@ -77,8 +77,6 @@ patterns! {
     MACRO_DEFINITION = r"\\(newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|NewDocumentCommand|RenewDocumentCommand|ProvideDocumentCommand|DeclareDocumentCommand|def|gdef|edef|xdef)\b\*?\s*(?:\{\s*(\\[A-Za-z@]+|\\.)\s*\}|(\\[A-Za-z@]+|\\.))";
     /// A `% !TEX root = file` magic comment: (1) the file.
     TEX_ROOT_COMMENT = r"(?im)^\s*%\s*!\s*TEX\s+root\s*=\s*(.+?)\s*$";
-    /// `\documentclass[opts]{class}`.
-    DOCUMENTCLASS = r"\\documentclass(\[[^\]]*\])?\{[^}]*\}";
 
     // BibTeX.
 

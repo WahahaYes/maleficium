@@ -15,13 +15,7 @@ vi.mock('../lib/autoCompile', async (load) => {
 vi.mock('./useWorkspace', () => ({
   useWorkspace: (select: (s: WorkspaceState) => unknown) => select(workspace.get()),
 }));
-vi.mock('./useLatest', () => ({
-  useLatest: (rendered: unknown) => ({
-    get current() {
-      return chosenMain ?? rendered;
-    },
-  }),
-}));
+vi.mock('./useLatest', () => ({ useLatest: (rendered: unknown) => ({ current: rendered }) }));
 
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { useBufferSync } from './useBufferSync';
@@ -32,9 +26,7 @@ import type { Request, SessionEvent } from '../lib/generated/api';
 import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
 import { relInProject, workspace, type WorkspaceState } from '../lib/workspace';
 
-/** The main file chosen since the hook rendered. */
-let chosenMain: string | null = null;
-/** The compiles the service was asked for, each as `project/main file`. */
+/** The compiles the service was asked for, each as `project/file`, or `project` for its main file. */
 let started: string[] = [];
 let channel: Channel<SessionEvent>;
 
@@ -47,7 +39,7 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
   if (op === 'fileSave') return { op, result: { stored: false, reason: 'unchanged' } };
   if (op === 'jobCancel') return { op, result: true };
   if (op !== 'compileStart') throw new Error(op);
-  started.push(`${params.rootId}/${params.mainRel}`);
+  started.push(params.rootId + (params.mainRel ? `/${params.mainRel}` : ''));
   const job = `j${started.length}`;
   return { op, result: { job, mainRel: 'main.tex', joined: false, prechecks: [], unsaved: [] } };
 });
@@ -92,9 +84,9 @@ async function end() {
 type Hook = ReturnType<typeof useCompile>;
 /** The project opens, which compiles its main file. */
 const open = (hook: Hook, rootId = 'a') =>
-  void hook.warmCompile(`/${rootId}/main.tex`, { rootId, path: `/${rootId}` }, true);
+  void hook.warmCompile('main.tex', { rootId, path: `/${rootId}` }, true);
 
-it.each<[string, string[], (hook: Hook) => void, string[], string?]>([
+it.each<[string, string[], (hook: Hook) => void, string[]]>([
   ['the project opened meanwhile compiles next', ['c', 'a'], open, ['c', 'a']],
   ['of several, the one still open', ['c', 'b', 'a'], open, ['c', 'a']],
   ['one left and opened again compiles again', ['a', 'b', 'a'], open, ['a', 'a']],
@@ -106,13 +98,6 @@ it.each<[string, string[], (hook: Hook) => void, string[], string?]>([
     ['c', 'a/other.tex'],
   ],
   [
-    'the main file chosen while the open waits compiles',
-    ['c', 'a'],
-    open,
-    ['c', 'a/chosen.tex'],
-    '/a/chosen.tex',
-  ],
-  [
     'one Cancel stops the run and the one waiting',
     ['a', 'b', 'a'],
     (hook) => {
@@ -121,13 +106,15 @@ it.each<[string, string[], (hook: Hook) => void, string[], string?]>([
     },
     ['a'],
   ],
-])('%s', async (_, opens, ask, compiled, chosen) => {
+])('%s', async (_, opens, ask, compiled) => {
   vi.stubGlobal('requestAnimationFrame', () => 0);
   started = [];
-  chosenMain = null;
   let hook!: Hook;
   const Host = () => {
-    hook = useCompile({ mainFile: null, mainDoc: null, syncOverlays: async () => {} });
+    hook = useCompile({
+      mainDoc: null,
+      syncOverlays: async () => {},
+    });
     return null;
   };
   renderToString(createElement(Host));
@@ -140,12 +127,11 @@ it.each<[string, string[], (hook: Hook) => void, string[], string?]>([
   }
   ask(hook);
   await settle();
-  chosenMain = chosen ?? null;
   // A save while the engine runs waits for its end, and for one compile only.
   hook.compileAfterSave('/a/main.tex');
   expect(auto()).toMatchObject({ running: true, queued: true });
   for (let n = 1; n <= compiled.length; n++) await end();
-  expect(started).toEqual(compiled.map((c) => (c.includes('/') ? c : `${c}/main.tex`)));
+  expect(started).toEqual(compiled);
   expect(auto().running).toBe(false);
   expect(auto().dueAt !== null).toBe(compiled.length === 1);
 });
@@ -157,7 +143,6 @@ it.each([
 ])('a compile starts %s', async (_, answer, shown) => {
   vi.stubGlobal('requestAnimationFrame', () => 0);
   started = [];
-  chosenMain = null;
   const laid = new Map<string, string | null>();
   let slow = false;
   const index: Partial<ProjectIndexProvider> = {
@@ -176,7 +161,7 @@ it.each([
   const Host = () => {
     const rel = (path: string) => relInProject(workspace.get(), path);
     sync = useBufferSync('s', workspace.get().buffers, rel);
-    hook = useCompile({ mainFile: '/s/main.tex', mainDoc: null, syncOverlays: sync });
+    hook = useCompile({ mainDoc: null, syncOverlays: sync });
     return null;
   };
   renderToString(createElement(Host));
@@ -186,7 +171,7 @@ it.each([
   slow = true;
   workspace.setText('/s/main.tex', 'saved by the compile');
   const compiled = hook.compile();
-  await vi.waitFor(() => expect(started).toEqual(['s/main.tex']), 3000);
+  await vi.waitFor(() => expect(started).toEqual(['s']), 3000);
   expect(laid.get('main.tex')).toBe(shown);
   await end();
   await compiled;

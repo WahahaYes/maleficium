@@ -18,13 +18,15 @@ vi.mock('./useWorkspace', () => ({
   useWorkspace: (select: (s: WorkspaceState) => unknown) => select(workspace.get()),
 }));
 vi.mock('./useLatest', () => ({ useLatest: (rendered: unknown) => ({ current: rendered }) }));
-vi.mock('./useSession', () => ({ useSession: () => undefined, hearsSession: () => true }));
+vi.mock('./useSession', async (load) => ({
+  ...(await load<typeof import('./useSession')>()),
+  useSession: () => undefined,
+}));
 
 import { invoke } from '@tauri-apps/api/core';
 import { useBufferManager } from './useBufferManager';
 import { useCompile } from './useCompile';
 import { useFileSelection } from './useFileSelection';
-import { useMainFile } from './useMainFile';
 import { useProjectTree } from './useProjectTree';
 import { useSynctex } from './useSynctex';
 import { setAppStore } from '../lib/app-store';
@@ -66,18 +68,22 @@ beforeEach(() => {
     if ('rootId' in params) id = params.rootId ?? '';
     else if ('path' in params) id = params.path.slice(1);
     else if ('template' in params) id = params.template ?? '';
+    const main = {
+      rel: id === 'last' ? null : `${id}.tex`,
+      source: 'single',
+      candidates: [],
+      rev: 1,
+    };
     calls.push(`${op} ${id}`);
     if (held?.call === `${op} ${id}`) await held.go;
     if (refused.includes(`${op} ${id}`)) throw 'disk full';
     switch (op) {
       case 'projectOpen':
-        return { op, result: { rootId: id, path: `/${id}`, watch: { state: 'watching' } } };
+        return { op, result: { rootId: id, path: `/${id}`, main, watch: { state: 'watching' } } };
+      case 'mainSet':
+        return { op, result: main };
       case 'fileList':
         return { op, result: [{ name: `${id}.tex`, entryType: 'file' }] };
-      case 'mainResolve':
-        return id === 'last'
-          ? { op, result: { main: null, source: 'none', candidates: [] } }
-          : { op, result: { main: `/${id}/${id}.tex`, source: 'single', candidates: [] } };
       case 'fileStat':
         return { op, result: { size: 1, mtimeMs: 1, isFile: true, isDir: false } };
       case 'fileRead':
@@ -107,10 +113,8 @@ function windowHooks(synced: Promise<void> = Promise.resolve()) {
     Pick<ReturnType<typeof useCompile>, 'compile'> &
     Pick<ReturnType<typeof useSynctex>, 'handleInverseSync'> & { launch: () => void };
   const Host = () => {
-    const { resolveMain, refreshMain, clearMain } = useMainFile();
-    const select = useFileSelection({ refreshRevisionCount: async () => {}, resolveMain });
+    const select = useFileSelection({ refreshRevisionCount: async () => {} });
     const { compile, warmCompile } = useCompile({
-      mainFile: '/a/a.tex',
       mainDoc: null,
       syncOverlays: () => synced,
     });
@@ -127,9 +131,6 @@ function windowHooks(synced: Promise<void> = Promise.resolve()) {
       setTree: (entries) => (tree = entries),
       checkExternal: async () => {},
       trash: new FileHistory(),
-      resolveMain,
-      refreshMain,
-      clearMainFile: clearMain,
       handleSelect: select,
       warmCompile,
       closeAll: handleCloseAll,
@@ -147,7 +148,7 @@ function windowHooks(synced: Promise<void> = Promise.resolve()) {
 /** Only from a usable cache, and the service has none: nothing compiles. */
 const cached = { compile: false };
 
-it.each(['projectOpen', 'mainSet', 'fileList', 'mainResolve', 'fileStat', 'fileRead'])(
+it.each(['projectOpen', 'mainSet', 'fileList', 'fileStat', 'fileRead'])(
   'the project opened last is the one that shows, though the %s of another answers after it',
   async (op) => {
     const { openRoot } = windowHooks();

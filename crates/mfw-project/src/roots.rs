@@ -127,7 +127,7 @@ pub(crate) fn remembered(id: RootId, dirs: &Dirs) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mainfile::{main_rel, set_association};
+    use crate::mainfile::set_association;
     use crate::test_scratch::{dir, project};
 
     /// Dirs no other test uses.
@@ -163,7 +163,7 @@ mod tests {
         open();
         let later = &Project::reopen(id, dirs).unwrap();
         assert_eq!(later.root(), root);
-        assert_eq!(main_rel(later).unwrap(), main);
+        assert_eq!(chosen_main(later).unwrap(), main);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(Project::reopen(id, dirs).is_err(), "it is gone");
         #[cfg(unix)]

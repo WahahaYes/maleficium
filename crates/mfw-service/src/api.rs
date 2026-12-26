@@ -21,7 +21,7 @@ use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
-    RootId, export, fs, history, mainfile, outputs, replace, search, structure, synctex,
+    RootId, export, fs, history, live, mainfile, outputs, replace, search, structure, synctex,
 };
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
@@ -82,7 +82,6 @@ params! {
     },
     ProjectCloseParams { root_id: RootId },
     SessionInfoParams {},
-    MainResolveParams { root_id: RootId, opened_abs: Option<String> },
     MainSetParams { root_id: RootId, rel: Rel },
     FileReadParams { root_id: RootId, rel: Rel },
     FileReadBytesParams { root_id: RootId, rel: Rel },
@@ -394,6 +393,13 @@ macro_rules! operations {
                 Ok(())
             }
 
+            /// The project an operation named may have another main file now.
+            fn operated(&self, root: Option<RootId>) {
+                if let Some(root) = root {
+                    crate::session::operated(self.service(), root);
+                }
+            }
+
             /// Run one operation for this client. Errors are plain strings.
             pub fn call(&self, req: Request) -> Result<Response, String> {
                 let (root, plan) = (req.root(), planned(&req));
@@ -401,12 +407,14 @@ macro_rules! operations {
                     if req.kind() != RequestKind::ProjectClose {
                         self.hold(root)?;
                     }
-                    match req {
+                    let done = match req {
                         $(Request::$op(p) => {
                             $handler(self.service(), p $(, caller!($caller, self))?)
                                 .map(Response::$op)
                         })*
-                    }
+                    };
+                    self.operated(root);
+                    done
                 });
                 if let Some(plan) = plan {
                     self.log(root, plan, done.as_ref().map(Some));
@@ -427,11 +435,13 @@ macro_rules! operations {
                 };
                 let done = caught(|| {
                     self.hold(root)?;
-                    match req {
+                    let done = match req {
                         $(BlobRequest::$blob(p) => {
                             $reader(self.service(), p $(, caller!($bcaller, self))?)
                         })*
-                    }
+                    };
+                    self.operated(root);
+                    done
                 });
                 if let Some(plan) = plan {
                     self.log(root, plan, done.as_ref().map(|_| None));
@@ -454,8 +464,7 @@ operations! {
         ProjectOpen via project_open(ProjectOpenParams, client) -> ProjectInfo,
         ProjectClose via project_close(ProjectCloseParams, client) -> (),
         SessionInfo via session_info(SessionInfoParams) -> SessionInfo,
-        MainResolve via main_resolve(MainResolveParams) -> MainResolution,
-        MainSet via main_set(MainSetParams) -> (),
+        MainSet via main_set(MainSetParams) -> MainResolution,
         FileRead via file_read(FileReadParams) -> String,
         FileList via file_list(FileListParams) -> Vec<fs::FileEntry>,
         FileStat via file_stat(FileStatParams) -> Option<FileStat>,
@@ -527,6 +536,9 @@ fn log_tail(cx: &Service, p: LogTailParams) -> Result<Vec<LogEntry>, String> {
 }
 
 fn view_report(cx: &Service, p: ViewReportParams, actor: Actor) -> Result<(), String> {
+    if let (Some(root), Some(rel)) = (p.root_id, &p.rel) {
+        crate::session::viewed(cx, root, rel);
+    }
     let entry = LogEntry::viewing(actor, p.root_id, p.rel, p.preview);
     cx.log().add(entry);
     Ok(())
@@ -546,7 +558,16 @@ fn session_info(cx: &Service, _p: SessionInfoParams) -> Result<SessionInfo, Stri
 }
 
 fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
-    let main = mainfile::given_or_resolved(&cx.project(p.root_id)?, p.main_rel.map(Into::into))?;
+    let main = match p.main_rel {
+        Some(rel) => rel.into(),
+        None => {
+            let project = &cx.project(p.root_id)?;
+            // An agent may have written it just now, and no watcher told yet.
+            live::walk_again(project);
+            let main = crate::session::main_file(cx, project).rel;
+            main.ok_or("the project has no main file: no .tex file has a \\documentclass")?
+        }
+    };
     crate::compile::start(cx, p.root_id, &main, actor)
 }
 
@@ -781,24 +802,10 @@ fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), Str
     crate::session::sync_buffer(cx, p, client)
 }
 
-fn main_resolve(cx: &Service, p: MainResolveParams) -> Result<MainResolution, String> {
-    let project = &cx.project(p.root_id)?;
-    Ok(mainfile::resolve(project, p.opened_abs.as_deref()))
-}
-
-fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
+fn main_set(cx: &Service, p: MainSetParams) -> Result<MainResolution, String> {
     let project = &cx.project(p.root_id)?;
     mainfile::set_association(project, &p.rel)?;
-    main_changed(cx, project, p.rel);
-    Ok(())
-}
-
-/// Tell the clients the project's main file, now that `chosen` was.
-fn main_changed(cx: &Service, project: &mfw_project::Project, chosen: Rel) {
-    cx.bus().publish(&SessionEvent::MainChanged {
-        root: project.id(),
-        main: mainfile::main_rel(project).unwrap_or_else(|| chosen.into()),
-    });
+    Ok(crate::session::main_file(cx, project))
 }
 
 fn file_read(cx: &Service, p: FileReadParams) -> Result<String, String> {
@@ -826,10 +833,8 @@ fn file_list(cx: &Service, p: FileListParams) -> Result<Vec<fs::FileEntry>, Stri
 fn file_rename(cx: &Service, p: FileRenameParams, client: u64) -> Result<(), String> {
     let project = &cx.project(p.root_id)?;
     fs::rename_path(project, &cx.owns().by(client), &p.old_rel, &p.new_rel)?;
-    match mainfile::follow_rename(project, &p.old_rel, &p.new_rel) {
-        Ok(true) => main_changed(cx, project, p.new_rel),
-        Ok(false) => {}
-        Err(e) => eprintln!("the main file does not follow its rename: {e}"),
+    if let Err(e) = mainfile::follow_rename(project, &p.old_rel, &p.new_rel) {
+        eprintln!("the main file does not follow its rename: {e}");
     }
     Ok(())
 }
@@ -1003,7 +1008,7 @@ mod tests {
             FileGraph FileList FileMkdir FileRead FileReadBytes FileRename FileSave \
             FileStat FileTrash FileUndoTrash FuzzyRank HistoryGet HistoryList \
             HistoryRestore JobCancel \
-            JobPoll LabelsRefs LogTail Macros MainResolve MainSet Outline OutputInfo \
+            JobPoll LabelsRefs LogTail Macros MainSet Outline OutputInfo \
             OutputPdfBytes OutputsClean PackageAddInteractive ProjectClose ProjectOpen ReplaceApply \
             ReplacePreview ReplaceUndo SearchFiles SearchText SessionInfo SyncForward \
             SyncInverse TemplateCreate TemplateList ViewReport";

@@ -218,11 +218,31 @@ impl Live {
     }
 }
 
-/// Run `f` on the project's index, current as of now: built on first use, and
-/// stat-walked first unless a watcher keeps it current.
-pub fn with<T>(p: &Project, f: impl FnOnce(&Live) -> T) -> T {
+/// The index, current as of now: built on first use, and stat-walked first
+/// unless a watcher keeps it current.
+fn current(p: &Project) -> MutexGuard<'_, Live> {
     let mut l = lock(&p.live);
     if !l.built || l.watcher.strong_count() == 0 {
+        l.walk(&p.root);
+    }
+    l
+}
+
+/// Run `f` on the project's index, current as of now.
+pub fn with<T>(p: &Project, f: impl FnOnce(&Live) -> T) -> T {
+    f(&current(p))
+}
+
+/// Bring the project's index up to date.
+pub fn refresh(p: &Project) {
+    drop(current(p));
+}
+
+/// Run `f` on the project's index as it is, built on first use: it has what the
+/// session wrote and what a watcher told.
+pub(crate) fn held<T>(p: &Project, f: impl FnOnce(&Live) -> T) -> T {
+    let mut l = lock(&p.live);
+    if !l.built {
         l.walk(&p.root);
     }
     f(&l)
@@ -250,7 +270,7 @@ pub(crate) fn watched_by(p: &Project, alive: &Arc<()>) {
 }
 
 /// Have the next read walk the root: changes to it were missed, or not told yet.
-pub(crate) fn walk_again(p: &Project) {
+pub fn walk_again(p: &Project) {
     lock(&p.live).built = false;
 }
 

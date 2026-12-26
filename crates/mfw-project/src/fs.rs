@@ -13,6 +13,7 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::history::{RecordOutcome, RevisionSkipReason, Store};
 use crate::live::Live;
+use crate::mainfile::MainFile;
 use crate::watch::{Changing, OwnWrites};
 use crate::{Dirs, RootId, guard, roots};
 
@@ -37,8 +38,8 @@ pub(crate) fn is_hidden_name(name: &str) -> bool {
     SUFFIX.iter().any(|s| name.ends_with(s))
 }
 
-/// An open project: its id, its canonical folder, the app's dirs and its live
-/// index. Clones are the same project. Other crates get one from
+/// An open project: its id, its canonical folder, the app's dirs, its live index
+/// and its main file. Clones are the same project. Other crates get one from
 /// [`Project::open`] and [`Project::reopen`] alone, so its folder was granted.
 #[derive(Clone)]
 pub struct Project {
@@ -46,6 +47,8 @@ pub struct Project {
     pub(crate) root: Arc<Path>,
     pub(crate) dirs: Arc<Dirs>,
     pub(crate) live: Arc<Mutex<Live>>,
+    /// Locked before the index, never under it.
+    pub(crate) main: Arc<Mutex<MainFile>>,
 }
 
 impl Project {
@@ -77,6 +80,7 @@ impl Project {
             root: root.into(),
             dirs: Arc::new(dirs.clone()),
             live: Default::default(),
+            main: Default::default(),
         }
     }
     pub fn id(&self) -> RootId {

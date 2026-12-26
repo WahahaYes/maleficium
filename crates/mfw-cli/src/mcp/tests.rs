@@ -4,10 +4,6 @@ use super::*;
 
 /// The operations no tool offers, and why.
 const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
-    (
-        RequestKind::MainResolve,
-        "`paper` `start` resolves the main file",
-    ),
     (RequestKind::MainSet, "the user's choice in the window"),
     (RequestKind::FileReadBytes, "bytes for the window's viewers"),
     (RequestKind::FileStat, "for the window's reload check"),
