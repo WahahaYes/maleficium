@@ -755,11 +755,13 @@ fn replace_apply(
 }
 
 fn replace_undo(cx: &Service, p: ReplaceUndoParams, client: u64) -> Result<ReplaceUndone, String> {
+    let project = &cx.project(p.root_id)?;
     replace::undo(
-        &cx.project(p.root_id)?,
+        project,
         &cx.owns().by(client),
         &p.batch,
         &paths(p.keep_open),
+        &crate::session::unsaved(cx, project),
     )
 }
 

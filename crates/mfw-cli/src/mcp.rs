@@ -241,7 +241,7 @@ const GROUPS: &[Group] = &[
             action(
                 "undo",
                 RequestKind::ReplaceUndo,
-                "puts the files of a `batch` back as they were before it, over later edits too: what it writes over is in the file's File History, in the app. `skipped` names each file it left alone, with the reason.",
+                "puts the files of a `batch` back as they were before it, over later saved edits too: what it writes over is in the file's File History, in the app. `skipped` names each file it left alone, such as one with unsaved text in the user's editor, with the reason.",
             ),
         ],
         annotations: REPLACES,
