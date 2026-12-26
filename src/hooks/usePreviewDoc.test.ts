@@ -64,15 +64,17 @@ const wrote = (root: string, rel: string) =>
 /** The newest compile of this window ends. */
 function end() {
   wrote(running.root, running.main);
-  const update = { type: 'done', kind: 'compile', status: 'success', message: '', diagnostics: [] };
+  const outcome = { kind: 'compile', status: 'success', message: '', diagnostics: [] };
   const pdfPath = `/out/${running.root}/${running.main}.pdf`;
   tell({
     event: 'job',
-    job: `j${jobs}`,
-    kind: 'compile',
-    ...running,
-    actor: 'user',
-    update: { ...update, pdfPath },
+    root: running.root,
+    job: {
+      id: `j${jobs}`,
+      kind: 'compile',
+      main: running.main,
+      state: { type: 'ended', outcome: { ...outcome, pdfPath } },
+    },
   });
 }
 

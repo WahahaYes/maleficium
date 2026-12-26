@@ -462,7 +462,7 @@ async fn a_client_shakes_hands_in_one_write_and_compiles() {
     let record = client.call(4, "paper", poll).await;
     assert_eq!(record["outcome"]["kind"], "compile", "{record}");
     assert_eq!(record["outcome"]["status"], "success", "{record}");
-    let by_agent = |event| matches!(event, SessionEvent::Job { job, actor: Actor::Agent, .. } if started["job"] == job);
+    let by_agent = |event| matches!(event, SessionEvent::Job { job, .. } if started["job"] == job.id && job.actor == Actor::Agent);
     assert!(events.try_iter().any(by_agent));
 
     // The log has the session's start, the agent by its own name, and only

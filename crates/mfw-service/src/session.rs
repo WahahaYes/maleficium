@@ -2,7 +2,7 @@
 //! service pushes to its subscribers as they happen.
 
 use crate::api::BufferSyncParams;
-use crate::compile::JobOutcome;
+use crate::compile::JobInfo;
 use crate::log::{FileOp, Log, LogEntry, LogKind, SessionWhat};
 use crate::{Actor, ClientKind, Service};
 use mfw_project::fs::{read_bytes, rel_to};
@@ -10,7 +10,6 @@ use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
 use mfw_project::proc::Identity;
 use mfw_project::watch::{self, WatchEvent, Watching};
 use mfw_project::{Project, RootId, guard, live};
-use mfw_structure::CompileLine;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -44,13 +43,16 @@ pub enum Watch {
 }
 
 /// A project of the session, and the clients that hold it open.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionProject {
     #[serde(flatten)]
     pub project: ProjectInfo,
     /// Their ids.
     pub clients: Vec<u64>,
+    /// The compiles asked for in it that run or wait, and the last that ended
+    /// of each main file.
+    pub compiles: Vec<JobInfo>,
 }
 
 /// An attached client.
@@ -77,6 +79,9 @@ pub struct SessionInfo {
     pub clients: Vec<ClientInfo>,
     /// Maleficium or its engine was replaced since the session began.
     pub updated: bool,
+    /// How many times a job had moved on, for the events to go by
+    /// ([`JobInfo`]).
+    pub rev: u64,
 }
 
 /// How long a project stays open once no client holds it.
@@ -283,6 +288,8 @@ pub(crate) fn sweep(cx: &Service, now: Instant) {
 /// This session, its clients, and every project open in it, by path.
 pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
     let updated = cx.stale().is_some();
+    // Before the projects: the events tell of a compile in one opened since.
+    let (rev, compiles) = crate::compile::compiles(cx);
     let open: Vec<_> = cx
         .projects()
         .iter()
@@ -298,6 +305,11 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
             Ok(SessionProject {
                 project: project(p, watch),
                 clients,
+                compiles: compiles
+                    .iter()
+                    .filter(|(root, _)| *root == id)
+                    .map(|(_, compile)| compile.clone())
+                    .collect(),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -311,6 +323,7 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
         projects,
         clients: clients.values().cloned().collect(),
         updated,
+        rev,
     })
 }
 
@@ -399,14 +412,18 @@ pub enum SessionEvent {
     /// The file at `path`, Maleficium or its engine, was replaced: nothing
     /// runs until a restart. Comes once.
     Updated { path: String },
-    /// A job of `main` in `root` moved on.
+    /// A job asked for in `root` moved on, to where `job` says. `rev` counts
+    /// these events ([`JobInfo`]).
     Job {
+        root: RootId,
+        rev: u64,
+        job: JobInfo,
+    },
+    /// The compile `job` printed a line.
+    JobLine {
+        root: RootId,
         job: String,
-        kind: JobKind,
-        root: String,
-        main: String,
-        actor: Actor,
-        update: JobUpdate,
+        text: String,
     },
     /// The log has a new entry. Two at once may come in either order: `seq`
     /// has it.
@@ -430,14 +447,6 @@ pub enum JobKind {
     Compile,
     Bundle,
     Preview,
-}
-
-/// How a job moved on: a line it printed, or its outcome.
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum JobUpdate {
-    Line(CompileLine),
-    Done(JobOutcome),
 }
 
 /// The subscribed clients' channels by client. One goes with its client, or at
@@ -556,7 +565,7 @@ fn unsaved_by(cx: &Service, p: &Project, whose: impl Fn(u64) -> bool) -> Vec<Utf
 mod tests {
     use super::*;
     use crate::api::Response;
-    use crate::compile::JobStatus;
+    use crate::compile::{JobState, JobStatus};
     use crate::testing::{call, folder, try_call};
     use crate::{Attached, ServiceConfig};
     use serde_json::json;
@@ -595,6 +604,7 @@ mod tests {
         let held = |project, by: &Attached| SessionProject {
             project,
             clients: vec![by.id()],
+            compiles: Vec::new(),
         };
         assert_eq!(i.projects, [held(empty, &b), held(paper.clone(), &a)]);
         let kinds: Vec<_> = i.clients.iter().map(|c| (c.id, c.kind)).collect();
@@ -814,6 +824,119 @@ mod tests {
         assert_eq!(watch(), Watch::Watching);
     }
 
+    fn has_ended(job: &JobInfo) -> bool {
+        matches!(job.state, JobState::Ended { .. })
+    }
+
+    /// What a client holds of a project's compiles that took `info` and `heard`
+    /// the events, as [`JobInfo`] says.
+    fn held(info: &SessionInfo, root: RootId, heard: &[SessionEvent]) -> Vec<JobInfo> {
+        let project = info.projects.iter().find(|p| p.project.root_id == root);
+        let mut held = project.unwrap().compiles.clone();
+        for event in heard {
+            let SessionEvent::Job { root: of, rev, job } = event else {
+                continue;
+            };
+            if *of != root || *rev <= info.rev || job.kind != JobKind::Compile {
+                continue;
+            }
+            let ended = has_ended(job);
+            held.retain(|h| h.id != job.id && !(ended && has_ended(h) && h.main == job.main));
+            held.push(job.clone());
+        }
+        held.sort_by(|a, b| a.id.cmp(&b.id));
+        held
+    }
+
+    /// A client that comes while an agent compiles learns of it from the
+    /// session's info, with its progress, and hears how it ends. Whenever the info
+    /// was read, it and the events after it give the same compiles, also when
+    /// some of those events were heard before the answer.
+    #[test]
+    fn a_client_that_comes_at_any_time_holds_the_same_compiles() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let dir = &folder("session-compiles");
+        let script = [
+            json!({"compile": [{"err": "note: downloading a.sty"}, {"hang": "pipes-open"}]}),
+            json!({"compile": [{"exit": 1}]}),
+            json!({"compile": []}),
+        ];
+        let script = script.map(|entry| entry.to_string()).join("\n");
+        std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
+        for main in ["main.tex", "other.tex"] {
+            std::fs::write(dir.join(main), "x").unwrap();
+        }
+        let (window, agent) = (
+            cx.attach(ClientKind::Window, "window"),
+            cx.attach(ClientKind::Agent, "agent"),
+        );
+        let events = window.subscribe();
+        let id = open(&agent, dir).root_id;
+        let start = |main: &str| {
+            let main = json!({"rootId": id, "mainRel": main});
+            let Response::CompileStart(started) = call(&agent, "compileStart", main) else {
+                panic!("not started");
+            };
+            started.job
+        };
+        let ends = |job: &str| {
+            call(&agent, "jobPoll", json!({"job": job, "waitMs": 60_000}));
+        };
+        let mut infos = vec![info(cx).unwrap()];
+        let running = start("main.tex");
+        infos.push(info(cx).unwrap());
+        let began = Instant::now();
+        while held(infos.last().unwrap(), id, &[])[0].progress.fetched == 0 {
+            assert!(began.elapsed().as_secs() < 30, "it downloads nothing");
+            std::thread::sleep(Duration::from_millis(10));
+            infos.push(info(cx).unwrap());
+        }
+
+        let late = cx.attach(ClientKind::Window, "late");
+        let to_late = late.subscribe();
+        let Response::SessionInfo(seen) = call(&late, "sessionInfo", json!({})) else {
+            panic!("no info");
+        };
+        let [compile] = &held(&seen, id, &[])[..] else {
+            panic!("not one compile: {seen:?}");
+        };
+        assert_eq!((&compile.id, compile.actor), (&running, Actor::Agent));
+        assert!(matches!(compile.state, JobState::Running { since_ms } if since_ms > 0));
+        assert_eq!(compile.progress.file.as_deref(), Some("a.sty"));
+
+        let waiting = start("main.tex");
+        infos.push(info(cx).unwrap());
+        let states = held(infos.last().unwrap(), id, &[]);
+        assert!(matches!(states[1].state, JobState::Waiting), "{states:?}");
+        call(&agent, "jobCancel", json!({"job": running}));
+        ends(&running);
+        infos.push(info(cx).unwrap());
+        ends(&waiting);
+        infos.push(info(cx).unwrap());
+        ends(&start("other.tex"));
+
+        let last = info(cx).unwrap();
+        let now = held(&last, id, &[]);
+        let status = |job: &JobInfo| match &job.state {
+            JobState::Ended { outcome } => outcome.status(),
+            state => panic!("{state:?}"),
+        };
+        let ended: Vec<_> = now.iter().map(|j| (j.main.as_str(), status(j))).collect();
+        let want = [
+            ("main.tex", JobStatus::Failed),
+            ("other.tex", JobStatus::Success),
+        ];
+        assert_eq!(ended, want);
+        let heard: Vec<_> = events.try_iter().collect();
+        for info in &infos {
+            assert_eq!(held(info, id, &heard), now, "from {}", info.rev);
+        }
+        let heard: Vec<_> = to_late.try_iter().collect();
+        assert_eq!(held(&seen, id, &heard), now);
+        let ends = |e: &&SessionEvent| matches!(e, SessionEvent::Job { job, .. } if job.id == running && has_ended(job));
+        assert_eq!(heard.iter().filter(ends).count(), 1);
+    }
+
     /// Every compile that ran tells the clients once which pdf its main file
     /// has, before the job's outcome. A failed compile leaves the earlier pdf, and
     /// so does one stopped in the middle of its own, which nobody reads meanwhile.
@@ -863,10 +986,7 @@ mod tests {
                         assert_eq!(root, id);
                         heard.push((main.to_string(), stamp));
                     }
-                    SessionEvent::Job {
-                        update: JobUpdate::Done(_),
-                        ..
-                    } => return heard,
+                    SessionEvent::Job { job, .. } if has_ended(&job) => return heard,
                     _ => {}
                 }
             }
@@ -888,10 +1008,7 @@ mod tests {
         let stopped = start("main.tex");
         loop {
             let event = events.recv_timeout(Duration::from_secs(30)).unwrap();
-            if let SessionEvent::Job { update, .. } = event
-                && let JobUpdate::Line(line) = update
-                && line.text == "half"
-            {
+            if matches!(event, SessionEvent::JobLine { text, .. } if text == "half") {
                 break;
             }
         }

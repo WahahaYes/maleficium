@@ -11,8 +11,7 @@ use ts_rs::TS;
 
 use crate::patterns;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FetchOutcome {
     Fetched,
     Failed,
@@ -75,8 +74,7 @@ pub enum CompilePhase {
 }
 
 /// What one console line says, when it says something typed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineSignal {
     Fetch {
         file: String,
@@ -84,16 +82,13 @@ pub enum LineSignal {
     },
     Phase {
         phase: CompilePhase,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
         detail: Option<String>,
     },
 }
 
 /// Where a compile line came from: the engine's two streams, or the app's
 /// own status line about the run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompileStream {
     Stdout,
     Stderr,
@@ -102,12 +97,10 @@ pub enum CompileStream {
 
 /// One line of a running compile, with what the line says when it says
 /// something typed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileLine {
     pub stream: CompileStream,
     pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
     pub signal: Option<LineSignal>,
 }
 

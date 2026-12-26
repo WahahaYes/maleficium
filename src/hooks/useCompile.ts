@@ -15,10 +15,10 @@ import {
   outputsFresh,
   refusedOutcome,
 } from '../lib/compile';
-import { foldProgress, IDLE_PROGRESS, progressLabel } from '../lib/compileProgress';
+import { progressLabel } from '../lib/compileProgress';
 import { INITIAL_AUTO, parseAutoCompile, stepAuto, type AutoInput } from '../lib/autoCompile';
 import { DEVICE_PREF_KEYS, store } from '../lib/app-store';
-import type { CompileOutcome } from '../lib/generated/api';
+import type { CompileOutcome, Progress } from '../lib/generated/api';
 import type { Finding } from '../lib/generated/structure';
 import { findingsKey, loadPrecheckPopup, savePrecheckPopup, shouldPop } from '../lib/precheckPanel';
 import { saveOpen } from '../lib/saveOpen';
@@ -70,7 +70,7 @@ export function useCompile(deps: UseCompileDeps) {
   const [compiled, setCompiled] = useState<CompiledOutput | null>(null);
   /** The latest successful run's file, as the session names it. */
   const [built, setBuilt] = useState<Built | null>(null);
-  const [progress, setProgress] = useState(IDLE_PROGRESS);
+  const [progress, setProgress] = useState<Progress | null>(null);
   const [precheck, setPrecheck] = useState<PrecheckFindings | null>(null);
   const [precheckOpen, setPrecheckOpen] = useState(false);
   const [precheckPopup, setPrecheckPopupState] = useState(loadPrecheckPopup);
@@ -172,7 +172,7 @@ export function useCompile(deps: UseCompileDeps) {
       return;
     }
     feedAuto.current({ kind: 'start' });
-    setProgress(IDLE_PROGRESS);
+    setProgress(null);
     finish('compiling');
     // runCompile runs from handlers only; the compiler treats an unmemoized
     // hook function as possibly running during render.
@@ -223,9 +223,7 @@ export function useCompile(deps: UseCompileDeps) {
               opts?.popup ?? !opts?.skipPersist,
             );
           },
-          line: ({ signal }) => {
-            if (signal) setProgress((p) => foldProgress(p, signal));
-          },
+          progress: setProgress,
           cancelAsked: () => cancelAskedRef.current,
         });
       } catch (e) {
@@ -363,7 +361,7 @@ export function useCompile(deps: UseCompileDeps) {
     compileTimer,
     compiled,
     built,
-    progress: progressLabel(progress),
+    progress: progress && progressLabel(progress),
     autoCompile,
     setAutoCompile,
     compileAfterSave,
