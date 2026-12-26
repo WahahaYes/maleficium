@@ -51,7 +51,8 @@ pub(crate) struct MainFile {
     /// The `.tex` file opened last.
     opened: Option<Utf8UnixPathBuf>,
     /// Each file the scan picked, in that order. The first one still there is
-    /// picked again, so a file that comes changes nothing.
+    /// picked again, whatever its text says now: a file that comes changes
+    /// nothing, nor does typing in the class line.
     scanned: Vec<Utf8UnixPathBuf>,
 }
 
@@ -159,7 +160,7 @@ pub fn follow_rename(p: &Project, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Res
             }
         }
     }
-    match roots::chosen_main(p).and_then(|chosen| moved(&chosen, old, new)) {
+    match roots::chosen_main(p)?.and_then(|chosen| moved(&chosen, old, new)) {
         Some(to) => set_association(p, &to),
         None => Ok(()),
     }
@@ -176,10 +177,15 @@ pub fn opened(p: &Project, rel: &Utf8UnixPath) {
 }
 
 /// Resolve the project's main file over its index [as it is](live::held).
-/// `tell` gets one that changed before the next can be resolved.
+/// `tell` gets one that changed before the next can be resolved. While the
+/// author's choice cannot be read, the main file stays.
 pub fn resolve(p: &Project, tell: impl FnOnce(&MainResolution)) -> MainResolution {
     let mut main = p.main.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut found = live::held(p, |l| main.find(p, l));
+    let chosen = match roots::chosen_main(p) {
+        Err(_) if main.now.rel.is_some() => return main.now.clone(),
+        chosen => chosen.unwrap_or_default(),
+    };
+    let mut found = live::held(p, |l| main.find(&p.root, l, chosen));
     if found != main.now {
         found.rev += 1;
         main.now = found;
@@ -190,8 +196,12 @@ pub fn resolve(p: &Project, tell: impl FnOnce(&MainResolution)) -> MainResolutio
 
 impl MainFile {
     /// The main file by what is there now, under the `rev` of the last one.
-    fn find(&mut self, p: &Project, l: &live::Live) -> MainResolution {
-        let root = &*p.root;
+    fn find(
+        &mut self,
+        root: &Path,
+        l: &live::Live,
+        chosen: Option<Utf8UnixPathBuf>,
+    ) -> MainResolution {
         let rev = self.now.rev;
         let one = |rel, source| MainResolution {
             rel: Some(rel),
@@ -199,27 +209,28 @@ impl MainFile {
             candidates: Vec::new(),
             rev,
         };
-        let chosen = roots::chosen_main(p);
         if let Some(rel) = chosen.and_then(|c| file_at(root, Path::new(c.as_str()))) {
             return one(rel, MainSource::Config);
         }
         if let Some(rel) = self.opened.as_ref().and_then(|o| named_in(root, l, o)) {
             return one(rel, MainSource::Magic);
         }
+        // Unsaved text may be of a file that is gone.
+        let is_there = |rel: &str| !is_missing(&root.join(rel));
+        let picked = self.scanned.iter().find(|s| is_there(s.as_str())).cloned();
         let is_tex = |f: &FileView| Utf8UnixPath::new(f.rel).extension() == Some("tex");
         let tex: Vec<_> = l.index.iter().filter(is_tex).collect();
-        let has_class = |f: &&FileView| {
-            f.symbols
-                .is_some_and(|s| s.packages.iter().any(|p| p.class))
+        let is_candidate = |f: &&FileView| {
+            let has_class = f
+                .symbols
+                .is_some_and(|s| s.packages.iter().any(|p| p.class));
+            has_class || picked.as_ref().is_some_and(|p| p.as_str() == f.rel)
         };
-        // Unsaved text may be of a file that is gone.
-        let there = |f: &FileView| (!is_missing(&root.join(f.rel))).then(|| f.rel.into());
+        let there = |f: &FileView| is_there(f.rel).then(|| f.rel.into());
         let mut candidates: Vec<Utf8UnixPathBuf> =
-            tex.iter().filter(has_class).filter_map(there).collect();
-        if let Some(first) = candidates.first() {
-            let earlier = self.scanned.iter().find(|s| candidates.contains(s));
-            let rel = earlier.unwrap_or(first).clone();
-            if earlier.is_none() {
+            tex.iter().filter(is_candidate).filter_map(there).collect();
+        if let Some(rel) = picked.clone().or_else(|| candidates.first().cloned()) {
+            if picked.is_none() {
                 self.scanned.push(rel.clone());
             }
             if candidates.len() == 1 {
@@ -352,6 +363,13 @@ mod tests {
             lock(0o755);
             assert_eq!(locked, found(Config, "ch/set.tex"));
         }
+        // It stays while what was chosen cannot be read.
+        let (roots, kept) = (p.dirs.data().join("roots.json"), root.join("kept"));
+        std::fs::rename(&roots, &kept).unwrap();
+        std::fs::create_dir(&roots).unwrap();
+        assert_eq!(main_of(p), found(Config, "ch/set.tex"));
+        std::fs::remove_dir(&roots).unwrap();
+        std::fs::rename(&kept, &roots).unwrap();
         std::fs::remove_file(&set).unwrap();
         assert_eq!(main_of(p), found(Magic, "thesis.tex"));
         std::fs::write(&set, "").unwrap();
@@ -376,8 +394,21 @@ mod tests {
         assert_eq!(main_of(p), found(Single, "only.tex"));
         write("m.tex", MAIN);
         assert_eq!(main_of(p), found(Scan, "m.tex"));
+        // One candidate, then two: a class line being typed changes nothing.
+        let typed_over = || {
+            let before = now(p);
+            let typo = MAIN.replace("class", "clas");
+            unsaved::lay(p, 0, Utf8UnixPath::new("m.tex"), Some(typo.clone())).unwrap();
+            assert_eq!(now(p), before, "unsaved");
+            unsaved::lay(p, 0, Utf8UnixPath::new("m.tex"), None).unwrap();
+            write("m.tex", &typo);
+            assert_eq!(now(p), before, "saved");
+            write("m.tex", MAIN);
+        };
+        typed_over();
         write("a.tex", MAIN);
         assert_eq!(main_of(p), found(Scan, "m.tex"), "a file that came");
+        typed_over();
         std::fs::remove_file(root.join("m.tex")).unwrap();
         assert_eq!(main_of(p), found(Scan, "a.tex"));
         write("0.tex", MAIN);
