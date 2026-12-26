@@ -144,7 +144,7 @@ const GROUPS: &[Group] = &[
             action(
                 "start",
                 RequestKind::CompileStart,
-                "starts a compile and returns its `job` id and `prechecks`, warnings that do not stop it. An empty list does not mean nothing is missing: packages are checked only once a first compile has cached the package list. `joined` is true when the job was already running. `unsaved` lists the files whose text in the user's editor is not saved, so the compile does not read it.",
+                "starts a compile and returns its `job` id and `prechecks`, warnings that do not stop it. An empty list does not mean nothing is missing: packages are checked only once a first compile has cached the package list. While the document compiles, a new job waits its turn; `joined` is true when one was already waiting, and `job` is that one. `unsaved` lists the files whose text in the user's editor is not saved, so the compile does not read it.",
             ),
             action(
                 "poll",

@@ -58,18 +58,12 @@ fn run_in(cx: &Service, tool: &str, value: Value) -> Result<Value, String> {
 }
 
 /// A service on the fake engine, and a granted project of one main file whose
-/// engine runs play `script`. The main file was written long before, as a
-/// compile needs to be joined.
+/// engine runs play `script`.
 fn project(name: &str, script: &str) -> (Service, String, std::path::PathBuf) {
     let cx = Service::new(ServiceConfig::scratch());
     let dir = mfw_project::test_scratch::dir(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.tex"), "\\section{Hi}\n").unwrap();
-    let main = std::fs::File::options()
-        .write(true)
-        .open(dir.join("main.tex"));
-    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-    main.unwrap().set_modified(long_ago).unwrap();
     std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
     let grant = json!({"action": "grant", "path": dir});
     let id = run_in(&cx, "session", grant).unwrap()["rootId"]
@@ -404,15 +398,15 @@ impl Client {
 }
 
 /// A client that sends its whole handshake at once gets every answer. Its
-/// compile joins the window's when nothing changed on disk, else runs as the
-/// agent's, and it is told what the window has not saved.
+/// compile runs as the agent's after the window's, a second start joins it, and
+/// it is told what the window has not saved.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_shakes_hands_in_one_write_and_compiles() {
     use mfw_service::session::SessionEvent;
     use tokio::io::AsyncBufReadExt;
 
     let script = r#"{"compile": [{"out": "hello"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;
-    let (cx, root, dir) = project("mcp-duplex", script);
+    let (cx, root, _) = project("mcp-duplex", script);
     let window = cx.attach(ClientKind::Window, "window");
     let events = window.subscribe();
     let typed = json!({"rootId": root, "rel": "main.tex", "text": "\\section{Typed}\n"});
@@ -453,14 +447,14 @@ async fn a_client_shakes_hands_in_one_write_and_compiles() {
     assert_eq!(listed["tools"].as_array().unwrap().len(), 11);
 
     let start = json!({"action": "start", "rootId": root});
-    let joined = client.call(5, "paper", start.clone()).await;
+    let started = client.call(5, "paper", start.clone()).await;
+    assert_eq!(started["joined"], false);
+    assert_ne!(started["job"], running.job);
+    let joined = client.call(3, "paper", start).await;
     assert_eq!(
         (&joined["job"], &joined["joined"]),
-        (&json!(running.job), &json!(true))
+        (&started["job"], &json!(true))
     );
-    std::fs::write(dir.join("main.tex"), "\\section{Edited}\n").unwrap();
-    let started = client.call(3, "paper", start).await;
-    assert_eq!(started["joined"], false);
     drop(lock);
     assert_eq!(started["mainRel"], "main.tex");
     assert_eq!(started["unsaved"], json!(["main.tex"]));

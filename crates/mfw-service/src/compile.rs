@@ -2,9 +2,9 @@
 //! `(root, main)` runs the one compile sequence on a worker thread, under
 //! the outputs flock, and one slot per `(root, dest)` runs bundle exports
 //! and browser previews, which take the flock only to read the compiled
-//! outputs. Each slot has at most one run queued behind it. A
-//! compile start joins the running job only when nothing changed since it
-//! began; jobs are polled or cancelled by id.
+//! outputs. Each slot has at most one run queued behind it, which a start of
+//! the same joins; none joins a running job, which may have read the files
+//! already. Jobs are polled or cancelled by id.
 
 use crate::{Actor, Service};
 use serde::Serialize;
@@ -211,7 +211,7 @@ impl Progress {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct JobStarted {
-    /// The job to poll: a new one, or the one it joined.
+    /// The job to poll: a new one, or the queued one it joined.
     pub job: String,
     /// The main file the job compiles or exports (root-relative).
     #[ts(as = "String")]
@@ -320,8 +320,6 @@ struct Job {
     /// Fired by cancel: the running engine or convert child is killed, and
     /// no later run spawns.
     cancel: CancelToken,
-    /// When the job was started (queued: when it left the queue).
-    started_at: SystemTime,
     lines: Vec<String>,
     progress: Progress,
     outcome: Option<JobOutcome>,
@@ -342,7 +340,6 @@ impl Job {
             actor,
             prechecks,
             cancel: CancelToken::new(),
-            started_at: SystemTime::now(),
             lines: Vec::new(),
             progress: Progress::default(),
             outcome: None,
@@ -743,33 +740,10 @@ impl Service {
     }
 }
 
-/// Whether a start may join a job of `main` that began at `started_at`:
-/// only when the root's watcher, flushed, saw no change since, and no file
-/// of the main's graph was written within 2 s before it (mtime
-/// granularity and event latency). Without a watcher, never.
-fn joinable(cx: &Service, root_id: RootId, main: &Utf8UnixPath, started_at: SystemTime) -> bool {
-    let Some(last_change) = crate::session::last_change(cx, root_id) else {
-        return false;
-    };
-    let Ok(p) = &cx.project(root_id) else {
-        return false;
-    };
-    let floor = started_at - Duration::from_secs(2);
-    started_at > last_change
-        && structure::graph_rels(p, cx.indexes(), main)
-            .iter()
-            .all(|rel| {
-                std::fs::metadata(p.root().join(rel))
-                    .and_then(|m| m.modified())
-                    .map_or(true, |t| t < floor)
-            })
-}
-
-/// Start compiling `rel` of `root_id` on behalf of `actor`: joins the
-/// slot's running job if it is not cancelled and [`joinable`], else joins
-/// the run queued behind it, else queues one, else starts one on a worker
-/// thread. Runs the prechecks first (a failed one reports nothing). Refused
-/// once Maleficium or its engine was replaced.
+/// Start compiling `rel` of `root_id` on behalf of `actor`: joins the run
+/// queued on its slot, else queues one behind the running compile, else starts
+/// one on a worker thread. Runs the prechecks first (a failed one reports
+/// nothing). Refused once Maleficium or its engine was replaced.
 pub(crate) fn start(
     cx: &Service,
     root_id: RootId,
@@ -788,14 +762,6 @@ pub(crate) fn start(
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
     let prechecks = structure::precompile_checks(p, cx.indexes(), &main).unwrap_or_default();
     let key = SlotKey::Compile(root_id, main.clone());
-    let running = {
-        let reg = cx.jobs().reg();
-        let id = reg.slots.get(&key).and_then(|s| s.running.clone());
-        id.and_then(|id| Some((reg.jobs.get(&id)?.started_at, id)))
-    };
-    let fresh = running
-        .filter(|(t, _)| joinable(cx, root_id, &main, *t))
-        .map(|(_, id)| id);
     let new = Job::new(
         key,
         Task::Compile(out),
@@ -803,7 +769,7 @@ pub(crate) fn start(
         actor,
         prechecks.clone(),
     );
-    let (job, joined) = enqueue(cx, fresh, new)?;
+    let (job, joined) = enqueue(cx, new)?;
     Ok(JobStarted {
         job,
         main_rel: main,
@@ -828,7 +794,7 @@ pub(crate) fn start_export(
     let key = SlotKey::Export(root_id, export.dest(p)?);
     let task = Task::Export(export);
     let new = Job::new(key, task, main_rel.to_owned(), actor, Vec::new());
-    let (job, joined) = enqueue(cx, None, new)?;
+    let (job, joined) = enqueue(cx, new)?;
     Ok(JobStarted {
         job,
         main_rel: main_rel.to_owned(),
@@ -838,33 +804,23 @@ pub(crate) fn start_export(
     })
 }
 
-/// Put `new` in its slot: join the running job when it is `fresh` and not
-/// cancelled, else the queued one when it runs the same task of the same main
-/// (a queued job of another is superseded), else queue `new` behind the
+/// Put `new` in its slot: join the queued job when it runs the same task of the
+/// same main (one of another is superseded), else queue `new` behind the
 /// running one, else start it on a worker. Returns the job and whether it was
 /// joined. Fails, with the slot as it was, once the session shuts down or when
 /// no worker can start.
-fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> Result<(String, bool), String> {
+fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     let key = new.slot.clone();
     let mut reg = cx.jobs().reg();
     // Under the registry's lock: a job is refused here, or `shutdown` finds it.
     if cx.exit_token().is_cancelled() {
         return Err("Maleficium is closing".to_owned());
     }
-    let (running, queued) = {
-        let slot = reg.slots.entry(key.clone()).or_default();
-        (slot.running.clone(), slot.queued.clone())
-    };
-    let job = |id: &String| reg.jobs.get(id);
-    if let Some(r) = running
-        .as_ref()
-        .filter(|r| fresh.as_ref() == Some(*r) && job(r).is_some_and(|j| !j.cancel.is_cancelled()))
-    {
-        return Ok((r.clone(), true));
-    }
+    let queued = reg.slots.get(&key).and_then(|s| s.queued.clone());
     let mut superseded = None;
     if let Some(q) = queued {
-        if job(&q).is_some_and(|j| j.task == new.task && j.main == new.main) {
+        let job = reg.jobs.get(&q);
+        if job.is_some_and(|j| j.task == new.task && j.main == new.main) {
             return Ok((q, true));
         }
         superseded = reg.stop(&q, "superseded", cx.bus());
@@ -951,11 +907,7 @@ fn work(cx: &Service, key: &SlotKey, first: Run) {
         let mut reg = cx.jobs().reg();
         reg.finish(&run.job, outcome, cx.bus());
         let queued = reg.slots.get_mut(key).and_then(|s| s.queued.take());
-        next = queued.and_then(|id| {
-            let j = reg.jobs.get_mut(&id)?;
-            j.started_at = SystemTime::now();
-            Some(j.run(&id, true))
-        });
+        next = queued.and_then(|id| Some(reg.jobs.get(&id)?.run(&id, true)));
         if let Some(slot) = reg.slots.get_mut(key) {
             slot.running = next.as_ref().map(|r| r.job.clone());
         }
@@ -1521,26 +1473,13 @@ mod tests {
             .unwrap()
     }
 
-    /// A project of one main file written long before any job, so no graph
-    /// file is within 2 s of one; its engine runs exit 0.
-    fn settled(cx: &Service, name: &str) -> (RootId, std::path::PathBuf) {
-        let id = scripted(cx, name, r#"{"compile": [{"exit": 0}]}"#);
-        let root = cx.roots().get(id).unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(root.join("main.tex"))
-            .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(60))
-            .unwrap();
-        (id, root)
-    }
-
     /// A start's prechecks see what a client wrote right before it, which the
     /// project's watcher has not told of yet.
     #[test]
     fn prechecks_see_the_files_as_just_written() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let (id, root) = settled(cx, "just-written");
+        let id = scripted(cx, "just-written", r#"{"compile": [{"exit": 0}]}"#);
+        let root = cx.roots().get(id).unwrap();
         let text = "\\usepackage{maleficium-interactive}";
         std::fs::write(root.join("main.tex"), text).unwrap();
         // The listing of a bundle without the package.
@@ -1556,7 +1495,7 @@ mod tests {
             crate::testing::call(by, op, params)
         };
         call("fileStat", serde_json::json!({"rel": "main.tex"}));
-        crate::session::last_change(cx, id).expect("it is watched");
+        assert!(crate::session::is_watched(cx, id));
         let missing = || match call("compileStart", serde_json::json!({})) {
             Response::CompileStart(started) => started.prechecks.len(),
             other => panic!("{other:?}"),
@@ -1573,45 +1512,22 @@ mod tests {
         assert_eq!(missing(), 0, "no longer asked for");
     }
 
-    /// One slot per main: with a watcher and nothing changed, a second
-    /// start joins the running job; after an edit, or once it is cancelled,
-    /// it queues one run, which later starts join; without a watcher it
-    /// always queues. A client's compile holds its project, one remembered by
-    /// an earlier session too, so another client's compile joins it. Two
-    /// services on one root take turns on the outputs flock.
+    /// One slot per main: a start while a compile runs queues one run, which
+    /// later starts join, and a cancel of it leaves the running one alone. A
+    /// client's compile holds its project, one remembered by an earlier
+    /// session too. Two services on one root take turns on the outputs flock.
     #[test]
-    fn starts_join_or_queue_and_services_take_turns() {
+    fn starts_join_the_queued_run_and_services_take_turns() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let (id, root) = settled(cx, "join");
-        let lock = hold_lock(cx, id);
-        let e = run(cx, id);
-        let f = run(cx, id);
-        assert!(!f.joined && f.job != e.job, "no watcher: {f:?}");
-        drop(lock);
-        assert_eq!(compile_status(cx, &f.job), JobStatus::Success);
-
+        let id = scripted(cx, "join", r#"{"compile": [{"exit": 0}]}"#);
+        let root = cx.roots().get(id).unwrap();
         let cx = &Service::new(cx.0.config.clone());
-        // The system may tell late of what was written before the watch began.
-        // A change after that is told last, so nothing is new once it is heard.
-        let first = cx.attach(ClientKind::Window, "test");
-        let events = first.subscribe();
-        let stat = serde_json::json!({"rootId": id, "rel": "main.tex"});
-        crate::testing::call(&first, "fileStat", stat);
-        std::fs::write(root.join("last.txt"), "x").unwrap();
-        let is_last = |event| {
-            matches!(event, SessionEvent::FilesChanged { changes, .. }
-                if changes.iter().any(|c| c.rel == "last.txt"))
-        };
-        while !is_last(events.recv_timeout(Duration::from_secs(20)).unwrap()) {}
-        crate::session::last_change(cx, id).expect("it is watched");
-        drop(first);
-
         let clients = [ClientKind::Agent, ClientKind::Window].map(|kind| cx.attach(kind, "test"));
         let lock = hold_lock(cx, id);
-        let [a, b] = [0, 1].map(|n: usize| {
-            let start = serde_json::json!({"op": "compileStart", "params": {"rootId": id}});
-            match clients[n].call(serde_json::from_value(start).unwrap()) {
-                Ok(Response::CompileStart(started)) => started,
+        let [a, b, c] = [0, 1, 0].map(|n: usize| {
+            let params = serde_json::json!({"rootId": id});
+            match crate::testing::call(&clients[n], "compileStart", params) {
+                Response::CompileStart(started) => started,
                 other => panic!("{other:?}"),
             }
         });
@@ -1619,18 +1535,16 @@ mod tests {
         let held: Vec<_> = clients.iter().map(Attached::id).collect();
         assert_eq!(info.projects[0].clients, held);
         assert!(!a.joined, "{a:?}");
-        assert!(b.joined && b.job == a.job, "nothing changed: {b:?}");
-        std::fs::write(root.join("main.tex"), "y").unwrap();
-        let c = run(cx, id);
-        assert!(!c.joined && c.job != a.job, "edited since a started: {c:?}");
+        assert!(!b.joined && b.job != a.job, "a runs: {b:?}");
+        assert!(c.joined && c.job == b.job, "b waits: {c:?}");
+        cancel(cx, &b.job).unwrap();
+        assert_eq!(compile_status(cx, &b.job), JobStatus::Cancelled);
+        assert_eq!(poll(cx, &a.job, 0, 0).unwrap().status(), None, "a runs on");
         let d = run(cx, id);
-        assert!(
-            d.joined && d.job == c.job,
-            "the queued run takes later starts: {d:?}"
-        );
+        assert!(!d.joined && d.job != b.job, "b was cancelled: {d:?}");
         drop(lock);
-        assert_eq!(compile_status(cx, &c.job), JobStatus::Success);
-        assert_eq!(runs(&root, "compile"), 4, "e, f, a, then the queued c");
+        assert_eq!(compile_status(cx, &d.job), JobStatus::Success);
+        assert_eq!(runs(&root, "compile"), 2, "a, then the queued d");
         // Whoever started a may ask how it ended after later compiles, but not
         // after ever so many.
         for _ in 2..FINISHED_KEPT {
@@ -1639,16 +1553,6 @@ mod tests {
         assert_eq!(compile_status(cx, &a.job), JobStatus::Success);
         compile(cx, id);
         assert!(poll(cx, &a.job, 0, 0).is_err());
-
-        let (cancelled, _) = settled(cx, "join-cancelled");
-        crate::session::hold(cx, &cx.project(cancelled).unwrap(), clients[0].id(), true);
-        let lock = hold_lock(cx, cancelled);
-        let g = run(cx, cancelled);
-        cancel(cx, &g.job).unwrap();
-        let h = run(cx, cancelled);
-        assert!(!h.joined && h.job != g.job, "g was cancelled: {h:?}");
-        drop(lock);
-        assert_eq!(compile_status(cx, &h.job), JobStatus::Success);
 
         let other = &Service::new(ServiceConfig::scratch());
         let id = scripted(
