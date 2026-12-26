@@ -366,7 +366,8 @@ prechecks: Array<Finding>, progress: Progress, state: JobState, };
 
 export type JobState = { "type": "waiting" } | { "type": "running", 
 /**
- * When it began, in milliseconds since 1970.
+ * When it began, after any install of the TeX files, in milliseconds
+ * since 1970.
  */
 sinceMs: number, } | { "type": "ended", outcome: JobOutcome, };
 

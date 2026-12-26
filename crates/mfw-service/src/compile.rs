@@ -222,7 +222,8 @@ pub enum JobState {
     /// Behind another job of the same main file or destination.
     Waiting,
     Running {
-        /// When it began, in milliseconds since 1970.
+        /// When it began, after any install of the TeX files, in milliseconds
+        /// since 1970.
         since_ms: u64,
     },
     Ended {
@@ -484,10 +485,15 @@ impl Registry {
         }
     }
 
-    /// The install before the run of `id` is at `at`, or over.
+    /// The install before the run of `id` is at `at`, or over: then the run
+    /// begins.
     fn install(&mut self, id: &str, at: Option<TexFiles>, bus: &Bus) {
         if let Some(tracked) = self.jobs.get_mut(id) {
             tracked.progress.install(at);
+            if at.is_none() {
+                let since_ms = mfw_project::now_ms();
+                tracked.state = JobState::Running { since_ms };
+            }
             self.tell(id, bus);
         }
     }
@@ -1710,6 +1716,8 @@ mod tests {
     fn a_first_compile_installs_the_tex_files_then_compiles() {
         let cx = &without_tex("first", &[INSTALLS]);
         let id = scripted(cx, "first-compile", WRITES);
+        let window = cx.attach(ClientKind::Window, "test");
+        let events = window.subscribe();
         let started = run(cx, id);
         let install = started.tex_install.expect("the folder is not there");
         assert!(install.download_bytes > 0 && install.installed_bytes > 0);
@@ -1726,6 +1734,16 @@ mod tests {
         assert_eq!(ended.progress.tex_files, None);
         assert_eq!(ended.status(), Some(JobStatus::Success), "{ended:?}");
         assert_eq!(told_of_tex(cx).len(), 2, "{:?}", told_of_tex(cx));
+        // The time of the install is not the compile's.
+        let since = events.try_iter().filter_map(|e| match e {
+            SessionEvent::Job { job, .. } => match job.state {
+                JobState::Running { since_ms } => Some(since_ms),
+                _ => None,
+            },
+            _ => None,
+        });
+        let since: Vec<_> = since.collect();
+        assert!(since[since.len() - 1] >= since[0] + 1000, "{since:?}");
 
         let next = run(cx, id);
         assert_eq!(next.tex_install, None);
