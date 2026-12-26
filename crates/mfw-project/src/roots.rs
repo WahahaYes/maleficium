@@ -142,10 +142,13 @@ mod tests {
         let dirs = &Dirs::scratch();
         let (p, root) = project("roots-ü", &[]);
         let around = root.join("..").join("roots-ü");
-        let opened = Project::open(&around.to_string_lossy(), dirs).unwrap();
+        let opened = Project::open(&around.to_string_lossy(), dirs, &Default::default()).unwrap();
         assert_eq!((opened.id, opened.root()), (p.id, &*root));
         for bad in ["relative/dir", "/tmp/a\0b", ""] {
-            assert!(Project::open(bad, dirs).is_err(), "{bad:?}");
+            assert!(
+                Project::open(bad, dirs, &Default::default()).is_err(),
+                "{bad:?}"
+            );
         }
     }
 
@@ -155,22 +158,31 @@ mod tests {
     fn a_later_session_finds_a_project_and_its_main_file() {
         let dirs = &own_dirs("roots-later");
         let (_, root) = project("roots-later-proj", &[("ch/main.tex", "")]);
-        let open = || Project::open(&root.to_string_lossy(), dirs).unwrap();
+        let open = || Project::open(&root.to_string_lossy(), dirs, &Default::default()).unwrap();
         let id = open().id;
         let main = Utf8UnixPath::new("ch/main.tex");
-        set_association(&Project::reopen(id, dirs).unwrap(), main).unwrap();
+        set_association(
+            &Project::reopen(id, dirs, &Default::default()).unwrap(),
+            main,
+        )
+        .unwrap();
         // Opening it again keeps the choice.
         open();
-        let later = &Project::reopen(id, dirs).unwrap();
+        let later = &Project::reopen(id, dirs, &Default::default()).unwrap();
         assert_eq!(later.root(), root);
         assert_eq!(chosen_main(later).unwrap(), main);
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(Project::reopen(id, dirs).is_err(), "it is gone");
+        assert!(
+            Project::reopen(id, dirs, &Default::default()).is_err(),
+            "it is gone"
+        );
         #[cfg(unix)]
         {
             let (_, other) = project("roots-later-other", &[]);
             std::os::unix::fs::symlink(other, &root).unwrap();
-            let e = Project::reopen(id, dirs).err().unwrap();
+            let e = Project::reopen(id, dirs, &Default::default())
+                .err()
+                .unwrap();
             assert_eq!(e, format!("unknown project root: {id}"));
         }
     }
@@ -190,7 +202,9 @@ mod tests {
             .collect();
         std::fs::create_dir_all(dirs.data()).unwrap();
         std::fs::write(file(dirs), serde_json::to_vec(&full).unwrap()).unwrap();
-        let opened = Project::open(&root.to_string_lossy(), dirs).unwrap().id;
+        let opened = Project::open(&root.to_string_lossy(), dirs, &Default::default())
+            .unwrap()
+            .id;
         let left = load(dirs).unwrap();
         assert_eq!(left.len(), MAX_REMEMBERED);
         let kept = [id(0), id(1), opened].map(|id| left.contains_key(&id));
@@ -205,7 +219,7 @@ mod tests {
             for n in 0..8 {
                 s.spawn(move || {
                     let (_, root) = project(&format!("roots-shared-{n}"), &[]);
-                    Project::open(&root.to_string_lossy(), dirs).unwrap()
+                    Project::open(&root.to_string_lossy(), dirs, &Default::default()).unwrap()
                 });
             }
         });
@@ -218,7 +232,7 @@ mod tests {
         let (_, root) = project("roots-damaged-proj", &[]);
         let main = Utf8UnixPath::new("main.tex");
         let open = || {
-            let p = Project::open(&root.to_string_lossy(), dirs).unwrap();
+            let p = Project::open(&root.to_string_lossy(), dirs, &Default::default()).unwrap();
             set_association(&p, main)
         };
         std::fs::create_dir_all(dirs.data()).unwrap();

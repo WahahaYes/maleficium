@@ -22,6 +22,7 @@ use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
     RootId, export, fs, history, live, mainfile, outputs, replace, search, structure, synctex,
+    unsaved,
 };
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
@@ -755,25 +756,21 @@ fn replace_apply(
     p: ReplaceApplyParams,
     client: u64,
 ) -> Result<ReplaceApplied, String> {
-    let project = &cx.project(p.root_id)?;
     replace::apply(
-        project,
+        &cx.project(p.root_id)?,
         &cx.owns().by(client),
         cx.plans(),
         &p.token,
         &paths(p.keep_open),
-        &crate::session::unsaved(cx, project),
     )
 }
 
 fn replace_undo(cx: &Service, p: ReplaceUndoParams, client: u64) -> Result<ReplaceUndone, String> {
-    let project = &cx.project(p.root_id)?;
     replace::undo(
-        project,
+        &cx.project(p.root_id)?,
         &cx.owns().by(client),
         &p.batch,
         &paths(p.keep_open),
-        &crate::session::unsaved(cx, project),
     )
 }
 
@@ -799,7 +796,7 @@ fn history_restore(cx: &Service, p: HistoryRestoreParams, client: u64) -> Result
 }
 
 fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
-    crate::session::sync_buffer(cx, p, client)
+    unsaved::lay(&cx.project(p.root_id)?, client, &p.rel, p.text)
 }
 
 fn main_set(cx: &Service, p: MainSetParams) -> Result<MainResolution, String> {
@@ -849,7 +846,6 @@ fn file_stat(cx: &Service, p: FileStatParams) -> Result<Option<FileStat>, String
 
 fn file_trash(cx: &Service, p: FileTrashParams, client: u64) -> Result<Trashed, String> {
     let project = &cx.project(p.root_id)?;
-    crate::session::spare_unsaved(cx, project, &p.rel, client)?;
     let token = fs::trash_file(project, &cx.owns().by(client), &p.rel, p.confirm.as_deref())?;
     Ok(Trashed { token })
 }

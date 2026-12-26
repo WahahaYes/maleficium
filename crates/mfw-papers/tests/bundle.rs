@@ -104,7 +104,7 @@ fn project_on(name: &str, sidecar: &str, dirs: &Dirs) -> Given {
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let p = Given {
-        p: Project::open(&root.to_string_lossy(), dirs).unwrap(),
+        p: Project::open(&root.to_string_lossy(), dirs, &Default::default()).unwrap(),
         engine: mfw_project::testing::fake_engine_cfg(),
         root,
         out: dunce::canonicalize(out).unwrap(),

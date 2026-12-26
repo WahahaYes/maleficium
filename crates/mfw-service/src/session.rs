@@ -1,18 +1,17 @@
 //! The session: what it is, the projects it has open, and the events the
 //! service pushes to its subscribers as they happen.
 
-use crate::api::BufferSyncParams;
 use crate::compile::JobInfo;
 use crate::log::{FileOp, Log, LogEntry, LogKind, SessionWhat};
 use crate::{Actor, ClientKind, Service};
-use mfw_project::fs::{read_bytes, rel_to};
+use mfw_project::fs::rel_to;
 use mfw_project::mainfile::{self, MainResolution};
 use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
 use mfw_project::proc::Identity;
 use mfw_project::watch::{self, WatchEvent, Watching};
-use mfw_project::{Project, RootId, guard, live};
+use mfw_project::{Project, RootId, live, unsaved};
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -213,7 +212,7 @@ fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<Watch
     if watching.is_some_and(|w| w.is_ok_and(|w| w.ended())) {
         return unwatched(cx, root, ENDED);
     }
-    let mut lost = unsaved(cx, &p);
+    let mut lost = unsaved::files(&p);
     lost.retain(|rel| changes.iter().any(|c| c.rel == *rel));
     cx.log().add(LogEntry::changed_on_disk(root, changes));
     if !lost.is_empty() {
@@ -225,7 +224,7 @@ fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<Watch
 
 /// The main file of the open project `p` as of now.
 pub(crate) fn main_file(cx: &Service, p: &Project) -> MainResolution {
-    live::refresh(p);
+    live::with(p, |_| ());
     resolve_main(cx, p)
 }
 
@@ -287,7 +286,7 @@ pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) -> Watch
 /// in it.
 pub(crate) fn open_project(cx: &Service, path: &str, client: u64) -> Result<ProjectInfo, String> {
     let p = &cx.open(path)?;
-    release(cx, client, Some(p.id()));
+    cx.unsaved().lift(client, Some(p.id()));
     let watch = hold(cx, p, client, true);
     sweep(cx, Instant::now());
     Ok(project(cx, p, watch))
@@ -301,7 +300,7 @@ pub(crate) fn close_project(cx: &Service, root: RootId, client: u64) {
             _ => open.let_go(client),
         }
     }
-    release(cx, client, Some(root));
+    cx.unsaved().lift(client, Some(root));
 }
 
 /// Drop everything `client` holds.
@@ -311,7 +310,7 @@ pub(crate) fn detach(cx: &Service, client: u64) {
     for open in cx.projects().values_mut() {
         open.let_go(client);
     }
-    release(cx, client, None);
+    cx.unsaved().lift(client, None);
     if let Some(ClientInfo { kind, name, .. }) = who
         && kind == ClientKind::Agent
     {
@@ -527,91 +526,6 @@ impl Bus {
     }
 }
 
-/// A client's unsaved text of a file. The index shows a file's last one.
-pub(crate) struct Overlay {
-    client: u64,
-    /// The project it came through.
-    project: Project,
-    rel: Utf8UnixPathBuf,
-    text: String,
-}
-
-fn newest(all: &[Overlay], p: &Project, rel: &Utf8UnixPath) -> Option<String> {
-    let last = all
-        .iter()
-        .rfind(|o| o.project.id() == p.id() && o.rel == rel);
-    last.map(|o| o.text.clone())
-}
-
-/// Lay `client`'s text over a file, or lift it (no text), which shows the
-/// text laid before it again.
-pub(crate) fn sync_buffer(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
-    let (project, rel) = (cx.project(p.root_id)?, Utf8UnixPathBuf::from(p.rel));
-    let mut all = cx.overlays();
-    all.retain(|o| (o.client, o.project.id(), &o.rel) != (client, p.root_id, &rel));
-    let shown = p.text.clone().or_else(|| newest(&all, &project, &rel));
-    live::overlay(&project, &rel, shown)?;
-    all.extend(p.text.map(|text| Overlay {
-        client,
-        project,
-        rel,
-        text,
-    }));
-    Ok(())
-}
-
-/// Lift every text of `client`, or those in `root` alone.
-pub(crate) fn release(cx: &Service, client: u64, root: Option<RootId>) {
-    let mut all = cx.overlays();
-    let theirs = |o: &mut Overlay| o.client == client && root.is_none_or(|r| r == o.project.id());
-    let lifted: Vec<_> = all.extract_if(.., theirs).collect();
-    for Overlay { project, rel, .. } in lifted {
-        if let Err(e) = live::overlay(&project, &rel, newest(&all, &project, &rel)) {
-            eprintln!("an unsaved text was not lifted: {e}");
-        }
-    }
-}
-
-/// The files of `p` with a text, laid in any project, that is not, byte for
-/// byte, what the disk holds. One that cannot be read counts.
-pub(crate) fn unsaved(cx: &Service, p: &Project) -> Vec<Utf8UnixPathBuf> {
-    unsaved_by(cx, p, |_| true)
-}
-
-/// Refuses a change of `rel` under the unsaved text of a client other than
-/// `client`, which knows its own.
-pub(crate) fn spare_unsaved(
-    cx: &Service,
-    p: &Project,
-    rel: &Utf8UnixPath,
-    client: u64,
-) -> Result<(), String> {
-    let file = guard::resolved(&p.root().join(rel.as_str()));
-    let theirs = unsaved_by(cx, p, |by| by != client);
-    if rel_to(p.root(), &file).is_ok_and(|rel| theirs.contains(&rel)) {
-        return Err(format!("unsaved in an editor: {rel}"));
-    }
-    Ok(())
-}
-
-/// [`unsaved`], of the clients that `whose` takes.
-fn unsaved_by(cx: &Service, p: &Project, whose: impl Fn(u64) -> bool) -> Vec<Utf8UnixPathBuf> {
-    let copied = |o: &Overlay| (o.project.clone(), o.rel.clone(), o.text.clone());
-    let texts: Vec<_> = cx
-        .overlays()
-        .iter()
-        .filter(|o| whose(o.client))
-        .map(copied)
-        .collect();
-    let differs = |(through, rel, text): (Project, Utf8UnixPathBuf, String)| {
-        let file = guard::resolved(&through.root().join(rel.as_str()));
-        let rel = rel_to(p.root(), &file).ok()?;
-        (read_bytes(p, &rel).ok().as_deref() != Some(text.as_bytes())).then_some(rel)
-    };
-    let rels: BTreeSet<_> = texts.into_iter().filter_map(differs).collect();
-    rels.into_iter().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,7 +588,7 @@ mod tests {
             let text = |l: &live::Live| l.index.get("main.tex").unwrap().text.map(str::to_owned);
             live::with(p, text).unwrap()
         };
-        let unsaved = || super::unsaved(cx, p);
+        let unsaved = || unsaved::files(p);
         let disk = "\\documentclass{article}";
 
         lay(&a, "main.tex", Some("a"));
@@ -1241,10 +1155,10 @@ mod tests {
     }
 
     /// A file is one file, whichever project names it: here one of a folder that
-    /// is open as a project and of the project around it. Each says that the
-    /// other has unsaved text of it, and none replaces, undoes or deletes under that.
-    /// Clients hear of its pdf in both, and an export from one knows how the last compile
-    /// from the other ended.
+    /// is open as a project and of the project around it. Unsaved text of it shows
+    /// in both, whichever it came through and whichever opened first. Clients hear
+    /// of its pdf in both, and an export from one knows how the last compile from
+    /// the other ended.
     #[test]
     fn projects_that_overlap_share_their_files() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1264,84 +1178,32 @@ mod tests {
             cx.attach(ClientKind::Agent, "agent"),
         );
         let events = window.subscribe();
-        let inner = (&window, open(&window, paper).root_id, "main.tex");
-        let outer = (&agent, open(&agent, dir).root_id, "paper/main.tex");
-
         type Named<'a> = (&'a Attached, RootId, &'a str);
         let lay = |(by, id, rel): Named, text: Option<&str>| {
-            call(
-                by,
-                "bufferSync",
-                json!({"rootId": id, "rel": rel, "text": text}),
-            );
+            let params = json!({"rootId": id, "rel": rel, "text": text});
+            call(by, "bufferSync", params);
         };
-        let unsaved = |(_, id, _): Named| super::unsaved(cx, &cx.project(id).unwrap());
+        let finds = |(by, id, _): Named| {
+            let query = json!({"rootId": id, "query": {"pattern": "typed"}});
+            let Response::SearchText(found) = call(by, "searchText", query) else {
+                panic!("no result");
+            };
+            found.hits
+        };
+        let inner = (&window, open(&window, paper).root_id, "main.tex");
+        lay(inner, Some("typed before"));
+        let outer = (&agent, open(&agent, dir).root_id, "paper/main.tex");
+        assert_eq!(finds(outer), 1, "opened after the text was laid");
+
+        let unsaved = |(_, id, _): Named| unsaved::files(&cx.project(id).unwrap());
         for (typing, other) in [(inner, outer), (outer, inner)] {
-            lay(typing, Some("old, unsaved"));
+            lay(typing, Some("old, typed"));
             assert_eq!(unsaved(typing), [typing.2]);
             assert_eq!(unsaved(other), [other.2]);
-            let (by, id, rel) = other;
-            // Its watcher may not have told of the last round yet.
-            live::walk_again(&cx.project(id).unwrap());
-            let plan = json!({"rootId": id, "query": {"pattern": "old"}, "replacement": "new"});
-            let Response::ReplacePreview(plan) = call(by, "replacePreview", plan) else {
-                panic!("no plan");
-            };
-            let apply = json!({"rootId": id, "token": plan.token});
-            let why = try_call(by, "replaceApply", apply).unwrap_err();
-            assert!(
-                why.contains("unsaved in an editor") && why.contains(rel),
-                "{why}"
-            );
-            let on_disk = || std::fs::read_to_string(paper.join("main.tex")).unwrap();
-            assert_eq!(on_disk(), "old");
+            assert_eq!(finds(other), 1);
             lay(typing, None);
             assert!(unsaved(other).is_empty());
-
-            let plan = json!({"rootId": id, "query": {"pattern": "old"}, "replacement": "new"});
-            let Response::ReplacePreview(plan) = call(by, "replacePreview", plan) else {
-                panic!("no plan");
-            };
-            let apply = json!({"rootId": id, "token": plan.token});
-            let Response::ReplaceApply(done) = call(by, "replaceApply", apply) else {
-                panic!("not replaced");
-            };
-            let undo = || {
-                let undo = json!({"rootId": id, "batch": done.batch});
-                let Response::ReplaceUndo(undone) = call(by, "replaceUndo", undo) else {
-                    panic!("not undone");
-                };
-                undone
-            };
-            lay(typing, Some("new, unsaved"));
-            let undone = undo();
-            assert_eq!((undone.restored.len(), undone.skipped.len()), (0, 1));
-            assert_eq!(undone.skipped[0].rel, rel);
-            assert_eq!(undone.skipped[0].reason, "unsaved in an editor");
-            assert_eq!(on_disk(), "new");
-            let trash = |(by, id, rel): Named| {
-                try_call(
-                    by,
-                    "fileTrash",
-                    json!({"rootId": id, "rel": rel, "confirm": rel}),
-                )
-            };
-            let why = trash(other).unwrap_err();
-            assert!(
-                why.contains("unsaved in an editor") && why.contains(rel),
-                "{why}"
-            );
-            assert_eq!(on_disk(), "new");
-            // Whoever types knows of it.
-            let Response::FileTrash(trashed) = trash(typing).unwrap() else {
-                panic!("not deleted");
-            };
-            let back = json!({"rootId": typing.1, "token": trashed.token});
-            call(typing.0, "fileUndoTrash", back);
-            assert_eq!(on_disk(), "new");
-            lay(typing, None);
-            assert_eq!(undo().restored.len(), 1);
-            assert_eq!(on_disk(), "old");
+            assert_eq!(finds(other), 0);
         }
         // A link inside the project leads to the same file.
         #[cfg(unix)]
@@ -1351,6 +1213,16 @@ mod tests {
             assert_eq!(unsaved(inner), [inner.2]);
             assert_eq!(unsaved(outer), [outer.2]);
             lay((outer.0, outer.1, "link/main.tex"), None);
+            // Only who types through the link itself keeps it from a delete.
+            let other = cx.attach(ClientKind::Agent, "other");
+            let trash = json!({"rootId": outer.1, "rel": "link", "confirm": "link"});
+            lay((outer.0, outer.1, "link/main.tex"), Some("x"));
+            let why = try_call(&other, "fileTrash", trash.clone()).unwrap_err();
+            assert_eq!(why, "unsaved in an editor: link/main.tex");
+            lay((outer.0, outer.1, "link/main.tex"), None);
+            lay(outer, Some("x"));
+            call(&other, "fileTrash", trash);
+            lay(outer, None);
             // One laid over a file that then becomes a link is of the file it leads to.
             let (main, b) = (paper.join("main.tex"), paper.join("b.tex"));
             lay(inner, Some("x"));
@@ -1398,6 +1270,168 @@ mod tests {
         let clean = json!({"rootId": outer.1, "mainRel": outer.2});
         call(&agent, "outputsClean", clean);
         assert_eq!(told(), both(false));
+    }
+
+    /// No operation changes a file under the unsaved text of another client,
+    /// whichever project either names it through, nor a folder with one in it,
+    /// nor makes a file again whose text is all that is left. A client's own
+    /// texts are its own business.
+    #[test]
+    fn a_file_with_unsaved_text_is_changed_by_its_own_client_alone() {
+        for (around, own) in [(false, false), (false, true), (true, false), (true, true)] {
+            let cx = &Service::new(ServiceConfig::scratch());
+            let dir = &folder("session-spares");
+            let paper = &dir.join("paper");
+            let on_disk = [
+                "main.tex",
+                "saved.tex",
+                "moved.tex",
+                "ch/a.tex",
+                "free.tex",
+                "gone.tex",
+                "back.tex",
+                "replaced.tex",
+                "undone.tex",
+                "restored.tex",
+                "same.tex",
+            ];
+            std::fs::create_dir_all(paper.join("ch")).unwrap();
+            for rel in on_disk {
+                std::fs::write(paper.join(rel), format!("old {rel}")).unwrap();
+            }
+            let (window, agent) = (
+                cx.attach(ClientKind::Window, "window"),
+                cx.attach(ClientKind::Agent, "agent"),
+            );
+            let writer = if own { &window } else { &agent };
+            let typed_in = open(&window, paper).root_id;
+            let id = open(writer, if around { dir } else { paper }).root_id;
+            let at = |rel: &str| format!("{}{rel}", if around { "paper/" } else { "" });
+            let run = |op: &str, mut params: serde_json::Value| {
+                params["rootId"] = json!(id);
+                if op == "historyRestore" {
+                    let restore = serde_json::from_value(json!({"op": op, "params": params}));
+                    return writer.blob(restore.unwrap()).map(|_| None);
+                }
+                match try_call(writer, op, params)? {
+                    Response::ReplaceUndo(undone) if !undone.skipped.is_empty() => {
+                        Err(undone.skipped[0].reason.clone())
+                    }
+                    answer => Ok(Some(answer)),
+                }
+            };
+            let plan = |rel: &str| {
+                let query = json!({"pattern": format!("old {rel}")});
+                let params = json!({"query": query, "replacement": "new"});
+                let Ok(Some(Response::ReplacePreview(plan))) = run("replacePreview", params) else {
+                    panic!("no plan");
+                };
+                assert_eq!(plan.replacements, 1);
+                plan.token
+            };
+            let delete = |rel: &str| {
+                let gone = json!({"rel": at(rel), "confirm": at(rel)});
+                let Ok(Some(Response::FileTrash(gone))) = run("fileTrash", gone) else {
+                    panic!("not deleted");
+                };
+                gone.token
+            };
+
+            delete("gone.tex");
+            let deleted = delete("back.tex");
+            let token = plan("undone.tex");
+            let Ok(Some(Response::ReplaceApply(replace))) =
+                run("replaceApply", json!({"token": token}))
+            else {
+                panic!("not replaced");
+            };
+            let save = |rel: &str, base: Option<String>| json!({"rel": at(rel), "text": "saved", "base": base});
+            let old = |rel: &str| Some(format!("old {rel}"));
+            run("fileSave", save("restored.tex", old("restored.tex"))).unwrap();
+            let kept = json!({"rel": at("restored.tex")});
+            let Ok(Some(Response::HistoryList(kept))) = run("historyList", kept) else {
+                panic!("no history");
+            };
+            let rev = &kept.revisions.last().unwrap().rev;
+
+            let lay = |rel: &str, text: String| {
+                let params = json!({"rootId": typed_in, "rel": rel, "text": text});
+                call(&window, "bufferSync", params);
+            };
+            let sty = "maleficium-interactive.sty";
+            let texts = [
+                "saved.tex",
+                "gone.tex",
+                "moved.tex",
+                "ch/a.tex",
+                "taken.tex",
+                "main.tex",
+                "back.tex",
+                "replaced.tex",
+                "undone.tex",
+                "restored.tex",
+                sty,
+            ];
+            for rel in texts {
+                lay(rel, format!("old {rel}, typed"));
+            }
+            lay("same.tex", "old same.tex".to_owned());
+            // The window takes the text of its open files itself.
+            let open_files = if own {
+                vec![at("replaced.tex")]
+            } else {
+                vec![]
+            };
+            let rename = |from: &str, to: &str| json!({"oldRel": at(from), "newRel": at(to)});
+            let trash = json!({"rel": at("main.tex"), "confirm": at("main.tex")});
+            let apply = json!({"token": plan("replaced.tex"), "keepOpen": open_files});
+            let changes = [
+                ("fileSave", "saved.tex", save("saved.tex", old("saved.tex"))),
+                ("fileSave", "gone.tex", save("gone.tex", None)),
+                ("fileRename", "moved.tex", rename("moved.tex", "b.tex")),
+                ("fileRename", "ch/a.tex", rename("ch", "parts")),
+                ("fileRename", "taken.tex", rename("free.tex", "taken.tex")),
+                (
+                    "packageAddInteractive",
+                    sty,
+                    json!({"mainRel": at("main.tex")}),
+                ),
+                ("fileTrash", "main.tex", trash),
+                ("fileUndoTrash", "back.tex", json!({"token": deleted})),
+                ("replaceApply", "replaced.tex", apply),
+                ("replaceUndo", "undone.tex", json!({"batch": replace.batch})),
+                (
+                    "historyRestore",
+                    "restored.tex",
+                    json!({"rel": at("restored.tex"), "rev": rev}),
+                ),
+            ];
+            let files = || {
+                let folders = [paper.clone(), paper.join("ch"), paper.join("parts")];
+                let entries = folders.iter().filter_map(|f| std::fs::read_dir(f).ok());
+                let paths = entries.flatten().map(|e| e.unwrap().path());
+                let texts = paths.map(|p| (p.clone(), std::fs::read(p).ok()));
+                texts.collect::<BTreeMap<_, _>>()
+            };
+            for (op, rel, params) in changes {
+                let case = format!("{op} {rel}, around: {around}, own: {own}");
+                let before = files();
+                let done = run(op, params);
+                if own {
+                    assert!(done.is_ok(), "{case}: {done:?}");
+                    assert_eq!(files() == before, op == "replaceApply", "{case}");
+                } else {
+                    let why = done.unwrap_err();
+                    let want = format!("unsaved in an editor: {}", at(rel));
+                    assert!(why.ends_with(&want), "{case}: {why}");
+                    assert_eq!(files(), before, "{case}");
+                }
+            }
+            // A text that the disk holds is saved, and a folder that is there
+            // already is not changed.
+            run("fileSave", save("same.tex", old("same.tex"))).unwrap();
+            run("fileMkdir", json!({"rel": at("ch")})).unwrap();
+        }
     }
 
     /// Once the engine is replaced no compile runs. The clients hear of it

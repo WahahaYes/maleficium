@@ -26,11 +26,13 @@ pub mod templates;
 pub mod test_scratch;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+pub mod unsaved;
 pub mod watch;
 
 pub use dirs::Dirs;
 pub use fs::Project;
 pub use roots::RootId;
+pub use unsaved::Unsaved;
 
 /// Epoch milliseconds now.
 pub fn now_ms() -> u64 {

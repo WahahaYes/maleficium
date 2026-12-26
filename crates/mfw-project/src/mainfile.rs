@@ -247,12 +247,13 @@ mod tests {
     use super::MainSource::{Config, Magic, Scan, Single};
     use super::*;
     use crate::test_scratch::{self, project};
+    use crate::unsaved;
 
     const MAIN: &str = "\\documentclass{article}\n\\begin{document}hi\\end{document}\n";
 
     /// The main file of `p` as the disk is now.
     fn now(p: &Project) -> MainResolution {
-        live::refresh(p);
+        live::with(p, |_| ());
         resolve(p, |_| ())
     }
 
@@ -321,9 +322,9 @@ mod tests {
         assert_eq!(main_of(p), found(Magic, "thesis.tex"));
         // The comment counts as typed.
         let typed = Some("%!TEX root = ../z.tex".to_owned());
-        live::overlay(p, rel("sub/ch.tex"), typed).unwrap();
+        unsaved::lay(p, 0, rel("sub/ch.tex"), typed).unwrap();
         assert_eq!(main_of(p), found(Magic, "z.tex"));
-        live::overlay(p, rel("sub/ch.tex"), None).unwrap();
+        unsaved::lay(p, 0, rel("sub/ch.tex"), None).unwrap();
         opened(p, rel("sub/out.tex"));
         assert_eq!(main_of(p), found(Scan, "main.tex"));
 
