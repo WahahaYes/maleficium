@@ -19,7 +19,7 @@ import {
   type ExportOutcome,
   type JobStarted,
 } from '../lib/generated/api';
-import type { PreviewSource, SessionRoot } from '../lib/preview-bus';
+import type { PreviewSource } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
 import { baseName, joinPath, withExtension } from '../lib/paths';
 import { workspace } from '../lib/workspace';
@@ -88,7 +88,10 @@ async function writeTo<T>(
   return await write(true);
 }
 
-export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoot | null }) {
+export function useExport(deps: {
+  pdf: PreviewSource | null;
+  project: { rootId: string; path: string } | null;
+}) {
   const [bundleReport, setBundleReport] = useState<BundleReport | null>(null);
   const [run, setRun] = useState<ExportRun | null>(null);
 
