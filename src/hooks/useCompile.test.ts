@@ -114,6 +114,7 @@ it.each<[string, string[], (hook: Hook) => void, string[]]>([
     hook = useCompile({
       mainDoc: null,
       syncOverlays: async () => {},
+      reportView: async () => {},
     });
     return null;
   };
@@ -161,7 +162,7 @@ it.each([
   const Host = () => {
     const rel = (path: string) => relInProject(workspace.get(), path);
     sync = useBufferSync('s', workspace.get().buffers, rel);
-    hook = useCompile({ mainDoc: null, syncOverlays: sync });
+    hook = useCompile({ mainDoc: null, syncOverlays: sync, reportView: async () => {} });
     return null;
   };
   renderToString(createElement(Host));

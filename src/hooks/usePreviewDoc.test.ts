@@ -14,9 +14,10 @@ import { useCompile } from './useCompile';
 import { useMainFile } from './useMainFile';
 import { usePreviewDoc } from './usePreviewDoc';
 import { heardMain } from './useSession';
+import { useViewReport } from './useViewReport';
 import { useWorkspace } from './useWorkspace';
 import type { MainResolution, Request, SessionEvent } from '../lib/generated/api';
-import { workspace } from '../lib/workspace';
+import { relInProject, workspace } from '../lib/workspace';
 
 let channel: Channel<SessionEvent>;
 /** The main file the service has, in every project. */
@@ -45,6 +46,10 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
     case 'mainSet':
       main = params.rel;
       return { op, result: resolution() };
+    case 'viewReport':
+      // The comment of the only chapter names its main file.
+      if (params.rel === 'ch.tex') choose(params.rootId!, 'thesis.tex');
+      return { op, result: null };
     case 'compileStart':
       running = { root: params.rootId, main: params.mainRel ?? main! };
       return {
@@ -92,10 +97,13 @@ let hooks: Window;
 let shown: string | null;
 function Host() {
   const mainFile = useMainFile();
-  const { project } = useWorkspace((w) => w);
+  const { project, active } = useWorkspace((w) => w);
+  const rel = active && relInProject(workspace.get(), active.path);
+  const reportView = useViewReport(project?.rootId ?? null, rel);
   const compile = useCompile({
     mainDoc: mainFile.mainDoc,
     syncOverlays: async () => {},
+    reportView,
   });
   const doc = usePreviewDoc(project?.rootId ?? null, compile.built, mainFile.mainDoc);
   useLayoutEffect(() => {
@@ -185,6 +193,11 @@ it.each<[string, (() => unknown)[], string | null]>([
       () => choose('a', 'main.tex'),
     ],
     'a/main.tex',
+  ],
+  [
+    'the main file of the chapter opened just before the compile',
+    [() => workspace.openBuffer('/a/ch.tex', ''), () => void hooks.compile(), end],
+    'a/thesis.tex',
   ],
 ])('the preview shows %s', async (_, steps, expected) => {
   for (const does of steps) await step(does);

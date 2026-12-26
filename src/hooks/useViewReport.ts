@@ -1,23 +1,46 @@
-// useViewReport.ts — tells the session's log what the window shows.
+// useViewReport.ts — tells the session what the window shows: its log lists it,
+// and the main file goes by the .tex file opened last.
 
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { PreviewShown } from '../lib/generated/api';
 import type { PreviewSource } from '../lib/preview-bus';
 import { request } from '../lib/service.tauri';
 
 const SETTLED_MS = 500;
 
-/** Only the log misses a report that did not arrive. */
+/** One that does not arrive leaves the log and the main file as they were. */
 const send = (rootId: string, rel: string | null, preview: PreviewShown | null) =>
-  void request('viewReport', { rootId, rel, preview }).catch(() => {});
+  request('viewReport', { rootId, rel, preview }).then(
+    () => {},
+    () => {},
+  );
 
-/** Tells which file of the project shows, once it has settled. */
+/**
+ * Tells which file of the project shows, once it has settled. The returned
+ * function tells it at once and resolves when the session has it.
+ */
 export function useViewReport(projectId: string | null, rel: string | null) {
+  const due = useRef<(() => void) | null>(null);
+  const sent = useRef(Promise.resolve());
   useEffect(() => {
     if (!projectId || !rel) return;
-    const t = setTimeout(() => send(projectId, rel, null), SETTLED_MS);
-    return () => clearTimeout(t);
+    const tell = () => {
+      stop();
+      // One after the other, so an older one never lands last.
+      sent.current = sent.current.then(() => send(projectId, rel, null));
+    };
+    const t = setTimeout(tell, SETTLED_MS);
+    const stop = () => {
+      clearTimeout(t);
+      due.current = null;
+    };
+    due.current = tell;
+    return stop;
   }, [projectId, rel]);
+  return useCallback(async () => {
+    due.current?.();
+    await sent.current;
+  }, []);
 }
 
 let lastTold = '';
@@ -32,7 +55,7 @@ export function reportPreview({ rootId, mainRel }: PreviewSource, stamp: string,
   if (telling === lastTold) return;
   lastTold = telling;
   const why = error instanceof Error ? error.message : String(error);
-  send(
+  void send(
     rootId,
     null,
     failed ? { type: 'failed', main: mainRel, error: why } : { type: 'ok', main: mainRel, stamp },

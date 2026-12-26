@@ -117,6 +117,7 @@ function windowHooks(synced: Promise<void> = Promise.resolve()) {
     const { compile, warmCompile } = useCompile({
       mainDoc: null,
       syncOverlays: () => synced,
+      reportView: async () => {},
     });
     const { handleInverseSync } = useSynctex({
       pdfUrl: '/out/a.pdf',

@@ -111,7 +111,7 @@ export default function App({
   const history = useRevisionHistory();
 
   const syncOverlays = useBufferSync(projectId, buffers, relInProject);
-  useViewReport(projectId, relInProject(fileName));
+  const reportView = useViewReport(projectId, relInProject(fileName));
 
   const { mainFile, mainDoc, mainSource, mainCandidates, chooseMain } = useMainFile();
   const handleSelect = useFileSelection({
@@ -150,7 +150,7 @@ export default function App({
     closePrecheck,
     precheckPopup,
     setPrecheckPopup,
-  } = useCompile({ mainDoc, syncOverlays });
+  } = useCompile({ mainDoc, syncOverlays, reportView });
   const save = useSaveFile({
     refreshRevisionCount: history.refreshRevisionCount,
     compileAfterSave,

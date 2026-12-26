@@ -28,7 +28,7 @@ import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
 import { useWorkspace } from './useWorkspace';
 
-/** How long a compile waits for the session to have the saved text. */
+/** How long a compile waits for the session to have the saved text and the view. */
 const SYNC_WAIT_MS = 1000;
 const NO_TEX_FILE = 'compile blocked: open a .tex file first';
 
@@ -53,10 +53,12 @@ export interface UseCompileDeps {
   mainDoc: PreviewSource | null;
   /** Gives the index the unsaved buffers as they are now. */
   syncOverlays: () => Promise<void>;
+  /** Tells the session which file shows, by which it picks the main file. */
+  reportView: () => Promise<void>;
 }
 
 export function useCompile(deps: UseCompileDeps) {
-  const { mainDoc, syncOverlays } = deps;
+  const { mainDoc, syncOverlays, reportView } = deps;
 
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
@@ -189,10 +191,10 @@ export function useCompile(deps: UseCompileDeps) {
           /* stays dirty */
         }
       }
-      // The checks before the compile read the index. They inform, never
-      // block, so an index that fails or is slow holds up no compile.
+      // The session picks the main file by the view, and the checks before the
+      // compile read the index. Neither holds a compile up when it is slow.
       const waited = new Promise((done) => setTimeout(done, SYNC_WAIT_MS));
-      await Promise.race([Promise.allSettled([syncOverlays()]), waited]);
+      await Promise.race([Promise.allSettled([syncOverlays(), reportView()]), waited]);
     }
     const asked = file && relUnder(project.path, file);
     /** The file that compiles, as the session names it. */
