@@ -1,5 +1,5 @@
 #!/bin/sh
-# pins.sh <key> -- print one pinned input: bundle.url or bundle.digest from
+# pins.sh <key> -- print one pinned input: tex.url or tex.sha256 from
 # pins.toml, or tectonic, the Tectonic version src-tauri/engine/Cargo.toml
 # pins. Exits 1 when the pin is missing, 2 on an unknown key.
 # POSIX sh.
@@ -7,9 +7,9 @@ set -eu
 unset CDPATH
 ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 case "${1:-}" in
-    bundle.url | bundle.digest) file=$ROOT/pins.toml section=bundle key=${1#bundle.} ;;
+    tex.url | tex.sha256) file=$ROOT/pins.toml section=tex key=${1#tex.} ;;
     tectonic) file=$ROOT/src-tauri/engine/Cargo.toml section=dependencies key=tectonic ;;
-    *) echo "usage: pins.sh bundle.url|bundle.digest|tectonic" >&2; exit 2 ;;
+    *) echo "usage: pins.sh tex.url|tex.sha256|tectonic" >&2; exit 2 ;;
 esac
 val=$(awk -v s="[$section]" -v k="$key" '
     /^\[/ { on = ($0 == s); next }
