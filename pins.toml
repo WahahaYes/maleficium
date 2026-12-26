@@ -3,9 +3,10 @@
 
 # The TeX files every compile reads, installed once as one folder. The zip is
 # scripts/pack-tex.py's, on the tex release. The folder is named by the first
-# 16 digits of sha256. Sizes in bytes: the download, and the folder on disk.
+# 16 digits of sha256. Sizes in bytes: the download, and the space the
+# folder takes on disk (du -sB1 on ext4).
 [tex]
 url = "https://github.com/WahahaYes/maleficium/releases/download/tex/tex-2022.0r0.zip"
 sha256 = "7e63c04fbd4b4f9d04a7d041b6191ea2f28237002d19afd9d88b35dcf261f2ae"
 download = 1506521641
-installed = 2777207554
+installed = 3102900224

@@ -44,7 +44,7 @@ sh scripts/package.sh             # packages land in out/
 
 `make fetch-engine` puts `maleficium-engine` in `src-tauri/binaries/` and latexml's format dumps in `src-tauri/resources/dumps/`, which the app bundles as resources. The engine holds Tectonic and latexml, pinned by `src-tauri/engine/Cargo.lock`, and a vendored SyncTeX parser. It is the app's only sidecar. CI builds both for every engine key (`scripts/engine-key.sh`) and dumps key (`scripts/dumps-key.sh`: one latexml version and the TeX files pinned in `pins.toml`) and publishes them on the `engine` release. `scripts/fetch-engine.sh` downloads this checkout's pair from there, checks their checksums, and keeps them in `~/.cache/maleficium/engines/`, which every checkout shares; a cached pair needs no network. When the release lacks the key, it takes the artifacts of the current branch's CI run if `gh` is signed in, else it exits 3.
 
-`make build-engine` builds both from source instead (36-65 min, a few GB of RAM, the toolchain and libraries above) and smoke-tests the engine. It installs the TeX files it needs in the folder `scripts/tex-dir.sh` prints, a 1.5 GB download (2.9 GB on disk) that every checkout shares; `MFW_TEX` names another folder. An unchanged key is not rebuilt.
+`make build-engine` builds both from source instead (36-65 min, a few GB of RAM, the toolchain and libraries above) and smoke-tests the engine. It installs the TeX files it needs in the folder `scripts/tex-dir.sh` prints, a 1.5 GB download (3.1 GB on disk) that every checkout shares; `MFW_TEX` names another folder. An unchanged key is not rebuilt.
 
 `package.sh` refuses to run without the engine or the dumps. The installed engine finds the dumps in the app's resources; `--dumps` or `MALEFICIUM_DUMP_DIR` points it elsewhere.
 
@@ -58,7 +58,7 @@ Every build output has a tier, a fresh size, and a command that removes it:
 | `src-tauri/resources/dumps/` | input, pinned by `scripts/dumps-key.sh` | 3 MB | `make fetch-engine` |
 | `~/.cache/maleficium/engines/` | cache, one directory per key | 114 MB per engine key | `make fetch-engine` |
 | `io.github.wahahayes.maleficium.dev/` in the system's cache folder | cache, one directory per checkout | ~25 MB each | the next debug compile |
-| `maleficium-tex/` in the system's local app-data folder | input, pinned by `pins.toml`, one directory per pin, shared by every checkout | 2.9 GB | the next compile (1.5 GB to download) |
+| `maleficium-tex/` in the system's local app-data folder | input, pinned by `pins.toml`, one directory per pin, shared by every checkout | 3.1 GB | the next compile (1.5 GB to download) |
 | `node_modules/` | cache | ~480 MB | `npm ci` (~15 s warm) |
 | `target/`, `src-tauri/engine/target/` | cache | ~1.6 GB after `cargo check` | rebuilt on demand |
 | `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 8 MB | `git checkout` (media bits: `python3 e2e/fixtures/gen-media.py`) |

@@ -106,7 +106,7 @@ An agent can open any folder your account can read. File, search and replace cal
 - **Where the paper says:** a compile writes the files the paper names.
 - **Not offered:** saving and renaming files, the revision history, the app's settings, and changing the text you have not saved. In the app's session `structure`, `search` and a replace's `preview` read that text in place of the file's when the agent opened the same folder as you, a compile and `file` `read` do not, a replace or a delete of a file that has some is refused, and the undo of a replace leaves that file alone.
 
-Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `paper`, `replace` and `export_write` are marked destructive, `paper` because of the files a compile may write. `paper` and `export_write` are marked as reaching the network: the first compile on a computer downloads the TeX files, about 1.5 GB (2.9 GB on disk), and a `preview` shown in the browser runs widgets that may load from any site.
+Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `paper`, `replace` and `export_write` are marked destructive, `paper` because of the files a compile may write. `paper` and `export_write` are marked as reaching the network: the first compile on a computer downloads the TeX files, about 1.5 GB (3.1 GB on disk), and a `preview` shown in the browser runs widgets that may load from any site.
 
 ## One-shot export command
 
