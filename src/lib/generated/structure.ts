@@ -22,19 +22,11 @@ path?: string, line: number, message: string, severity: Severity,
  */
 external: boolean, };
 
-export type FetchOutcome = "fetched" | "failed";
-
 export type MissingReason = "not-cached" | "fetch-failed" | "not-in-bundle" | "bundle-unreachable" | "bundle-invalid" | "cache-empty" | "bundle-changed" | "system-font" | "external-tool" | "shell-escape-required";
 
 export type MissingDependency = { file?: string, reason: MissingReason, };
 
 export type CompilePhase = "connect" | "first-compile" | "format" | "tex" | "bibliography" | "xdvipdfmx" | "writing";
-
-export type LineSignal = { "kind": "fetch", file: string, outcome: FetchOutcome, } | { "kind": "phase", phase: CompilePhase, detail?: string, };
-
-export type CompileStream = "stdout" | "stderr" | "status";
-
-export type CompileLine = { stream: CompileStream, text: string, signal?: LineSignal, };
 
 export type CheckKind = "not-in-bundle" | "external-tool" | "shell-escape" | "system-font";
 

@@ -85,7 +85,7 @@ const GROUPS: &[Group] = &[
             action(
                 "info",
                 RequestKind::SessionInfo,
-                "lists the projects open in this session with the `clients` that hold each, those clients, the version, the data folder, as `reason` why the session is private, null in the open app's, and as `updated` whether Maleficium was replaced since and needs a restart.",
+                "lists the projects open in this session with the `clients` that hold each and its `compiles`, by anyone: those that run or wait, and the last that ended of each main file. Also those clients, the version, the data folder, as `reason` why the session is private, null in the open app's, and as `updated` whether Maleficium was replaced since and needs a restart.",
             ),
             action(
                 "log",
@@ -149,7 +149,7 @@ const GROUPS: &[Group] = &[
             action(
                 "poll",
                 RequestKind::JobPoll,
-                "reports a compile or export job: `outcome` is null while it runs, then holds `status`, `message` and, for a compile, `diagnostics` and `pdfPath`, or for an export `exported`, whose `path` is what it wrote.",
+                "reports a compile or export job: `outcome` is null while it runs, then holds `status`, `message` and, for a compile, `pdfPath` and `diagnostics` (100 at most, `truncated` counts the rest), or for an export `exported`, whose `path` is what it wrote.",
             ),
             action(
                 "cancel",

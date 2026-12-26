@@ -915,7 +915,8 @@ pub fn typescript() -> String {
         SessionEvent::decl(&cfg),
         crate::session::Origin::decl(&cfg),
         crate::session::JobKind::decl(&cfg),
-        crate::session::JobUpdate::decl(&cfg),
+        crate::compile::JobInfo::decl(&cfg),
+        crate::compile::JobState::decl(&cfg),
         LogEntry::decl(&cfg),
         Level::decl(&cfg),
         LogKind::decl(&cfg),
@@ -947,7 +948,7 @@ pub fn typescript() -> String {
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
          import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
-         import type { CompileLine, CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
+         import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
     );
     out.push_str(&format!(
         "\n/** How the refusal of an export that `overwrite` would let through ends. */\n\

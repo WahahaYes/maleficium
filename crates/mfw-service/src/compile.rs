@@ -16,7 +16,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use mfw_structure::{
@@ -25,7 +25,7 @@ use mfw_structure::{
 };
 
 use crate::log::{CompileWhat, LogEntry, LogKind};
-use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
+use crate::session::{Bus, JobKind, SessionEvent};
 use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Paper};
 use mfw_project::engine::{self, Ending, failure_text};
@@ -37,8 +37,11 @@ use mfw_project::{Project, RootId};
 /// The longest a [`poll`] waits for a running job to finish.
 pub(crate) const MAX_POLL_WAIT_MS: u64 = 60_000;
 
-/// How many finished jobs a slot keeps: another client's later runs leave the
-/// earlier ones to those who still poll them.
+/// The most diagnostics told of a compile; the rest are counted.
+const MAX_DIAGNOSTICS: usize = 100;
+
+/// How many finished jobs a slot keeps of each project: another client's later
+/// runs leave the earlier ones to those who still poll them.
 const FINISHED_KEPT: usize = 8;
 
 /// How a compile job resolved.
@@ -75,8 +78,11 @@ pub struct CompileOutcome {
     /// The dependency the run lacked, when that is why it failed (or the
     /// bundle changed under a clean run).
     pub missing: Option<MissingDependency>,
-    /// The structure and widget diagnostics read after the compile.
+    /// The structure and widget diagnostics read after the compile: the first
+    /// 100, errors before warnings when there are more.
     pub diagnostics: Vec<Diagnostic>,
+    /// How many diagnostics are left out.
+    pub truncated: usize,
     /// The pdf's absolute path, on success.
     pub pdf_path: Option<String>,
 }
@@ -102,6 +108,7 @@ impl CompileOutcome {
             message,
             missing: None,
             diagnostics: Vec::new(),
+            truncated: 0,
             pdf_path: None,
         }
     }
@@ -170,40 +177,104 @@ pub struct JobRecord {
     pub outcome: Option<JobOutcome>,
 }
 
+/// A job as every client sees it.
+///
+/// A [`SessionEvent::Job`] carries the whole of it each time it moves on, to
+/// put in the place of what a client held. [`crate::session::SessionInfo`] has
+/// the compiles as they are at its `rev`. A client that comes at any time holds
+/// them so: it subscribes, asks for `sessionInfo`, takes the compiles there, and
+/// then every compile that an event tells of with a higher `rev`, those heard
+/// before the answer included. One that ended stays until a later one of the
+/// same main file in the same project has ended. A project's compiles go with
+/// its [`SessionEvent::ProjectClosed`]: once it is open again, a new `sessionInfo`
+/// has them.
+///
+/// The lines are no part of it. Each comes once, as a [`SessionEvent::JobLine`],
+/// and a client has those printed since it subscribed. An event for the progress
+/// comes only with a line that tells of a phase or a download.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobInfo {
+    pub id: String,
+    pub kind: JobKind,
+    /// The main file it compiles or exports (root-relative).
+    #[ts(as = "String")]
+    pub main: Utf8UnixPathBuf,
+    /// Who asked for it.
+    pub actor: Actor,
+    /// What the prechecks found as it was asked for; an export has none.
+    pub prechecks: Vec<Finding>,
+    pub progress: Progress,
+    pub state: JobState,
+}
+
+/// Where a job is.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum JobState {
+    /// Behind another job of the same main file or destination.
+    Waiting,
+    Running {
+        /// When it began, in milliseconds since 1970.
+        since_ms: u64,
+    },
+    Ended {
+        outcome: JobOutcome,
+    },
+}
+
 /// How far a job got: the latest phase its lines signalled, and the TeX
 /// support files it downloaded on the way.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
+    /// Nothing was cached: it downloads the TeX support files.
+    pub first_compile: bool,
     /// `None` until the engine reports a phase.
     pub phase: Option<CompilePhase>,
     /// What the phase is about (a rerun's reason, a tool or file name).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub detail: Option<String>,
-    /// Files downloaded so far.
+    /// TeX passes so far.
+    pub pass: u32,
+    /// Files downloaded so far, and the latest one.
     pub fetched: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file: Option<String>,
     /// Downloads that failed so far.
     pub fetch_failed: u32,
 }
 
 impl Progress {
     /// Fold one line's signal in.
-    fn note(&mut self, signal: Option<&LineSignal>) {
+    fn note(&mut self, signal: &LineSignal) {
         match signal {
-            Some(LineSignal::Phase { phase, detail }) => {
+            LineSignal::Phase {
+                phase: CompilePhase::FirstCompile,
+                ..
+            } => self.first_compile = true,
+            LineSignal::Phase { phase, detail } => {
                 self.phase = Some(*phase);
                 self.detail = detail.clone();
+                self.pass += u32::from(*phase == CompilePhase::Tex);
             }
-            Some(LineSignal::Fetch {
+            LineSignal::Fetch {
                 outcome: FetchOutcome::Fetched,
-                ..
-            }) => self.fetched += 1,
-            Some(LineSignal::Fetch {
+                file,
+            } => {
+                self.fetched += 1;
+                self.file = Some(file.clone());
+            }
+            LineSignal::Fetch {
                 outcome: FetchOutcome::Failed,
                 ..
-            }) => self.fetch_failed += 1,
-            None => {}
+            } => self.fetch_failed += 1,
         }
     }
 }
@@ -253,22 +324,6 @@ impl Task {
         }
     }
 
-    /// What the log's entries of job `id` of `main` are about, before it ended.
-    fn log_kind(&self, id: &str, main: &Utf8UnixPath, prechecks: &[Finding]) -> LogKind {
-        let (job, main) = (Some(id.to_owned()), Some(main.to_owned()));
-        match self {
-            Task::Compile(_) => {
-                let prechecks = prechecks.to_vec();
-                let what = CompileWhat::Started { prechecks };
-                LogKind::Compile { job, main, what }
-            }
-            Task::Export(export) => {
-                let what = export.into();
-                LogKind::Export { job, main, what }
-            }
-        }
-    }
-
     /// The outcome of a run that ended without a result, `status` and
     /// `why` it ended (`cancelled`, `superseded`, `worker lost`) named
     /// after the job's kind.
@@ -290,20 +345,10 @@ impl Task {
     }
 }
 
-/// One run a worker takes: the job, its cancel and what it runs.
-struct Run {
-    job: String,
-    cancel: CancelToken,
-    task: Task,
-    root: RootId,
-    main: Utf8UnixPathBuf,
-    actor: Actor,
-    prechecks: Vec<Finding>,
-    /// It waited behind another run, so nobody started it just now.
-    queued: bool,
-}
-
+/// What was asked for: a job, as the registry and the worker that runs it
+/// share it.
 struct Job {
+    id: String,
     slot: SlotKey,
     task: Task,
     /// The session root it was asked for.
@@ -316,121 +361,160 @@ struct Job {
     /// Fired by cancel: the running engine or convert child is killed, and
     /// no later run spawns.
     cancel: CancelToken,
-    lines: Vec<String>,
-    progress: Progress,
-    outcome: Option<JobOutcome>,
 }
 
 impl Job {
-    fn new(
-        slot: SlotKey,
-        task: Task,
-        root: RootId,
-        main: Utf8UnixPathBuf,
-        actor: Actor,
-        prechecks: Vec<Finding>,
-    ) -> Self {
-        Self {
-            slot,
-            task,
-            root,
-            main,
-            actor,
-            prechecks,
-            cancel: CancelToken::new(),
-            lines: Vec::new(),
-            progress: Progress::default(),
-            outcome: None,
+    /// What the log's entries of it are about, before it ended.
+    fn log_kind(&self) -> LogKind {
+        let (job, main) = (Some(self.id.clone()), Some(self.main.clone()));
+        match &self.task {
+            Task::Compile(_) => {
+                let prechecks = self.prechecks.clone();
+                let what = CompileWhat::Started { prechecks };
+                LogKind::Compile { job, main, what }
+            }
+            Task::Export(export) => {
+                let what = export.into();
+                LogKind::Export { job, main, what }
+            }
+        }
+    }
+
+    /// The log's entry of its end.
+    fn ended(&self, outcome: &JobOutcome, secs: f64) -> LogEntry {
+        LogEntry::ended(self.actor, self.root, self.log_kind(), outcome, secs)
+    }
+}
+
+/// A job and how far it is.
+struct Tracked {
+    job: Arc<Job>,
+    lines: Vec<String>,
+    progress: Progress,
+    state: JobState,
+}
+
+impl Tracked {
+    fn outcome(&self) -> Option<&JobOutcome> {
+        match &self.state {
+            JobState::Ended { outcome } => Some(outcome),
+            JobState::Waiting | JobState::Running { .. } => None,
         }
     }
 
     /// Every line once finished; the last `tail` while running.
     fn record(&self, tail: usize) -> JobRecord {
-        let start = match self.outcome {
+        let outcome = self.outcome().cloned();
+        let start = match outcome {
             Some(_) => 0,
             None => self.lines.len().saturating_sub(tail.max(1)),
         };
         JobRecord {
             lines: self.lines[start..].to_vec(),
             progress: self.progress.clone(),
-            outcome: self.outcome.clone(),
+            outcome,
         }
     }
 
-    /// What a worker runs for job `id`, which was `queued` or not.
-    fn run(&self, id: &str, queued: bool) -> Run {
-        Run {
-            job: id.to_string(),
-            cancel: self.cancel.clone(),
-            task: self.task.clone(),
-            root: self.root,
-            main: self.main.clone(),
-            actor: self.actor,
-            prechecks: self.prechecks.clone(),
-            queued,
-        }
-    }
-
-    /// The session event of job `id` moving on by `update`.
-    fn event(&self, id: &str, update: JobUpdate) -> SessionEvent {
-        SessionEvent::Job {
-            job: id.to_string(),
-            kind: self.task.kind(),
-            root: self.root.to_string(),
-            main: self.main.to_string(),
-            actor: self.actor,
-            update,
+    fn info(&self) -> JobInfo {
+        let job = &self.job;
+        JobInfo {
+            id: job.id.clone(),
+            kind: job.task.kind(),
+            main: job.main.clone(),
+            actor: job.actor,
+            prechecks: job.prechecks.clone(),
+            progress: self.progress.clone(),
+            state: self.state.clone(),
         }
     }
 }
 
 /// One slot's jobs: the running one, those queued behind it, at most one of
-/// each root, and the last [`FINISHED_KEPT`] that finished, oldest first.
+/// each root, and the last [`FINISHED_KEPT`] of each root that finished, oldest
+/// first.
 #[derive(Default)]
 struct Slot {
     running: Option<String>,
     queued: VecDeque<String>,
-    finished: VecDeque<String>,
+    finished: Vec<String>,
+    /// When the pdf that the last compile that ran left was written, and
+    /// whether that compile succeeded.
+    left: Option<(SystemTime, bool)>,
 }
 
 #[derive(Default)]
 struct Registry {
-    jobs: HashMap<String, Job>,
+    jobs: HashMap<String, Tracked>,
     slots: HashMap<SlotKey, Slot>,
-    /// By a main file's canonical path, when the pdf that its last compile that
-    /// ran left was written, and whether that compile succeeded.
-    left: HashMap<PathBuf, (SystemTime, bool)>,
-    /// By the same path, how the last compile to finish ended.
-    last: HashMap<PathBuf, LastCompile>,
+    /// How many times a job moved on ([`JobInfo`]).
+    rev: u64,
 }
 
 impl Registry {
-    /// Settle `id` with `outcome`, published on `bus`: it leaves its slot's
-    /// running or queued place and becomes the slot's last job.
-    fn finish(&mut self, id: &str, outcome: JobOutcome, bus: &Bus) {
-        let Some(job) = self.jobs.get_mut(id) else {
+    /// Tell the clients where `id` is now.
+    fn tell(&mut self, id: &str, bus: &Bus) {
+        let Some(tracked) = self.jobs.get(id) else {
             return;
         };
-        bus.publish(&job.event(id, JobUpdate::Done(outcome.clone())));
-        if let (Task::Compile(out), JobOutcome::Compile(ended)) = (&job.task, &outcome) {
-            let last = LastCompile {
-                status: ended.status,
-                failure: ended.failure,
-                message: ended.message.clone(),
-            };
-            self.last.insert(out.main(), last);
+        self.rev += 1;
+        bus.publish(&SessionEvent::Job {
+            root: tracked.job.root,
+            rev: self.rev,
+            job: tracked.info(),
+        });
+    }
+
+    /// `id` takes the running place of its slot.
+    fn begin(&mut self, id: &str, bus: &Bus) {
+        let Some(tracked) = self.jobs.get_mut(id) else {
+            return;
+        };
+        let since_ms = mfw_project::now_ms();
+        tracked.state = JobState::Running { since_ms };
+        if let Some(slot) = self.slots.get_mut(&tracked.job.slot) {
+            slot.running = Some(id.to_owned());
         }
-        job.outcome = Some(outcome);
+        self.tell(id, bus);
+    }
+
+    /// `id` printed `line`.
+    fn print(&mut self, id: &str, line: &CompileLine, bus: &Bus) {
+        let Some(tracked) = self.jobs.get_mut(id) else {
+            return;
+        };
+        tracked.lines.push(line.text.clone());
+        bus.publish(&SessionEvent::JobLine {
+            root: tracked.job.root,
+            job: id.to_owned(),
+            text: line.text.clone(),
+        });
+        if let Some(signal) = &line.signal {
+            tracked.progress.note(signal);
+            self.tell(id, bus);
+        }
+    }
+
+    /// Settle `id` with `outcome`: it leaves its slot's running or queued place
+    /// and becomes the slot's last job.
+    fn finish(&mut self, id: &str, outcome: JobOutcome, bus: &Bus) {
+        let Some(tracked) = self.jobs.get_mut(id) else {
+            return;
+        };
+        tracked.state = JobState::Ended { outcome };
+        let job = tracked.job.clone();
+        self.tell(id, bus);
         let Some(slot) = self.slots.get_mut(&job.slot) else {
             return;
         };
         slot.running.take_if(|running| running == id);
         slot.queued.retain(|queued| queued != id);
-        slot.finished.push_back(id.to_string());
-        if slot.finished.len() > FINISHED_KEPT
-            && let Some(old) = slot.finished.pop_front()
+        slot.finished.push(id.to_owned());
+        let of_root = |id: &String| self.jobs.get(id).is_some_and(|t| t.job.root == job.root);
+        if slot.finished.iter().filter(|id| of_root(id)).count() > FINISHED_KEPT
+            && let Some(oldest) = slot.finished.iter().position(of_root)
         {
-            self.jobs.remove(&old);
+            self.jobs.remove(&slot.finished.remove(oldest));
         }
     }
 
@@ -438,17 +522,35 @@ impl Registry {
     /// cancelled for `why`. Its entry is the caller's to log, once the
     /// registry is unlocked.
     fn stop(&mut self, id: &str, why: &str, bus: &Bus) -> Option<LogEntry> {
-        let job = self.jobs.get(id)?;
+        let job = self.jobs.get(id)?.job.clone();
         job.cancel.cancel();
         if !self.slots.get(&job.slot)?.queued.iter().any(|q| q == id) {
             return None;
         }
         let outcome = job.task.ended(JobStatus::Cancelled, why);
-        let kind = job.task.log_kind(id, &job.main, &job.prechecks);
-        let entry = LogEntry::ended(Actor::App, job.root, kind, &outcome, 0.0);
+        let entry = job.ended(&outcome, 0.0);
         self.finish(id, outcome, bus);
         Some(entry)
     }
+}
+
+/// The compiles of every project by main file: those that run or wait, and the
+/// last that ended of each. With them the `rev` they are at ([`JobInfo`]).
+pub(crate) fn compiles(cx: &Service) -> (u64, Vec<(RootId, JobInfo)>) {
+    let reg = cx.jobs().reg();
+    let mut told = Vec::new();
+    for (key, slot) in &reg.slots {
+        if !matches!(key, SlotKey::Compile(_)) {
+            continue;
+        }
+        let tracked = |id: &String| Some((reg.jobs.get(id)?.job.root, reg.jobs.get(id)?));
+        // The later of a project takes the place of the one before it.
+        let ended: HashMap<_, _> = slot.finished.iter().filter_map(tracked).collect();
+        let open = slot.running.iter().chain(&slot.queued).filter_map(tracked);
+        told.extend(ended.into_iter().chain(open).map(|(r, t)| (r, t.info())));
+    }
+    told.sort_by(|(_, a), (_, b)| a.main.cmp(&b.main));
+    (reg.rev, told)
 }
 
 /// Jobs by id and slot. `settled` wakes polls when a job finishes.
@@ -479,7 +581,7 @@ impl Jobs {
 
     /// Whether no job runs or waits to.
     pub(crate) fn is_idle(&self) -> bool {
-        self.reg().jobs.values().all(|job| job.outcome.is_some())
+        self.reg().jobs.values().all(|t| t.outcome().is_some())
     }
 
     fn next_id(&self) -> String {
@@ -560,6 +662,7 @@ fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) ->
         message,
         missing: c.missing.clone(),
         diagnostics: Vec::new(),
+        truncated: 0,
         pdf_path: (c.status == Ending::Success).then(|| {
             out.outdir
                 .join(&out.pdf_name)
@@ -619,8 +722,8 @@ fn sequence(
         Err(e) => eprintln!("the run of {main_rel} was not cleared: {e}"),
         Ok(()) => {}
     }
-    match diagnostics(p, main_rel, usize::MAX) {
-        Ok(d) => outcome.diagnostics = d.diagnostics,
+    match diagnostics(p, main_rel) {
+        Ok(d) => (outcome.diagnostics, outcome.truncated) = (d.diagnostics, d.truncated),
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }
     outcome
@@ -628,13 +731,10 @@ fn sequence(
 
 /// What the last compile reported ([`structure::diagnostics`]) and, once it
 /// has left a PDF, what there is to say about the compiled paper's widgets:
-/// the first `max`, the rest counted in `truncated`. A paper that does not
+/// the first [`MAX_DIAGNOSTICS`], errors before warnings when there are more, and
+/// the rest counted in `truncated`. A paper that does not
 /// read ([`widgets::read`]) is one error, on the main file's first line.
-pub(crate) fn diagnostics(
-    p: &Project,
-    main_rel: &Utf8UnixPath,
-    max: usize,
-) -> Result<Diagnostics, String> {
+pub(crate) fn diagnostics(p: &Project, main_rel: &Utf8UnixPath) -> Result<Diagnostics, String> {
     let mut d = structure::diagnostics(p, main_rel)?;
     let o = outputs::outputs_of(p, main_rel)?;
     if d.compiled && o.outdir.join(&o.pdf_name).is_file() {
@@ -652,8 +752,11 @@ pub(crate) fn diagnostics(
             }),
         }
     }
-    d.truncated = d.diagnostics.len().saturating_sub(max);
-    d.diagnostics.truncate(max);
+    d.truncated = d.diagnostics.len().saturating_sub(MAX_DIAGNOSTICS);
+    if d.truncated > 0 {
+        d.diagnostics.sort_by_key(|d| d.severity != Severity::Error);
+        d.diagnostics.truncate(MAX_DIAGNOSTICS);
+    }
     Ok(d)
 }
 
@@ -702,7 +805,7 @@ impl Service {
         let open: Vec<String> = reg
             .jobs
             .iter()
-            .filter(|(_, j)| j.outcome.is_none())
+            .filter(|(_, t)| t.outcome().is_none())
             .map(|(id, _)| id.clone())
             .collect();
         let stopped = open.iter().map(|id| reg.stop(id, "cancelled", self.bus()));
@@ -710,7 +813,7 @@ impl Service {
         let until = Instant::now() + Duration::from_secs(1);
         while open
             .iter()
-            .any(|id| reg.jobs.get(id).is_some_and(|j| j.outcome.is_none()))
+            .any(|id| reg.jobs.get(id).is_some_and(|t| t.outcome().is_none()))
         {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -751,15 +854,16 @@ pub(crate) fn start(
     let main = mfw_project::fs::rel_to(p.root(), &abs)?;
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
     let prechecks = structure::precompile_checks(p, &main).unwrap_or_default();
-    let key = SlotKey::Compile(out.main());
-    let new = Job::new(
-        key,
-        Task::Compile(out),
-        root_id,
-        main.clone(),
+    let new = Job {
+        id: cx.jobs().next_id(),
+        slot: SlotKey::Compile(out.main()),
+        task: Task::Compile(out),
+        root: root_id,
+        main: main.clone(),
         actor,
-        prechecks.clone(),
-    );
+        prechecks: prechecks.clone(),
+        cancel: CancelToken::new(),
+    };
     let (job, joined) = enqueue(cx, new)?;
     Ok(JobStarted {
         job,
@@ -782,9 +886,16 @@ pub(crate) fn start_export(
     actor: Actor,
 ) -> Result<JobStarted, String> {
     let p = &cx.project(root_id)?;
-    let key = SlotKey::Export(root_id, export.dest(p)?);
-    let task = Task::Export(export);
-    let new = Job::new(key, task, root_id, main_rel.to_owned(), actor, Vec::new());
+    let new = Job {
+        id: cx.jobs().next_id(),
+        slot: SlotKey::Export(root_id, export.dest(p)?),
+        task: Task::Export(export),
+        root: root_id,
+        main: main_rel.to_owned(),
+        actor,
+        prechecks: Vec::new(),
+        cancel: CancelToken::new(),
+    };
     let (job, joined) = enqueue(cx, new)?;
     Ok(JobStarted {
         job,
@@ -801,37 +912,46 @@ pub(crate) fn start_export(
 /// and whether it was joined. Fails, with the slot as it was, once the session
 /// shuts down or when no worker can start.
 fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
-    let key = new.slot.clone();
+    let new = Arc::new(new);
     let mut reg = cx.jobs().reg();
     // Under the registry's lock: a job is refused here, or `shutdown` finds it.
     if cx.exit_token().is_cancelled() {
         return Err("Maleficium is closing".to_owned());
     }
-    let mut queued = reg.slots.get(&key).into_iter().flat_map(|s| &s.queued);
-    let own = queued.find_map(|q| Some((q, reg.jobs.get(q).filter(|j| j.root == new.root)?)));
+    let queued = reg.slots.get(&new.slot).into_iter().flat_map(|s| &s.queued);
+    let mut queued = queued.filter_map(|q| Some(&reg.jobs.get(q)?.job));
+    let own = queued.find(|job| job.root == new.root).cloned();
     let mut superseded = None;
-    if let Some((q, job)) = own {
-        let q = q.clone();
+    if let Some(job) = own {
         if job.task == new.task && job.main == new.main {
-            return Ok((q, true));
+            return Ok((job.id.clone(), true));
         }
-        superseded = reg.stop(&q, "superseded", cx.bus());
+        superseded = reg.stop(&job.id, "superseded", cx.bus());
         cx.jobs().settled.notify_all();
     }
-    let Registry { jobs, slots, .. } = &mut *reg;
-    let slot = slots.entry(key.clone()).or_default();
-    let id = cx.jobs().next_id();
-    if slot.running.is_some() {
-        slot.queued.push_back(id.clone());
-    } else {
-        let first = new.run(&id, false);
-        let cx = cx.clone();
+    let id = new.id.clone();
+    let slot = reg.slots.entry(new.slot.clone()).or_default();
+    let runs = slot.running.is_none();
+    if runs {
+        let (cx, first) = (cx.clone(), new.clone());
         std::thread::Builder::new()
-            .spawn(move || work(&cx, &key, first))
+            .spawn(move || work(&cx, first))
             .map_err(|e| format!("could not start a thread for {}: {e}", new.main))?;
-        slot.running = Some(id.clone());
+    } else {
+        slot.queued.push_back(id.clone());
     }
-    jobs.insert(id.clone(), new);
+    let tracked = Tracked {
+        job: new,
+        lines: Vec::new(),
+        progress: Progress::default(),
+        state: JobState::Waiting,
+    };
+    reg.jobs.insert(id.clone(), tracked);
+    if runs {
+        reg.begin(&id, cx.bus());
+    } else {
+        reg.tell(&id, cx.bus());
+    }
     drop(reg);
     if let Some(entry) = superseded {
         cx.log().add(entry);
@@ -840,14 +960,14 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
 }
 
 /// Run one job to its outcome, streaming its lines to `on_line`.
-fn run_task(cx: &Service, run: &Run, on_line: &mut dyn FnMut(&CompileLine)) -> JobOutcome {
-    let Run {
+fn run_task(cx: &Service, job: &Job, on_line: &mut dyn FnMut(&CompileLine)) -> JobOutcome {
+    let Job {
         cancel,
         task,
         main,
         root,
         ..
-    } = run;
+    } = job;
     // Held to the end, though the session may close the project meanwhile.
     let p = cx.project(*root);
     match task {
@@ -871,41 +991,30 @@ fn run_task(cx: &Service, run: &Run, on_line: &mut dyn FnMut(&CompileLine)) -> J
     }
 }
 
-/// A slot's worker: runs `first`, then each run queued behind it, until
-/// the queue is empty. Each line and outcome is published as it comes, and a
-/// run's end is in the log before anyone hears of it.
-fn work(cx: &Service, key: &SlotKey, first: Run) {
+/// A slot's worker: runs `first`, then each job queued behind it, until
+/// the queue is empty. A job's end is in the log before anyone hears of it.
+fn work(cx: &Service, first: Arc<Job>) {
     let mut next = Some(first);
-    while let Some(run) = next {
-        let mut on_line = |l: &CompileLine| {
-            if let Some(j) = cx.jobs().reg().jobs.get_mut(&run.job) {
-                j.lines.push(l.text.clone());
-                j.progress.note(l.signal.as_ref());
-                cx.bus()
-                    .publish(&j.event(&run.job, JobUpdate::Line(l.clone())));
-            }
-        };
-        let kind = run.task.log_kind(&run.job, &run.main, &run.prechecks);
-        if run.task.kind() == JobKind::Compile {
+    while let Some(job) = next {
+        let mut on_line = |l: &CompileLine| cx.jobs().reg().print(&job.id, l, cx.bus());
+        if job.task.kind() == JobKind::Compile {
             cx.log()
-                .add(LogEntry::new(run.actor, Some(run.root), kind.clone()));
+                .add(LogEntry::new(job.actor, Some(job.root), job.log_kind()));
         }
         let began = Instant::now();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_task(cx, &run, &mut on_line)
+            run_task(cx, &job, &mut on_line)
         }))
-        .unwrap_or_else(|_| run.task.ended(JobStatus::Failed, "worker lost"));
-        let actor = if run.queued { Actor::App } else { run.actor };
-        let secs = began.elapsed().as_secs_f64();
+        .unwrap_or_else(|_| job.task.ended(JobStatus::Failed, "worker lost"));
         cx.log()
-            .add(LogEntry::ended(actor, run.root, kind, &outcome, secs));
+            .add(job.ended(&outcome, began.elapsed().as_secs_f64()));
         let mut reg = cx.jobs().reg();
-        reg.finish(&run.job, outcome, cx.bus());
-        let queued = reg.slots.get_mut(key).and_then(|s| s.queued.pop_front());
-        next = queued.and_then(|id| Some(reg.jobs.get(&id)?.run(&id, true)));
-        if let Some(slot) = reg.slots.get_mut(key) {
-            slot.running = next.as_ref().map(|r| r.job.clone());
-        }
+        reg.finish(&job.id, outcome, cx.bus());
+        let slot = reg.slots.get_mut(&job.slot);
+        next = slot.and_then(|s| s.queued.pop_front()).and_then(|id| {
+            reg.begin(&id, cx.bus());
+            Some(reg.jobs.get(&id)?.job.clone())
+        });
         cx.jobs().settled.notify_all();
     }
 }
@@ -935,7 +1044,8 @@ fn locked(
     let pdf = out.outdir.join(&out.pdf_name);
     if let Ok(written) = std::fs::metadata(&pdf).and_then(|m| m.modified()) {
         let left = (written, outcome.status == JobStatus::Success);
-        cx.jobs().reg().left.insert(out.main(), left);
+        let key = SlotKey::Compile(out.main());
+        cx.jobs().reg().slots.entry(key).or_default().left = Some(left);
     }
     crate::session::output_changed(cx, out);
     outcome
@@ -956,8 +1066,11 @@ pub(crate) fn clean(
     let _locks = outputs::lock_beside(&out)?;
     let removed = outputs::clean_outputs(&out)?;
     let mut mains = BTreeSet::from([out.main()]);
-    let beside = |m: &&PathBuf| m.parent() == Some(&out.dir);
-    mains.extend(cx.jobs().reg().left.keys().filter(beside).cloned());
+    let beside = |(key, slot): (&SlotKey, &Slot)| match key {
+        SlotKey::Compile(m) if m.parent() == Some(&out.dir) => slot.left.map(|_| m.clone()),
+        _ => None,
+    };
+    mains.extend(cx.jobs().reg().slots.iter().filter_map(beside));
     for main in mains {
         let out = outputs::main_outputs(cx.dirs().cache(), &main)?;
         crate::session::output_changed(cx, &out);
@@ -978,10 +1091,10 @@ pub(crate) fn poll(
     let until = Instant::now() + Duration::from_millis(wait_ms.min(MAX_POLL_WAIT_MS));
     let mut reg = jobs.reg();
     loop {
-        let j = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
+        let tracked = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
         let left = until.saturating_duration_since(Instant::now());
-        if j.outcome.is_some() || left.is_zero() {
-            return Ok(j.record(tail));
+        if tracked.outcome().is_some() || left.is_zero() {
+            return Ok(tracked.record(tail));
         }
         reg = jobs
             .settled
@@ -1000,12 +1113,8 @@ pub(crate) fn outdated(
     main: &Utf8UnixPath,
     written: Option<SystemTime>,
 ) -> bool {
-    let left = cx
-        .jobs()
-        .reg()
-        .left
-        .get(&p.root().join(main.as_str()))
-        .copied();
+    let key = SlotKey::Compile(p.root().join(main.as_str()));
+    let left = cx.jobs().reg().slots.get(&key).and_then(|s| s.left);
     left.zip(written)
         .is_some_and(|((left, succeeded), written)| {
             written < left || (written == left && !succeeded)
@@ -1019,7 +1128,7 @@ pub(crate) fn cancel(cx: &Service, job: &str) -> Result<(), String> {
     let jobs = cx.jobs();
     let mut reg = jobs.reg();
     let found = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
-    if found.outcome.is_some() {
+    if found.outcome().is_some() {
         return Err(String::from("nothing to cancel"));
     }
     let stopped = reg.stop(job, "cancelled", cx.bus());
@@ -1031,9 +1140,6 @@ pub(crate) fn cancel(cx: &Service, job: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Diagnostics [`output_info`] reports; the rest are counted.
-const MAX_DIAGNOSTICS: usize = 100;
-
 /// How a compile ended.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1043,6 +1149,24 @@ pub struct LastCompile {
     pub failure: Option<CompileFailure>,
     /// The failure (or cancel) in a sentence; empty on success.
     pub message: String,
+}
+
+/// How the last compile of the main file of `o` to finish ended.
+fn last_compile(cx: &Service, o: &MainOutputs) -> Option<LastCompile> {
+    let reg = cx.jobs().reg();
+    let id = reg
+        .slots
+        .get(&SlotKey::Compile(o.main()))?
+        .finished
+        .last()?;
+    match reg.jobs.get(id)?.outcome()? {
+        JobOutcome::Compile(ended) => Some(LastCompile {
+            status: ended.status,
+            failure: ended.failure,
+            message: ended.message.clone(),
+        }),
+        JobOutcome::Export(_) => None,
+    }
 }
 
 /// What the last compile of one main file left.
@@ -1076,14 +1200,14 @@ pub(crate) fn output_info(
     let o = outputs::outputs_of(p, main_rel)?;
     let stamp = outputs::output_stamp(&o)?;
     let pdf = o.outdir.join(&o.pdf_name);
-    let last = cx.jobs().reg().last.get(&o.main()).cloned();
+    let last = last_compile(cx, &o);
     Ok(OutputInfo {
         pdf_path: stamp
             .is_some()
             .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
             .transpose()?,
         stamp,
-        diagnostics: diagnostics(p, main_rel, MAX_DIAGNOSTICS)?,
+        diagnostics: diagnostics(p, main_rel)?,
         last,
         log: log_lines
             .filter(|_| outputs::log_file(&o.outdir, &o.main_file).is_file())
@@ -1115,7 +1239,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_follows_the_phase_and_counts_downloads() {
+    fn progress_follows_the_phase_and_counts_passes_and_downloads() {
         let mut p = Progress::default();
         for line in [
             "note: downloading article.cls",
@@ -1124,10 +1248,30 @@ mod tests {
             "note: Running TeX ...",
             "plain text with no signal",
         ] {
-            p.note(mfw_structure::line_signal(line).as_ref());
+            if let Some(signal) = mfw_structure::line_signal(line) {
+                p.note(&signal);
+            }
         }
-        assert_eq!(p.phase, Some(CompilePhase::Tex));
         assert_eq!((p.fetched, p.fetch_failed), (2, 1));
+        assert_eq!(p.file.as_deref(), Some("size10.clo"));
+        let mut phase = |phase, detail: Option<&str>| {
+            let detail = detail.map(str::to_owned);
+            p.note(&LineSignal::Phase { phase, detail });
+            (p.first_compile, p.phase, p.detail.clone(), p.pass)
+        };
+        let tex = Some(CompilePhase::Tex);
+        assert_eq!(
+            phase(CompilePhase::FirstCompile, None),
+            (true, tex, None, 1)
+        );
+        let bibtex = (
+            true,
+            Some(CompilePhase::Bibliography),
+            Some("bibtex".to_owned()),
+            1,
+        );
+        assert_eq!(phase(CompilePhase::Bibliography, Some("bibtex")), bibtex);
+        assert_eq!(phase(CompilePhase::Tex, None), (true, tex, None, 2));
     }
 
     #[test]
@@ -1316,7 +1460,7 @@ mod tests {
     /// A widget's diagnostic is on the line its macro ends on, in the file it
     /// is in; without a position, on the main file's first line.
     #[test]
-    fn a_widgets_diagnostic_is_on_its_line_and_the_rest_are_counted() {
+    fn a_widgets_diagnostic_is_on_its_line() {
         let cx = &Service::new(ServiceConfig::scratch());
         let mut record = String::from("mfw 2\n");
         for (id, at) in [
@@ -1348,8 +1492,43 @@ mod tests {
                 format!("main.tex:1: widget three: {why}"),
             ]
         );
-        let cut = diagnostics(&cx.project(id).unwrap(), Utf8UnixPath::new("main.tex"), 2).unwrap();
-        assert_eq!((cut.diagnostics.len(), cut.truncated), (2, 1));
+    }
+
+    /// What a compile tells is cut to the first diagnostics, the errors among
+    /// them wherever they came, and its outcome, its output and the log count the
+    /// rest.
+    #[test]
+    fn a_compile_with_many_diagnostics_tells_the_first_and_counts_the_rest() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let warning = |n| serde_json::json!({"err": format!("warning: main.tex:{n}: Overfull")});
+        let warnings: Vec<_> = (1..=MAX_DIAGNOSTICS + 20).map(warning).collect();
+        let mut fails = warnings.clone();
+        fails.push(serde_json::json!({"err": "error: main.tex:7: Undefined control sequence"}));
+        fails.push(serde_json::json!({"exit": 1}));
+        let script = [warnings, fails].map(|run| serde_json::json!({"compile": run}).to_string());
+        let id = scripted(cx, "many", &script.join("\n"));
+        for (first, left, logged) in [
+            (Severity::Warning, 20, ": 100 warnings and 20 more"),
+            (
+                Severity::Error,
+                21,
+                "main.tex failed: Undefined control sequence (main.tex:7)",
+            ),
+        ] {
+            let ended = compile(cx, id).compiled();
+            assert_eq!(ended.diagnostics.len(), MAX_DIAGNOSTICS);
+            assert_eq!(ended.diagnostics[0].severity, first);
+            assert_eq!(ended.truncated, left);
+            let info = output_info(cx, id, Utf8UnixPath::new("main.tex"), None).unwrap();
+            assert_eq!(info.diagnostics.diagnostics, ended.diagnostics);
+            assert_eq!(info.diagnostics.truncated, left);
+            let last = serde_json::json!({"kinds": ["compile"], "max": 1});
+            let last = cx.log().tail(&serde_json::from_value(last).unwrap());
+            let last = serde_json::to_value(&last[0]).unwrap();
+            let message = last["message"].as_str().unwrap();
+            assert!(message.ends_with(logged), "{message}");
+            assert_eq!(last["kind"]["what"]["more"], 50 + left);
+        }
     }
 
     #[test]
@@ -1396,42 +1575,34 @@ mod tests {
         assert_eq!(live.status(), None, "{live:?}");
         let rec = poll_until(cx, &job, |_| false).compiled();
         assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
-        let heard: Vec<JobUpdate> = events
+        let mut heard: Vec<SessionEvent> = events
             .try_iter()
-            .filter(|event| matches!(event, SessionEvent::Job { .. }))
-            .map(|event| {
-                let SessionEvent::Job {
-                    job: j,
-                    kind,
-                    main,
-                    update,
-                    ..
-                } = event
-                else {
-                    panic!("not of the job: {event:?}");
-                };
-                assert_eq!(
-                    (j.as_str(), kind, main.as_str()),
-                    (job.as_str(), JobKind::Compile, "main.tex")
-                );
-                update
-            })
+            .filter(|e| matches!(e, SessionEvent::Job { .. } | SessionEvent::JobLine { .. }))
             .collect();
-        let lines: Vec<&str> = heard
-            .iter()
-            .filter_map(|u| match u {
-                JobUpdate::Line(l) => Some(l.text.as_str()),
-                JobUpdate::Done(_) => None,
+        let state = |event: Option<SessionEvent>| match event {
+            Some(SessionEvent::Job { job: j, .. }) => {
+                let of = (j.id.as_str(), j.kind, j.main.as_str());
+                assert_eq!(of, (job.as_str(), JobKind::Compile, "main.tex"));
+                j.state
+            }
+            other => panic!("not the job: {other:?}"),
+        };
+        let JobState::Ended { outcome } = state(heard.pop()) else {
+            panic!("its end comes last");
+        };
+        assert_eq!(outcome, JobOutcome::Compile(rec));
+        let began = state(Some(heard.remove(0)));
+        assert!(matches!(began, JobState::Running { .. }), "{began:?}");
+        let mut lines: Vec<String> = heard
+            .into_iter()
+            .filter_map(|event| match event {
+                SessionEvent::JobLine { text, .. } => Some(text),
+                _ => None,
             })
+            .filter(|text| ["first", "second"].contains(&text.as_str()))
             .collect();
-        assert!(
-            lines.contains(&"first") && lines.contains(&"second"),
-            "{lines:?}"
-        );
-        assert!(
-            matches!(heard.last(), Some(JobUpdate::Done(JobOutcome::Compile(o))) if *o == rec),
-            "the outcome comes last: {heard:?}"
-        );
+        lines.sort();
+        assert_eq!(lines, ["first", "second"], "each once");
     }
 
     #[test]
@@ -1601,7 +1772,8 @@ mod tests {
     /// Two projects that overlap share one main file, and its compiles run in
     /// the order they were asked for, whichever project asks. Each project joins
     /// only its own queued run, whose events carry that project and its path,
-    /// and a cancelled one ends at once.
+    /// and a cancelled one ends at once. However often one compiles, the last
+    /// compile of the other stays.
     #[test]
     fn compiles_of_one_file_take_turns_across_projects() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1630,20 +1802,14 @@ mod tests {
                 assert_eq!(compile_status(cx, &third.job), JobStatus::Success);
                 assert_eq!(compile_status(cx, &second.job), JobStatus::Success);
                 let ended = events.try_iter().filter_map(|event| match event {
-                    SessionEvent::Job {
-                        job,
-                        root,
-                        main,
-                        update: JobUpdate::Done(_),
-                        ..
-                    } => Some((job, root, main)),
+                    SessionEvent::Job { job, root, .. } => {
+                        let ended = matches!(job.state, JobState::Ended { .. });
+                        ended.then_some((job.id, root, job.main))
+                    }
                     _ => None,
                 });
                 let want = asked.iter().zip([one, other, one]);
-                let want = want.map(|(s, id)| {
-                    let main = s.main_rel.to_string();
-                    (s.job.clone(), id.to_string(), main)
-                });
+                let want = want.map(|(s, id)| (s.job.clone(), id, s.main_rel.clone()));
                 assert_eq!(
                     ended.collect::<Vec<_>>(),
                     want.collect::<Vec<_>>(),
@@ -1651,6 +1817,16 @@ mod tests {
                 );
             }
         }
+
+        let theirs = ask(inner).job;
+        compile_status(cx, &theirs);
+        for _ in 0..=FINISHED_KEPT {
+            compile_status(cx, &ask(outer).job);
+        }
+        let (_, told) = compiles(cx);
+        let mut ended = told.iter().filter(|(root, _)| *root == inner);
+        assert_eq!(ended.next().map(|(_, job)| &job.id), Some(&theirs));
+        assert!(ended.next().is_none(), "only its last");
 
         std::fs::write(dir.join("fake-engine.jsonl"), HANG).unwrap();
         let [running, waiting, last] = [outer, inner, outer].map(|id| ask(id).job);
@@ -1715,17 +1891,16 @@ mod tests {
         let done = exported(&start(bundle()).job);
         assert_eq!(done.status, JobStatus::Success, "{done:?}");
         // Its outcome reaches subscribers under the main it exports.
-        let Some(SessionEvent::Job {
-            kind, main, update, ..
-        }) = events
+        let Some(SessionEvent::Job { job, .. }) = events
             .try_iter()
             .filter(|event| matches!(event, SessionEvent::Job { .. }))
             .last()
         else {
             panic!("no job event");
         };
-        assert_eq!((kind, main.as_str()), (JobKind::Bundle, "main.tex"));
-        assert!(matches!(update, JobUpdate::Done(JobOutcome::Export(ref o)) if *o == done));
+        assert_eq!((job.kind, job.main.as_str()), (JobKind::Bundle, "main.tex"));
+        let outcome = JobOutcome::Export(done.clone());
+        assert_eq!(job.state, JobState::Ended { outcome });
         assert!(std::path::Path::new(&done.exported.unwrap().path).is_file());
         let preview = exported(&start(Export::Preview { open: false }).job);
         assert_eq!(preview.status, JobStatus::Success, "{preview:?}");

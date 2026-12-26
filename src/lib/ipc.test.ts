@@ -8,7 +8,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { resolveMainFileTauri, setMainFile } from './mainFile.tauri';
 import { compileJob, exportBundle, exportJob, exportPreview, refusedOutcome } from './compile';
-import type { JobKind, JobUpdate, SessionEvent } from './generated/api';
+import type { JobKind, JobState, Progress, SessionEvent } from './generated/api';
 
 describe('main-file adapter', () => {
   it('resolves through the operation contract', async () => {
@@ -92,16 +92,29 @@ describe('preview in browser', () => {
 describe('job adapter', () => {
   // The session channel is subscribed once per window and kept.
   let channel: Channel<SessionEvent> | null = null;
-  const send = (job: string, update: JobUpdate, kind: JobKind = 'compile') =>
+  const progress: Progress = {
+    firstCompile: false,
+    phase: null,
+    pass: 0,
+    fetched: 0,
+    fetchFailed: 0,
+  };
+  const send = (id: string, state: JobState, kind: JobKind = 'compile', fetched = 0) =>
     channel!.onmessage({
       event: 'job',
-      job,
-      kind,
       root: '1a2b3c4d',
-      main: 'main.tex',
-      actor: 'user',
-      update,
+      rev: 1,
+      job: {
+        id,
+        kind,
+        main: 'main.tex',
+        actor: 'user',
+        prechecks: [],
+        progress: { ...progress, fetched },
+        state,
+      },
     });
+  const running: JobState = { type: 'running', sinceMs: 1 };
   const outcome = { ...refusedOutcome(''), status: 'success' as const, failure: null };
   const startedJob = {
     job: 'job-1',
@@ -127,19 +140,20 @@ describe('job adapter', () => {
 
   it('follows its own job to the outcome, even one that ends before the start answers', async () => {
     backend(() => {
-      send('job-2', { type: 'line', stream: 'stdout', text: 'other' });
-      send('job-1', { type: 'line', stream: 'stdout', text: 'mine' });
-      send('job-1', { type: 'done', kind: 'compile', ...outcome });
+      send('job-1', { type: 'waiting' });
+      send('job-2', running, 'compile', 7);
+      send('job-1', running, 'compile', 3);
+      send('job-1', { type: 'ended', outcome: { kind: 'compile', ...outcome } });
     });
-    const lines: string[] = [];
+    const fetched: number[] = [];
     const started = vi.fn();
     const r = await compileJob('1a2b3c4d', 'main.tex', {
       started,
-      line: (l) => lines.push(l.text),
+      progress: (p) => fetched.push(p.fetched),
       cancelAsked: () => false,
     });
     expect(started).toHaveBeenCalledWith(startedJob);
-    expect(lines).toEqual(['mine']);
+    expect(fetched).toEqual([3]);
     expect(r).toMatchObject({ status: 'success' });
     vi.mocked(invoke).mockReset();
   });
@@ -148,13 +162,14 @@ describe('job adapter', () => {
     const cancelled = { ...refusedOutcome('compile cancelled'), status: 'cancelled' as const };
     backend(() => {}, {
       jobCancel: () => {
-        send('job-1', { type: 'done', kind: 'compile', ...cancelled, failure: 'cancelled' });
+        const ended = { kind: 'compile' as const, ...cancelled, failure: 'cancelled' as const };
+        send('job-1', { type: 'ended', outcome: ended });
         return null;
       },
     });
     const r = await compileJob('1a2b3c4d', 'main.tex', {
       started: () => {},
-      line: () => {},
+      progress: () => {},
       cancelAsked: () => true,
     });
     expect(invoke).toHaveBeenCalledWith('call', {
@@ -166,13 +181,15 @@ describe('job adapter', () => {
 
   it('follows an export job to its outcome on the same channel', async () => {
     const exported = { status: 'success' as const, message: '', exported: null };
-    backend(() => send('job-1', { type: 'done', kind: 'export', ...exported }, 'bundle'));
+    backend(() =>
+      send('job-1', { type: 'ended', outcome: { kind: 'export', ...exported } }, 'bundle'),
+    );
     const started = vi.fn();
     const r = await exportJob(
       () => exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder', true),
       {
         started,
-        line: () => {},
+        progress: () => {},
         cancelAsked: () => false,
       },
     );

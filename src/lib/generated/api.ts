@@ -3,7 +3,7 @@
 //   MALEFICIUM_WRITE_TS=1 cargo test
 
 import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
-import type { CompileLine, CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';
+import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';
 
 /** How the refusal of an export that `overwrite` would let through ends. */
 export const PASS_OVERWRITE = "pass overwrite: true to replace it";
@@ -20,7 +20,12 @@ export type SessionProject = {
 /**
  * Their ids.
  */
-clients: Array<number>, rootId: RootId, path: string, main: string | null, watch: Watch, };
+clients: Array<number>, 
+/**
+ * The compiles asked for in it that run or wait, and the last that ended
+ * of each main file.
+ */
+compiles: Array<JobInfo>, rootId: RootId, path: string, main: string | null, watch: Watch, };
 
 export type ClientKind = "window" | "agent" | "cli";
 
@@ -39,7 +44,12 @@ reason: string | null, version: string, dataDir: string, projects: Array<Session
 /**
  * Maleficium or its engine was replaced since the session began.
  */
-updated: boolean, };
+updated: boolean, 
+/**
+ * How many times a job had moved on, for the events to go by
+ * ([`JobInfo`]).
+ */
+rev: number, };
 
 export type Exported = { 
 /**
@@ -255,6 +265,10 @@ export type JobStatus = "success" | "failed" | "timed-out" | "cancelled";
 
 export type Progress = { 
 /**
+ * Nothing was cached: it downloads the TeX support files.
+ */
+firstCompile: boolean, 
+/**
  * `None` until the engine reports a phase.
  */
 phase: CompilePhase | null, 
@@ -263,9 +277,13 @@ phase: CompilePhase | null,
  */
 detail?: string, 
 /**
- * Files downloaded so far.
+ * TeX passes so far.
  */
-fetched: number, 
+pass: number, 
+/**
+ * Files downloaded so far, and the latest one.
+ */
+fetched: number, file?: string, 
 /**
  * Downloads that failed so far.
  */
@@ -286,9 +304,14 @@ message: string,
  */
 missing: MissingDependency | null, 
 /**
- * The structure and widget diagnostics read after the compile.
+ * The structure and widget diagnostics read after the compile: the first
+ * 100, errors before warnings when there are more.
  */
 diagnostics: Array<Diagnostic>, 
+/**
+ * How many diagnostics are left out.
+ */
+truncated: number, 
 /**
  * The pdf's absolute path, on success.
  */
@@ -312,13 +335,31 @@ export type JobRecord = {
  */
 lines: Array<string>, progress: Progress, outcome: JobOutcome | null, };
 
-export type SessionEvent = { "event": "projectClosed", root: RootId, } | { "event": "mainChanged", root: RootId, main: string, } | { "event": "filesChanged", root: RootId, changes: Array<WatchEvent>, origin: Origin, } | { "event": "outputChanged", root: RootId, main: string, stamp: OutputStamp | null, } | { "event": "updated", path: string, } | { "event": "job", job: string, kind: JobKind, root: string, main: string, actor: Actor, update: JobUpdate, } | { "event": "log" } & LogEntry;
+export type SessionEvent = { "event": "projectClosed", root: RootId, } | { "event": "mainChanged", root: RootId, main: string, } | { "event": "filesChanged", root: RootId, changes: Array<WatchEvent>, origin: Origin, } | { "event": "outputChanged", root: RootId, main: string, stamp: OutputStamp | null, } | { "event": "updated", path: string, } | { "event": "job", root: RootId, rev: number, job: JobInfo, } | { "event": "jobLine", root: RootId, job: string, text: string, } | { "event": "log" } & LogEntry;
 
 export type Origin = "external" | { "client": number };
 
 export type JobKind = "compile" | "bundle" | "preview";
 
-export type JobUpdate = { "type": "line" } & CompileLine | { "type": "done" } & JobOutcome;
+export type JobInfo = { id: string, kind: JobKind, 
+/**
+ * The main file it compiles or exports (root-relative).
+ */
+main: string, 
+/**
+ * Who asked for it.
+ */
+actor: Actor, 
+/**
+ * What the prechecks found as it was asked for; an export has none.
+ */
+prechecks: Array<Finding>, progress: Progress, state: JobState, };
+
+export type JobState = { "type": "waiting" } | { "type": "running", 
+/**
+ * When it began, in milliseconds since 1970.
+ */
+sinceMs: number, } | { "type": "ended", outcome: JobOutcome, };
 
 export type LogEntry = { 
 /**

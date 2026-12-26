@@ -48,12 +48,20 @@ function service(channel: { current?: Channel<SessionEvent> }) {
     const exported = { path: dest, profile: params.profile, bytes: 1, widgets: 0, warnings: [] };
     channel.current?.onmessage({
       event: 'job',
-      job: 'j1',
-      kind: 'bundle',
       root: 'p1',
-      main: 'main.tex',
-      actor: 'user',
-      update: { type: 'done', kind: 'export', status: 'success', message: '', exported },
+      rev: 1,
+      job: {
+        id: 'j1',
+        kind: 'bundle',
+        main: 'main.tex',
+        actor: 'user',
+        prechecks: [],
+        progress: { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 },
+        state: {
+          type: 'ended',
+          outcome: { kind: 'export', status: 'success', message: '', exported },
+        },
+      },
     });
     const started = { job: 'j1', mainRel: 'main.tex', joined: false, prechecks: [], unsaved: [] };
     return { op, result: started };
