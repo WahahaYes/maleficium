@@ -80,7 +80,7 @@ const GROUPS: &[Group] = &[
             action(
                 "grant",
                 RequestKind::ProjectOpen,
-                "opens the folder at the absolute `path`; returns its `rootId`, `path`, `main` and `watch`. `main` `rel` is its main file, null when it has none: the one the user chose, else the one that the `%!TEX root` comment of the `.tex` file they opened last names, else one with a `\\documentclass`. The user's window has the same one, so it can change while you work. The same folder always has the same id, in later sessions too.",
+                "opens the folder at the absolute `path`; returns its `rootId`, `path`, `main` and `watch`. `main` `rel` is its main file, null when it has none: the one the user chose, else the one that the `%!TEX root` comment of the `.tex` file they opened last names, else one with a `\\documentclass`, else the only `.tex` file. The user's window has the same one, so it can change while you work. The same folder always has the same id, in later sessions too.",
             ),
             action(
                 "info",

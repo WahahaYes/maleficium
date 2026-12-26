@@ -567,6 +567,9 @@ fn session_info(cx: &Service, _p: SessionInfoParams) -> Result<SessionInfo, Stri
     Ok(crate::session::info(cx))
 }
 
+/// Why a compile that names no file is refused.
+const NO_MAIN_FILE: &str = "no main file: no .tex file has a \\documentclass. Use Set as Main File or Compile This File, or name a file as `mainRel`";
+
 fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
     let main = match p.main_rel {
         Some(rel) => rel.into(),
@@ -575,7 +578,7 @@ fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<Jo
             // An agent may have written it just now, and no watcher told yet.
             live::walk_again(project);
             let main = crate::session::main_file(cx, project).rel;
-            main.ok_or("the project has no main file: no .tex file has a \\documentclass")?
+            main.ok_or(NO_MAIN_FILE)?
         }
     };
     crate::compile::start(cx, p.root_id, &main, actor)
