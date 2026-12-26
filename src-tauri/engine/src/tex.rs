@@ -324,8 +324,8 @@ fn unpack(part: &Path, tmp: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a zip entry's name is one file name on every system.
-fn is_plain(name: &str) -> bool {
+/// Whether a name is one file name, with no path, on every system.
+pub fn is_plain(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', ':', '\0'])
 }
 

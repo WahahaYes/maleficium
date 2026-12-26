@@ -14,8 +14,9 @@ use tectonic::status::{ChatterLevel, StatusBackend};
 use tectonic::unstable_opts::UnstableOptions;
 use tectonic::{tt_error, tt_note};
 use tectonic_bridge_core::{SecuritySettings, SecurityStance};
-use tectonic_bundles::dir::DirBundle;
 use tectonic_errors::{Error, Result};
+
+use crate::tex_files::TexFiles;
 
 struct Options {
     input: String,
@@ -112,7 +113,7 @@ fn execute(args: Vec<OsString>, status: &mut dyn StatusBackend) -> Result<()> {
     if !o.tex.is_dir() {
         return Err(Error::msg(format!("no TeX files at {}", o.tex.display())));
     }
-    sb.bundle(Box::new(DirBundle::new(&o.tex)));
+    sb.bundle(Box::new(TexFiles::new(&o.tex)));
     sb.build_date_from_env(false);
 
     let mut sess = sb.create(status)?;
