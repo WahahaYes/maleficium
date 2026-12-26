@@ -1118,6 +1118,168 @@ mod tests {
         assert_eq!(told(), both(false));
     }
 
+    /// No operation changes a file under the unsaved text of another client,
+    /// whichever project either names it through, nor a folder with one in it,
+    /// nor makes a file again whose text is all that is left. A client's own
+    /// texts are its own business.
+    #[test]
+    fn a_file_with_unsaved_text_is_changed_by_its_own_client_alone() {
+        for (around, own) in [(false, false), (false, true), (true, false), (true, true)] {
+            let cx = &Service::new(ServiceConfig::scratch());
+            let dir = &folder("session-spares");
+            let paper = &dir.join("paper");
+            let on_disk = [
+                "main.tex",
+                "saved.tex",
+                "moved.tex",
+                "ch/a.tex",
+                "free.tex",
+                "gone.tex",
+                "back.tex",
+                "replaced.tex",
+                "undone.tex",
+                "restored.tex",
+                "same.tex",
+            ];
+            std::fs::create_dir_all(paper.join("ch")).unwrap();
+            for rel in on_disk {
+                std::fs::write(paper.join(rel), format!("old {rel}")).unwrap();
+            }
+            let (window, agent) = (
+                cx.attach(ClientKind::Window, "window"),
+                cx.attach(ClientKind::Agent, "agent"),
+            );
+            let writer = if own { &window } else { &agent };
+            let typed_in = open(&window, paper).root_id;
+            let id = open(writer, if around { dir } else { paper }).root_id;
+            let at = |rel: &str| format!("{}{rel}", if around { "paper/" } else { "" });
+            let run = |op: &str, mut params: serde_json::Value| {
+                params["rootId"] = json!(id);
+                if op == "historyRestore" {
+                    let restore = serde_json::from_value(json!({"op": op, "params": params}));
+                    return writer.blob(restore.unwrap()).map(|_| None);
+                }
+                match try_call(writer, op, params)? {
+                    Response::ReplaceUndo(undone) if !undone.skipped.is_empty() => {
+                        Err(undone.skipped[0].reason.clone())
+                    }
+                    answer => Ok(Some(answer)),
+                }
+            };
+            let plan = |rel: &str| {
+                let query = json!({"pattern": format!("old {rel}")});
+                let params = json!({"query": query, "replacement": "new"});
+                let Ok(Some(Response::ReplacePreview(plan))) = run("replacePreview", params) else {
+                    panic!("no plan");
+                };
+                assert_eq!(plan.replacements, 1);
+                plan.token
+            };
+            let delete = |rel: &str| {
+                let gone = json!({"rel": at(rel), "confirm": at(rel)});
+                let Ok(Some(Response::FileTrash(gone))) = run("fileTrash", gone) else {
+                    panic!("not deleted");
+                };
+                gone.token
+            };
+
+            delete("gone.tex");
+            let deleted = delete("back.tex");
+            let token = plan("undone.tex");
+            let Ok(Some(Response::ReplaceApply(replace))) =
+                run("replaceApply", json!({"token": token}))
+            else {
+                panic!("not replaced");
+            };
+            let save = |rel: &str, base: Option<String>| json!({"rel": at(rel), "text": "saved", "base": base});
+            let old = |rel: &str| Some(format!("old {rel}"));
+            run("fileSave", save("restored.tex", old("restored.tex"))).unwrap();
+            let kept = json!({"rel": at("restored.tex")});
+            let Ok(Some(Response::HistoryList(kept))) = run("historyList", kept) else {
+                panic!("no history");
+            };
+            let rev = &kept.revisions.last().unwrap().rev;
+
+            let lay = |rel: &str, text: String| {
+                let params = json!({"rootId": typed_in, "rel": rel, "text": text});
+                call(&window, "bufferSync", params);
+            };
+            let sty = "maleficium-interactive.sty";
+            let texts = [
+                "saved.tex",
+                "gone.tex",
+                "moved.tex",
+                "ch/a.tex",
+                "taken.tex",
+                "main.tex",
+                "back.tex",
+                "replaced.tex",
+                "undone.tex",
+                "restored.tex",
+                sty,
+            ];
+            for rel in texts {
+                lay(rel, format!("old {rel}, typed"));
+            }
+            lay("same.tex", "old same.tex".to_owned());
+            // The window takes the text of its open files itself.
+            let open_files = if own {
+                vec![at("replaced.tex")]
+            } else {
+                vec![]
+            };
+            let rename = |from: &str, to: &str| json!({"oldRel": at(from), "newRel": at(to)});
+            let trash = json!({"rel": at("main.tex"), "confirm": at("main.tex")});
+            let apply = json!({"token": plan("replaced.tex"), "keepOpen": open_files});
+            let changes = [
+                ("fileSave", "saved.tex", save("saved.tex", old("saved.tex"))),
+                ("fileSave", "gone.tex", save("gone.tex", None)),
+                ("fileRename", "moved.tex", rename("moved.tex", "b.tex")),
+                ("fileRename", "ch/a.tex", rename("ch", "parts")),
+                ("fileRename", "taken.tex", rename("free.tex", "taken.tex")),
+                (
+                    "packageAddInteractive",
+                    sty,
+                    json!({"mainRel": at("main.tex")}),
+                ),
+                ("fileTrash", "main.tex", trash),
+                ("fileUndoTrash", "back.tex", json!({"token": deleted})),
+                ("replaceApply", "replaced.tex", apply),
+                ("replaceUndo", "undone.tex", json!({"batch": replace.batch})),
+                (
+                    "historyRestore",
+                    "restored.tex",
+                    json!({"rel": at("restored.tex"), "rev": rev}),
+                ),
+            ];
+            let files = || {
+                let folders = [paper.clone(), paper.join("ch"), paper.join("parts")];
+                let entries = folders.iter().filter_map(|f| std::fs::read_dir(f).ok());
+                let paths = entries.flatten().map(|e| e.unwrap().path());
+                let texts = paths.map(|p| (p.clone(), std::fs::read(p).ok()));
+                texts.collect::<BTreeMap<_, _>>()
+            };
+            for (op, rel, params) in changes {
+                let case = format!("{op} {rel}, around: {around}, own: {own}");
+                let before = files();
+                let done = run(op, params);
+                if own {
+                    assert!(done.is_ok(), "{case}: {done:?}");
+                    assert_eq!(files() == before, op == "replaceApply", "{case}");
+                } else {
+                    let why = done.unwrap_err();
+                    let want = format!("unsaved in an editor: {}", at(rel));
+                    assert!(why.ends_with(&want), "{case}: {why}");
+                    assert_eq!(files(), before, "{case}");
+                }
+            }
+            // A text that the disk holds is saved, and a folder that is there
+            // already is not changed.
+            run("fileSave", save("same.tex", old("same.tex"))).unwrap();
+            run("fileMkdir", json!({"rel": at("ch")})).unwrap();
+        }
+    }
+
     /// Once the engine is replaced no compile runs. The clients hear of it
     /// once, and one that comes later is told. An engine that is only missing
     /// is no update: a compile says that it cannot start it.
