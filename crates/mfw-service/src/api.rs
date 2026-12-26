@@ -852,12 +852,9 @@ fn file_stat(cx: &Service, p: FileStatParams) -> Result<Option<FileStat>, String
 }
 
 fn file_trash(cx: &Service, p: FileTrashParams, client: u64) -> Result<Trashed, String> {
-    let token = fs::trash_file(
-        &cx.project(p.root_id)?,
-        &cx.owns().by(client),
-        &p.rel,
-        p.confirm.as_deref(),
-    )?;
+    let project = &cx.project(p.root_id)?;
+    crate::session::spare_unsaved(cx, project, &p.rel, client)?;
+    let token = fs::trash_file(project, &cx.owns().by(client), &p.rel, p.confirm.as_deref())?;
     Ok(Trashed { token })
 }
 

@@ -515,8 +515,34 @@ pub(crate) fn release(cx: &Service, client: u64, root: Option<RootId>) {
 /// The files of `p` with a text, laid in any project, that is not, byte for
 /// byte, what the disk holds. One that cannot be read counts.
 pub(crate) fn unsaved(cx: &Service, p: &Project) -> Vec<Utf8UnixPathBuf> {
+    unsaved_by(cx, p, |_| true)
+}
+
+/// Refuses a change of `rel` under the unsaved text of a client other than
+/// `client`, which knows its own.
+pub(crate) fn spare_unsaved(
+    cx: &Service,
+    p: &Project,
+    rel: &Utf8UnixPath,
+    client: u64,
+) -> Result<(), String> {
+    let file = guard::resolved(&p.root().join(rel.as_str()));
+    let theirs = unsaved_by(cx, p, |by| by != client);
+    if rel_to(p.root(), &file).is_ok_and(|rel| theirs.contains(&rel)) {
+        return Err(format!("unsaved in an editor: {rel}"));
+    }
+    Ok(())
+}
+
+/// [`unsaved`], of the clients that `whose` takes.
+fn unsaved_by(cx: &Service, p: &Project, whose: impl Fn(u64) -> bool) -> Vec<Utf8UnixPathBuf> {
     let copied = |o: &Overlay| (o.root, o.rel.clone(), o.text.clone());
-    let texts: Vec<_> = cx.overlays().iter().map(copied).collect();
+    let texts: Vec<_> = cx
+        .overlays()
+        .iter()
+        .filter(|o| whose(o.client))
+        .map(copied)
+        .collect();
     let differs = |(root, rel, text): (RootId, Utf8UnixPathBuf, String)| {
         let file = guard::resolved(&cx.project(root).ok()?.root().join(rel.as_str()));
         let rel = rel_to(p.root(), &file).ok()?;
@@ -905,7 +931,7 @@ mod tests {
 
     /// A file is one file, whichever project names it: here one of a folder that
     /// is open as a project and of the project around it. Each says that the
-    /// other has unsaved text of it, and neither replaces nor undoes under that.
+    /// other has unsaved text of it, and neither replaces, undoes nor deletes under that.
     /// Clients hear of its pdf in both, and an export from one knows how the last compile
     /// from the other ended.
     #[test]
@@ -979,6 +1005,26 @@ mod tests {
             assert_eq!((undone.restored.len(), undone.skipped.len()), (0, 1));
             assert_eq!(undone.skipped[0].rel, rel);
             assert_eq!(undone.skipped[0].reason, "unsaved in an editor");
+            assert_eq!(on_disk(), "new");
+            let trash = |(by, id, rel): Named| {
+                try_call(
+                    by,
+                    "fileTrash",
+                    json!({"rootId": id, "rel": rel, "confirm": rel}),
+                )
+            };
+            let why = trash(other).unwrap_err();
+            assert!(
+                why.contains("unsaved in an editor") && why.contains(rel),
+                "{why}"
+            );
+            assert_eq!(on_disk(), "new");
+            // Whoever types knows of it.
+            let Response::FileTrash(trashed) = trash(typing).unwrap() else {
+                panic!("not deleted");
+            };
+            let back = json!({"rootId": typing.1, "token": trashed.token});
+            call(typing.0, "fileUndoTrash", back);
             assert_eq!(on_disk(), "new");
             lay(typing, None);
             assert_eq!(undo().restored.len(), 1);
