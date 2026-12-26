@@ -47,11 +47,15 @@ function focusEditor(view: EditorView) {
 
 /**
  * `focusEditor` for an effect. An open dialog stops watching the focus while the
- * effects of a render run, so this waits for them: then the dialog takes it back.
+ * effects of a render run, so this waits for them: then the dialog takes it back,
+ * and what had the focus in it gets it again.
  */
 function focusEditorAfterEffects(view: EditorView) {
   queueMicrotask(() => {
-    if (view.dom.isConnected) focusEditor(view);
+    if (!view.dom.isConnected) return;
+    const before = document.activeElement;
+    focusEditor(view);
+    if (!view.hasFocus && before instanceof HTMLElement) before.focus();
   });
 }
 
