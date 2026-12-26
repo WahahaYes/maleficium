@@ -136,7 +136,8 @@ impl Install {
         let tmp = self.beside(".tmp");
         remove_dir(&tmp)?;
         if let Err(e) = unpack(&part, &tmp).and_then(|()| put_in_place(&tmp, &self.dir)) {
-            remove_dir(&tmp)?;
+            // necro-allow rust/swallowed-error: the caller gets the first error; the next run deletes a folder that stays
+            let _ = remove_dir(&tmp);
             return Err(e);
         }
         delete_zip(&part);
@@ -147,7 +148,10 @@ impl Install {
     /// is about to do it.
     fn sweep(&self) {
         let part = self.part();
-        if part.exists() && self.lock_file().is_ok_and(|lock| lock.try_lock().is_ok()) {
+        if part.exists()
+            && let Ok(lock) = self.lock_file()
+            && lock.try_lock().is_ok()
+        {
             delete_zip(&part);
         }
     }
@@ -277,7 +281,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Unpacks the zip into the new folder `tmp` and flushes it to the disk.
+/// Unpacks the zip into the new folder `tmp`. On unix, flushes the files to the
+/// disk.
 fn unpack(part: &Path, tmp: &Path) -> Result<(), String> {
     let bad = |e: zip::result::ZipError| format!("cannot unpack {}: {e}", part.display());
     let file = File::open(part).map_err(|e| cannot("read", part, &e))?;
@@ -319,8 +324,8 @@ fn unpack(part: &Path, tmp: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a zip entry's name is one file name on every system.
-fn is_plain(name: &str) -> bool {
+/// Whether a name is one file name, with no path, on every system.
+pub fn is_plain(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', ':', '\0'])
 }
 

@@ -16,6 +16,7 @@ mod kpsewhich;
 mod session;
 mod synctex;
 mod tex;
+mod tex_files;
 
 /// End this process and its children when stdin closes. The app sets
 /// `MFW_ENDS_WITH_STDIN` and holds the other end, so an app that is killed leaves
