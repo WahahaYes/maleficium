@@ -28,7 +28,7 @@ test-native: ## The per-OS tests: cargo test of mfw-project, mfw-papers, mfw-ser
 	cargo test -p mfw-project -p mfw-papers -p mfw-service -p mfw-cli --features mfw-project/endpoint
 	npm run test:paths
 
-# The TeX bundle cache the papers share; point it at a warm one to skip downloads.
+# Where the papers' builds go, with the LaTeX format they share.
 PAPERS_CACHE ?= /var/tmp/maleficium-papers-cache-$(shell id -u)
 BUNDLES := $${CARGO_TARGET_DIR:-target}/papers-bundles
 # The reader run: main's bundles, then the folders paper's.

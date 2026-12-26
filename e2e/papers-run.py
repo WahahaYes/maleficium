@@ -14,9 +14,10 @@ the run is a ratchet:
     expectation gets flipped to "pass" and the gain is locked in.
 
 Each paper is copied to a scratch dir and compiled over MCP (`--mcp`), the
-same path an agent takes. The engine cache persists across runs (PAPERS_CACHE,
-default /var/tmp/maleficium-papers-cache-<uid>), so only the first run
-downloads TeX support files. Needs network on a cold cache.
+same path an agent takes. The builds and the LaTeX format go in PAPERS_CACHE,
+default /var/tmp/maleficium-papers-cache-<uid>, and persist across runs. The
+TeX files are the app's, or MFW_TEX's; the first compile installs them when
+they are not there.
 
 Usage:
   python3 e2e/papers-run.py [--bin PATH] [--paper NAME ...] [--json OUT]
@@ -147,7 +148,7 @@ def main():
                MFW_CACHE_DIR=os.path.join(cache, "io.github.wahahayes.maleficium"))
     env["MFW_ENGINE"] = os.environ.get("MFW_ENGINE") or subprocess.run(
         ["sh", os.path.join(ROOT, "scripts", "engine-path.sh")], check=True, capture_output=True, text=True).stdout.strip()
-    say("%d papers, engine cache %s" % (len(papers), cache))
+    say("%d papers, cache %s" % (len(papers), cache))
 
     mcp = McpClient(argv, "papers-run", env=env)
     results = []
