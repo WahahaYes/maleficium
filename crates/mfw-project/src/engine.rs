@@ -178,21 +178,9 @@ pub(crate) fn bundle_files(cache: &Path) -> Option<Arc<HashSet<String>>> {
     Some(names)
 }
 
-/// Whether the engine may fetch: `CachedOnly` passes `-C`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CacheMode {
-    CachedOnly,
-    Online,
-}
-
-/// The engine's run for one main file.
-fn spec(
-    out: &MainOutputs,
-    cache: &Path,
-    mode: CacheMode,
-    exe: &Path,
-    engine: &EngineCfg,
-) -> ChildSpec {
+/// The engine's run for one main file. It reads `cache` first and downloads
+/// only the bundle files that are not there.
+fn spec(out: &MainOutputs, cache: &Path, exe: &Path, engine: &EngineCfg) -> ChildSpec {
     let mut spec = ChildSpec::new(exe, &out.dir);
     spec.args = vec![
         "compile".into(),
@@ -202,9 +190,6 @@ fn spec(
     ];
     spec.args
         .extend(["--synctex", "--keep-logs", "-b", BUNDLE_URL].map(OsString::from));
-    if mode == CacheMode::CachedOnly {
-        spec.args.push("-C".into());
-    }
     spec.env = vec![("TECTONIC_CACHE_DIR".into(), cache.into())];
     spec.precheck = engine.precheck.clone();
     spec
@@ -219,8 +204,8 @@ pub enum Ending {
     Cancelled,
 }
 
-/// How a compile ended: the last engine run's status, every run's lines,
-/// and the dependency it lacked. `missing` is `bundle-changed` beside an
+/// How a compile ended: the engine's status, its lines, and the dependency
+/// it lacked. `missing` is `bundle-changed` beside an
 /// otherwise clean result when the pin resolved to another digest.
 pub struct Compiled {
     pub status: Ending,
@@ -237,8 +222,9 @@ impl Compiled {
 /// What a failure message starts with when the engine's stderr follows.
 pub const FAILED: &str = "bundled tectonic failed: ";
 
-/// The failure message: the first 500 bytes of the last run's stderr, or
-/// the flow's own account when it stopped before spawning. A missing
+/// The failure message: the first 500 bytes of the engine's stderr from its
+/// first error on, past the warnings of downloads it retried, or the flow's
+/// own account when it stopped before spawning. A missing
 /// external tool is named instead: the engine's own "No such file or
 /// directory" reads as if the engine itself were missing.
 pub fn failure_text(c: &Compiled) -> String {
@@ -270,13 +256,14 @@ pub fn failure_text(c: &Compiled) -> String {
     if c.lines.is_empty() {
         return String::from("no TeX support files are cached yet and there is no network");
     }
-    let tail = c
+    let stderr: Vec<&str> = c
         .lines
         .iter()
         .filter(|l| l.stream == CompileStream::Stderr)
         .map(|l| l.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+        .collect();
+    let first_error = stderr.iter().position(|l| l.starts_with("error:"));
+    let tail = stderr[first_error.unwrap_or(0)..].join("\n");
     let mut end = 500.min(tail.len());
     while !tail.is_char_boundary(end) {
         end -= 1;
@@ -292,19 +279,9 @@ fn status_line(text: String) -> CompileLine {
     }
 }
 
-/// One engine run inside the flow: its mode, each line as it arrives,
-/// and how it ended.
-type RunOne<'a> = dyn for<'e> FnMut(
-        CacheMode,
-        &'e mut dyn FnMut(&CompileLine),
-    ) -> Result<(Ending, Vec<CompileLine>), String>
-    + 'a;
-
-/// Compile trying the network whenever the cache cannot answer: with
-/// nothing resolved, compile online at once; otherwise compile from the
-/// cache alone and fetch what it lacks with one online rerun. A file the
-/// bundle does not carry stops without fetching. An online attempt the
-/// engine blames on the network reads as offline.
+/// Compile with one engine run, which downloads the bundle files the cache
+/// lacks. A file the bundle does not carry stops without a download. A run
+/// the engine blames on the network reads as offline.
 pub fn compile(
     out: &MainOutputs,
     dirs: &Dirs,
@@ -316,58 +293,18 @@ pub fn compile(
     let cache = cache_dir(dirs);
     std::fs::create_dir_all(&cache).map_err(|e| format!("engine cache unreachable: {}", e))?;
     std::fs::create_dir_all(&out.outdir).map_err(|e| format!("outdir unreachable: {}", e))?;
-    compile_with(&cache, on_line, &mut |mode, emit| {
-        run(
-            &spec(out, &cache, mode, exe, engine),
-            TIMEOUT,
-            cancel,
-            &mut *emit,
-        )
+    compile_with(&cache, on_line, |emit| {
+        run(&spec(out, &cache, exe, engine), TIMEOUT, cancel, emit)
     })
 }
 
-/// The status line that starts another engine run within one compile. It
-/// stays in the compile's lines, so a reader of the kept log can tell the
-/// runs apart.
-const TRY_ONLINE: &str = "trying online:";
-
-/// The part of a kept engine log that the compile's last engine run wrote:
-/// an earlier cached-only miss retried online was superseded, and its errors
-/// are not the document's.
-pub(crate) fn last_attempt(log: &str) -> &str {
-    let mut start = 0;
-    let mut at = 0;
-    for line in log.split_inclusive('\n') {
-        at += line.len();
-        if line.starts_with(TRY_ONLINE) {
-            start = at;
-        }
-    }
-    &log[start..]
-}
-
-/// A status line carrying the online attempt: the status bar shows it
-/// while the engine is tried, and the job's lines keep it.
-fn attempt_line(text: String) -> CompileLine {
-    CompileLine {
-        signal: Some(LineSignal::Phase {
-            phase: CompilePhase::Connect,
-            detail: None,
-        }),
-        ..status_line(text)
-    }
-}
-
 /// The flow over an injected engine run: the product path passes the
-/// spawn, tests script it. Every run's lines join the report; only the
-/// last run decides the outcome.
+/// spawn, tests script it.
 fn compile_with(
     cache: &Path,
     on_line: &mut dyn FnMut(&CompileLine),
-    run_one: &mut RunOne<'_>,
+    run_one: impl FnOnce(&mut dyn FnMut(&CompileLine)) -> Result<(Ending, Vec<CompileLine>), String>,
 ) -> Result<Compiled, String> {
-    let mut mode = CacheMode::CachedOnly;
-    let mut every_line: Vec<CompileLine> = Vec::new();
     if check_digest(cache) == DigestCheck::Unresolved {
         on_line(&CompileLine {
             signal: Some(LineSignal::Phase {
@@ -376,64 +313,44 @@ fn compile_with(
             }),
             ..status_line(String::from("first compile: downloading TeX support files"))
         });
-        mode = CacheMode::Online;
     }
-    loop {
-        let (status, lines) = run_one(mode, on_line)?;
-        every_line.extend(lines.iter().cloned());
-        let in_bundle = |f: &str| bundle_files(cache).is_none_or(|names| names.contains(f));
-        let mut missing = match status {
-            Ending::Failed => ms::missing_dependency(
-                &lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
-                false,
-                &in_bundle,
-            ),
-            _ => None,
-        };
-        let refetch = matches!(
-            missing.as_ref().map(|m| m.reason),
-            Some(MissingReason::NotCached | MissingReason::CacheEmpty)
-        );
-        if mode == CacheMode::CachedOnly && refetch {
-            let what = missing
-                .as_ref()
-                .and_then(|m| m.file.clone())
-                .unwrap_or_else(|| String::from("TeX support files"));
-            let line = attempt_line(format!("{TRY_ONLINE} fetching {what}"));
-            on_line(&line);
-            every_line.push(line);
-            mode = CacheMode::Online;
-            continue;
-        }
-        let unreachable = missing.as_ref().is_some_and(|m| {
-            matches!(
-                m.reason,
-                MissingReason::BundleUnreachable | MissingReason::FetchFailed
-            )
-        });
-        if mode == CacheMode::Online && unreachable {
-            on_line(&status_line(String::from(
-                "offline: the online attempt failed",
-            )));
-            missing = missing.map(ms::offline_reading);
-        }
-        if missing.is_none()
-            && let DigestCheck::Changed(d) = check_digest(cache)
-        {
-            on_line(&status_line(format!(
-                "TeX bundle changed: {BUNDLE_URL} now resolves to {d}"
-            )));
-            missing = Some(MissingDependency {
-                file: None,
-                reason: MissingReason::BundleChanged,
-            });
-        }
-        return Ok(Compiled {
-            status,
-            lines: every_line,
-            missing,
+    let (status, lines) = run_one(on_line)?;
+    let in_bundle = |f: &str| bundle_files(cache).is_none_or(|names| names.contains(f));
+    let mut missing = match status {
+        Ending::Failed => ms::missing_dependency(
+            &lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+            false,
+            &in_bundle,
+        ),
+        _ => None,
+    };
+    if missing.as_ref().is_some_and(|m| {
+        matches!(
+            m.reason,
+            MissingReason::BundleUnreachable | MissingReason::FetchFailed
+        )
+    }) {
+        on_line(&status_line(String::from(
+            "offline: the online attempt failed",
+        )));
+        missing = missing.map(ms::offline_reading);
+    }
+    if missing.is_none()
+        && let DigestCheck::Changed(d) = check_digest(cache)
+    {
+        on_line(&status_line(format!(
+            "TeX bundle changed: {BUNDLE_URL} now resolves to {d}"
+        )));
+        missing = Some(MissingDependency {
+            file: None,
+            reason: MissingReason::BundleChanged,
         });
     }
+    Ok(Compiled {
+        status,
+        lines,
+        missing,
+    })
 }
 
 /// Run the engine until it exits, `deadline` passes or `cancel` fires,
@@ -526,7 +443,7 @@ mod tests {
         let out = crate::outputs::main_outputs(&dir, &dir.join("main.tex")).unwrap();
         let (engine, t) = (crate::testing::fake_engine_cfg(), std::time::Instant::now());
         let exe = engine.require_exe().unwrap();
-        let spec = spec(&out, &dir, CacheMode::CachedOnly, exe, &engine);
+        let spec = spec(&out, &dir, exe, &engine);
         let deadline = Duration::from_secs(1);
         let (ending, lines) = run(&spec, deadline, &CancelToken::new(), &mut |_| {}).unwrap();
         assert_eq!((ending, lines.len()), (Ending::TimedOut, 1));
@@ -646,23 +563,34 @@ mod tests {
         );
     }
 
+    /// The arguments are compared whole: one like `-C`, which forbids the
+    /// engine to download, would leave a partly filled cache broken for good.
     #[test]
     fn spec_pins_the_bundle_and_the_cache() {
         let cache = Path::new("/c");
         let out = crate::outputs::main_outputs(cache, Path::new("/home/u/paper/main.tex")).unwrap();
         let exe = Path::new("/e/maleficium-engine");
-        for (mode, cached_only) in [(CacheMode::CachedOnly, true), (CacheMode::Online, false)] {
-            let spec = spec(&out, cache, mode, exe, &EngineCfg::default());
-            assert_eq!(spec.program, exe);
-            let b = spec.args.iter().position(|a| a == "-b").unwrap();
-            assert_eq!(spec.args[b + 1], BUNDLE_URL);
-            assert_eq!(spec.args.iter().any(|a| a == "-C"), cached_only);
-            assert_eq!(
-                spec.env,
-                [("TECTONIC_CACHE_DIR".into(), cache.as_os_str().to_owned())]
-            );
-            assert_eq!(spec.cwd, Path::new("/home/u/paper"));
-        }
+        let spec = spec(&out, cache, exe, &EngineCfg::default());
+        assert_eq!(spec.program, exe);
+        let outdir = out.outdir.to_str().unwrap();
+        assert_eq!(
+            spec.args,
+            [
+                "compile",
+                "main.tex",
+                "--outdir",
+                outdir,
+                "--synctex",
+                "--keep-logs",
+                "-b",
+                BUNDLE_URL
+            ]
+        );
+        assert_eq!(
+            spec.env,
+            [("TECTONIC_CACHE_DIR".into(), cache.as_os_str().to_owned())]
+        );
+        assert_eq!(spec.cwd, Path::new("/home/u/paper"));
     }
 
     fn err_line(text: &str) -> CompileLine {
@@ -671,16 +599,6 @@ mod tests {
             text: text.to_string(),
             signal: None,
         }
-    }
-
-    fn cached_only_miss(file: &str) -> Vec<CompileLine> {
-        let texts = [
-            "note: \"version 2\" Tectonic command-line interface activated".to_string(),
-            "note: using only cached resource files".to_string(),
-            "note: Running TeX ...".to_string(),
-            format!("error: main.tex:3: ! LaTeX Error: File `{file}' not found."),
-        ];
-        texts.iter().map(|s| err_line(s)).collect()
     }
 
     /// A route without transit: the machine dials, nothing answers. The
@@ -711,37 +629,16 @@ mod tests {
         .collect()
     }
 
-    /// A scripted engine: each run streams its lines, then ends as told.
-    fn scripted(
-        runs: Vec<(Ending, Vec<CompileLine>)>,
-        seen: &Mutex<Vec<CacheMode>>,
-    ) -> Box<RunOne<'_>> {
-        let mut runs = runs;
-        runs.reverse();
-        Box::new(move |mode, emit| {
-            seen.lock().unwrap().push(mode);
-            let (status, lines) = runs.pop().expect("more runs than scripted");
-            for l in &lines {
-                emit(l);
-            }
-            Ok((status, lines))
-        })
-    }
-
-    fn flow(
-        cache: &Path,
-        runs: Vec<(Ending, Vec<CompileLine>)>,
-    ) -> (Vec<CacheMode>, Vec<CompileLine>, Compiled) {
-        let seen = Mutex::new(Vec::new());
+    /// A compile whose engine run prints `lines` and ends so: the texts it
+    /// emitted, and its result.
+    fn flow(cache: &Path, ending: Ending, lines: Vec<CompileLine>) -> (Vec<String>, Compiled) {
         let mut emitted = Vec::new();
-        let c = compile_with(
-            cache,
-            &mut |l| emitted.push(l.clone()),
-            &mut scripted(runs, &seen),
-        )
+        let c = compile_with(cache, &mut |l| emitted.push(l.text.clone()), |emit| {
+            lines.iter().for_each(emit);
+            Ok((ending, lines))
+        })
         .unwrap();
-        let modes = seen.lock().unwrap().clone();
-        (modes, emitted, c)
+        (emitted, c)
     }
 
     fn scratch_cache(name: &str) -> PathBuf {
@@ -764,34 +661,14 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_only_miss_is_tried_online_then_read_as_not_cached() {
-        let cache = resolved_cache("refetch");
-        let (modes, emitted, c) = flow(
-            &cache,
-            vec![
-                (Ending::Failed, cached_only_miss("booktabs.sty")),
-                (Ending::Failed, no_transit_attempt("booktabs.sty")),
-            ],
+    fn a_file_that_cannot_be_downloaded_reads_as_not_cached() {
+        let cache = resolved_cache("offline");
+        let (emitted, c) = flow(&cache, Ending::Failed, no_transit_attempt("booktabs.sty"));
+        assert_eq!(
+            emitted.last().unwrap(),
+            "offline: the online attempt failed"
         );
-        assert_eq!(modes, vec![CacheMode::CachedOnly, CacheMode::Online]);
-        let texts: Vec<&str> = emitted.iter().map(|l| l.text.as_str()).collect();
-        let attempt = texts
-            .iter()
-            .position(|t| t.starts_with("trying online:"))
-            .expect("an attempt state before the fallback");
-        let fallback = texts
-            .iter()
-            .position(|t| t.starts_with("offline:"))
-            .expect("a fallback state after the attempt");
-        assert!(attempt < fallback, "{texts:?}");
-        assert!(matches!(
-            emitted[attempt].signal,
-            Some(LineSignal::Phase {
-                phase: CompilePhase::Connect,
-                detail: None
-            })
-        ));
-        assert_eq!(c.status, Ending::Failed);
+        assert!(!emitted.iter().any(|t| t.starts_with("first compile:")));
         assert_eq!(
             c.missing,
             Some(MissingDependency {
@@ -799,21 +676,22 @@ mod tests {
                 reason: MissingReason::NotCached,
             })
         );
+        // The message starts at the error, not at the downloads tried for it.
+        assert_eq!(
+            failure_text(&c),
+            format!("{FAILED}error: main.tex:3: ! LaTeX Error: File `booktabs.sty' not found.")
+        );
     }
 
     #[test]
-    fn an_empty_cache_is_tried_online_then_read_as_cache_empty() {
+    fn an_empty_cache_with_no_network_reads_as_cache_empty() {
         let cache = scratch_cache("empty");
-        assert_eq!(check_digest(&cache), DigestCheck::Unresolved);
-        let (modes, emitted, c) = flow(&cache, vec![(Ending::Failed, unreachable_bundle())]);
-        assert_eq!(modes, vec![CacheMode::Online]);
-        let texts: Vec<&str> = emitted.iter().map(|l| l.text.as_str()).collect();
-        assert!(
-            texts.iter().any(|t| t.starts_with("first compile:")),
-            "{texts:?}"
+        let (emitted, c) = flow(&cache, Ending::Failed, unreachable_bundle());
+        assert!(emitted[0].starts_with("first compile:"), "{emitted:?}");
+        assert_eq!(
+            emitted.last().unwrap(),
+            "offline: the online attempt failed"
         );
-        assert!(texts.iter().any(|t| t.starts_with("offline:")), "{texts:?}");
-        assert_eq!(c.status, Ending::Failed);
         assert_eq!(
             c.missing,
             Some(MissingDependency {
@@ -823,34 +701,14 @@ mod tests {
         );
     }
 
+    /// TeX goes on without a file it only looked for.
     #[test]
-    fn a_recovered_fetch_is_a_success() {
-        let cache = resolved_cache("recover");
-        let (modes, _, c) = flow(
-            &cache,
-            vec![
-                (Ending::Failed, cached_only_miss("booktabs.sty")),
-                (
-                    Ending::Success,
-                    vec![err_line("note: downloading booktabs.sty")],
-                ),
-            ],
-        );
-        assert_eq!(modes, vec![CacheMode::CachedOnly, CacheMode::Online]);
-        assert_eq!(c.status, Ending::Success);
-        assert_eq!(c.missing, None);
-        // The kept lines mark the retry, so the log's last run is the online
-        // one alone: the superseded miss is not the document's error.
-        let kept = c.texts().join("\n");
-        assert_eq!(last_attempt(&kept), "note: downloading booktabs.sty");
-    }
-
-    #[test]
-    fn last_attempt_is_the_log_after_the_last_rerun() {
-        let log =
-            "error: a\ntrying online: fetching x\nerror: b\ntrying online: fetching y\nnote: c";
-        assert_eq!(last_attempt(log), "note: c");
-        assert_eq!(last_attempt("note: one run"), "note: one run");
-        assert_eq!(last_attempt("error: a\ntrying online: fetching x"), "");
+    fn a_success_lacks_nothing_whatever_it_could_not_download() {
+        let cache = resolved_cache("optional");
+        let mut lines = no_transit_attempt("booktabs.sty");
+        lines.pop();
+        let (emitted, c) = flow(&cache, Ending::Success, lines.clone());
+        assert_eq!(emitted.len(), lines.len());
+        assert_eq!((c.status, c.missing), (Ending::Success, None));
     }
 }

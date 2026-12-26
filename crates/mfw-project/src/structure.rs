@@ -405,10 +405,10 @@ pub fn precompile_checks(p: &Project, main_rel: &Utf8UnixPath) -> Result<Vec<ms:
     }))
 }
 
-/// What the last compile reported: its last engine run's console (an earlier
-/// run it retried is not the document's problem) and TeX's transcript. Before
-/// any compile there is no engine log yet, so this returns `compiled: false`
-/// with empty diagnostics instead of failing with a filesystem error.
+/// What the last compile reported: the engine's console and TeX's transcript.
+/// Before any compile there is no engine log yet, so this returns
+/// `compiled: false` with empty diagnostics instead of failing with a
+/// filesystem error.
 /// Returns every one: `truncated` is 0.
 pub fn diagnostics(p: &Project, main_rel: &Utf8UnixPath) -> Result<Diagnostics, String> {
     let o = outputs::outputs_of(p, main_rel)?;
@@ -425,11 +425,10 @@ pub fn diagnostics(p: &Project, main_rel: &Utf8UnixPath) -> Result<Diagnostics, 
         });
     }
     let log = outputs::engine_log(p, main_rel)?;
-    let last = engine::last_attempt(&log);
     let tex = outputs::tex_log(p, main_rel)?;
     let (root, dir) = (p.root.to_string_lossy(), o.dir.to_string_lossy());
     let is_file = |rel: &Utf8UnixPath| p.root.join(rel.as_str()).is_file();
-    let mut diagnostics = ms::diagnostics(last, &root, &dir, &is_file);
+    let mut diagnostics = ms::diagnostics(&log, &root, &dir, &is_file);
     diagnostics.extend(tex_log_warnings(p, main_rel, &tex)?);
     Ok(Diagnostics {
         source: "disk".into(),
@@ -437,7 +436,7 @@ pub fn diagnostics(p: &Project, main_rel: &Utf8UnixPath) -> Result<Diagnostics, 
         main,
         diagnostics,
         truncated: 0,
-        missing: missing_of(&p.dirs, last),
+        missing: missing_of(&p.dirs, &log),
         compiled: true,
     })
 }
@@ -707,19 +706,6 @@ mod tests {
             ]
         );
         assert!(d.diagnostics[0].message.contains("`nope'"));
-    }
-
-    #[test]
-    fn diagnostics_skip_a_run_the_compile_retried() {
-        let (p, _) = &sample("st-retried");
-        let log = "note: using only cached resource files\n\
-             error: main.tex:1: ! LaTeX Error: File `beamer.cls' not found.\n\
-             trying online: fetching beamer.cls\n\
-             note: Running TeX ...\n\
-             note: Writing `main.pdf`";
-        let d = diagnosed(p, &[log]);
-        assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
-        assert_eq!(d.missing, None);
     }
 
     #[test]

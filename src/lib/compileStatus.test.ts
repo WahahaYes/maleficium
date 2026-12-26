@@ -8,7 +8,6 @@ const NONE: Progress = { firstCompile: false, phase: null, pass: 0, fetched: 0, 
 it.each<[string, Partial<Progress>, string | null]>([
   ['nothing before the engine tells', {}, null],
   ['no failed download', { fetchFailed: 1 }, null],
-  ['the online attempt', { phase: 'connect' }, 'connecting'],
   [
     'a cold compile',
     { firstCompile: true, phase: 'format', fetched: 2, file: 'latex.ltx' },
