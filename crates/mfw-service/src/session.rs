@@ -791,7 +791,8 @@ mod tests {
     /// Every compile that ran tells the clients once which pdf its main file
     /// has, before the job's outcome. A failed compile leaves the earlier pdf, and
     /// so does one stopped in the middle of its own, which nobody reads meanwhile.
-    /// A clean tells of each main file whose pdf went with it.
+    /// A clean tells of each main file whose pdf went with it, and is refused
+    /// while any main file of the folder compiles.
     #[test]
     fn clients_hear_which_pdf_a_compile_or_a_clean_left() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -872,6 +873,11 @@ mod tests {
             json!({"op": "outputPdfBytes", "params": {"rootId": id, "mainRel": "main.tex"}});
         let shown = window.blob(serde_json::from_value(shown).unwrap());
         assert_eq!(shown.unwrap(), b"%PDF", "read while the engine writes");
+        for main in ["main.tex", "other.tex"] {
+            let clean = json!({"rootId": id, "mainRel": main});
+            let why = try_call(&window, "outputsClean", clean).unwrap_err();
+            assert!(why.contains("a compile or an export is running"), "{why}");
+        }
         call(&agent, "jobCancel", json!({"job": stopped}));
         assert_eq!(ended(), first, "a compile stopped in the pdf");
         for main in ["other.tex", "ch/deep.tex"] {

@@ -940,7 +940,7 @@ fn locked(
 
 /// Remove the outputs of `main_rel`, which go with those of every main file in
 /// its folder, and tell the clients of each one whose pdf a compile here left.
-/// How many files went.
+/// How many files went. Refused while one of them compiles.
 pub(crate) fn clean(
     cx: &Service,
     root_id: RootId,
@@ -949,7 +949,9 @@ pub(crate) fn clean(
     let p = &cx.project(root_id)?;
     let main = structure::main_of(p, main_rel)?;
     let out = outputs::outputs_of(p, &main)?;
-    let removed = outputs::clean_outputs(p, &main)?;
+    // Held until the clients are told: no compile leaves a pdf in between.
+    let _locks = outputs::lock_beside(&out)?;
+    let removed = outputs::clean_outputs(&out)?;
     let mut mains = BTreeSet::from([out.main()]);
     let beside = |m: &&PathBuf| m.parent() == Some(&out.dir);
     mains.extend(cx.jobs().reg().left.keys().filter(beside).cloned());
