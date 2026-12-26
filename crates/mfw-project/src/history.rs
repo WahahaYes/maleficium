@@ -578,13 +578,15 @@ pub fn restore(
 
 /// Undo a replace batch: each file back on disk as it was, but the files in
 /// `keep_open`, whose text comes back in `edits` for the caller's buffers. A
-/// file that cannot be put back is left as it is and named in `skipped`. History
-/// holds what every file has before the first is written.
+/// file that cannot be put back, or that somebody has unsaved text of
+/// (`unsaved`), is left as it is and named in `skipped`. History holds what
+/// every file has before the first is written.
 pub(crate) fn restore_batch(
     p: &Project,
     own: &OwnWrites,
     batch: &str,
     keep_open: &[Utf8UnixPathBuf],
+    unsaved: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceUndone, String> {
     let store = Store::of(p);
     let index = store.read_index()?;
@@ -601,8 +603,13 @@ pub(crate) fn restore_batch(
         let open = keep_open.contains(&f.rel);
         let prior = store.get_in(&index, f.rel.as_str(), &f.rev);
         let read = prior.ok_or(UNAVAILABLE.into()).and_then(|prior| {
-            let current = if open { None } else { replaceable(p, &f.rel)? };
-            Ok((prior, current))
+            if open {
+                return Ok((prior, None));
+            }
+            if unsaved.contains(&f.rel) {
+                return Err("unsaved in an editor".into());
+            }
+            Ok((prior, replaceable(p, &f.rel)?))
         });
         match read {
             Err(reason) => done.skipped.push(ReplaceSkipped { rel: f.rel, reason }),

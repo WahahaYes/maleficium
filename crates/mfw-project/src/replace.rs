@@ -216,14 +216,16 @@ fn unchanged(stale: &[String]) -> Result<(), String> {
 }
 
 /// Undo a replace: every file of the batch as it was before, on disk or, for
-/// the files in `keep_open`, as `edits` for the caller's open buffers.
+/// the files in `keep_open`, as `edits` for the caller's open buffers. Another
+/// one of `unsaved`, the files somebody has unsaved text of, is skipped.
 pub fn undo(
     p: &Project,
     own: &OwnWrites,
     batch: &str,
     keep_open: &[Utf8UnixPathBuf],
+    unsaved: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceUndone, String> {
-    history::restore_batch(p, own, batch, keep_open)
+    history::restore_batch(p, own, batch, keep_open, unsaved)
 }
 
 #[cfg(test)]
@@ -264,7 +266,7 @@ mod tests {
         }
 
         fn undo(&self, batch: &str, open: &[Utf8UnixPathBuf]) -> Result<ReplaceUndone, String> {
-            undo(&self.p, &self.own, batch, open)
+            undo(&self.p, &self.own, batch, open, &[])
         }
 
         fn read(&self, rel: &str) -> String {

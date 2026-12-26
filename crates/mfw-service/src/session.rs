@@ -905,8 +905,8 @@ mod tests {
 
     /// A file is one file, whichever project names it: here one of a folder that
     /// is open as a project and of the project around it. Each says that the
-    /// other has unsaved text of it, and replaces nothing under that. Clients
-    /// hear of its pdf in both, and an export from one knows how the last compile
+    /// other has unsaved text of it, and neither replaces nor undoes under that.
+    /// Clients hear of its pdf in both, and an export from one knows how the last compile
     /// from the other ended.
     #[test]
     fn projects_that_overlap_share_their_files() {
@@ -954,10 +954,35 @@ mod tests {
                 why.contains("unsaved in an editor") && why.contains(rel),
                 "{why}"
             );
-            let kept = std::fs::read_to_string(paper.join("main.tex")).unwrap();
-            assert_eq!(kept, "old");
+            let on_disk = || std::fs::read_to_string(paper.join("main.tex")).unwrap();
+            assert_eq!(on_disk(), "old");
             lay(typing, None);
             assert!(unsaved(other).is_empty());
+
+            let plan = json!({"rootId": id, "query": {"pattern": "old"}, "replacement": "new"});
+            let Response::ReplacePreview(plan) = call(by, "replacePreview", plan) else {
+                panic!("no plan");
+            };
+            let apply = json!({"rootId": id, "token": plan.token});
+            let Response::ReplaceApply(done) = call(by, "replaceApply", apply) else {
+                panic!("not replaced");
+            };
+            let undo = || {
+                let undo = json!({"rootId": id, "batch": done.batch});
+                let Response::ReplaceUndo(undone) = call(by, "replaceUndo", undo) else {
+                    panic!("not undone");
+                };
+                undone
+            };
+            lay(typing, Some("new, unsaved"));
+            let undone = undo();
+            assert_eq!((undone.restored.len(), undone.skipped.len()), (0, 1));
+            assert_eq!(undone.skipped[0].rel, rel);
+            assert_eq!(undone.skipped[0].reason, "unsaved in an editor");
+            assert_eq!(on_disk(), "new");
+            lay(typing, None);
+            assert_eq!(undo().restored.len(), 1);
+            assert_eq!(on_disk(), "old");
         }
         // A link inside the project leads to the same file.
         #[cfg(unix)]
