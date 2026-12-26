@@ -53,23 +53,17 @@ pub struct Project {
 impl Project {
     /// The one at the folder `path`, whose files show the texts of `unsaved`.
     pub fn open(path: &str, dirs: &Dirs, unsaved: &Unsaved) -> Result<Self, String> {
-        Ok(Self::used(guard::canonical_root(path)?, dirs, unsaved))
+        Ok(Self::at(guard::canonical_root(path)?, dirs, unsaved))
     }
 
-    /// The one that an earlier [`Project::open`] gave `id`, if its folder still
-    /// has that id.
+    /// The one remembered as `id`, if its folder still has that id.
     pub fn reopen(id: RootId, dirs: &Dirs, unsaved: &Unsaved) -> Result<Self, String> {
-        Ok(Self::used(roots::remembered(id, dirs)?, dirs, unsaved))
+        Ok(Self::at(roots::remembered(id, dirs)?, dirs, unsaved))
     }
 
-    /// [`Project::at`], remembered as used now. One that cannot be remembered
-    /// opens all the same.
-    fn used(root: PathBuf, dirs: &Dirs, unsaved: &Unsaved) -> Self {
-        let p = Self::at(root, dirs, unsaved);
-        if let Err(e) = roots::remember(&p, None) {
-            eprintln!("project {} is open but not remembered: {e}", p.id);
-        }
-        p
+    /// Remembers it as used now, for a later [`Project::reopen`].
+    pub fn remember(&self) -> Result<(), String> {
+        roots::remember(self, None)
     }
 
     /// The one at `root`, a canonical folder. Its index is read on first use.

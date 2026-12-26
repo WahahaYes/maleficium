@@ -134,9 +134,17 @@ fn with_open<T>(cx: &Service, p: &Project, f: impl FnOnce(&mut Open) -> T) -> T 
     made
 }
 
-/// The open project of `p`'s folder.
+/// The open project of `p`'s folder, remembered as used now. One that cannot be
+/// remembered is open all the same.
 pub(crate) fn opened(cx: &Service, p: &Project) -> Project {
-    with_open(cx, p, |open| open.project.clone())
+    let open = with_open(cx, p, |open| open.project.clone());
+    if let Err(e) = p.remember() {
+        cx.problem(
+            Some(p.id()),
+            format!("the project is open but not remembered: {e}"),
+        );
+    }
+    open
 }
 
 /// Why a watcher ended.
