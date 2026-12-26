@@ -170,7 +170,7 @@ export default function App({
   const addPackage = useAddInteractivePackage({ compile: () => compile(), reloadTree });
 
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
-    mainFile,
+    mainDoc,
     trash,
     reloadTree,
     handleSelect,
