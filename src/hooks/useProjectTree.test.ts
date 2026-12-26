@@ -191,9 +191,10 @@ it('the welcome project gives way to one opened while it was written', async () 
 });
 
 it.each([
-  ['restores the last project, though another was refused meanwhile', ['projectOpen b'], '/a'],
-  ['gives way to a project opened meanwhile', [], '/b'],
-])('the launch %s', async (_, refuses, root) => {
+  ['restores the last project, though another was refused meanwhile', ['projectOpen b'], '/a', 2],
+  // Opened once, to see whether it is there.
+  ['gives way to a project opened meanwhile', [], '/b', 1],
+])('the launch %s', async (_, refuses, root, opens) => {
   touchRecentProject('/a');
   const { launch, openRoot } = windowHooks();
   refused = refuses;
@@ -205,6 +206,7 @@ it.each([
   await vi.waitFor(() => expect(workspace.get().project?.root).toBe(root));
   await new Promise((done) => setTimeout(done, 5));
   expect(workspace.get().project?.root).toBe(root);
+  expect(calls.filter((call) => call === 'projectOpen a')).toHaveLength(opens);
 });
 
 it('a figure leaves the view with its project', async () => {

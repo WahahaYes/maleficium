@@ -244,6 +244,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         if (grant.rootId) await closeProjectRoot(grant.rootId);
         return grant.path;
       });
+      if (late(turn)) return;
       if (target !== 'welcome') {
         await openRoot(target.open, { turn });
         return;
