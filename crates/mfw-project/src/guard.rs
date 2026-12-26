@@ -106,22 +106,6 @@ pub fn within(path: &Path, dir: &Path) -> Result<bool, String> {
         .any(|at| Handle::from_path(at).is_ok_and(|at| at == dir)))
 }
 
-/// Whether `path` is `dir` or in it, both as [`resolved`] gives them. A name
-/// that is not on disk yet has no letter case of its own: on many disks another
-/// spelling of it makes the same file.
-pub(crate) fn holds(dir: &Path, path: &Path) -> bool {
-    let fold = |name: Component| name.as_os_str().to_string_lossy().to_lowercase();
-    let (mut at, mut names) = (PathBuf::new(), path.components());
-    dir.components().all(|want| {
-        let free = |name| !crate::fs::occupied(&at.join(name));
-        let same = names.next().is_some_and(|name| {
-            name == want || fold(name) == fold(want) && free(name) && free(want)
-        });
-        at.push(want);
-        same
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,28 +167,6 @@ mod tests {
         for (path, dir, want) in cases {
             let got = within(&base.join(path), &base.join(dir));
             assert_eq!(got, Ok(want), "{path} in {dir}");
-        }
-    }
-
-    #[test]
-    fn a_missing_name_is_held_in_any_letter_case() {
-        let base = scratch("holds");
-        fs::create_dir_all(base.join("ch")).unwrap();
-        fs::write(base.join("ch/a.tex"), "x").unwrap();
-        let ignores_case = cfg!(any(windows, target_os = "macos"));
-        for (dir, path, want) in [
-            ("ch", "ch/a.tex", true),
-            ("ch/a.tex", "ch/a.tex", true),
-            ("ch/a.tex", "ch", false),
-            ("c", "ch/a.tex", false),
-            ("ch/new.tex", "ch/New.tex", true),
-            ("new", "New/deep/a.tex", true),
-            ("ch/A.tex", "ch/a.tex", ignores_case),
-            ("ch/a.tex", "ch/A.tex", ignores_case),
-            ("CH/new.tex", "ch/new.tex", ignores_case),
-        ] {
-            let [at, path_at] = [dir, path].map(|p| resolved(&base.join(p)));
-            assert_eq!(holds(&at, &path_at), want, "{path} in {dir}");
         }
     }
 

@@ -226,7 +226,7 @@ impl Live {
             self.index.set_overlay(&rel, None);
         }
         for (rel, text) in texts {
-            self.index.set_overlay(&rel, Some(text));
+            self.index.set_overlay(&rel, Some(text.to_string()));
         }
     }
 }
