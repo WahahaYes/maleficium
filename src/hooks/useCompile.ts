@@ -42,7 +42,7 @@ export interface PrecheckFindings {
   findings: Finding[];
 }
 
-/** What this window last built: a file, and the main file of the project as the run began. */
+/** What this window last built, and the main file it shows in place of. */
 export interface Built {
   source: PreviewSource;
   main: PreviewSource | null;
@@ -140,7 +140,7 @@ export function useCompile(deps: UseCompileDeps) {
   const wantedRef = useRef<{ rootId?: string; start: () => void } | null>(null);
   async function runCompile(
     targetOf: () => string | null,
-    opts?: { skipPersist?: boolean; root?: SessionRoot; popup?: boolean },
+    opts?: { skipPersist?: boolean; root?: SessionRoot; popup?: boolean; byHand?: boolean },
   ): Promise<void> {
     if (phaseRef.current === 'compiling') {
       const start = () => void runCompile(targetOf, opts);
@@ -243,7 +243,11 @@ export function useCompile(deps: UseCompileDeps) {
       const spawnFailed = r.failure === 'spawn-failed';
       conclude(spawnFailed ? r.message + ' (engine sidecar failed to start)' : logText);
       setCompiled(pdf ? { text: logText, pdfUrl: pdf } : null);
-      if (pdf && src && mainRel) setBuilt({ source: { ...src, mainRel }, main });
+      if (pdf && src && mainRel) {
+        // A file compiled by hand shows, whatever became the main file meanwhile.
+        const shownFor = opts?.byHand ? mainDocRef.current : main;
+        setBuilt({ source: { ...src, mainRel }, main: shownFor });
+      }
     }
     // Every start gets its finish: the auto-run counts on it.
     // eslint-disable-next-line react-hooks/purity -- not called during render (above)
@@ -341,7 +345,7 @@ export function useCompile(deps: UseCompileDeps) {
       workspace.setStatus(NO_TEX_FILE);
       return;
     }
-    await runCompile(() => path);
+    await runCompile(() => path, { byHand: true });
   }
 
   useEffect(() => {

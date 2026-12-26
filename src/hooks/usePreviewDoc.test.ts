@@ -48,7 +48,7 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
 });
 
 const tell = (e: unknown) => channel.onmessage(e as SessionEvent);
-/** Someone makes `rel` the main file: this window, an agent, or a rename. */
+/** `rel` becomes the main file: chosen in the window, or the old one was renamed. */
 function choose(root: string, rel: string) {
   main = rel;
   tell({ event: 'mainChanged', root, main: rel });
@@ -141,7 +141,7 @@ it.each<[string, (() => unknown)[], string | null]>([
     'a/b.tex',
   ],
   [
-    'the main file an agent chose and compiled',
+    'another main file once an agent compiles it',
     [() => choose('a', 'b.tex'), () => wrote('a', 'b.tex')],
     'a/b.tex',
   ],
@@ -163,6 +163,11 @@ it.each<[string, (() => unknown)[], string | null]>([
   [
     'a file compiled by hand, also when files change',
     [() => void hooks.handleCompileFile('/a/ch.tex'), end, () => hooks.refreshMain()],
+    'a/ch.tex',
+  ],
+  [
+    'a file compiled by hand, though the main file changed meanwhile',
+    [() => void hooks.handleCompileFile('/a/ch.tex'), () => choose('a', 'b.tex'), end],
     'a/ch.tex',
   ],
   [
