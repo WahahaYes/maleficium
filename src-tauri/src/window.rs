@@ -132,9 +132,9 @@ fn leave_dock<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(not(target_os = "macos"))]
 fn leave_dock<R: Runtime>(_: &AppHandle<R>) {}
 
-/// Builds the main window. What its page stores is the session's own: a folder in the
-/// data folder, and on macOS, where WebKit picks the place, a profile named
-/// for the data folder.
+/// Builds the main window. What its page stores is the session's own: a folder
+/// in the data folder, and on macOS, where WebKit picks the place, a profile
+/// named for the data folder.
 fn build<R: Runtime>(app: &AppHandle<R>, service: &Service) -> tauri::Result<WebviewWindow<R>> {
     let config = WindowConfig {
         label: MAIN.to_owned(),
