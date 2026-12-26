@@ -919,15 +919,14 @@ fn export_with(
     let profile = dest.profile;
 
     // The compiled paper and its pdf; reading them fails when the main file
-    // was never compiled, or its compile was stopped in the pdf. Both are read
-    // under the outputs flock, so a compile of the same main cannot write them
-    // mid-read.
+    // was never compiled. Both are read under the outputs flock, so a compile
+    // of the same main cannot replace them mid-read.
     let o = outputs::outputs_of(p, main_rel)?;
     let (compiled, (pdf_bytes, pdf_written)) = {
         let _lock = outputs::lock(&o, cancel, &mut || {})?
             .ok_or_else(|| String::from("export cancelled"))?;
         let compiled = crate::widgets::read(p, main_rel)?;
-        let pdf = export::whole_pdf(&o.outdir.join(&o.pdf_name), main_rel)?;
+        let pdf = outputs::read_pdf(&o, main_rel)?;
         (compiled, pdf)
     };
     let (mut widgets, theme) = (compiled.widgets.clone(), &compiled.theme);
