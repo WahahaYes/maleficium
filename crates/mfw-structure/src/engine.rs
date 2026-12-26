@@ -57,8 +57,6 @@ pub struct MissingDependency {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum CompilePhase {
-    /// Trying the network for files the cache lacks.
-    Connect,
     /// Nothing is cached yet: this compile downloads the TeX support files.
     FirstCompile,
     /// Building the LaTeX format from the bundle.

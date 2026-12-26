@@ -7,8 +7,6 @@ function phaseText(p: Progress): string | null {
     case null:
     case 'first-compile':
       return null;
-    case 'connect':
-      return 'connecting';
     case 'format':
       return 'format';
     case 'tex':
