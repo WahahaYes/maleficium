@@ -38,9 +38,13 @@ export function useTexFiles({
       });
       if (!removes) return;
       workspace.setStatus('removing the TeX files…');
-      await request('texRemove', {});
+      try {
+        await request('texRemove', {});
+      } finally {
+        // One that failed may have taken the folder away first.
+        setAsked(await texInstall());
+      }
       workspace.setStatus('removed the TeX files');
-      setAsked(await texInstall());
     } catch (e) {
       workspace.setStatus('the TeX files were not removed');
       // A running compile's progress would take the status line at once.

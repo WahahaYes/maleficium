@@ -665,6 +665,9 @@ it('without the TeX files nothing compiles until the user asks for it', async ()
   expect([open(), hooks.texFiles.question]).toEqual([['a/main.tex running'], null]);
   await step(() => void hooks.texFiles.remove());
   expect(refuse.mock.calls[0][0].message).toBe('A compile is using the TeX files.');
+  await step(() => workspace.setStatus('saved'));
+  await step(() => hooks.compileAfterSave('/a/main.tex'), 2000);
+  expect([open(), line()]).toEqual([['a/main.tex running'], 'compiling: saved']);
   // An agent's compile downloads them too, and there is nothing left to ask.
   await step(() => end('a/main.tex', 'cancelled'));
   await step(() => void hooks.texFiles.remove());

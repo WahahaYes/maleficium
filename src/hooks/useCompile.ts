@@ -115,7 +115,8 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
         return;
       }
       if (missing) {
-        workspace.setStatus(missing);
+        // A compile that runs is installing them, and says how far it is.
+        if (!heardOf(rootId)?.compiles.some((c) => isOpen(c.job))) workspace.setStatus(missing);
         return;
       }
       const { job, mainRel, joined } = await request('compileStart', { rootId, mainRel: rel });
