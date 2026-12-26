@@ -7,7 +7,7 @@ use mfw_papers::widgets::Paper;
 use mfw_papers::{diagnostics, widgets};
 use mfw_project::engine::EngineCfg;
 use mfw_project::proc::CancelToken;
-use mfw_project::{Dirs, Project, RootId, Roots};
+use mfw_project::{Dirs, Project};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use typed_path::Utf8UnixPath;
@@ -64,23 +64,17 @@ const PREVIEW: Export = Export::Preview { open: false };
 
 /// A paper's project, open, and a scratch folder outside it to export into.
 struct Given {
-    dirs: Dirs,
-    id: RootId,
-    roots: Roots,
+    p: Project,
     engine: EngineCfg,
     root: PathBuf,
     out: PathBuf,
 }
 
 impl Given {
-    fn open(&self) -> Project {
-        self.roots.project(self.id).unwrap()
-    }
-
     fn run(&self, main: &str, export: Export) -> Result<BundleExported, String> {
         let main = Utf8UnixPath::new(main);
         export
-            .run(&self.open(), &self.engine, main, &CancelToken::new())
+            .run(&self.p, &self.engine, main, &CancelToken::new())
             .map(|(exported, _)| exported)
     }
 
@@ -94,11 +88,11 @@ impl Given {
 fn project(name: &str, sidecar: &str) -> Given {
     let dirs = mfw_project::test_scratch::dir(&format!("bundle-{name}-dirs"));
     let _ = std::fs::remove_dir_all(&dirs);
-    project_on(name, sidecar, Dirs::under(&dirs))
+    project_on(name, sidecar, &Dirs::under(&dirs))
 }
 
 /// [`project`] on the given dirs.
-fn project_on(name: &str, sidecar: &str, dirs: Dirs) -> Given {
+fn project_on(name: &str, sidecar: &str, dirs: &Dirs) -> Given {
     let dir = mfw_project::test_scratch::dir(&format!("bundle-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let root_dir = dir.join("proj");
@@ -107,19 +101,15 @@ fn project_on(name: &str, sidecar: &str, dirs: Dirs) -> Given {
         &root_dir,
     );
     let root = dunce::canonicalize(&root_dir).unwrap();
-    let roots = Roots::new(dirs.clone());
-    let id = roots.open(&root.to_string_lossy()).unwrap();
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let p = Given {
-        dirs,
-        id,
-        roots,
+        p: Project::open(&root.to_string_lossy(), dirs).unwrap(),
         engine: mfw_project::testing::fake_engine_cfg(),
         root,
         out: dunce::canonicalize(out).unwrap(),
     };
-    let o = mfw_project::outputs::outputs_of(&p.open(), main_tex()).unwrap();
+    let o = mfw_project::outputs::outputs_of(&p.p, main_tex()).unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join(&o.pdf_name), REAL_PDF).unwrap();
@@ -275,7 +265,7 @@ fn a_paper_in_a_folder_takes_its_files_from_the_whole_project() {
                 t.replace(dir, &format!("../{dir}"))
             })
     };
-    let o = mfw_project::outputs::outputs_of(&p.open(), main).unwrap();
+    let o = mfw_project::outputs::outputs_of(&p.p, main).unwrap();
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join("main.pdf"), REAL_PDF).unwrap();
     std::fs::write(o.outdir.join("main.mfw"), up(&recorded())).unwrap();
@@ -429,8 +419,8 @@ fn a_folder_without_a_page_is_an_error_until_fixed() {
     write(&p, "index.html", b"<p>the project's own");
     link(&p, &p.root.join("widgets/demo"), "widgets/alias");
     let said = || {
-        let paper = widgets::read(&p.open(), main_tex()).unwrap();
-        diagnostics::of(&p.open(), &paper)
+        let paper = widgets::read(&p.p, main_tex()).unwrap();
+        diagnostics::of(&p.p, &paper)
             .into_iter()
             .map(|d| d.message)
             .collect::<Vec<_>>()
@@ -848,7 +838,7 @@ fn the_export_has_no_network_code() {
 #[test]
 fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_replaces_it() {
     let p = project("preview", &recorded());
-    let base = p.dirs.data().join("bundle-previews");
+    let base = p.p.dirs().data().join("bundle-previews");
     let before = files_under(&p.root);
     // A failed run leaves no folder behind.
     assert!(p.run("nothere.tex", PREVIEW).is_err());
@@ -876,7 +866,7 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
     // Another project's preview has a folder of its own.
-    let other = project_on("preview-other", &recorded(), p.dirs.clone()).preview();
+    let other = project_on("preview-other", &recorded(), p.p.dirs()).preview();
     assert!(Path::new(&other.path).starts_with(&base) && other.path != r.path);
     assert!(html.is_file());
 }
@@ -990,7 +980,7 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
     }
     // The conversion's scratch folder is gone, and nothing was written into
     // the project.
-    let o = mfw_project::outputs::outputs_of(&p.open(), main_tex()).unwrap();
+    let o = mfw_project::outputs::outputs_of(&p.p, main_tex()).unwrap();
     assert!(
         !std::fs::read_dir(&o.outdir)
             .unwrap()
@@ -1205,7 +1195,7 @@ fn the_article_is_the_previews_page_without_the_pdf_in_a_folder_of_its_own() {
         &format!("{}reader|pdflink|top\n", recorded()),
     );
     let preview = p.preview();
-    let view = article_page(&p.open(), &p.engine, main_tex(), &CancelToken::new()).unwrap();
+    let view = article_page(&p.p, &p.engine, main_tex(), &CancelToken::new()).unwrap();
     // A preview open in a browser keeps its file.
     let html = std::fs::read_to_string(&preview.path).unwrap();
     assert!(html.contains("<body class=\"m-reader\">"));
@@ -1217,7 +1207,7 @@ fn the_article_is_the_previews_page_without_the_pdf_in_a_folder_of_its_own() {
         view.html == format!("{before}{after}"),
         "the tab differs by more than the link"
     );
-    let base = p.dirs.data().join("article-previews");
+    let base = p.p.dirs().data().join("article-previews");
     assert_eq!(std::fs::read_dir(base).unwrap().count(), 1);
     assert_eq!(
         view.anchors

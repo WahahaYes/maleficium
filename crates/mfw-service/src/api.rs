@@ -537,12 +537,12 @@ fn project_open(cx: &Service, p: ProjectOpenParams, client: u64) -> Result<Proje
 }
 
 fn project_close(cx: &Service, p: ProjectCloseParams, client: u64) -> Result<(), String> {
-    crate::session::close_project(cx, cx.project(p.root_id)?.id(), client);
+    crate::session::close_project(cx, p.root_id, client);
     Ok(())
 }
 
 fn session_info(cx: &Service, _p: SessionInfoParams) -> Result<SessionInfo, String> {
-    crate::session::info(cx)
+    Ok(crate::session::info(cx))
 }
 
 fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
@@ -1059,7 +1059,7 @@ mod tests {
         let dir = mfw_project::test_scratch::dir("api-defaults");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
-        let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
+        let id = cx.open(&dir.to_string_lossy()).unwrap().id();
         let ask = |op: RequestKind, params: serde_json::Value| {
             let req = serde_json::json!({"op": op, "params": params});
             agent.call(serde_json::from_value(req).unwrap()).unwrap()
@@ -1087,7 +1087,7 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window, "window");
         let id = "0".repeat(32);
         for (op, params) in [
-            ("projectClose", serde_json::json!({"rootId": id})),
+            ("fileList", serde_json::json!({"rootId": id})),
             (
                 "articleBuild",
                 serde_json::json!({"rootId": id, "mainRel": "main.tex"}),

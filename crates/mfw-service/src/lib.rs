@@ -106,7 +106,6 @@ impl Attached {
 
 struct State {
     config: ServiceConfig,
-    roots: Roots,
     jobs: compile::Jobs,
     log: Arc<log::Log>,
     projects: Mutex<HashMap<RootId, session::Open>>,
@@ -145,7 +144,6 @@ impl Service {
         let check = updates.clone();
         config.engine.precheck = Some(Arc::new(move || check.check()));
         Self(Arc::new(State {
-            roots: Roots::new(config.dirs.clone()),
             config,
             jobs: Default::default(),
             log,
@@ -199,13 +197,17 @@ impl Service {
     pub(crate) fn private(&self) -> Option<&str> {
         self.0.config.private.as_deref()
     }
-    /// The folders projects are opened at.
-    pub fn roots(&self) -> &Roots {
-        &self.0.roots
+    /// The project at the folder `path`, open from now on.
+    pub fn open(&self, path: &str) -> Result<Project, String> {
+        Ok(session::opened(self, &Project::open(path, self.dirs())?))
     }
-    /// The project `id`, open here or remembered.
+    /// The project `id`, open from now on: one that is not is opened if an
+    /// earlier session or this one had it open.
     pub fn project(&self, id: RootId) -> Result<Project, String> {
-        self.roots().project(id)
+        if let Some(open) = self.projects().get(&id) {
+            return Ok(open.project.clone());
+        }
+        Ok(session::opened(self, &Project::reopen(id, self.dirs())?))
     }
     pub(crate) fn jobs(&self) -> &compile::Jobs {
         &self.0.jobs
@@ -221,8 +223,11 @@ impl Service {
     pub(crate) fn bus(&self) -> &session::Bus {
         &self.log().bus
     }
-    /// The open projects. Locked before the index registry and the bus, and
-    /// never together with the overlays or for an entry of the log.
+    /// The open projects, each with all that the session holds of it. Locked to
+    /// look one up or change it, and for nothing slower: never while an index,
+    /// the overlays or the log is locked, nor the other way round, and never
+    /// while a watcher is waited for, whose thread locks it too. Only the bus is
+    /// locked under it.
     pub(crate) fn projects(&self) -> MutexGuard<'_, HashMap<RootId, session::Open>> {
         let lock = self.0.projects.lock();
         lock.unwrap_or_else(PoisonError::into_inner)
@@ -256,6 +261,6 @@ use std::time::Instant;
 use mfw_project::engine::EngineCfg;
 use mfw_project::replace::Plans;
 use mfw_project::watch::OwnWrites;
-use mfw_project::{Dirs, Project, RootId, Roots, proc};
+use mfw_project::{Dirs, Project, RootId, proc};
 use serde::Serialize;
 use ts_rs::TS;

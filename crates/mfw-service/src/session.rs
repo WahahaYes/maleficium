@@ -82,25 +82,57 @@ pub struct SessionInfo {
 /// How long a project stays open once no client holds it.
 const UNREFERENCED_FOR: Duration = Duration::from_secs(10 * 60);
 
-/// An open project of the session.
-#[derive(Default)]
+/// An open project of the session, with all that is held of it.
 pub(crate) struct Open {
+    pub(crate) project: Project,
     /// Each client that holds it: its opens less its closes.
     refs: BTreeMap<u64, u32>,
     /// The watcher, or why there is none, once a holder started it.
     watching: Option<Result<Arc<Watching>, String>>,
     /// Held by the one who starts the watcher.
     starting: Arc<Mutex<()>>,
-    /// When the last ref went.
-    unreferenced_since: Option<Instant>,
+    /// When it opened, or a client last let go of it.
+    last_held: Instant,
 }
 
 impl Open {
-    fn note_unreferenced(&mut self) {
-        if self.refs.is_empty() {
-            self.unreferenced_since.get_or_insert_with(Instant::now);
+    fn new(project: Project) -> Self {
+        Self {
+            project,
+            refs: BTreeMap::new(),
+            watching: None,
+            starting: Default::default(),
+            last_held: Instant::now(),
         }
     }
+
+    /// Drop every ref of `client`.
+    fn let_go(&mut self, client: u64) {
+        if self.refs.remove(&client).is_some() {
+            self.last_held = Instant::now();
+        }
+    }
+}
+
+/// What `f` makes of the open project `p` stands for, which is `p` itself when
+/// none was open.
+fn with_open<T>(cx: &Service, p: &Project, f: impl FnOnce(&mut Open) -> T) -> T {
+    let mut is_new = false;
+    let made = f(cx.projects().entry(p.id()).or_insert_with(|| {
+        is_new = true;
+        Open::new(p.clone())
+    }));
+    if is_new {
+        let path = p.root().to_string_lossy().into_owned();
+        let what = SessionWhat::ProjectOpened { path };
+        cx.log().add(LogEntry::session(Some(p.id()), what));
+    }
+    made
+}
+
+/// The open project of `p`'s folder.
+pub(crate) fn opened(cx: &Service, p: &Project) -> Project {
+    with_open(cx, p, |open| open.project.clone())
 }
 
 /// Why a watcher ended.
@@ -111,7 +143,7 @@ fn watch_of(watching: Option<&Result<Arc<Watching>, String>>) -> Watch {
         Some(Ok(w)) if !w.ended() => return Watch::Watching,
         Some(Ok(_)) => MOVED,
         Some(Err(reason)) => reason,
-        None => "the watcher is starting",
+        None => "no watcher has started yet",
     };
     let reason = reason.to_owned();
     Watch::Unavailable { reason }
@@ -160,6 +192,10 @@ fn unwatched(cx: &Service, root: RootId, reason: &str) {
 /// Tell the clients what the project's watcher saw change by the client `by`,
 /// or from outside, and log what came from outside.
 fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<WatchEvent>) {
+    let open = |o: &Open| (o.project.clone(), o.watching.clone());
+    let Some((p, watching)) = cx.projects().get(&root).map(open) else {
+        return;
+    };
     cx.bus().publish(&SessionEvent::FilesChanged {
         root,
         changes: changes.clone(),
@@ -168,13 +204,10 @@ fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<Watch
     if by.is_some() {
         return;
     }
-    let watching = cx.projects().get(&root).and_then(|o| o.watching.clone());
     if watching.is_some_and(|w| w.is_ok_and(|w| w.ended())) {
         return unwatched(cx, root, MOVED);
     }
-    let mut lost = cx
-        .project(root)
-        .map_or_else(|_| Vec::new(), |p| unsaved(cx, &p));
+    let mut lost = unsaved(cx, &p);
     lost.retain(|rel| changes.iter().any(|c| c.rel == *rel));
     cx.log().add(LogEntry::changed_on_disk(root, changes));
     if !lost.is_empty() {
@@ -194,35 +227,27 @@ fn project(p: &Project, watch: Watch) -> ProjectInfo {
 }
 
 /// Take a ref of `client` to the project: one more when it `opens` it, else
-/// only its first. The project opens with the first ref of all. An open also
-/// starts a watcher again that ended or could not start.
+/// only its first. An open also starts a watcher again that ended or could not
+/// start.
 pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) -> Watch {
-    let (starting, opened) = {
-        let mut projects = cx.projects();
-        let opened = !projects.contains_key(&p.id());
-        let open = projects.entry(p.id()).or_default();
+    let (p, starting, watching) = with_open(cx, p, |open| {
         let refs = open.refs.entry(client).or_default();
         if opens || *refs == 0 {
             *refs += 1;
         }
-        open.unreferenced_since = None;
-        if !opens && open.watching.is_some() {
-            return watch_of(open.watching.as_ref());
-        }
-        (open.starting.clone(), opened)
-    };
-    if opened {
-        let path = p.root().to_string_lossy().into_owned();
-        let what = SessionWhat::ProjectOpened { path };
-        cx.log().add(LogEntry::session(Some(p.id()), what));
+        let watching = open.watching.clone();
+        (open.project.clone(), open.starting.clone(), watching)
+    });
+    if !opens && watching.is_some() {
+        return watch_of(watching.as_ref());
     }
-    watch(cx, p, &starting)
+    watch(cx, &p, &starting)
 }
 
 /// Open the folder at `path` for `client`, which starts with no unsaved text
 /// in it.
 pub(crate) fn open_project(cx: &Service, path: &str, client: u64) -> Result<ProjectInfo, String> {
-    let p = &cx.project(cx.roots().open(path)?)?;
+    let p = &cx.open(path)?;
     release(cx, client, Some(p.id()));
     let watch = hold(cx, p, client, true);
     sweep(cx, Instant::now());
@@ -232,11 +257,10 @@ pub(crate) fn open_project(cx: &Service, path: &str, client: u64) -> Result<Proj
 /// Drop one ref of `client` to `root`, and its unsaved texts there.
 pub(crate) fn close_project(cx: &Service, root: RootId, client: u64) {
     if let Some(open) = cx.projects().get_mut(&root) {
-        if let Some(refs) = open.refs.get_mut(&client) {
-            *refs -= 1;
+        match open.refs.get_mut(&client) {
+            Some(refs) if *refs > 1 => *refs -= 1,
+            _ => open.let_go(client),
         }
-        open.refs.retain(|_, refs| *refs > 0);
-        open.note_unreferenced();
     }
     release(cx, client, Some(root));
 }
@@ -246,8 +270,7 @@ pub(crate) fn detach(cx: &Service, client: u64) {
     let who = cx.clients().remove(&client);
     cx.bus().senders().remove(&client);
     for open in cx.projects().values_mut() {
-        open.refs.remove(&client);
-        open.note_unreferenced();
+        open.let_go(client);
     }
     release(cx, client, None);
     if let Some(ClientInfo { kind, name, .. }) = who
@@ -259,51 +282,48 @@ pub(crate) fn detach(cx: &Service, client: u64) {
 }
 
 /// Close every project no client has held for [`UNREFERENCED_FOR`] at `now`:
-/// its watcher stops and its index goes. A job still running there goes on,
-/// reading the disk, and the next op that names the project opens it again.
+/// its watcher stops, and its index goes with the last job that still runs there,
+/// which reads the disk. The next op that names the project opens it again.
 pub(crate) fn sweep(cx: &Service, now: Instant) {
-    let mut closed = Vec::new();
-    cx.projects().retain(|root, open| {
-        let since = open.unreferenced_since;
-        let stays = since.is_none_or(|t| now.saturating_duration_since(t) < UNREFERENCED_FOR);
-        if !stays {
-            cx.roots().close(*root);
+    let unheld = |_: &RootId, open: &mut Open| {
+        open.refs.is_empty() && now.saturating_duration_since(open.last_held) >= UNREFERENCED_FOR
+    };
+    let closed = {
+        let mut projects = cx.projects();
+        let closed: Vec<_> = projects.extract_if(unheld).collect();
+        for (root, _) in &closed {
             cx.bus()
                 .publish(&SessionEvent::ProjectClosed { root: *root });
-            closed.push(*root);
         }
-        stays
-    });
-    for root in closed {
+        closed
+    };
+    for (root, _) in closed {
         let what = SessionWhat::ProjectClosed;
         cx.log().add(LogEntry::session(Some(root), what));
     }
 }
 
 /// This session, its clients, and every project open in it, by path.
-pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
+pub(crate) fn info(cx: &Service) -> SessionInfo {
     let updated = cx.stale().is_some();
     let open: Vec<_> = cx
         .projects()
-        .iter()
-        .map(|(id, o)| {
+        .values()
+        .map(|o| {
             let clients = o.refs.keys().copied().collect();
-            (*id, clients, watch_of(o.watching.as_ref()))
+            (o.project.clone(), clients, watch_of(o.watching.as_ref()))
         })
         .collect();
-    let mut projects = open
+    let mut projects: Vec<_> = open
         .into_iter()
-        .map(|(id, clients, watch)| {
-            let p = &cx.project(id)?;
-            Ok(SessionProject {
-                project: project(p, watch),
-                clients,
-            })
+        .map(|(p, clients, watch)| SessionProject {
+            project: project(&p, watch),
+            clients,
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect();
     projects.sort_by(|a, b| a.project.path.cmp(&b.project.path));
     let clients = cx.clients();
-    Ok(SessionInfo {
+    SessionInfo {
         pid: std::process::id(),
         reason: cx.private().map(str::to_owned),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -311,7 +331,7 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
         projects,
         clients: clients.values().cloned().collect(),
         updated,
-    })
+    }
 }
 
 /// Tell the clients which pdf the main file of `out` has now, in every open
@@ -322,12 +342,10 @@ pub(crate) fn output_changed(cx: &Service, out: &MainOutputs) {
         Ok(stamp) => stamp,
         Err(e) => return eprintln!("the outputs of {} were not looked at: {e}", path.display()),
     };
-    let open: Vec<RootId> = cx.projects().keys().copied().collect();
-    for root in open {
-        if let Ok(p) = cx.project(root)
-            && let Ok(main) = rel_to(p.root(), &path)
-        {
-            let stamp = stamp.clone();
+    let open: Vec<_> = cx.projects().values().map(|o| o.project.clone()).collect();
+    for p in open {
+        if let Ok(main) = rel_to(p.root(), &path) {
+            let (root, stamp) = (p.id(), stamp.clone());
             cx.bus()
                 .publish(&SessionEvent::OutputChanged { root, main, stamp });
         }
@@ -591,7 +609,7 @@ mod tests {
         let (paper, empty) = (open(&a, &dir.join("paper")), open(&b, &dir.join("empty")));
         assert_eq!(paper.main, Some("main.tex".into()));
         assert_eq!(empty.main, None);
-        let i = info(cx).unwrap();
+        let i = info(cx);
         assert_eq!(i.pid, std::process::id());
         assert_eq!(i.reason.as_deref(), Some("it is a test's"));
         assert_eq!(i.data_dir, cx.dirs().data().to_string_lossy());
@@ -768,7 +786,7 @@ mod tests {
         std::fs::rename(dir, moved).unwrap();
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("main.tex"), "x").unwrap();
-        let watch = || info(cx).unwrap().projects.pop().unwrap().project.watch;
+        let watch = || info(cx).projects.pop().unwrap().project.watch;
         assert!(!is_watched(cx, id), "it notices");
         assert!(matches!(watch(), Watch::Unavailable { .. }));
         assert_eq!(open(&b, dir).watch, Watch::Watching);
@@ -780,7 +798,7 @@ mod tests {
         );
 
         let holders = || -> Option<Vec<u64>> {
-            let mut projects = info(cx).unwrap().projects;
+            let mut projects = info(cx).projects;
             projects.pop().map(|p| p.clients)
         };
         let close = |by: &Attached| call(by, "projectClose", json!({"rootId": id}));
@@ -806,9 +824,29 @@ mod tests {
         call(&a, "fileStat", json!({"rootId": id, "rel": "main.tex"}));
         assert_eq!(holders(), Some(vec![a.id()]), "named again");
 
-        // A watcher that could not start is tried again on the next open.
+        // A closed project is wholly gone: a job that still has it reads the
+        // disk, and its id opens it anew, while its folder is there.
+        let job = cx.project(id).unwrap();
         close(&a);
         sweep(cx, in_minutes(11));
+        std::fs::write(dir.join("later.tex"), "x").unwrap();
+        let reads = || live::with(&job, |l| l.index.get("later.tex").is_some());
+        let soon = (0..500).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            reads()
+        });
+        assert!(soon, "its watcher left");
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(cx.project(id).is_err());
+        std::fs::create_dir_all(dir).unwrap();
+        // One that no client asked for closes like any other.
+        cx.project(id).unwrap();
+        sweep(cx, in_minutes(9));
+        assert_eq!(holders(), Some(vec![]));
+        sweep(cx, in_minutes(11));
+        assert_eq!(holders(), None);
+
+        // A watcher that could not start is tried again on the next open.
         let p = &cx.project(id).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         hold(cx, p, a.id(), false);
@@ -1108,7 +1146,7 @@ mod tests {
         let events = window.subscribe();
         let id = open(&window, dir).root_id;
         assert_eq!(cx.stale(), None);
-        assert!(!info(cx).unwrap().updated);
+        assert!(!info(cx).updated);
 
         let away = dir.join("engine.away");
         std::fs::rename(&engine, &away).unwrap();
@@ -1122,7 +1160,7 @@ mod tests {
         };
         let why = serde_json::to_string(&record.outcome).unwrap();
         assert!(why.contains("cannot start"), "{why}");
-        assert!(!info(cx).unwrap().updated);
+        assert!(!info(cx).updated);
         std::fs::rename(&away, &engine).unwrap();
 
         let new = dir.join("engine.new");
@@ -1137,7 +1175,7 @@ mod tests {
             assert!(why.contains("was updated"), "{why}");
         }
         assert_eq!(cx.stale(), Some(engine.clone()));
-        assert!(info(cx).unwrap().updated);
+        assert!(info(cx).updated);
         let heard: Vec<_> = events
             .try_iter()
             .filter_map(|event| match event {

@@ -14,7 +14,7 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 use crate::history::{RecordOutcome, RevisionSkipReason, Store};
 use crate::live::Live;
 use crate::watch::{Changing, OwnWrites};
-use crate::{Dirs, RootId, guard};
+use crate::{Dirs, RootId, guard, roots};
 
 /// Entry kind for directory listings.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -39,7 +39,7 @@ pub(crate) fn is_hidden_name(name: &str) -> bool {
 
 /// An open project: its id, its canonical folder, the app's dirs and its live
 /// index. Clones are the same project. Other crates get one from
-/// [`crate::Roots`] alone, so its folder was granted.
+/// [`Project::open`] and [`Project::reopen`] alone, so its folder was granted.
 #[derive(Clone)]
 pub struct Project {
     pub(crate) id: RootId,
@@ -49,6 +49,27 @@ pub struct Project {
 }
 
 impl Project {
+    /// The one at the folder `path`.
+    pub fn open(path: &str, dirs: &Dirs) -> Result<Self, String> {
+        Ok(Self::used(guard::canonical_root(path)?, dirs))
+    }
+
+    /// The one that an earlier [`Project::open`] gave `id`, if its folder still
+    /// has that id.
+    pub fn reopen(id: RootId, dirs: &Dirs) -> Result<Self, String> {
+        Ok(Self::used(roots::remembered(id, dirs)?, dirs))
+    }
+
+    /// [`Project::at`], remembered as used now. One that cannot be remembered
+    /// opens all the same.
+    fn used(root: PathBuf, dirs: &Dirs) -> Self {
+        let p = Self::at(root, dirs);
+        if let Err(e) = roots::remember(&p, None) {
+            eprintln!("project {} is open but not remembered: {e}", p.id);
+        }
+        p
+    }
+
     /// The one at `root`, a canonical folder. Its index is read on first use.
     pub(crate) fn at(root: PathBuf, dirs: &Dirs) -> Self {
         Self {

@@ -4,7 +4,7 @@
 
 use mfw_project::replace::{self, Plans};
 use mfw_project::watch::OwnWrites;
-use mfw_project::{Dirs, Roots, export, fs, history, outputs};
+use mfw_project::{Dirs, Project, export, fs, history, outputs};
 use mfw_structure::search::Query;
 use std::path::Path;
 use typed_path::Utf8UnixPath;
@@ -29,10 +29,9 @@ fn a_failed_write_keeps_the_old_text() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("full-disk");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("proj")).unwrap();
-    let roots = Roots::new(Dirs::under(&dir.join("data")));
     let root = dir.join("proj");
-    let id = roots.open(&root.to_string_lossy()).unwrap();
-    let (p, own) = (&roots.project(id).unwrap(), &OwnWrites::default());
+    let p = &Project::open(&root.to_string_lossy(), &Dirs::under(&dir.join("data"))).unwrap();
+    let own = &OwnWrites::default();
     let plans = &Plans::default();
     let rel = Utf8UnixPath::new;
     let read = |name: &str| std::fs::read(root.join(name)).unwrap();

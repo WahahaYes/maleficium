@@ -30,7 +30,7 @@ pub mod watch;
 
 pub use dirs::Dirs;
 pub use fs::Project;
-pub use roots::{RootId, Roots};
+pub use roots::RootId;
 
 /// Epoch milliseconds now.
 pub fn now_ms() -> u64 {

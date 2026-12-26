@@ -273,7 +273,7 @@ fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
     std::fs::copy(root.join("figures/demo.png"), shared.join("still.png")).unwrap();
     std::fs::write(shared.join("thème sombre.css"), "main{--from-style:1}").unwrap();
     let before = walk(root, None);
-    let id = cx.roots().open(&root.to_string_lossy()).unwrap();
+    let id = cx.open(&root.to_string_lossy()).unwrap().id();
     let same = std::fs::read(root.join("maleficium-interactive.sty")).unwrap()
         == std::fs::read(sty()).unwrap();
     check! {c, "the project holds the package, identical to the canonical source", same, ""}
@@ -563,7 +563,7 @@ fn playground(c: &mut Vec<String>, cx: &Service, root: &Path, dir: &Path) {
     );
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
     let before = walk(root, None);
-    let id = cx.roots().open(&root.to_string_lossy()).unwrap();
+    let id = cx.open(&root.to_string_lossy()).unwrap().id();
     let (r, text) = compile(cx, id, "main.tex");
     check! {c, "playground compiles", r.failure.is_none() && r.pdf_path.is_some(), text}
     let out = out(cx, id, "main.tex");

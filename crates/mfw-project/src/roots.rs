@@ -1,14 +1,13 @@
-//! The projects a session has open, by id, and `roots.json` in the app's data
-//! folder, which remembers projects across sessions. Every process that opens
-//! projects writes that file, one at a time.
+//! A project's id, and `roots.json` in the app's data folder, which remembers
+//! projects across sessions. Every process that opens projects writes that
+//! file, one at a time.
 
 use crate::dirs::{self, Dirs};
 use crate::{Project, guard};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
@@ -116,59 +115,13 @@ pub(crate) fn chosen_main(p: &Project) -> Option<Utf8UnixPathBuf> {
     load(&p.dirs).ok()?.remove(&p.id)?.main
 }
 
-/// The open projects by id.
-pub struct Roots {
-    dirs: Dirs,
-    open: Mutex<HashMap<RootId, Project>>,
-}
-
-impl Roots {
-    /// None open yet; the app's files go into `dirs`.
-    pub fn new(dirs: Dirs) -> Self {
-        Self {
-            dirs,
-            open: Mutex::default(),
-        }
-    }
-
-    fn opened(&self) -> MutexGuard<'_, HashMap<RootId, Project>> {
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Open the folder at `path`; its id.
-    pub fn open(&self, path: &str) -> Result<RootId, String> {
-        Ok(self.add(guard::canonical_root(path)?).id)
-    }
-
-    /// Opens `root`, unless it is, and remembers it. A project that cannot be
-    /// remembered is still open in this session.
-    fn add(&self, root: PathBuf) -> Project {
-        let p = Project::at(root, &self.dirs);
-        let p = self.opened().entry(p.id).or_insert(p).clone();
-        if let Err(e) = remember(&p, None) {
-            eprintln!("project {} is open but not remembered: {e}", p.id);
-        }
-        p
-    }
-
-    /// The project `id`. One an earlier session opened is opened again if its
-    /// folder still has that id.
-    pub fn project(&self, id: RootId) -> Result<Project, String> {
-        if let Some(p) = self.opened().get(&id) {
-            return Ok(p.clone());
-        }
-        let root = load(&self.dirs)?
-            .remove(&id)
-            .and_then(|r| guard::canonical_root(r.path.to_str()?).ok())
-            .filter(|root| RootId::of(root) == id)
-            .ok_or_else(|| format!("unknown project root: {id}"))?;
-        Ok(self.add(root))
-    }
-
-    /// Let go of the project `id`.
-    pub fn close(&self, id: RootId) {
-        self.opened().remove(&id);
-    }
+/// The folder remembered as `id`, if it still has that id.
+pub(crate) fn remembered(id: RootId, dirs: &Dirs) -> Result<PathBuf, String> {
+    load(dirs)?
+        .remove(&id)
+        .and_then(|r| guard::canonical_root(r.path.to_str()?).ok())
+        .filter(|root| RootId::of(root) == id)
+        .ok_or_else(|| format!("unknown project root: {id}"))
 }
 
 #[cfg(test)]
@@ -186,13 +139,13 @@ mod tests {
 
     #[test]
     fn a_folder_opens_under_the_id_of_its_canonical_path() {
-        let roots = Roots::new(Dirs::scratch());
+        let dirs = &Dirs::scratch();
         let (p, root) = project("roots-ü", &[]);
-        let id = roots.open(&root.join("..").join("roots-ü").to_string_lossy());
-        assert_eq!(id, Ok(p.id));
-        assert_eq!(roots.project(p.id).unwrap().root(), root);
+        let around = root.join("..").join("roots-ü");
+        let opened = Project::open(&around.to_string_lossy(), dirs).unwrap();
+        assert_eq!((opened.id, opened.root()), (p.id, &*root));
         for bad in ["relative/dir", "/tmp/a\0b", ""] {
-            assert!(roots.open(bad).is_err(), "{bad:?}");
+            assert!(Project::open(bad, dirs).is_err(), "{bad:?}");
         }
     }
 
@@ -200,27 +153,24 @@ mod tests {
     /// folder still has that id.
     #[test]
     fn a_later_session_finds_a_project_and_its_main_file() {
-        let dirs = own_dirs("roots-later");
+        let dirs = &own_dirs("roots-later");
         let (_, root) = project("roots-later-proj", &[("ch/main.tex", "")]);
-        let id = Roots::new(dirs.clone())
-            .open(&root.to_string_lossy())
-            .unwrap();
+        let open = || Project::open(&root.to_string_lossy(), dirs).unwrap();
+        let id = open().id;
         let main = Utf8UnixPath::new("ch/main.tex");
-        set_association(&Roots::new(dirs.clone()).project(id).unwrap(), main).unwrap();
+        set_association(&Project::reopen(id, dirs).unwrap(), main).unwrap();
         // Opening it again keeps the choice.
-        Roots::new(dirs.clone())
-            .open(&root.to_string_lossy())
-            .unwrap();
-        let later = Roots::new(dirs.clone());
-        assert_eq!(later.project(id).unwrap().root(), root);
-        assert_eq!(main_rel(&later.project(id).unwrap()).unwrap(), main);
+        open();
+        let later = &Project::reopen(id, dirs).unwrap();
+        assert_eq!(later.root(), root);
+        assert_eq!(main_rel(later).unwrap(), main);
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(Roots::new(dirs.clone()).project(id).is_err(), "it is gone");
+        assert!(Project::reopen(id, dirs).is_err(), "it is gone");
         #[cfg(unix)]
         {
             let (_, other) = project("roots-later-other", &[]);
             std::os::unix::fs::symlink(other, &root).unwrap();
-            let e = Roots::new(dirs).project(id).err().unwrap();
+            let e = Project::reopen(id, dirs).err().unwrap();
             assert_eq!(e, format!("unknown project root: {id}"));
         }
     }
@@ -240,9 +190,7 @@ mod tests {
             .collect();
         std::fs::create_dir_all(dirs.data()).unwrap();
         std::fs::write(file(dirs), serde_json::to_vec(&full).unwrap()).unwrap();
-        let opened = Roots::new(dirs.clone())
-            .open(&root.to_string_lossy())
-            .unwrap();
+        let opened = Project::open(&root.to_string_lossy(), dirs).unwrap().id;
         let left = load(dirs).unwrap();
         assert_eq!(left.len(), MAX_REMEMBERED);
         let kept = [id(0), id(1), opened].map(|id| left.contains_key(&id));
@@ -257,7 +205,7 @@ mod tests {
             for n in 0..8 {
                 s.spawn(move || {
                     let (_, root) = project(&format!("roots-shared-{n}"), &[]);
-                    Roots::new(dirs.clone()).open(&root.to_string_lossy())
+                    Project::open(&root.to_string_lossy(), dirs).unwrap()
                 });
             }
         });
@@ -270,9 +218,8 @@ mod tests {
         let (_, root) = project("roots-damaged-proj", &[]);
         let main = Utf8UnixPath::new("main.tex");
         let open = || {
-            let roots = Roots::new(dirs.clone());
-            let id = roots.open(&root.to_string_lossy()).unwrap();
-            set_association(&roots.project(id).unwrap(), main)
+            let p = Project::open(&root.to_string_lossy(), dirs).unwrap();
+            set_association(&p, main)
         };
         std::fs::create_dir_all(dirs.data()).unwrap();
         std::fs::write(file(dirs), "{nope").unwrap();

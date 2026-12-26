@@ -1134,7 +1134,7 @@ mod tests {
     fn start_rejects_outside_root() {
         let cx = &Service::new(ServiceConfig::scratch());
         let dir = crate::testing::folder("job");
-        let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
+        let id = cx.open(&dir.to_string_lossy()).unwrap().id();
         let unknown = "0".repeat(32).parse().unwrap();
         assert!(start(cx, unknown, Utf8UnixPath::new("main.tex"), Actor::User).is_err());
         for bad in mfw_project::test_scratch::escapes() {
@@ -1243,7 +1243,7 @@ mod tests {
         let dir = crate::testing::folder(&format!("scripted-{name}"));
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
-        cx.roots().open(&dir.to_string_lossy()).unwrap()
+        cx.open(&dir.to_string_lossy()).unwrap().id()
     }
 
     /// A paper that does not read, an older package's among them, gets one
@@ -1544,7 +1544,7 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         });
-        let info = crate::session::info(cx).unwrap();
+        let info = crate::session::info(cx);
         let held: Vec<_> = clients.iter().map(Attached::id).collect();
         assert_eq!(info.projects[0].clients, held);
         assert!(!a.joined, "{a:?}");
@@ -1578,7 +1578,7 @@ mod tests {
             ),
         );
         let root = cx.project(id).unwrap().root().to_owned();
-        other.roots().open(&root.to_string_lossy()).unwrap();
+        other.open(&root.to_string_lossy()).unwrap();
         let first = run(cx, id).job;
         poll_until(cx, &first, |r| r.lines.iter().any(|l| l == "started"));
         let second = run(other, id).job;
@@ -1608,7 +1608,7 @@ mod tests {
         let inner = scripted(cx, "overlap/paper", r#"{"compile": [{"exit": 0}]}"#);
         let dir = cx.project(inner).unwrap().root().to_owned();
         let above = dir.parent().unwrap().to_string_lossy();
-        let outer = cx.roots().open(&above).unwrap();
+        let outer = cx.open(&above).unwrap().id();
         let ask = |id: RootId| {
             let main = if id == inner {
                 "main.tex"

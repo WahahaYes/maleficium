@@ -1121,7 +1121,7 @@ mod tests {
         let dir = folder("log-replace");
         std::fs::write(dir.join("a.tex"), "old old").unwrap();
         std::fs::write(dir.join("b.tex"), "old").unwrap();
-        let root = cx.roots().open(&dir.to_string_lossy()).unwrap();
+        let root = cx.open(&dir.to_string_lossy()).unwrap().id();
         let agent = &cx.attach(ClientKind::Agent, "agent");
         let plan = json!({"rootId": root, "query": {"pattern": "old"}, "replacement": "new"});
         let Response::ReplacePreview(plan) = call(agent, "replacePreview", plan) else {
@@ -1185,7 +1185,7 @@ mod tests {
         ];
         let script = script.map(|line| line.to_string()).join("\n");
         std::fs::write(paper.join("fake-engine.jsonl"), script).unwrap();
-        let root = cx.roots().open(&paper.to_string_lossy()).unwrap();
+        let root = cx.open(&paper.to_string_lossy()).unwrap().id();
         let agent = &cx.attach(ClientKind::Agent, "agent");
         call(
             agent,
