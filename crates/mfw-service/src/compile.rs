@@ -405,7 +405,7 @@ struct Registry {
     /// ran left was written, and whether that compile succeeded.
     left: HashMap<PathBuf, (SystemTime, bool)>,
     /// By the same path, how the last compile to finish ended.
-    last: HashMap<PathBuf, CompileOutcome>,
+    last: HashMap<PathBuf, LastCompile>,
 }
 
 impl Registry {
@@ -417,7 +417,12 @@ impl Registry {
         };
         bus.publish(&job.event(id, JobUpdate::Done(outcome.clone())));
         if let (Task::Compile(out), JobOutcome::Compile(ended)) = (&job.task, &outcome) {
-            self.last.insert(out.main(), ended.clone());
+            let last = LastCompile {
+                status: ended.status,
+                failure: ended.failure,
+                message: ended.message.clone(),
+            };
+            self.last.insert(out.main(), last);
         }
         job.outcome = Some(outcome);
         let Some(slot) = self.slots.get_mut(&job.slot) else {
@@ -1130,11 +1135,7 @@ pub(crate) fn output_info(
             .transpose()?,
         stamp,
         diagnostics: diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
-        last: last.map(|o| LastCompile {
-            status: o.status,
-            failure: o.failure,
-            message: o.message,
-        }),
+        last,
         log: log_lines
             .filter(|_| outputs::log_file(&o.outdir, &o.main_file).is_file())
             .map(|n| outputs::log_tail(p, main_rel, n))
