@@ -537,12 +537,12 @@ fn project_open(cx: &Service, p: ProjectOpenParams, client: u64) -> Result<Proje
 }
 
 fn project_close(cx: &Service, p: ProjectCloseParams, client: u64) -> Result<(), String> {
-    crate::session::close_project(cx, cx.project(p.root_id)?.id(), client);
+    crate::session::close_project(cx, p.root_id, client);
     Ok(())
 }
 
 fn session_info(cx: &Service, _p: SessionInfoParams) -> Result<SessionInfo, String> {
-    crate::session::info(cx)
+    Ok(crate::session::info(cx))
 }
 
 fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
@@ -653,20 +653,20 @@ fn sync_inverse(cx: &Service, p: SyncInverseParams) -> Result<InverseHit, String
 fn outline(cx: &Service, p: OutlineParams) -> Result<OutlineDoc, String> {
     match &p.text {
         Some(text) => Ok(structure::outline_text(&p.rel, text)),
-        None => structure::outline_of(&cx.project(p.root_id)?, cx.indexes(), &p.rel),
+        None => structure::outline_of(&cx.project(p.root_id)?, &p.rel),
     }
 }
 
 fn file_graph(cx: &Service, p: FileGraphParams) -> Result<FileGraph, String> {
-    structure::file_graph(&cx.project(p.root_id)?, cx.indexes(), &p.main_rel)
+    structure::file_graph(&cx.project(p.root_id)?, &p.main_rel)
 }
 
 fn labels_refs(cx: &Service, p: LabelsRefsParams) -> Result<LabelsRefs, String> {
-    structure::labels_refs(&cx.project(p.root_id)?, cx.indexes(), &p.main_rel)
+    structure::labels_refs(&cx.project(p.root_id)?, &p.main_rel)
 }
 
 fn citations(cx: &Service, p: CitationsParams) -> Result<Citations, String> {
-    structure::citations(&cx.project(p.root_id)?, cx.indexes(), &p.main_rel)
+    structure::citations(&cx.project(p.root_id)?, &p.main_rel)
 }
 
 fn document_structure(
@@ -683,22 +683,16 @@ fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, 
         col: p.col,
         text: p.text,
     };
-    search::definition(
-        &cx.project(p.root_id)?,
-        cx.indexes(),
-        &at,
-        p.main_rel.as_deref(),
-    )
+    search::definition(&cx.project(p.root_id)?, &at, p.main_rel.as_deref())
 }
 
 fn macros(cx: &Service, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
-    Ok(search::macros(&cx.project(p.root_id)?, cx.indexes()))
+    Ok(search::macros(&cx.project(p.root_id)?))
 }
 
 fn search_text(cx: &Service, p: SearchTextParams) -> Result<SearchResult, String> {
     search::search(
         &cx.project(p.root_id)?,
-        cx.indexes(),
         &p.query,
         p.main_rel.as_deref(),
         p.max.unwrap_or(DEFAULT_HITS).min(MAX_HITS),
@@ -708,7 +702,6 @@ fn search_text(cx: &Service, p: SearchTextParams) -> Result<SearchResult, String
 fn search_files(cx: &Service, p: SearchFilesParams) -> Result<Vec<FileMatch>, String> {
     Ok(search::find_files(
         &cx.project(p.root_id)?,
-        cx.indexes(),
         &p.name,
         p.max.unwrap_or(search::MAX_FILE_MATCHES),
     ))
@@ -725,7 +718,6 @@ fn fuzzy_rank(_cx: &Service, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> 
 fn replace_preview(cx: &Service, p: ReplacePreviewParams) -> Result<ReplacePreview, String> {
     replace::preview(
         &cx.project(p.root_id)?,
-        cx.indexes(),
         cx.plans(),
         &p.query,
         &p.replacement,
@@ -745,7 +737,6 @@ fn replace_apply(
     let project = &cx.project(p.root_id)?;
     replace::apply(
         project,
-        cx.indexes(),
         &cx.owns().by(client),
         cx.plans(),
         &p.token,
@@ -1069,7 +1060,7 @@ mod tests {
         let dir = mfw_project::test_scratch::dir("api-defaults");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
-        let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
+        let id = cx.open(&dir.to_string_lossy()).unwrap().id();
         let ask = |op: RequestKind, params: serde_json::Value| {
             let req = serde_json::json!({"op": op, "params": params});
             agent.call(serde_json::from_value(req).unwrap()).unwrap()
@@ -1097,7 +1088,7 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window, "window");
         let id = "0".repeat(32);
         for (op, params) in [
-            ("projectClose", serde_json::json!({"rootId": id})),
+            ("fileList", serde_json::json!({"rootId": id})),
             (
                 "articleBuild",
                 serde_json::json!({"rootId": id, "mainRel": "main.tex"}),

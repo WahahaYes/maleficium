@@ -701,7 +701,7 @@ fn keep(staged: &MainOutputs, out: &MainOutputs, whole: bool) -> Result<(), Stri
 /// diagnostics after every compile.
 fn sequence(
     cx: &Service,
-    root_id: RootId,
+    p: &Project,
     main_rel: &Utf8UnixPath,
     out: &MainOutputs,
     cancel: &CancelToken,
@@ -722,7 +722,7 @@ fn sequence(
         Err(e) => eprintln!("the run of {main_rel} was not cleared: {e}"),
         Ok(()) => {}
     }
-    match diagnostics(cx, root_id, main_rel) {
+    match diagnostics(p, main_rel) {
         Ok(d) => (outcome.diagnostics, outcome.truncated) = (d.diagnostics, d.truncated),
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }
@@ -734,13 +734,8 @@ fn sequence(
 /// the first [`MAX_DIAGNOSTICS`], errors before warnings when there are more, and
 /// the rest counted in `truncated`. A paper that does not
 /// read ([`widgets::read`]) is one error, on the main file's first line.
-pub(crate) fn diagnostics(
-    cx: &Service,
-    root_id: RootId,
-    main_rel: &Utf8UnixPath,
-) -> Result<Diagnostics, String> {
-    let p = &cx.project(root_id)?;
-    let mut d = structure::diagnostics(p, cx.indexes(), main_rel)?;
+pub(crate) fn diagnostics(p: &Project, main_rel: &Utf8UnixPath) -> Result<Diagnostics, String> {
+    let mut d = structure::diagnostics(p, main_rel)?;
     let o = outputs::outputs_of(p, main_rel)?;
     if d.compiled && o.outdir.join(&o.pdf_name).is_file() {
         match widgets::read(p, main_rel) {
@@ -858,7 +853,7 @@ pub(crate) fn start(
     }
     let main = mfw_project::fs::rel_to(p.root(), &abs)?;
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
-    let prechecks = structure::precompile_checks(p, cx.indexes(), &main).unwrap_or_default();
+    let prechecks = structure::precompile_checks(p, &main).unwrap_or_default();
     let new = Job {
         id: cx.jobs().next_id(),
         slot: SlotKey::Compile(out.main()),
@@ -973,10 +968,15 @@ fn run_task(cx: &Service, job: &Job, on_line: &mut dyn FnMut(&CompileLine)) -> J
         root,
         ..
     } = job;
+    // Held to the end, though the session may close the project meanwhile.
+    let p = cx.project(*root);
     match task {
-        Task::Compile(out) => JobOutcome::Compile(locked(cx, *root, main, out, cancel, on_line)),
+        Task::Compile(out) => JobOutcome::Compile(match p {
+            Ok(p) => locked(cx, &p, main, out, cancel, on_line),
+            Err(e) => CompileOutcome::failed(CompileFailure::SpawnFailed, e),
+        }),
         Task::Export(export) => {
-            let r = cx.project(*root).and_then(|p| {
+            let r = p.and_then(|p| {
                 let main = &structure::main_of(&p, main)?;
                 let (mut b, written) = export.run(&p, cx.engine(), main, cancel)?;
                 if outdated(cx, &p, main, written) {
@@ -1023,7 +1023,7 @@ fn work(cx: &Service, first: Arc<Job>) {
 /// for it is cancellable.
 fn locked(
     cx: &Service,
-    root_id: RootId,
+    p: &Project,
     main: &Utf8UnixPath,
     out: &MainOutputs,
     cancel: &CancelToken,
@@ -1040,7 +1040,7 @@ fn locked(
         Ok(None) => return CompileOutcome::cancelled(),
         Err(e) => return CompileOutcome::failed(CompileFailure::SpawnFailed, e),
     };
-    let outcome = sequence(cx, root_id, main, out, cancel, on_line);
+    let outcome = sequence(cx, p, main, out, cancel, on_line);
     let pdf = out.outdir.join(&out.pdf_name);
     if let Ok(written) = std::fs::metadata(&pdf).and_then(|m| m.modified()) {
         let left = (written, outcome.status == JobStatus::Success);
@@ -1207,7 +1207,7 @@ pub(crate) fn output_info(
             .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
             .transpose()?,
         stamp,
-        diagnostics: diagnostics(cx, root_id, main_rel)?,
+        diagnostics: diagnostics(p, main_rel)?,
         last,
         log: log_lines
             .filter(|_| outputs::log_file(&o.outdir, &o.main_file).is_file())
@@ -1278,7 +1278,7 @@ mod tests {
     fn start_rejects_outside_root() {
         let cx = &Service::new(ServiceConfig::scratch());
         let dir = crate::testing::folder("job");
-        let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
+        let id = cx.open(&dir.to_string_lossy()).unwrap().id();
         let unknown = "0".repeat(32).parse().unwrap();
         assert!(start(cx, unknown, Utf8UnixPath::new("main.tex"), Actor::User).is_err());
         for bad in mfw_project::test_scratch::escapes() {
@@ -1387,7 +1387,7 @@ mod tests {
         let dir = crate::testing::folder(&format!("scripted-{name}"));
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
-        cx.roots().open(&dir.to_string_lossy()).unwrap()
+        cx.open(&dir.to_string_lossy()).unwrap().id()
     }
 
     /// A paper that does not read, an older package's among them, gets one
@@ -1663,7 +1663,7 @@ mod tests {
     fn prechecks_see_the_files_as_just_written() {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "just-written", r#"{"compile": [{"exit": 0}]}"#);
-        let root = cx.roots().get(id).unwrap();
+        let root = cx.project(id).unwrap().root().to_owned();
         let text = "\\usepackage{maleficium-interactive}";
         std::fs::write(root.join("main.tex"), text).unwrap();
         // The listing of a bundle without the package.
@@ -1704,7 +1704,7 @@ mod tests {
     fn starts_join_the_queued_run_and_services_take_turns() {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "join", r#"{"compile": [{"exit": 0}]}"#);
-        let root = cx.roots().get(id).unwrap();
+        let root = cx.project(id).unwrap().root().to_owned();
         let cx = &Service::new(cx.0.config.clone());
         let clients = [ClientKind::Agent, ClientKind::Window].map(|kind| cx.attach(kind, "test"));
         let lock = hold_lock(cx, id);
@@ -1715,7 +1715,7 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         });
-        let info = crate::session::info(cx).unwrap();
+        let info = crate::session::info(cx);
         let held: Vec<_> = clients.iter().map(Attached::id).collect();
         assert_eq!(info.projects[0].clients, held);
         assert!(!a.joined, "{a:?}");
@@ -1748,8 +1748,8 @@ mod tests {
                 r#"{"compile": [{"exit": 0}]}"#
             ),
         );
-        let root = cx.roots().get(id).unwrap();
-        other.roots().open(&root.to_string_lossy()).unwrap();
+        let root = cx.project(id).unwrap().root().to_owned();
+        other.open(&root.to_string_lossy()).unwrap();
         let first = run(cx, id).job;
         poll_until(cx, &first, |r| r.lines.iter().any(|l| l == "started"));
         let second = run(other, id).job;
@@ -1778,9 +1778,9 @@ mod tests {
     fn compiles_of_one_file_take_turns_across_projects() {
         let cx = &Service::new(ServiceConfig::scratch());
         let inner = scripted(cx, "overlap/paper", r#"{"compile": [{"exit": 0}]}"#);
-        let dir = cx.roots().get(inner).unwrap();
+        let dir = cx.project(inner).unwrap().root().to_owned();
         let above = dir.parent().unwrap().to_string_lossy();
-        let outer = cx.roots().open(&above).unwrap();
+        let outer = cx.open(&above).unwrap().id();
         let ask = |id: RootId| {
             let main = if id == inner {
                 "main.tex"
@@ -1867,7 +1867,7 @@ mod tests {
             &serde_json::json!({"convert": [{"write": {"path": "{out}", "text": page}}]})
                 .to_string(),
         );
-        let root = cx.roots().get(id).unwrap();
+        let root = cx.project(id).unwrap().root().to_owned();
         let o = outputs::outputs_of(&cx.project(id).unwrap(), main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join("main.pdf"), "%PDF%%EOF").unwrap();

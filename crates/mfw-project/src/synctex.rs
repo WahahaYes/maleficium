@@ -46,7 +46,7 @@ fn query_for(p: &Project, main_rel: &Utf8UnixPath) -> Result<Query, String> {
         return Err(format!("no compiled output for {}", main_rel));
     }
     Ok(Query {
-        root: p.root.clone(),
+        root: p.root.to_path_buf(),
         main_dir: out.dir,
         outdir: out.outdir,
         pdf_name: out.pdf_name,

@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(&z[cd..cd + 4], &[0x50, 0x4b, 0x01, 0x02]);
     }
 
-    fn project(name: &'static str) -> (Project<'static>, PathBuf) {
+    fn project(name: &'static str) -> (Project, PathBuf) {
         let sources = [("main.tex", "x"), ("ch/a.tex", "y")];
         let others = [("main.aux", "z"), (".git/HEAD", "ref")];
         test_scratch::project(name, &[sources, others].concat())

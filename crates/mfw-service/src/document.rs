@@ -549,7 +549,7 @@ mod tests {
         std::fs::write(dir.join("main.tex"), "\\section{Hi}\n").unwrap();
         let script = serde_json::json!({ "convert": steps }).to_string();
         std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
-        let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
+        let id = cx.open(&dir.to_string_lossy()).unwrap().id();
         (cx, id)
     }
 
