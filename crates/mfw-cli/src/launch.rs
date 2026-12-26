@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use mfw_project::Dirs;
-use mfw_project::endpoint::{self, Bound, Endpoint};
+use mfw_project::endpoint::{self, Bound, Endpoint, Listener};
 use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use tokio::io::AsyncWriteExt;
 
@@ -24,36 +24,59 @@ const LAUNCHER: Duration = Duration::from_secs(10);
 /// Finds the app that is open on `dirs`, which shows its window for a launch
 /// with a `window`, or makes this process the host when there is none. An app
 /// that holds the endpoint without answering may be starting or ending, so both
-/// are tried again for as long as `patience`.
+/// are tried again for as long as `patience`. One that answers is there, and
+/// gets the time it needs to open its window.
 ///
 /// Writes nothing to the data dir.
 pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<Option<Host>> {
     let endpoint = endpoint::path(dirs)?;
     let runtime = crate::runtime()?;
-    let tries = async {
+    let handed = async {
         loop {
-            let answer = match window {
-                true => show(&endpoint).await,
-                false => hello(&endpoint).await.map(|_| Ok(())),
+            let found = tokio::time::timeout(patience, find(&endpoint)).await;
+            let host = match found.unwrap_or_else(|_| {
+                let why = "Maleficium is already open on this data folder and does not answer";
+                Err(io::Error::new(io::ErrorKind::TimedOut, why))
+            })? {
+                Found::Free(listener) => return Ok(Some(listener)),
+                Found::Open(host) => host,
             };
-            if let Ok(shown) = answer {
+            if !window {
+                return Ok(None);
+            }
+            if let Ok(shown) = show(&endpoint, &host).await {
                 return shown.map(|()| None).map_err(io::Error::other);
             }
-            let bound = endpoint::bind(&endpoint).await.map_err(|e| {
-                io::Error::new(e.kind(), format!("cannot listen on {endpoint}: {e}"))
-            })?;
-            if let Bound::Host(listener) = bound {
-                return Ok(Some(listener));
-            }
+            // It ends, or its window is about to close.
             tokio::time::sleep(RETRY).await;
         }
     };
-    let found = runtime.block_on(async { tokio::time::timeout(patience, tries).await });
-    let found: io::Result<_> = found.unwrap_or_else(|_| {
-        let why = "Maleficium is already open on this data folder and does not answer";
-        Err(io::Error::new(io::ErrorKind::TimedOut, why))
-    });
-    Ok(found?.map(|listener| Host::new(runtime, listener)))
+    let handed: io::Result<_> = runtime.block_on(handed);
+    Ok(handed?.map(|listener| Host::new(runtime, listener)))
+}
+
+/// What holds the endpoint.
+enum Found {
+    /// The app that is open.
+    Open(Hello),
+    /// This process, now.
+    Free(Listener),
+}
+
+/// Asks at `endpoint` until an app answers or none holds it.
+async fn find(endpoint: &Endpoint) -> io::Result<Found> {
+    loop {
+        if let Ok(host) = hello(endpoint).await {
+            return Ok(Found::Open(host));
+        }
+        let bound = endpoint::bind(endpoint)
+            .await
+            .map_err(|e| io::Error::new(e.kind(), format!("cannot listen on {endpoint}: {e}")))?;
+        if let Bound::Host(listener) = bound {
+            return Ok(Found::Free(listener));
+        }
+        tokio::time::sleep(RETRY).await;
+    }
 }
 
 /// Starts the app with `args` and no window, so that it outlives this process
@@ -303,9 +326,9 @@ async fn hello(endpoint: &Endpoint) -> io::Result<Hello> {
     Ok(serde_json::from_str(&ask(endpoint, HELLO).await?)?)
 }
 
-/// Has the host show its window, or say why it cannot open one.
-async fn show(endpoint: &Endpoint) -> io::Result<Result<(), String>> {
-    allow_focus(&hello(endpoint).await?);
+/// Has `host` show its window, or say why it cannot open one.
+async fn show(endpoint: &Endpoint, host: &Hello) -> io::Result<Result<(), String>> {
+    allow_focus(host);
     let show = Show {
         token: token(|name| std::env::var(name).ok()),
     };
