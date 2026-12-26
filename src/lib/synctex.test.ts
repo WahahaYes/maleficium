@@ -18,7 +18,7 @@ describe('syncAvailable', () => {
     expect(syncAvailable('', false)).toBe(false);
     expect(syncAvailable('/out/main.pdf', false)).toBe(true);
   });
-  it('is off while compiling — the gz is being rewritten', () => {
+  it('is off while compiling', () => {
     expect(syncAvailable('/out/main.pdf', true)).toBe(false);
   });
 });
