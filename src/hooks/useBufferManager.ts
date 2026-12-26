@@ -63,9 +63,16 @@ export function useBufferManager() {
     }
   }
 
+  /** Close the files open now but `keep`. */
+  async function handleCloseOthers(keep: string): Promise<string | null> {
+    await changesEnded();
+    const others = [...workspace.get().buffers.keys()].filter((path) => path !== keep);
+    return closeMany((path) => others.includes(path));
+  }
+
   return {
     handleCloseBuffer,
-    handleCloseOthers: (keep: string) => closeMany((path) => path !== keep),
+    handleCloseOthers,
     handleCloseAll: () => closeMany(() => true),
   };
 }
