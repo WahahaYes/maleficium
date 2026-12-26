@@ -16,8 +16,6 @@ dom_query = { version = "0.30", default-features = false }
 hayro = { version = "0.9", default-features = false }
 mfw-project = { path = "../mfw-project" }
 mfw-structure = { path = "../mfw-structure" }
-# A browser preview opens in the OS default handler.
-open = "5.4.4"
 regex = "1.13.1"
 schemars = "1.2.2"
 serde = { version = "1.0.229", features = ["derive"] }

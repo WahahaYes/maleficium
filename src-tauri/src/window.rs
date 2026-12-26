@@ -169,9 +169,8 @@ fn open_outside<R: Runtime>(service: &Service, url: &Url) -> NewWindowResponse<R
             let url = url.as_str().replace('"', "%22");
             let service = service.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                if let Err(e) = open::that_detached(&url) {
-                    // Its text may name the address, which is the document's.
-                    service.problem(None, format!("a link did not open: {}", e.kind()));
+                if let Err(e) = mfw_project::proc::open_outside(&url) {
+                    service.problem(None, format!("a link did not open: {e}"));
                 }
             });
         }

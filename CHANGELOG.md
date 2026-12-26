@@ -102,6 +102,7 @@
 - **A `\rule` shows in the Article tab and the exported page.** It left a gap. It has the text's color.
 - **Math in a template's text color shows in dark mode.** The equation of the article template was near-black on the dark page. Math in another color keeps it.
 - **The arrow on a listing downloads the listing.** It did nothing.
+- **The AppImage can start other programs.** Its own libraries broke those of the system, so links, Preview in Browser and `biber` could fail, and an agent could not start the app.
 - **Two widgets side by side keep clear of the text after them.** With scripts off, in print and until the widgets ran, their captions lay over it.
 - **"Deleted on disk" leaves the status bar once the file is back.** It stayed until something else was said there.
 - **The Article tab loads after a compile.** Opened before the first PDF, or left on an error, it stayed so after a good compile until you pressed a button. While it is open, it now loads the article of each new PDF of the main file by itself, whoever compiled it. **Compile This File** on another file leaves it alone.
