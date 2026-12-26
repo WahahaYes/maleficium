@@ -970,8 +970,13 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
 }
 
 /// Run one job to its outcome, streaming its lines to `on_line`. It installs
-/// the TeX files first when they are not there.
-fn run_task(cx: &Service, job: &Job, on_line: &mut dyn FnMut(&CompileLine)) -> JobOutcome {
+/// the TeX files first when they are not there, and then sets `began` anew.
+fn run_task(
+    cx: &Service,
+    job: &Job,
+    began: &mut Instant,
+    on_line: &mut dyn FnMut(&CompileLine),
+) -> JobOutcome {
     let Job {
         cancel,
         task,
@@ -986,7 +991,10 @@ fn run_task(cx: &Service, job: &Job, on_line: &mut dyn FnMut(&CompileLine)) -> J
         logged(&install);
         let at = match install {
             Install::At(at) => Some(at),
-            Install::Ended(_) => None,
+            Install::Ended(_) => {
+                *began = Instant::now();
+                None
+            }
         };
         cx.jobs().reg().install(&job.id, at, cx.bus());
     };
@@ -1025,9 +1033,9 @@ fn work(cx: &Service, first: Arc<Job>) {
             cx.log()
                 .add(LogEntry::new(job.actor, Some(job.root), job.log_kind()));
         }
-        let began = Instant::now();
+        let mut began = Instant::now();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_task(cx, &job, &mut on_line)
+            run_task(cx, &job, &mut began, &mut on_line)
         }))
         .unwrap_or_else(|_| job.task.ended(JobStatus::Failed, "worker lost"));
         cx.log()
