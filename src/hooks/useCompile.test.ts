@@ -75,7 +75,12 @@ const NOW = 1_000_000;
 /** `actor` asks for a compile of `file`, as `project/file`: it runs, waits behind one, or is that. */
 function start(file: string, actor: Actor = 'agent', silent = false): string {
   const waits = inState('waiting', file);
-  if (waits) return waits.job.id;
+  if (waits) {
+    // It has the findings of the start that joins it.
+    waits.job = { ...waits.job, prechecks };
+    move(waits, waits.job.state, silent);
+    return waits.job.id;
+  }
   const [root, rel] = file.split('/');
   const progress = { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 };
   const job: JobInfo = {
@@ -166,8 +171,9 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
       await checked;
       if (!params.mainRel && !main) throw 'no main file';
       const mainRel = params.mainRel ?? main!;
+      const joined = inState('waiting', `${params.rootId}/${mainRel}`) !== undefined;
       const job = start(`${params.rootId}/${mainRel}`, 'user');
-      return { op, result: { job, mainRel, joined: false, prechecks, unsaved: [] } };
+      return { op, result: { job, mainRel, joined, prechecks, unsaved: [] } };
     }
     case 'jobCancel': {
       const { root, job } = jobs.find((j) => j.job.id === params.job)!;
@@ -233,7 +239,7 @@ const openProject = (rootId: string) =>
   step(() => {
     workspace.setProject({ root: `/${rootId}`, rootId, watched: true });
     heardMain(rootId, resolution());
-    readSession();
+    void readSession();
     workspace.setStatus('opened');
     void hooks.warmCompile('main.tex', false);
   });
@@ -553,14 +559,49 @@ it("the warnings pop up once for the window's own compile, and are there for any
   await step(() => hooks.openPrecheck());
   expect(hooks.precheckOpen).toBe(true);
   await step(() => end('a/main.tex'));
-  // Behind an agent's compile with others, they pop up once the window's own runs.
-  await step(() => start('a/b.tex'));
-  await step(() => choose('a', 'b.tex'));
-  prechecks = [{ kind: 'external-tool', name: 'biber', path: 'b.tex', line: 4 }];
-  await step(() => void hooks.compile());
-  expect(hooks.precheckOpen).toBe(false);
-  await step(() => end('a/b.tex'));
+  // It stays open over the compiles that follow, while they find something.
+  await step(() => start('a/main.tex'));
   expect(hooks.precheckOpen).toBe(true);
+  await step(() => end('a/main.tex'));
+  expect(hooks.precheckOpen).toBe(true);
+  prechecks = [];
+  await step(() => start('a/main.tex'));
+  expect(hooks.precheckOpen).toBe(false);
+  await step(() => end('a/main.tex'));
+  // The window's own joins one that waits: they pop up once that runs, with the
+  // answer before the event or after it.
+  const biber: Finding = { kind: 'external-tool', name: 'biber', path: 'b.tex', line: 4 };
+  for (const [file, slow] of [
+    ['b.tex', false],
+    ['c.tex', true],
+  ] as const) {
+    prechecks = [];
+    await step(() => choose('a', file));
+    await step(() => [start(`a/${file}`), start(`a/${file}`)]);
+    prechecks = [biber];
+    if (slow) late = [];
+    await step(() => void hooks.compile());
+    expect(hooks.precheckOpen).toBe(false);
+    late?.splice(0).forEach((e) => channel.onmessage(e));
+    late = null;
+    await step(() => end(`a/${file}`));
+    expect(hooks.precheckOpen).toBe(true);
+  }
+  // It is the panel of that file alone.
+  await step(() => choose('a', 'b.tex'));
+  expect([hooks.precheck?.findings, hooks.precheckOpen]).toEqual([[biber], false]);
+  await step(() => choose('a', 'c.tex'));
+  // A project left before the answer pops up nothing once it is open again.
+  await step(() => end('a/c.tex'));
+  prechecks = [{ ...biber, line: 5 }];
+  let release = () => {};
+  checked = new Promise((done) => (release = done));
+  await step(() => hooks.closePrecheck(false));
+  await step(() => void hooks.compile());
+  await openProject('b');
+  await step(() => release());
+  await openProject('a');
+  expect([hooks.precheck?.findings, hooks.precheckOpen]).toEqual([prechecks, false]);
 });
 
 it('without a main file a compile says so, and saves say nothing', async () => {

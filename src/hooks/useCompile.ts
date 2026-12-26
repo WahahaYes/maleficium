@@ -10,7 +10,6 @@ import { cancelJob, outputsFresh } from '../lib/compile';
 import { statusLine } from '../lib/compileStatus';
 import { DEVICE_PREF_KEYS, loadSwitch, saveSwitch } from '../lib/app-store';
 import { errorText } from '../lib/errorText';
-import type { Finding } from '../lib/generated/structure';
 import { findingsKey, shouldPop, type PrecheckFindings } from '../lib/precheckPanel';
 import type { PreviewSource } from '../lib/preview-bus';
 import { joinPath, relUnder } from '../lib/paths';
@@ -19,7 +18,7 @@ import { request } from '../lib/service.tauri';
 import { compileOf, isOpen } from '../lib/session';
 import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
-import { compiledByHand, heardOf, jobTold, useSession } from './useSession';
+import { compiledByHand, heardOf, jobTold, readSession, useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
 /** How long a compile waits for the session to have the saved text and the view. */
@@ -71,7 +70,7 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   );
   /** Finding-set key last popped per target. */
   const popped = useRef(new Map<string, string>());
-  /** The compile whose findings the panel shows, once it is the one on view. */
+  /** The document whose findings the panel shows, while it is the one on view. */
   const [panelOf, setPanelOf] = useState<string | null>(null);
   const precheck: PrecheckFindings | null =
     job && job.prechecks.length > 0
@@ -112,12 +111,16 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
         workspace.setStatus('compile cancelled');
         return;
       }
-      const { job, mainRel, prechecks } = await request('compileStart', { rootId, mainRel: rel });
+      const { job, mainRel, joined } = await request('compileStart', { rootId, mainRel: rel });
       // By then a main file that changed before the start is known too.
       await jobTold(job);
       compiledByHand(rootId, file && mainRel);
       if (stopped.aborted) await cancelJob(job).catch(() => {});
-      if (popup && !left(rootId)) popUp(job, joinPath(root, mainRel), prechecks);
+      if (!popup) return;
+      // The job it joined has other findings now, and that event may come later.
+      if (joined) await readSession();
+      const compile = heardOf(rootId)?.compiles.find((c) => c.job.id === job);
+      if (compile && !left(rootId)) popUp(joinPath(root, mainRel), compile.job.prechecks);
     } catch (e) {
       if (!left(rootId)) workspace.setStatus('compile failed: ' + errorText(e));
     } finally {
@@ -125,13 +128,13 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
     }
   }
 
-  /** Open the panel on the findings of `job`, unless it popped up with them for `target` before. */
-  function popUp(job: string, target: string, findings: Finding[]) {
+  /** Open the panel on `findings`, unless it popped up with them for `target` before. */
+  function popUp(target: string, findings: PrecheckFindings['findings']) {
     const key = findingsKey(findings);
     const lastShown = popped.current.get(target);
     if (!shouldPop({ enabled: precheckPopup, key, lastShown })) return;
     popped.current.set(target, key);
-    setPanelOf(job);
+    setPanelOf(target);
   }
 
   /** Stop every compile of the document on view, and those about to start. */
@@ -204,9 +207,9 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
     setAutoCompile,
     compileAfterSave,
     precheck,
-    precheckOpen: precheck !== null && panelOf === job?.id,
+    precheckOpen: precheck !== null && panelOf === precheck.target,
     /** Open the panel on request (status-bar chip or Tools menu). */
-    openPrecheck: () => setPanelOf(job?.id ?? null),
+    openPrecheck: () => setPanelOf(precheck?.target ?? null),
     closePrecheck: (dontShowAgain: boolean) => {
       setPanelOf(null);
       if (dontShowAgain) setPrecheckPopup(false);

@@ -162,7 +162,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     const canon = grant.path;
     if (grant.main) heardMain(grant.rootId, grant.main);
     // Its compiles from before.
-    readSession();
+    void readSession();
     const previous = workspace.get().project;
     workspace.setProject({
       root: canon,

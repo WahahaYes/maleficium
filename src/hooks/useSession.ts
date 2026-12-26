@@ -43,8 +43,8 @@ function hear(e: SessionEvent) {
 }
 
 /** Ask how the open projects are now: what the events do not tell, or told before they were heard. */
-export function readSession() {
-  request('sessionInfo', {}).then(
+export function readSession(): Promise<void> {
+  return request('sessionInfo', {}).then(
     ({ projects, rev, updated }) => {
       for (const { rootId: root, main, compiles } of projects) {
         heardMain(root, main);
@@ -71,7 +71,7 @@ function listen() {
       request('logTail', tail).then(takeLog, (e: unknown) =>
         workspace.setStatus('could not read the log: ' + errorText(e)),
       );
-      readSession();
+      void readSession();
     },
     (e: unknown) => {
       if (listening) workspace.setStatus('no live updates from the session: ' + errorText(e));
