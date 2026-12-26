@@ -49,13 +49,9 @@ pub fn typescript() -> [(&'static str, String); 2] {
         OutlineEntry::decl(&cfg),
         Severity::decl(&cfg),
         Diagnostic::decl(&cfg),
-        FetchOutcome::decl(&cfg),
         MissingReason::decl(&cfg),
         MissingDependency::decl(&cfg),
         CompilePhase::decl(&cfg),
-        LineSignal::decl(&cfg),
-        CompileStream::decl(&cfg),
-        CompileLine::decl(&cfg),
         CheckKind::decl(&cfg),
         Finding::decl(&cfg),
     ]);
