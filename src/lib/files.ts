@@ -9,6 +9,8 @@ export type TreeEntry = {
   name: string;
   path: string;
   type: 'dir' | 'file';
+  /** What a folder of a filtered tree shows; another folder is listed when it opens. */
+  children?: TreeEntry[];
 };
 
 /** Lowercased extensions that get a rich preview instead of the text editor. */
@@ -126,6 +128,36 @@ export async function listDir1Level(dir: string): Promise<TreeEntry[]> {
     out.push({ name: entry.name, path: fullPath, type: entry.isDirectory ? 'dir' : 'file' });
   }
   return sortTreeEntries(out);
+}
+
+/** The files of `rels` (root-relative) whose own name contains `query`, in any letter case. */
+export function matchNames(rels: readonly string[], query: string): string[] {
+  // A disk may spell an accent in another form than the keyboard.
+  const fold = (s: string) => s.normalize().toLowerCase();
+  const q = fold(query.trim());
+  return rels.filter((rel) => fold(baseName(rel)).includes(q));
+}
+
+/** The tree of the folder `dir` with only the files `rels` (relative to it) and the folders that hold them. */
+export function treeOf(dir: string, rels: readonly string[]): TreeEntry[] {
+  const entries: TreeEntry[] = [];
+  const folders = new Map<string, string[]>();
+  for (const rel of rels) {
+    const cut = rel.indexOf('/');
+    if (cut < 0) {
+      entries.push({ name: rel, path: joinPath(dir, rel), type: 'file' });
+      continue;
+    }
+    const name = rel.slice(0, cut);
+    const inside = folders.get(name) ?? [];
+    inside.push(rel.slice(cut + 1));
+    folders.set(name, inside);
+  }
+  for (const [name, inside] of folders) {
+    const path = joinPath(dir, name);
+    entries.push({ name, path, type: 'dir', children: treeOf(path, inside) });
+  }
+  return sortTreeEntries(entries);
 }
 
 export async function loadTex(path: string): Promise<string> {

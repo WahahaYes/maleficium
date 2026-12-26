@@ -35,8 +35,8 @@ export interface ProjectIndexProvider {
   bufferSync(rootId: string, rel: string, text: string | null): Promise<void>;
   /** Search every text file; files of `mainRel`'s document rank first. */
   search(rootId: string, query: Query, mainRel: string | null): Promise<SearchResult>;
-  /** Files matching a fuzzy name, best first. */
-  findFiles(rootId: string, name: string): Promise<FileMatch[]>;
+  /** Files matching a fuzzy name, best first: `max` of them, or 50. An empty name matches all. */
+  findFiles(rootId: string, name: string, max?: number): Promise<FileMatch[]>;
   /**
    * What `place` of the root-relative file refers to and where it is defined;
    * null when nothing sits there.
