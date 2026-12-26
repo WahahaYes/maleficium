@@ -156,6 +156,10 @@ pub enum SessionWhat {
     WatchUnavailable {
         reason: String,
     },
+    /// Something failed that no operation or job answers for.
+    Problem {
+        message: String,
+    },
     /// What the window shows: a file in the editor, or how the preview took a pdf.
     Viewing {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -321,6 +325,9 @@ impl LogKind {
                     SessionWhat::Updated => "Maleficium was updated".to_owned(),
                     SessionWhat::WatchUnavailable { reason } => {
                         format!("Changes on disk are not noticed: {reason}")
+                    }
+                    SessionWhat::Problem { message } => {
+                        format!("Something went wrong: {message}")
                     }
                     SessionWhat::Viewing { rel, preview } => match (preview, rel) {
                         (Some(PreviewShown::Ok { main, .. }), _)
@@ -956,6 +963,7 @@ mod tests {
     use super::*;
     use crate::testing::{call, folder, try_call};
     use crate::{Attached, ClientKind, Service, ServiceConfig};
+    use mfw_project::outputs;
     use mfw_project::proc::{self, CancelToken, ChildSpec, Ended};
     use serde_json::{Value, json};
     use std::cell::Cell;
@@ -1169,7 +1177,8 @@ mod tests {
 
     /// A compile is an entry when it starts and one when it ends, by whoever
     /// asked for it, also when it had to wait for another. A refused one is one
-    /// entry. An export is one entry, at its end.
+    /// entry. An export is one entry, at its end. An engine log that cannot be
+    /// kept is an entry of its own.
     #[test]
     fn a_job_is_logged_as_it_ends() {
         let dir = folder("log-jobs");
@@ -1190,6 +1199,7 @@ mod tests {
             json!({"compile": [{"err": "warning: main.tex:2: Overfull"}, pdf]}),
             json!({"compile": errors}),
             json!({"compile": [{"hang": "pipes-open"}]}),
+            json!({"compile": [pdf]}),
             json!({"compile": [pdf]}),
             json!({"convert": [{"exit": 1}]}),
         ];
@@ -1284,6 +1294,20 @@ mod tests {
         let export = format!("error agent bundle: Export of main.tex to {dest} failed: ");
         assert!(
             heard.len() == 1 && heard[0].starts_with(&export),
+            "{heard:?}"
+        );
+
+        // What fails beside a job, which ends as it would have.
+        let main = dunce::canonicalize(&paper).unwrap().join("main.tex");
+        let out = outputs::main_outputs(cx.dirs().cache(), &main).unwrap();
+        let kept = outputs::log_file(&out.outdir, &out.main_file);
+        std::fs::remove_file(&kept).unwrap();
+        std::fs::create_dir(&kept).unwrap();
+        end(&start());
+        let heard = told();
+        let wrong = "warn app problem: Something went wrong: engine log not kept at ";
+        assert!(
+            heard.len() == 3 && heard[1].starts_with(wrong) && heard[2] == waited,
             "{heard:?}"
         );
 

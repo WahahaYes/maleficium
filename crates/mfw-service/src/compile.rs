@@ -621,11 +621,6 @@ fn cancelled_compile() -> engine::Compiled {
     }
 }
 
-/// Keep the engine log one compile wrote.
-fn settle(out: &MainOutputs, c: &engine::Compiled) {
-    outputs::write_engine_log(&outputs::log_file(&out.outdir, &out.main_file), &c.texts());
-}
-
 /// The outcome of the engine's run, before diagnostics: the pdf on success,
 /// otherwise why there is none.
 fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) -> CompileOutcome {
@@ -692,7 +687,7 @@ fn keep(staged: &MainOutputs, out: &MainOutputs, whole: bool) -> Result<(), Stri
     let bare = whole && !widgets::sidecar_file(staged).is_file();
     outputs::place(staged, out, whole)?;
     if bare || (!whole && widgets::recorded(out).is_err()) {
-        outputs::clear(&widgets::sidecar_file(out));
+        outputs::clear(&widgets::sidecar_file(out))?;
     }
     Ok(())
 }
@@ -712,14 +707,19 @@ fn sequence(
     if cancel.is_cancelled() {
         compiled = Ok(cancelled_compile());
     }
-    if let Ok(c) = &compiled {
-        settle(out, c);
+    if let Ok(c) = &compiled
+        && let Err(e) = outputs::write_engine_log(out, &c.texts())
+    {
+        cx.problem(Some(p.id()), e);
     }
     let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone));
     let whole = outcome.status == JobStatus::Success;
     match keep(&staged, out, whole) {
         Err(e) if whole => outcome = CompileOutcome::failed(CompileFailure::EngineError, e),
-        Err(e) => eprintln!("the run of {main_rel} was not cleared: {e}"),
+        Err(e) => cx.problem(
+            Some(p.id()),
+            format!("the run of {main_rel} was not cleared: {e}"),
+        ),
         Ok(()) => {}
     }
     match diagnostics(p, main_rel) {

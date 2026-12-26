@@ -352,7 +352,10 @@ pub(crate) fn output_changed(cx: &Service, out: &MainOutputs) {
     let path = out.main();
     let stamp = match output_stamp(out) {
         Ok(stamp) => stamp,
-        Err(e) => return eprintln!("the outputs of {} were not looked at: {e}", path.display()),
+        Err(e) => {
+            let what = format!("the outputs of {} were not looked at: {e}", path.display());
+            return cx.problem(None, what);
+        }
     };
     let open: Vec<_> = cx.projects().values().map(|o| o.project.clone()).collect();
     for p in open {

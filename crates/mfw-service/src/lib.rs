@@ -222,6 +222,12 @@ impl Service {
     pub(crate) fn log(&self) -> &log::Log {
         &self.0.log
     }
+    /// Log that something failed which no operation or job answers for, in the
+    /// project `root` when it is about one.
+    pub fn problem(&self, root: Option<RootId>, message: String) {
+        let what = log::SessionWhat::Problem { message };
+        self.log().add(log::LogEntry::session(root, what).warn());
+    }
     pub(crate) fn bus(&self) -> &session::Bus {
         &self.log().bus
     }
