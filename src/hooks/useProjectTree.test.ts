@@ -111,6 +111,7 @@ function windowHooks(synced: Promise<void> = Promise.resolve()) {
     const select = useFileSelection({ refreshRevisionCount: async () => {}, resolveMain });
     const { compile, warmCompile } = useCompile({
       mainFile: '/a/a.tex',
+      mainDoc: null,
       syncOverlays: () => synced,
     });
     const { handleInverseSync } = useSynctex({

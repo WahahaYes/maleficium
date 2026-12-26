@@ -42,14 +42,22 @@ export interface PrecheckFindings {
   findings: Finding[];
 }
 
+/** What this window last built, and the main file it shows in place of. */
+export interface Built {
+  source: PreviewSource;
+  main: PreviewSource | null;
+}
+
 export interface UseCompileDeps {
   mainFile: string | null;
+  /** The main file in its project: a new object each time it changes. */
+  mainDoc: PreviewSource | null;
   /** Gives the index the unsaved buffers as they are now. */
   syncOverlays: () => Promise<void>;
 }
 
 export function useCompile(deps: UseCompileDeps) {
-  const { mainFile, syncOverlays } = deps;
+  const { mainFile, mainDoc, syncOverlays } = deps;
 
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
@@ -60,8 +68,8 @@ export function useCompile(deps: UseCompileDeps) {
   const [compileStart, setCompileStart] = useState<number | null>(null);
   /** The latest successful run's line and pdf, for the status tooltip. */
   const [compiled, setCompiled] = useState<CompiledOutput | null>(null);
-  /** The main file of the latest successful run, as the session names it. */
-  const [built, setBuilt] = useState<PreviewSource | null>(null);
+  /** The latest successful run's file, as the session names it. */
+  const [built, setBuilt] = useState<Built | null>(null);
   const [progress, setProgress] = useState(IDLE_PROGRESS);
   const [precheck, setPrecheck] = useState<PrecheckFindings | null>(null);
   const [precheckOpen, setPrecheckOpen] = useState(false);
@@ -82,6 +90,7 @@ export function useCompile(deps: UseCompileDeps) {
 
   /** What Compile builds: the main file, else the document showing. */
   const mainRef = useLatest(mainFile);
+  const mainDocRef = useLatest(mainDoc);
   const compileTarget = () => mainRef.current ?? workspace.get().active?.path ?? null;
 
   // Auto-compile on save: the scheduler folds saves and every run's start
@@ -131,7 +140,7 @@ export function useCompile(deps: UseCompileDeps) {
   const wantedRef = useRef<{ rootId?: string; start: () => void } | null>(null);
   async function runCompile(
     targetOf: () => string | null,
-    opts?: { skipPersist?: boolean; root?: SessionRoot; popup?: boolean },
+    opts?: { skipPersist?: boolean; root?: SessionRoot; popup?: boolean; byHand?: boolean },
   ): Promise<void> {
     if (phaseRef.current === 'compiling') {
       const start = () => void runCompile(targetOf, opts);
@@ -139,6 +148,7 @@ export function useCompile(deps: UseCompileDeps) {
       return;
     }
     const target = targetOf();
+    const main = mainDocRef.current;
     phaseRef.current = 'compiling';
     cancelAskedRef.current = false;
     const finish = (phase: CompilePhase) => {
@@ -233,7 +243,11 @@ export function useCompile(deps: UseCompileDeps) {
       const spawnFailed = r.failure === 'spawn-failed';
       conclude(spawnFailed ? r.message + ' (engine sidecar failed to start)' : logText);
       setCompiled(pdf ? { text: logText, pdfUrl: pdf } : null);
-      if (pdf && src && mainRel) setBuilt({ ...src, mainRel });
+      if (pdf && src && mainRel) {
+        // A file compiled by hand shows, whatever became the main file meanwhile.
+        const shownFor = opts?.byHand ? mainDocRef.current : main;
+        setBuilt({ source: { ...src, mainRel }, main: shownFor });
+      }
     }
     // Every start gets its finish: the auto-run counts on it.
     // eslint-disable-next-line react-hooks/purity -- not called during render (above)
@@ -331,7 +345,7 @@ export function useCompile(deps: UseCompileDeps) {
       workspace.setStatus(NO_TEX_FILE);
       return;
     }
-    await runCompile(() => path);
+    await runCompile(() => path, { byHand: true });
   }
 
   useEffect(() => {

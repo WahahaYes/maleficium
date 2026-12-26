@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import CompileButton from './components/CompileButton';
 import LogPanel from './components/LogPanel';
@@ -26,7 +26,7 @@ import {
 } from './lib/workspace';
 import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
-import { requestZoom, sourceFor } from './lib/preview-bus';
+import { requestZoom } from './lib/preview-bus';
 import { errorText } from './lib/errorText';
 import { historyAvailability } from './lib/history.view';
 import { useExport } from './hooks/useExport';
@@ -111,15 +111,16 @@ export default function App({
   const syncOverlays = useBufferSync(projectId, buffers, relInProject);
   useViewReport(projectId, relInProject(fileName));
 
-  const { mainFile, mainSource, mainCandidates, clearMain, resolveMain, refreshMain, chooseMain } =
-    useMainFile();
-  const mainDoc = useMemo(
-    () =>
-      mainFile && root && projectId
-        ? sourceFor(mainFile, [{ rootId: projectId, path: root }])
-        : null,
-    [mainFile, root, projectId],
-  );
+  const {
+    mainFile,
+    mainDoc,
+    mainSource,
+    mainCandidates,
+    clearMain,
+    resolveMain,
+    refreshMain,
+    chooseMain,
+  } = useMainFile();
   const handleSelect = useFileSelection({
     refreshRevisionCount: history.refreshRevisionCount,
     resolveMain,
@@ -157,7 +158,7 @@ export default function App({
     closePrecheck,
     precheckPopup,
     setPrecheckPopup,
-  } = useCompile({ mainFile, syncOverlays });
+  } = useCompile({ mainFile, mainDoc, syncOverlays });
   const save = useSaveFile({
     refreshRevisionCount: history.refreshRevisionCount,
     compileAfterSave,
