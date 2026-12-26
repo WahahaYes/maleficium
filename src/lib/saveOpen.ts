@@ -1,7 +1,7 @@
 // saveOpen.ts — saving open documents, one save of a file at a time.
 
 import { changesDisk } from './buffers';
-import { saveTex } from './files';
+import { saveFailure, saveTex } from './files';
 import { workspace } from './workspace';
 
 /** What was last asked for of each file, while it runs or waits. */
@@ -22,7 +22,7 @@ export function inTurn<T>(path: string, work: () => Promise<T>): Promise<T> {
   return turn;
 }
 
-/** The replaces, renames and deletes that run. */
+/** The replaces, renames, deletes and restores that run. */
 const changes = new Set<Promise<unknown>>();
 
 /** Run `work`, which changes files and then the documents open on them. */
@@ -38,7 +38,7 @@ export function changeFiles<T>(work: () => Promise<T>): Promise<T> {
  */
 export async function changesEnded(): Promise<boolean> {
   if (changes.size === 0) return false;
-  const waiting = 'waiting for a replace, rename or delete to finish';
+  const waiting = 'waiting for a replace, rename, delete or restore to finish';
   workspace.setStatus(waiting);
   while (changes.size > 0) await Promise.allSettled(changes);
   if (workspace.get().status === waiting) workspace.setStatus('ready');
@@ -58,4 +58,22 @@ export function saveOpen(path: string): Promise<boolean> {
     workspace.markSaved(path, buf.value);
     return changesDisk(buf, buf.value);
   });
+}
+
+/**
+ * Run `work`, which replaces or removes the file `path`, in its turn and once
+ * no unsaved text of the file is left: what was typed is saved first, also
+ * while this waited. Rejects without running it when that cannot be saved.
+ */
+export async function onceSaved<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const unsaved = () => workspace.get().buffers.get(path)?.dirty;
+  for (;;) {
+    try {
+      if (unsaved()) await saveOpen(path);
+    } catch (e) {
+      throw saveFailure(path, e);
+    }
+    const done = await inTurn(path, async () => (unsaved() ? null : { result: await work() }));
+    if (done) return done.result;
+  }
 }

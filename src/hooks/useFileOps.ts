@@ -5,11 +5,11 @@
 // watcher never echoes one back as an external change.
 
 import { errorText } from '../lib/errorText';
-import { createFile, renamePath, saveFailure } from '../lib/files';
+import { createFile, renamePath } from '../lib/files';
 import { moveToTrash, undoTrash } from '../lib/trash';
 import { outputsClean } from '../lib/compile';
 import { sourceFor } from '../lib/preview-bus';
-import { changeFiles, inTurn, saveOpen } from '../lib/saveOpen';
+import { changeFiles, inTurn, onceSaved } from '../lib/saveOpen';
 import type { FileHistory } from '../lib/file-history';
 import { workspace } from '../lib/workspace';
 
@@ -55,33 +55,21 @@ export function useFileOps(deps: UseFileOpsDeps) {
     const { project } = workspace.get();
     if (!project) return;
     const { root, rootId: projectId } = project;
-    const unsaved = () => workspace.get().buffers.get(path)?.dirty;
     const remove = async () => {
-      // Typed while this waited for its turn.
-      if (unsaved()) return null;
       const moved = await moveToTrash(trash, projectId, root, path);
-      if (moved.ok) workspace.drop(path);
-      return moved.ok ? moved : { ok: false, error: errorText(moved.error, 120) };
+      if (!moved.ok) throw moved.error;
+      workspace.drop(path);
     };
-    const r = await changeFiles(async () => {
-      for (;;) {
-        try {
-          // Undo Delete puts back what the disk holds.
-          if (unsaved()) await saveOpen(path);
-        } catch (e) {
-          return { ok: false, error: saveFailure(path, e) };
-        }
-        const removed = await inTurn(path, remove);
-        if (removed) return removed;
-      }
-    });
-    if (r.ok) {
-      workspace.setStatus(`deleted ${path} (Edit → Undo Delete restores it)`);
-      const current = workspace.get().project?.root;
-      if (current) await reloadTree(current);
-    } else {
-      workspace.setStatus('delete failed: ' + r.error);
+    try {
+      // Undo Delete puts back what the disk holds.
+      await changeFiles(() => onceSaved(path, remove));
+    } catch (e) {
+      workspace.setStatus('delete failed: ' + String(e));
+      return;
     }
+    workspace.setStatus(`deleted ${path} (Edit → Undo Delete restores it)`);
+    const current = workspace.get().project?.root;
+    if (current) await reloadTree(current);
   }
 
   async function handleClean() {
