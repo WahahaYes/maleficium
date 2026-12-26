@@ -130,7 +130,7 @@ it.each<[string, Parameters<typeof reduceSession>[1][], string[]]>([
   expect(compiles.map((c) => `${c.job.id} ${c.job.state.type}`).sort()).toEqual(held);
 });
 
-it('keeps the last lines of each compile it holds', () => {
+it('keeps the last lines of each compile it holds, and when it was heard of', () => {
   const many = Array.from({ length: LINES_KEPT + 5 }, (_, n) => line('j1', `${n}`));
   const { compiles } = after(
     job(1, 'j1', running),
@@ -141,7 +141,12 @@ it('keeps the last lines of each compile it holds', () => {
     read(3, compile('j1', ended), compile('j2', running, 'b.tex')),
   ).get(root)!;
   const [{ lines }, beside] = compiles;
-  expect([lines.length, lines[0], beside.lines]).toEqual([LINES_KEPT, '5', ['beside']]);
+  expect([lines.length, lines[0], beside.lines, beside.at]).toEqual([
+    LINES_KEPT,
+    '5',
+    ['beside'],
+    2,
+  ]);
 });
 
 const first: OutputStamp = { path: '/out/main.pdf', mtimeMs: 1, bytes: 10 };
