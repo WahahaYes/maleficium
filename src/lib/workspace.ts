@@ -15,6 +15,7 @@ import {
   updateBuffer,
   type BufferState,
 } from './buffers';
+import { moment } from './moment';
 import { relUnder } from './paths';
 
 export interface Project {
@@ -36,12 +37,14 @@ export interface WorkspaceState {
    * because another one closed: the user did not open it.
    */
   active: { path: string; kind: ViewKind; fellBack?: true } | null;
-  /** The status line. */
+  /** What was last said in the status line. */
   status: string;
+  /** The `moment` it was said. */
+  statusAt: number;
 }
 
 export function initialWorkspace(): WorkspaceState {
-  return { project: null, buffers: new Map(), active: null, status: 'ready' };
+  return { project: null, buffers: new Map(), active: null, status: 'ready', statusAt: 0 };
 }
 
 /** The active document's text; empty for a preview, a large-file placeholder or no document. */
@@ -131,8 +134,15 @@ export const transitions = {
     return { ...s, buffers, active: { path: rest[rest.length - 1], kind: 'text', fellBack: true } };
   },
 
-  setStatus: (s: WorkspaceState, status: string): WorkspaceState =>
-    s.status === status ? s : { ...s, status },
+  setStatus: (s: WorkspaceState, status: string): WorkspaceState => ({
+    ...s,
+    status,
+    statusAt: moment(),
+  }),
+
+  /** Take back `status`, unless something else was said since. */
+  unsay: (s: WorkspaceState, status: string): WorkspaceState =>
+    s.status === status ? { ...s, status: 'ready' } : s,
 } satisfies Record<string, (s: WorkspaceState, ...args: never[]) => WorkspaceState>;
 
 type Transitions = typeof transitions;
@@ -173,6 +183,7 @@ export function createWorkspace(initial: Partial<WorkspaceState> = {}): Workspac
     rename: (...a) => apply(transitions.rename(state, ...a)),
     drop: (...a) => apply(transitions.drop(state, ...a)),
     setStatus: (...a) => apply(transitions.setStatus(state, ...a)),
+    unsay: (...a) => apply(transitions.unsay(state, ...a)),
   };
 }
 
