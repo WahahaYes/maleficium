@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -80,28 +79,6 @@ pub fn pinned(local_data: Option<PathBuf>) -> PathBuf {
 /// How many digits of a zip's checksum name its folder.
 const ID_LEN: usize = 16;
 
-/// The runs of this process that read the TeX files, which keep them from being
-/// removed.
-#[derive(Clone, Default)]
-pub struct Use(Arc<RwLock<()>>);
-
-impl Use {
-    fn hold(&self) -> RwLockReadGuard<'_, ()> {
-        self.0.read().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Keeps new runs waiting, unless one goes on.
-    fn stop(&self) -> Result<RwLockWriteGuard<'_, ()>, String> {
-        match self.0.try_write() {
-            Ok(held) => Ok(held),
-            Err(std::sync::TryLockError::Poisoned(held)) => Ok(held.into_inner()),
-            Err(std::sync::TryLockError::WouldBlock) => Err(String::from(
-                "A compile or an export is using the TeX files. Try again once it has ended.",
-            )),
-        }
-    }
-}
-
 /// The install the next run in `dir` does first, if the folder is not there.
 pub fn to_install(dir: &Path) -> Option<TexInstall> {
     (!dir.is_dir()).then_some(INSTALL)
@@ -120,21 +97,40 @@ pub(crate) fn lacks(dir: &Path, name: &str) -> bool {
 
 /// Makes sure the engine's TeX folder is there, installing it when it is not.
 /// It has no time limit; `cancel` stops it, and the next install goes on from
-/// what it left. An error is a sentence for the user. The folder stays while the
-/// caller holds the result.
-pub fn ensure<'a>(
-    engine: &'a EngineCfg,
+/// what it left. An error is a sentence for the user. No Maleficium removes the
+/// pinned folder while the caller holds the result, a shared lock beside it. A
+/// folder the user named is never removed, and may take no lock.
+pub fn ensure(
+    engine: &EngineCfg,
     cancel: &CancelToken,
     on: &mut dyn FnMut(Install<'_>),
-) -> Result<RwLockReadGuard<'a, ()>, String> {
-    let in_use = engine.tex_use.hold();
-    if !engine.tex.is_dir() {
-        let ended = install(engine, cancel, on);
-        on(Install::Ended(&ended));
-        ended?;
+) -> Result<Option<File>, String> {
+    let path = beside(&engine.tex, ".lock");
+    let failed = |e| format!("cannot lock {}: {e}", path.display());
+    loop {
+        if !engine.tex.is_dir() {
+            let ended = install(engine, cancel, on);
+            on(Install::Ended(&ended));
+            ended?;
+        }
+        if !engine.tex_pinned {
+            return Ok(None);
+        }
+        let lock = lock_file(&path).map_err(failed)?;
+        match lock.try_lock_shared() {
+            // It may have been removed before the lock was taken.
+            Ok(()) if engine.tex.is_dir() => return Ok(Some(lock)),
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) if cancel.is_cancelled() => {
+                return Err(String::from(CANCELLED));
+            }
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+            Err(TryLockError::Error(e)) => return Err(failed(e)),
+        }
     }
-    Ok(in_use)
 }
+
+const CANCELLED: &str = "the install of the TeX files was cancelled";
 
 fn install(
     engine: &EngineCfg,
@@ -174,13 +170,11 @@ fn install(
         },
     );
     match ended {
-        Ended::Exited(s) if s.success() => Ok(()),
+        Ended::Exited(s) if s.success() && engine.tex.is_dir() => Ok(()),
         Ended::Exited(s) => {
             Err(reason.unwrap_or_else(|| format!("the TeX files were not installed ({s})")))
         }
-        Ended::Cancelled | Ended::TimedOut => {
-            Err(String::from("the install of the TeX files was cancelled"))
-        }
+        Ended::Cancelled | Ended::TimedOut => Err(String::from(CANCELLED)),
         Ended::SpawnFailed(e) => Err(e),
         Ended::Updated(_) => Err(String::from(proc::UPDATED)),
     }
@@ -234,7 +228,6 @@ pub fn remove(engine: &EngineCfg) -> Result<(), String> {
         delete(&install.part())?;
         delete(&install.tmp())?;
     }
-    let unused = engine.tex_use.stop()?;
     for install in &installs {
         match std::fs::rename(&install.dir, install.tmp()) {
             Err(e) if e.kind() != ErrorKind::NotFound => {
@@ -243,13 +236,11 @@ pub fn remove(engine: &EngineCfg) -> Result<(), String> {
             _ => {}
         }
     }
-    // A compile from here on installs them anew, once the locks are free.
-    drop(unused);
     installs.iter().try_for_each(|i| delete(&i.tmp()))
 }
 
 /// The folder of one pin and what the engine keeps beside it, which no install
-/// changes while this is held.
+/// changes and no run reads while this is held.
 struct Claimed {
     dir: PathBuf,
     _lock: File,
@@ -322,13 +313,12 @@ fn claim(engine: &EngineCfg) -> Result<(&Path, Vec<Claimed>), String> {
             Ok(()) => installs.push(Claimed { dir, _lock: lock }),
             Err(TryLockError::WouldBlock) => {
                 return Err(String::from(
-                    "The TeX files are being installed or removed right now. Try again once that has ended.",
+                    "Maleficium is using or installing the TeX files right now. Try again once that has ended.",
                 ));
             }
             Err(TryLockError::Error(e)) => return Err(failed(&path, e)),
         }
     }
-    drop(engine.tex_use.stop()?);
     Ok((folder, installs))
 }
 
@@ -435,13 +425,18 @@ mod tests {
         refused(&named, "never deletes");
 
         let run = ensure(&engine, &CancelToken::new(), &mut |_| {}).unwrap();
-        refused(&engine, "A compile or an export");
+        refused(&engine, "using or installing");
         drop(run);
 
-        let lock = lock_file(&all.join("0123456789abcdef.lock")).unwrap();
-        lock.lock().unwrap();
-        refused(&engine, "being installed or removed");
-        drop(lock);
+        // As another process holds them, for a run and for an install.
+        let run = lock_file(&beside(&engine.tex, ".lock")).unwrap();
+        run.lock_shared().unwrap();
+        refused(&engine, "using or installing");
+        drop(run);
+        let install = lock_file(&all.join("0123456789abcdef.lock")).unwrap();
+        install.lock().unwrap();
+        refused(&engine, "using or installing");
+        drop(install);
         remove(&engine).unwrap();
     }
 

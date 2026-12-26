@@ -127,7 +127,7 @@ impl Options {
             dumps: self.dumps.clone().or(env.dumps),
             tex_pinned: self.tex.is_none() && env.tex_pinned,
             tex: self.tex.clone().unwrap_or(env.tex),
-            ..EngineCfg::default()
+            precheck: None,
         };
         let path = log::file(&dirs);
         log::install_panic_hook(path.clone());

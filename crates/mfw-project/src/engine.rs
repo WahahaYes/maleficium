@@ -23,8 +23,6 @@ pub struct EngineCfg {
     /// `tex` is the pinned folder that Maleficium shares, not one the user
     /// named: no other is ever removed.
     pub tex_pinned: bool,
-    /// Held by each run that reads `tex`.
-    pub tex_use: tex::Use,
     pub precheck: Option<proc::Precheck>,
 }
 
@@ -52,7 +50,6 @@ impl EngineCfg {
             dumps: env_path("MFW_DUMPS").or_else(dev_dumps),
             tex_pinned: named.is_none(),
             tex: named.unwrap_or_else(|| tex::pinned(local_data)),
-            tex_use: tex::Use::default(),
             precheck: None,
         }
     }
