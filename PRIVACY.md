@@ -16,14 +16,14 @@ Maleficium runs entirely on your machine. There is no account, no server, and no
   | macOS | `~/Library/Application Support/<app id>` | `~/Library/Caches/<app id>` |
   | Windows | `%APPDATA%\<app id>` | `%LOCALAPPDATA%\<app id>` |
 
-- The TeX files are in a folder of their own, `maleficium-tex`, about 3.1 GB: on Linux in `~/.local/share` (or `$XDG_DATA_HOME`), on macOS in `~/Library/Application Support`, on Windows in `%LOCALAPPDATA%`.
+- The TeX files are in a folder of their own, `maleficium-tex`, about 3.1 GB: on Linux in `~/.local/share` (or `$XDG_DATA_HOME`), on macOS in `~/Library/Application Support`, on Windows in `%LOCALAPPDATA%`. **Help > Remove TeX Files** deletes them.
 - Uninstalling keeps these folders, so your history survives a reinstall. To remove everything, delete them after uninstalling, and on macOS `~/Library/WebKit/<app id>` too. Deleting the cache or the TeX files is always safe: the next compile makes the cache again, and downloads the TeX files again.
 
 - There is no telemetry and no auto-updater. The app never reports usage, contents, or diagnostics anywhere.
 
 ## Network
 
-The app itself uses the network only to download the TeX files, about 1.5 GB, from Maleficium's releases on GitHub. The first compile or converted page on a computer does it, yours or an agent's. After that everything works offline, until a new version of Maleficium comes with newer TeX files.
+The app itself uses the network only to download the TeX files, about 1.5 GB, from Maleficium's releases on GitHub. It starts when you choose **Download** or **Compile**, or with an agent's or the command line's first compile or converted page. After that everything works offline, until a new version of Maleficium comes with newer TeX files.
 
 A paper's widgets are code its author wrote, and they may contact other sites. This holds in the app's Article tab, in Preview in Browser and in exported paper bundles. A widget runs without asking, may load from any site and may send it what the widget holds. A site it contacts sees your IP address and browser. The app does not limit this or list the sites ([details](docs/INTERACTIVE-PAPERS.md#what-a-widget-may-load)). Open only papers you trust.
 
