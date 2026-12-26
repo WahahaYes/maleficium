@@ -49,7 +49,11 @@ updated: boolean,
  * How many times a job had moved on, for the events to go by
  * ([`JobInfo`]).
  */
-rev: number, };
+rev: number, 
+/**
+ * The TeX files are not on this computer: the next compile installs them.
+ */
+texInstall?: TexInstall, };
 
 export type Exported = { 
 /**
@@ -279,6 +283,16 @@ export type TexFiles = { step: TexStep, done: number, total: number, };
 
 export type TexStep = "waiting" | "download" | "check" | "unpack";
 
+export type TexRemoval = { 
+/**
+ * The folder that holds those of every version of Maleficium.
+ */
+folder: string, 
+/**
+ * The space they take on the disk.
+ */
+bytes: number, };
+
 export type JobStatus = "success" | "failed" | "timed-out" | "cancelled";
 
 export type Progress = { 
@@ -366,7 +380,8 @@ prechecks: Array<Finding>, progress: Progress, state: JobState, };
 
 export type JobState = { "type": "waiting" } | { "type": "running", 
 /**
- * When it began, in milliseconds since 1970.
+ * When it began, after any install of the TeX files, in milliseconds
+ * since 1970.
  */
 sinceMs: number, } | { "type": "ended", outcome: JobOutcome, };
 
@@ -738,6 +753,10 @@ open: boolean, };
 
 export type ArticleBuildParams = { rootId: RootId, mainRel: Rel, };
 
+export type TexRemovableParams = Record<symbol, never>;
+
+export type TexRemoveParams = Record<symbol, never>;
+
 export type BufferSyncParams = { rootId: RootId, rel: Rel, 
 /**
  * The caller's unsaved text of `rel`; without it, the caller holds none.
@@ -783,9 +802,9 @@ preview: PreviewShown | null,
  */
 rootId: RootId | null, };
 
-export type Request = { "op": "projectOpen", "params": ProjectOpenParams } | { "op": "projectClose", "params": ProjectCloseParams } | { "op": "sessionInfo", "params": SessionInfoParams } | { "op": "mainSet", "params": MainSetParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileMkdir", "params": FileMkdirParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "outputInfo", "params": OutputInfoParams } | { "op": "outputsClean", "params": OutputsCleanParams } | { "op": "syncForward", "params": SyncForwardParams } | { "op": "syncInverse", "params": SyncInverseParams } | { "op": "outline", "params": OutlineParams } | { "op": "fileGraph", "params": FileGraphParams } | { "op": "labelsRefs", "params": LabelsRefsParams } | { "op": "citations", "params": CitationsParams } | { "op": "documentStructure", "params": DocumentStructureParams } | { "op": "definitionAt", "params": DefinitionAtParams } | { "op": "macros", "params": MacrosParams } | { "op": "searchText", "params": SearchTextParams } | { "op": "searchFiles", "params": SearchFilesParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "replacePreview", "params": ReplacePreviewParams } | { "op": "replaceApply", "params": ReplaceApplyParams } | { "op": "replaceUndo", "params": ReplaceUndoParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "templateList", "params": TemplateListParams } | { "op": "templateCreate", "params": TemplateCreateParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportPreview", "params": ExportPreviewParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "bufferSync", "params": BufferSyncParams } | { "op": "logTail", "params": LogTailParams } | { "op": "viewReport", "params": ViewReportParams };
+export type Request = { "op": "projectOpen", "params": ProjectOpenParams } | { "op": "projectClose", "params": ProjectCloseParams } | { "op": "sessionInfo", "params": SessionInfoParams } | { "op": "mainSet", "params": MainSetParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileMkdir", "params": FileMkdirParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "outputInfo", "params": OutputInfoParams } | { "op": "outputsClean", "params": OutputsCleanParams } | { "op": "syncForward", "params": SyncForwardParams } | { "op": "syncInverse", "params": SyncInverseParams } | { "op": "outline", "params": OutlineParams } | { "op": "fileGraph", "params": FileGraphParams } | { "op": "labelsRefs", "params": LabelsRefsParams } | { "op": "citations", "params": CitationsParams } | { "op": "documentStructure", "params": DocumentStructureParams } | { "op": "definitionAt", "params": DefinitionAtParams } | { "op": "macros", "params": MacrosParams } | { "op": "searchText", "params": SearchTextParams } | { "op": "searchFiles", "params": SearchFilesParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "replacePreview", "params": ReplacePreviewParams } | { "op": "replaceApply", "params": ReplaceApplyParams } | { "op": "replaceUndo", "params": ReplaceUndoParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "templateList", "params": TemplateListParams } | { "op": "templateCreate", "params": TemplateCreateParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportPreview", "params": ExportPreviewParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "texRemovable", "params": TexRemovableParams } | { "op": "texRemove", "params": TexRemoveParams } | { "op": "bufferSync", "params": BufferSyncParams } | { "op": "logTail", "params": LogTailParams } | { "op": "viewReport", "params": ViewReportParams };
 
-export type Response = { "op": "projectOpen", "result": ProjectInfo } | { "op": "projectClose", "result": null } | { "op": "sessionInfo", "result": SessionInfo } | { "op": "mainSet", "result": MainResolution } | { "op": "fileRead", "result": string } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileSave", "result": RecordOutcome } | { "op": "fileRename", "result": null } | { "op": "fileMkdir", "result": null } | { "op": "fileTrash", "result": Trashed } | { "op": "fileUndoTrash", "result": string } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": JobRecord } | { "op": "jobCancel", "result": null } | { "op": "outputInfo", "result": OutputInfo } | { "op": "outputsClean", "result": number } | { "op": "syncForward", "result": ForwardHit } | { "op": "syncInverse", "result": InverseHit } | { "op": "outline", "result": OutlineDoc } | { "op": "fileGraph", "result": FileGraph } | { "op": "labelsRefs", "result": LabelsRefs } | { "op": "citations", "result": Citations } | { "op": "documentStructure", "result": DocumentStructure } | { "op": "definitionAt", "result": Lookup | null } | { "op": "macros", "result": Array<ProjectMacro> } | { "op": "searchText", "result": SearchResult } | { "op": "searchFiles", "result": Array<FileMatch> } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "replacePreview", "result": ReplacePreview } | { "op": "replaceApply", "result": ReplaceApplied } | { "op": "replaceUndo", "result": ReplaceUndone } | { "op": "historyList", "result": FileRevisions } | { "op": "templateList", "result": TemplateList } | { "op": "templateCreate", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "exportPdf", "result": Exported } | { "op": "exportZip", "result": Exported } | { "op": "exportBundle", "result": JobStarted } | { "op": "exportPreview", "result": JobStarted } | { "op": "articleBuild", "result": ArticleView } | { "op": "bufferSync", "result": null } | { "op": "logTail", "result": Array<LogEntry> } | { "op": "viewReport", "result": null };
+export type Response = { "op": "projectOpen", "result": ProjectInfo } | { "op": "projectClose", "result": null } | { "op": "sessionInfo", "result": SessionInfo } | { "op": "mainSet", "result": MainResolution } | { "op": "fileRead", "result": string } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileSave", "result": RecordOutcome } | { "op": "fileRename", "result": null } | { "op": "fileMkdir", "result": null } | { "op": "fileTrash", "result": Trashed } | { "op": "fileUndoTrash", "result": string } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": JobRecord } | { "op": "jobCancel", "result": null } | { "op": "outputInfo", "result": OutputInfo } | { "op": "outputsClean", "result": number } | { "op": "syncForward", "result": ForwardHit } | { "op": "syncInverse", "result": InverseHit } | { "op": "outline", "result": OutlineDoc } | { "op": "fileGraph", "result": FileGraph } | { "op": "labelsRefs", "result": LabelsRefs } | { "op": "citations", "result": Citations } | { "op": "documentStructure", "result": DocumentStructure } | { "op": "definitionAt", "result": Lookup | null } | { "op": "macros", "result": Array<ProjectMacro> } | { "op": "searchText", "result": SearchResult } | { "op": "searchFiles", "result": Array<FileMatch> } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "replacePreview", "result": ReplacePreview } | { "op": "replaceApply", "result": ReplaceApplied } | { "op": "replaceUndo", "result": ReplaceUndone } | { "op": "historyList", "result": FileRevisions } | { "op": "templateList", "result": TemplateList } | { "op": "templateCreate", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "exportPdf", "result": Exported } | { "op": "exportZip", "result": Exported } | { "op": "exportBundle", "result": JobStarted } | { "op": "exportPreview", "result": JobStarted } | { "op": "articleBuild", "result": ArticleView } | { "op": "texRemovable", "result": TexRemoval } | { "op": "texRemove", "result": null } | { "op": "bufferSync", "result": null } | { "op": "logTail", "result": Array<LogEntry> } | { "op": "viewReport", "result": null };
 
 export type BlobRequest = { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "outputPdfBytes", "params": OutputPdfBytesParams } | { "op": "historyGet", "params": HistoryGetParams } | { "op": "historyRestore", "params": HistoryRestoreParams };
 

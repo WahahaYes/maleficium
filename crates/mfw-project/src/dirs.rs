@@ -85,13 +85,18 @@ pub(crate) fn lock(path: &Path) -> std::io::Result<File> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let file = File::options()
+    let file = lock_file(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// The file at `path` that a lock is taken on, made when it is not there.
+pub(crate) fn lock_file(path: &Path) -> std::io::Result<File> {
+    File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(path)?;
-    file.lock()?;
-    Ok(file)
+        .open(path)
 }
 
 /// Writes one of the app's own files, whose lock is held, whole or not at all:

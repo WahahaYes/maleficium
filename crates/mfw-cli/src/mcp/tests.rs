@@ -33,6 +33,11 @@ const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
     (RequestKind::HistoryGet, "the user's safety net"),
     (RequestKind::HistoryRestore, "the user's safety net"),
     (RequestKind::ArticleBuild, "for the window's Article tab"),
+    (
+        RequestKind::TexRemovable,
+        "the user's command in the window",
+    ),
+    (RequestKind::TexRemove, "the user's command in the window"),
     (RequestKind::BufferSync, "window state"),
     (RequestKind::ViewReport, "window state"),
     (

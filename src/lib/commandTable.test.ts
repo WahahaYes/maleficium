@@ -176,6 +176,7 @@ describe('command table', () => {
       ['tools.forward-sync', ({ g }) => g.compile.forwardSync, []],
       ['help.shortcuts', ({ g }) => g.dialogs.show, ['shortcuts']],
       ['help.welcome', ({ g }) => g.project.openWelcome, []],
+      ['help.remove-tex-files', ({ g }) => g.texFiles.remove, []],
       ['help.about', ({ g }) => g.dialogs.show, ['about']],
     ];
     // Every runnable row is covered.

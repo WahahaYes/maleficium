@@ -20,6 +20,9 @@ pub struct EngineCfg {
     pub exe: Option<PathBuf>,
     pub dumps: Option<PathBuf>,
     pub tex: PathBuf,
+    /// `tex` is the pinned folder that Maleficium shares, not one the user
+    /// named: no other is ever removed.
+    pub tex_pinned: bool,
     pub precheck: Option<proc::Precheck>,
 }
 
@@ -29,6 +32,7 @@ impl std::fmt::Debug for EngineCfg {
             .field("exe", &self.exe)
             .field("dumps", &self.dumps)
             .field("tex", &self.tex)
+            .field("tex_pinned", &self.tex_pinned)
             .field("precheck", &self.precheck.is_some())
             .finish()
     }
@@ -37,12 +41,15 @@ impl std::fmt::Debug for EngineCfg {
 impl EngineCfg {
     /// `MFW_ENGINE`, else the engine beside this executable (where the
     /// bundler and tauri-build put it); `MFW_DUMPS`, else the dev tree's
-    /// dumps in a debug build; the TeX files of [`tex::dir`].
+    /// dumps in a debug build; `MFW_TEX`, else the pinned folder of TeX files
+    /// in `local_data`.
     pub fn from_env(local_data: Option<PathBuf>) -> Self {
+        let named = env_path("MFW_TEX");
         Self {
             exe: env_path("MFW_ENGINE").or_else(engine_beside_exe),
             dumps: env_path("MFW_DUMPS").or_else(dev_dumps),
-            tex: tex::dir(local_data),
+            tex_pinned: named.is_none(),
+            tex: named.unwrap_or_else(|| tex::pinned(local_data)),
             precheck: None,
         }
     }

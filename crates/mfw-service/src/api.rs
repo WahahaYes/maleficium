@@ -19,6 +19,7 @@ use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
+use mfw_project::tex::{self, TexRemoval};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
     RootId, export, fs, history, live, mainfile, outputs, replace, search, structure, synctex,
@@ -269,6 +270,8 @@ params! {
         open: bool,
     },
     ArticleBuildParams { root_id: RootId, main_rel: Rel },
+    TexRemovableParams {},
+    TexRemoveParams {},
     BufferSyncParams {
         root_id: RootId,
         rel: Rel,
@@ -512,6 +515,8 @@ operations! {
         ExportBundle via export_bundle(ExportBundleParams, actor) -> JobStarted,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
         ArticleBuild via article_build(ArticleBuildParams, actor) -> ArticleView,
+        TexRemovable via tex_removable(TexRemovableParams) -> TexRemoval,
+        TexRemove via tex_remove(TexRemoveParams) -> (),
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
         LogTail via log_tail(LogTailParams) -> Vec<LogEntry>,
         ViewReport via view_report(ViewReportParams, actor) -> (),
@@ -663,6 +668,15 @@ fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<Ar
     let cancel = cx.exit_token();
     let mut log = crate::log::install(cx, actor, p.root_id, cancel);
     bundle::article_page(project, cx.engine(), &p.main_rel, cancel, &mut |i| log(&i))
+}
+
+fn tex_removable(cx: &Service, _p: TexRemovableParams) -> Result<TexRemoval, String> {
+    tex::removable(cx.engine())
+}
+
+/// Blocks until the files are deleted: adapters call it off their event loop.
+fn tex_remove(cx: &Service, _p: TexRemoveParams) -> Result<(), String> {
+    tex::remove(cx.engine())
 }
 
 fn sync_forward(cx: &Service, p: SyncForwardParams) -> Result<ForwardHit, String> {
@@ -923,9 +937,10 @@ pub fn typescript() -> String {
         crate::document::WidgetRef::decl(&cfg),
         DocumentStructure::decl(&cfg),
         JobStarted::decl(&cfg),
-        mfw_project::tex::TexInstall::decl(&cfg),
-        mfw_project::tex::TexFiles::decl(&cfg),
-        mfw_project::tex::TexStep::decl(&cfg),
+        tex::TexInstall::decl(&cfg),
+        tex::TexFiles::decl(&cfg),
+        tex::TexStep::decl(&cfg),
+        TexRemoval::decl(&cfg),
         crate::compile::JobStatus::decl(&cfg),
         crate::compile::Progress::decl(&cfg),
         crate::compile::CompileOutcome::decl(&cfg),
@@ -1026,7 +1041,7 @@ mod tests {
             JobPoll LabelsRefs LogTail Macros MainSet Outline OutputInfo \
             OutputPdfBytes OutputsClean PackageAddInteractive ProjectClose ProjectOpen ReplaceApply \
             ReplacePreview ReplaceUndo SearchFiles SearchText SessionInfo SyncForward \
-            SyncInverse TemplateCreate TemplateList ViewReport";
+            SyncInverse TemplateCreate TemplateList TexRemovable TexRemove ViewReport";
         assert_eq!(have, want.split_whitespace().collect::<Vec<_>>());
     }
 

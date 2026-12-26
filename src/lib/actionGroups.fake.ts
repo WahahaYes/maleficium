@@ -57,6 +57,7 @@ export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
       forwardSync: vi.fn(),
       zoom: vi.fn(),
     },
+    texFiles: { remove: vi.fn() },
     exporter: {
       exportPdfAs: vi.fn(),
       exportZipAs: vi.fn(),

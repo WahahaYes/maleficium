@@ -3,19 +3,20 @@
 
 import { compileLogText } from './compile';
 import type { JobInfo, Progress, TexFiles } from './generated/api';
+import { amount } from './texFiles';
 
 /** Where the install of the TeX files is. */
 function texFilesText({ step, done, total }: TexFiles): string {
-  const percent = total > 0 ? ` ${Math.floor((100 * done) / total)}%` : '';
+  const soFar = `the TeX files: ${amount(done)} of ${amount(total)}`;
   switch (step) {
     case 'waiting':
-      return 'waiting for the TeX files';
+      return 'waiting for another install or removal of the TeX files';
     case 'download':
-      return `downloading the TeX files${percent}`;
+      return `downloading ${soFar}`;
     case 'check':
-      return `checking the TeX files${percent}`;
+      return `checking ${soFar}`;
     case 'unpack':
-      return `unpacking the TeX files${percent}`;
+      return `unpacking ${soFar}`;
   }
 }
 
@@ -40,8 +41,9 @@ export function progressLabel(p: Progress): string | null {
 }
 
 export interface StatusLine {
-  phase: 'idle' | 'compiling' | 'success' | 'failure';
-  /** When the compile that runs began, in milliseconds since 1970. */
+  /** A compile that is `installing` gets the TeX files first. */
+  phase: 'idle' | 'installing' | 'compiling' | 'success' | 'failure';
+  /** When the compile that runs began, in milliseconds since 1970; null while it installs. */
   since: number | null;
   message: string;
   /** The pdf's path, beside the result that left it. */
@@ -74,9 +76,10 @@ export function statusLine({
       state.type === 'waiting'
         ? 'waiting for another compile to end'
         : (progressLabel(job.progress) ?? job.main);
+    const installing = job.progress.phase === 'tex-files';
     return {
-      phase: 'compiling',
-      since: state.type === 'running' ? state.sinceMs : null,
+      phase: installing ? 'installing' : 'compiling',
+      since: state.type === 'running' && !installing ? state.sinceMs : null,
       message: jobAt > saidAt ? now : said,
     };
   }

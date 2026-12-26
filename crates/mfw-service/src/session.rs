@@ -8,6 +8,7 @@ use mfw_project::fs::rel_to;
 use mfw_project::mainfile::{self, MainResolution};
 use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
 use mfw_project::proc::Identity;
+use mfw_project::tex::{self, TexInstall};
 use mfw_project::watch::{self, WatchEvent, Watching};
 use mfw_project::{Project, RootId, live, unsaved};
 use serde::Serialize;
@@ -81,6 +82,10 @@ pub struct SessionInfo {
     /// How many times a job had moved on, for the events to go by
     /// ([`JobInfo`]).
     pub rev: u64,
+    /// The TeX files are not on this computer: the next compile installs them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tex_install: Option<TexInstall>,
 }
 
 /// How long a project stays open once no client holds it.
@@ -388,6 +393,7 @@ pub(crate) fn info(cx: &Service) -> SessionInfo {
         clients: clients.values().cloned().collect(),
         updated,
         rev,
+        tex_install: tex::to_install(&cx.engine().tex),
     }
 }
 

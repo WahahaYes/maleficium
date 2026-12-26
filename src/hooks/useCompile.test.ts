@@ -15,12 +15,18 @@ import { useArticleSync } from './useArticleSync';
 import { useBufferSync } from './useBufferSync';
 import { useCompile } from './useCompile';
 import { useMainFile } from './useMainFile';
+import { useTexFiles } from './useTexFiles';
 import { usePreviewDoc } from './usePreviewDoc';
 import { heardMain, readSession } from './useSession';
 import { useViewReport } from './useViewReport';
 import { useWorkspace } from './useWorkspace';
 import { shouldLoadArticle } from '../lib/article';
-import { bindProjectRoot } from '../lib/fs-provider';
+import {
+  bindProjectRoot,
+  setProviders,
+  type DialogProvider,
+  type FsProvider,
+} from '../lib/fs-provider';
 import type {
   Actor,
   CompileOutcome,
@@ -52,6 +58,8 @@ let lastId = 0;
 let prechecks: Finding[];
 /** What holds back a start, as the checks before a compile do. */
 let checked: Promise<void>;
+/** The TeX files are on the computer. */
+let tex: boolean;
 /** The articles that were built. */
 let articles: string[];
 /** What the index has of each file that is not saved. */
@@ -155,8 +163,15 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
         main: { ...resolution(), rev: 0 },
         compiles: compiles(rootId),
       }));
-      return { op, result: { projects, updated: false, rev: jobRev } };
+      const texInstall = tex ? undefined : { downloadBytes: 1_506_521_641, installedBytes: 3e9 };
+      return { op, result: { projects, updated: false, rev: jobRev, texInstall } };
     }
+    case 'texRemovable':
+      if (inState('running', 'a/main.tex')) throw 'A compile is using the TeX files.';
+      return { op, result: { folder: '/tex', bytes: 3e9 } };
+    case 'texRemove':
+      tex = false;
+      return { op, result: null };
     case 'outputInfo':
       return { op, result: { stamp: null } };
     case 'mainSet':
@@ -188,7 +203,11 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
   return { op, result: [] };
 });
 
-type Window = ReturnType<typeof useMainFile> & ReturnType<typeof useCompile>;
+type Window = ReturnType<typeof useMainFile> &
+  ReturnType<typeof useCompile> & {
+    texFiles: ReturnType<typeof useTexFiles>;
+    articleError: string | null;
+  };
 let hooks: Window;
 /** The pdf on show, as `project/file`. */
 let shown: string | null;
@@ -204,6 +223,11 @@ function Host() {
   const reportView = useViewReport(projectId, active && relOf(active.path), !active?.fellBack);
   const syncOverlays = useBufferSync(projectId, buffers, relOf);
   const compile = useCompile({ mainDoc: mainFile.mainDoc, syncOverlays, reportView });
+  const texFiles = useTexFiles({
+    canCompile: mainFile.mainDoc !== null,
+    compiling: compile.mainCompiling,
+    compile: compile.compile,
+  });
   const doc = usePreviewDoc(compile.view);
   const { article, stamp, loadNow } = useArticleSync({
     mainDoc: mainFile.mainDoc,
@@ -217,7 +241,7 @@ function Host() {
     if (loads) loadNow();
   }, [loads, loadNow]);
   useLayoutEffect(() => {
-    hooks = { ...mainFile, ...compile };
+    hooks = { ...mainFile, ...compile, texFiles, articleError: article.error };
     shown = doc && `${doc.source.rootId}/${doc.source.mainRel}`;
   });
   return null;
@@ -259,6 +283,7 @@ beforeEach(async () => {
   setProjectIndex(index as ProjectIndexProvider);
   bindProjectRoot('a', '/a');
   main = 'main.tex';
+  tex = true;
   jobs = [];
   prechecks = [];
   checked = Promise.resolve();
@@ -602,6 +627,53 @@ it("the warnings pop up once for the window's own compile, and are there for any
   await step(() => release());
   await openProject('a');
   expect([hooks.precheck?.findings, hooks.precheckOpen]).toEqual([prechecks, false]);
+});
+
+it('without the TeX files nothing compiles until the user asks for it', async () => {
+  let answer = false;
+  const confirm = vi.fn<DialogProvider['confirm']>(async () => answer);
+  const refuse = vi.fn<DialogProvider['refuse']>(async () => {});
+  setProviders({
+    fs: {} as FsProvider,
+    dialog: { confirm, refuse } as Partial<DialogProvider> as DialogProvider,
+  });
+  await step(() => void hooks.texFiles.remove());
+  expect([tex, hooks.texFiles.question]).toEqual([true, null]);
+  expect(confirm.mock.calls[0][0].message).toContain('3.0 GB in /tex');
+  answer = true;
+  await step(() => void hooks.texFiles.remove());
+  expect([tex, hooks.texFiles.question?.downloadBytes]).toEqual([false, 1_506_521_641]);
+  await step(() => choose('a', null));
+  expect(hooks.texFiles.question).toBeNull();
+  await step(() => choose('a', 'main.tex'));
+
+  await step(() => hooks.texFiles.later());
+  expect(hooks.texFiles.question).toBeNull();
+  const none = /The TeX files are not on this computer. Compile downloads them.$/;
+  await step(() => void hooks.warmCompile('main.tex', true));
+  expect([open(), line()]).toEqual([[], expect.stringMatching(none)]);
+  await step(() => workspace.openBuffer('/a/main.tex', ''));
+  await step(() => workspace.setStatus('saved'));
+  await step(() => hooks.compileAfterSave('/a/main.tex'), 2000);
+  expect([open(), line()]).toEqual([[], expect.stringMatching(none)]);
+  // The Article tab has another pdf to read.
+  await step(() => wrote('a/main.tex'));
+  expect([articles.length, hooks.articleError]).toEqual([1, expect.stringMatching(none)]);
+
+  await step(() => void hooks.texFiles.remove());
+  await step(() => hooks.texFiles.download());
+  expect([open(), hooks.texFiles.question]).toEqual([['a/main.tex running'], null]);
+  await step(() => void hooks.texFiles.remove());
+  expect(refuse.mock.calls[0][0].message).toBe('A compile is using the TeX files.');
+  await step(() => workspace.setStatus('saved'));
+  await step(() => hooks.compileAfterSave('/a/main.tex'), 2000);
+  expect([open(), line()]).toEqual([['a/main.tex running'], 'compiling: saved']);
+  // An agent's compile downloads them too, and there is nothing left to ask.
+  await step(() => end('a/main.tex', 'cancelled'));
+  await step(() => void hooks.texFiles.remove());
+  expect(hooks.texFiles.question).not.toBeNull();
+  await step(() => start('a/main.tex'));
+  expect(hooks.texFiles.question).toBeNull();
 });
 
 it('without a main file a compile says so, and saves say nothing', async () => {

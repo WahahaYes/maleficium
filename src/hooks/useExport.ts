@@ -22,6 +22,7 @@ import {
 import type { PreviewSource } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
 import { baseName, joinPath, withExtension } from '../lib/paths';
+import { needsTexFiles } from '../lib/texFiles';
 import { workspace } from '../lib/workspace';
 import { saveAll } from './useBufferManager';
 import { cancelRun, canCancel, startRun, type ExportRun } from '../lib/exportProgress';
@@ -111,6 +112,8 @@ export function useExport(deps: {
     start: () => Promise<JobStarted>,
   ): Promise<ExportOutcome | null> {
     try {
+      const missing = await needsTexFiles();
+      if (missing) return { status: 'failed', message: missing, exported: null };
       // Cancel shows only once the job has started.
       return await exportJob(start, (job) => setRun(startRun(label, job)));
     } catch (err) {

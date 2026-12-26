@@ -16,6 +16,7 @@ vi.mock('react', () => ({
   useCallback: (f: unknown) => cells[cell(f)],
 }));
 vi.mock('../lib/article.tauri', () => ({ openArticle: vi.fn() }));
+vi.mock('../lib/texFiles', () => ({ needsTexFiles: async () => null }));
 
 import { openArticle } from '../lib/article.tauri';
 import { workspace } from '../lib/workspace';

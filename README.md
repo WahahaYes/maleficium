@@ -11,7 +11,7 @@ A fully local LaTeX editor, built in Rust and Tauri. It has an MCP server so AI 
 ## Why Maleficium
 
 - **Local and private.** No account, no cloud, no telemetry. Your projects stay in your folders ([privacy](PRIVACY.md)).
-- **Nothing else to install.** The TeX engine is bundled. The first compile downloads the TeX files, about 1.5 GB, and after that it works offline.
+- **Nothing else to install.** The TeX engine is bundled. The first time, Maleficium asks to download the TeX files, about 1.5 GB, and after that it works offline.
 - **Made to be changed.** Open source. Templates are folders, themes are VS Code theme files.
 
 ## Features
@@ -49,6 +49,12 @@ xattr -dr com.apple.quarantine /Applications/Maleficium.app
 ```
 
 **Windows (preview).** Run `Maleficium_*_x64-setup.exe`. The installer is unsigned: in the SmartScreen warning, click **More info**, then **Run anyway**.
+
+**The TeX files** are in one folder of their own, about 3.1 GB, which uninstalling leaves behind. Before you uninstall, choose **Help > Remove TeX Files**, or delete the folder yourself later:
+
+- Linux: `~/.local/share/maleficium-tex` (or in `$XDG_DATA_HOME`)
+- macOS: `~/Library/Application Support/maleficium-tex`
+- Windows: `%LOCALAPPDATA%\maleficium-tex`
 
 **From source:** see [docs/BUILDING.md](docs/BUILDING.md).
 

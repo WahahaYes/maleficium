@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import type { Dialogs } from '../hooks/useDialogs';
 import type { useExport } from '../hooks/useExport';
 import type { useRevisionHistory } from '../hooks/useRevisionHistory';
+import type { useTexFiles } from '../hooks/useTexFiles';
 import type { PrecheckFindings } from '../lib/precheckPanel';
 import type { AppearancePrefs } from '../lib/appearance';
 import { baseName } from '../lib/paths';
@@ -15,6 +16,7 @@ import SettingsDialog from './SettingsDialog';
 import ShortcutsDialog from './ShortcutsDialog';
 import { AboutDialog, FieldDialog } from './SimpleDialogs';
 import TemplateGallery from './TemplateGallery';
+import TexFilesDialog from './TexFilesDialog';
 
 type PaletteProps = ComponentProps<typeof PaletteDialog>;
 
@@ -30,6 +32,7 @@ export default function AppDialogs({
   templates,
   conflicts,
   precheck,
+  texFiles,
 }: {
   dialogs: Dialogs;
   /** The active file: rename and go-to-line act on it. */
@@ -61,6 +64,7 @@ export default function AppDialogs({
     onJump: (rootPath: string, rel: string, line: number) => void;
     onAddPackage: (target: string) => void;
   };
+  texFiles: ReturnType<typeof useTexFiles>;
 }) {
   const { current, close } = dialogs;
   const name = file.path ? baseName(file.path) : '';
@@ -121,6 +125,13 @@ export default function AppDialogs({
         onClose={() => dialogs.template(false)}
         {...templates}
       />
+      {texFiles.question ? (
+        <TexFilesDialog
+          install={texFiles.question}
+          onDownload={texFiles.download}
+          onLater={texFiles.later}
+        />
+      ) : null}
       {conflicts.labels.length > 0 ? (
         <ExternalChangeDialog
           path={conflicts.labels[0]}

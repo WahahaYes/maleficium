@@ -22,6 +22,7 @@ type PaletteKey = 'success.main' | 'error.main' | 'warning.main' | 'text.seconda
 
 const PHASE_COLOR: Record<StatusLine['phase'], PaletteKey> = {
   idle: 'text.secondary',
+  installing: 'warning.main',
   compiling: 'warning.main',
   success: 'success.main',
   failure: 'error.main',
@@ -177,7 +178,7 @@ export default function StatusBar({
           </ButtonBase>
         </Tooltip>
       ) : null}
-      {phase === 'compiling' ? (
+      {phase === 'compiling' || phase === 'installing' ? (
         <LinearProgress sx={{ width: 120, height: 2, flexShrink: 0 }} />
       ) : null}
     </Box>
