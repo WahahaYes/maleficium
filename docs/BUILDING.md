@@ -42,9 +42,9 @@ make fetch-engine
 sh scripts/package.sh             # packages land in out/
 ```
 
-`make fetch-engine` puts `maleficium-engine` in `src-tauri/binaries/` and latexml's format dumps in `src-tauri/resources/dumps/`, which the app bundles as resources. The engine holds Tectonic and latexml, pinned by `src-tauri/engine/Cargo.lock`, and a vendored SyncTeX parser. It is the app's only sidecar. CI builds both for every engine key (`scripts/engine-key.sh`) and dumps key (`scripts/dumps-key.sh`: one latexml version and the TeX bundle pinned in `pins.toml`) and publishes them on the `engine` release. `scripts/fetch-engine.sh` downloads this checkout's pair from there, checks their checksums, and keeps them in `~/.cache/maleficium/engines/`, which every checkout shares; a cached pair needs no network. When the release lacks the key, it takes the artifacts of the current branch's CI run if `gh` is signed in, else it exits 3.
+`make fetch-engine` puts `maleficium-engine` in `src-tauri/binaries/` and latexml's format dumps in `src-tauri/resources/dumps/`, which the app bundles as resources. The engine holds Tectonic and latexml, pinned by `src-tauri/engine/Cargo.lock`, and a vendored SyncTeX parser. It is the app's only sidecar. CI builds both for every engine key (`scripts/engine-key.sh`) and dumps key (`scripts/dumps-key.sh`: one latexml version and the TeX files pinned in `pins.toml`) and publishes them on the `engine` release. `scripts/fetch-engine.sh` downloads this checkout's pair from there, checks their checksums, and keeps them in `~/.cache/maleficium/engines/`, which every checkout shares; a cached pair needs no network. When the release lacks the key, it takes the artifacts of the current branch's CI run if `gh` is signed in, else it exits 3.
 
-`make build-engine` builds both from source instead (36-65 min, a few GB of RAM, the toolchain and libraries above) and smoke-tests the engine. The dumps need the network for a couple of minutes. An unchanged key is not rebuilt.
+`make build-engine` builds both from source instead (36-65 min, a few GB of RAM, the toolchain and libraries above) and smoke-tests the engine. It installs the TeX files it needs in the folder `scripts/tex-dir.sh` prints, a 1.5 GB download (2.9 GB on disk) that every checkout shares; `MFW_TEX` names another folder. An unchanged key is not rebuilt.
 
 `package.sh` refuses to run without the engine or the dumps. The installed engine finds the dumps in the app's resources; `--dumps` or `MALEFICIUM_DUMP_DIR` points it elsewhere.
 
@@ -68,7 +68,7 @@ Every build output has a tier, a fresh size, and a command that removes it:
 
 `npm run clean` removes the intermediates; `npm run clean-cache` also removes the caches (`--all` removes `target/` and `node_modules` outright; `--dry-run` sizes first). Neither touches the pinned inputs above.
 
-`maleficium-engine convert` needs no TeX installation: it resolves every file latexml asks for from the pinned bundle. `e2e/convert-run.sh` proves this with the host TeX hidden.
+`maleficium-engine convert` needs no TeX installation: it finds every file latexml asks for in the folder of TeX files. `e2e/convert-run.sh` proves this with the host TeX hidden and the network off.
 
 On Linux, `package.sh` repacks the AppImage without the `libwayland-*` libraries the bundler copies in. They clash with a newer host Mesa and leave the window blank.
 

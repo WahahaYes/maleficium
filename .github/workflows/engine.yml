@@ -137,7 +137,6 @@ jobs:
       - name: Build, dump and smoke the engine
         env:
           CI_ENGINE_LOGS: ${{ runner.temp }}/engine-logs
-          TECTONIC_CACHE_DIR: ${{ runner.temp }}/tectonic
         run: sh scripts/build-engine.sh
       - name: Stage the engine
         env:
@@ -196,10 +195,10 @@ jobs:
           chmod +x "$bin"
           echo "ENGINE=$RUNNER_TEMP/engine/$bin" >> "$GITHUB_ENV"
       - name: Dump
-        env:
-          CACHE: ${{ runner.temp }}/tectonic
         run: |
-          "$ENGINE" dump --out "$RUNNER_TEMP/dumps" --bundle "$(sh scripts/pins.sh bundle.url)" --cache "$CACHE"
+          tex=$RUNNER_TEMP/tex
+          "$ENGINE" tex --url "$(sh scripts/pins.sh tex.url)" --sha256 "$(sh scripts/pins.sh tex.sha256)" --dir "$tex"
+          "$ENGINE" dump --out "$RUNNER_TEMP/dumps" --tex "$tex" --scratch "$RUNNER_TEMP/dump-scratch"
           sh scripts/pack-dumps.sh "$RUNNER_TEMP/dumps" "$RUNNER_TEMP/dumps-out"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
