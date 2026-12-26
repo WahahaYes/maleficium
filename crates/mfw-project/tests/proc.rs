@@ -202,6 +202,8 @@ fn a_replaced_engine_gives_updated_and_spawns_nothing() {
 const ROLE: &str = "PROC_TEST_ROLE";
 /// What the launcher's one line starts with.
 const SAID: &str = "launcher: ";
+/// The paths that the launcher and the app are given.
+const PATHS: &str = "PROC_TEST_PATHS";
 
 /// This test program again, playing `role` in `dir`.
 fn role(dir: &Path, role: &str) -> ChildSpec {
@@ -232,6 +234,7 @@ fn roles() {
             println!("\n{SAID}{started:?}");
         }
         Ok("app") => {
+            std::fs::write(dir.join("paths"), std::env::var(PATHS).unwrap_or_default()).unwrap();
             std::fs::write(dir.join("pid"), std::process::id().to_string()).unwrap();
             std::fs::rename(dir.join("pid"), dir.join("app")).unwrap();
         }
@@ -251,7 +254,16 @@ fn launch_and_kill(dir: &Path) -> String {
     std::fs::write(dir.join("go"), "").unwrap();
     let cancel = CancelToken::new();
     let mut said = None;
-    let launcher = role(dir, "launcher");
+    let mut launcher = role(dir, "launcher");
+    // It is in an AppImage.
+    launcher.env.extend(
+        [
+            ("APPIMAGE", "/opt/x.AppImage"),
+            ("APPDIR", "/tmp/.mount_x"),
+            (PATHS, "/tmp/.mount_x/usr/lib:/opt/lib"),
+        ]
+        .map(|(name, value)| (name.into(), value.into())),
+    );
     let ended = proc::run(
         &launcher,
         Duration::from_secs(20),
@@ -281,6 +293,8 @@ fn a_detached_program_outlives_the_tree_that_started_it() {
     unsafe { libc::kill(pid, libc::SIGKILL) };
     assert!(lives);
     assert_eq!(session, pid, "it leads a session of its own");
+    let paths = std::fs::read_to_string(dir.join("paths")).unwrap();
+    assert_eq!(paths, "/opt/lib", "it got the libraries of the image");
 
     let missing = ChildSpec::new(dir.join("missing"), &dir);
     let why = proc::spawn_detached(&missing).unwrap_err();

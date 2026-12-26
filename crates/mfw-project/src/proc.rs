@@ -4,7 +4,7 @@
 //! spawn ([`Identity`]). A program that is to outlive this process is not a
 //! child of it, and [`spawn_detached`] starts it.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -23,6 +23,9 @@ pub const UPDATED: &str = "Maleficium was updated: restart it, or reconnect an a
 
 /// How often the runner checks for exit, the deadline and cancel.
 const POLL: Duration = Duration::from_millis(50);
+/// How soon an opener that cannot open anything ends.
+#[cfg(target_os = "linux")]
+const OPENER_FAILS: Duration = Duration::from_millis(250);
 /// How long readers may keep draining once the child is gone.
 const READER_GRACE: Duration = Duration::from_secs(2);
 /// Lines queued between the readers and the caller; a full queue blocks
@@ -227,11 +230,86 @@ fn spawn(spec: &ChildSpec) -> Result<(Child, Tree), String> {
 
 fn command(spec: &ChildSpec) -> Command {
     let mut cmd = Command::new(&spec.program);
+    leave_image(&mut cmd);
     cmd.args(&spec.args)
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&spec.cwd)
         .stdin(Stdio::null());
     cmd
+}
+
+/// Drops the paths in the AppImage this process is in, or was started from,
+/// from what `cmd` inherits: its libraries and modules break the programs of
+/// the system.
+fn leave_image(cmd: &mut Command) {
+    let (Some(image), Some(_)) = (env_path("APPDIR"), env_path("APPIMAGE")) else {
+        return;
+    };
+    for (name, value) in std::env::vars_os() {
+        match outside(&image, &value) {
+            Some(rest) if rest == value => {}
+            Some(rest) => _ = cmd.env(name, rest),
+            None => _ = cmd.env_remove(name),
+        }
+    }
+}
+
+/// `value`, a path or a list of them, without what lies in `image`. `None` when
+/// nothing is left.
+fn outside(image: &Path, value: &OsStr) -> Option<OsString> {
+    let paths = || std::env::split_paths(value);
+    if !paths().any(|path| path.starts_with(image)) {
+        return Some(value.to_owned());
+    }
+    let rest = paths().filter(|path| !path.starts_with(image) && !path.as_os_str().is_empty());
+    let rest = std::env::join_paths(rest).ok()?;
+    (!rest.is_empty()).then_some(rest)
+}
+
+/// Opens `target`, a file or an address, in the user's program for it. The
+/// error does not name it.
+#[cfg(not(target_os = "linux"))]
+pub fn open_outside(target: &str) -> Result<(), String> {
+    open::that_detached(target).map_err(|e| e.kind().to_string())
+}
+
+/// Opens `target`, a file or an address, in the user's program for it, with the
+/// first of the system's openers that does not fail at once. The error does not
+/// name it.
+#[cfg(target_os = "linux")]
+pub fn open_outside(target: &str) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let mut why = None;
+    for mut opener in open::commands(target) {
+        leave_image(&mut opener);
+        opener
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .current_dir("/");
+        let mut child = match opener.spawn() {
+            Ok(child) => child,
+            // Not installed.
+            Err(_) => continue,
+        };
+        let end = Instant::now() + OPENER_FAILS;
+        let ended = loop {
+            match child.try_wait() {
+                Ok(None) if Instant::now() < end => std::thread::sleep(POLL),
+                ended => break ended,
+            }
+        };
+        match ended {
+            Ok(Some(status)) if !status.success() => why = why.or(Some(status)),
+            Ok(Some(_)) => return Ok(()),
+            _ => {
+                reap(child);
+                return Ok(());
+            }
+        }
+    }
+    Err(why.map_or("no program opens it".into(), |status| status.to_string()))
 }
 
 /// Starts `spec` so that it outlives this process and whatever ends the tree
@@ -257,11 +335,15 @@ fn detach(mut cmd: Command) -> std::io::Result<()> {
             _ => Ok(()),
         });
     }
-    let mut child = cmd.spawn()?;
-    // Reaps it when it ends before this process does.
+    reap(cmd.spawn()?);
+    Ok(())
+}
+
+/// Reaps `child` when it ends before this process does.
+#[cfg(unix)]
+fn reap(mut child: Child) {
     // necro-allow rust/swallowed-error: without the thread it is reaped when this process ends
     let _ = std::thread::Builder::new().spawn(move || child.wait());
-    Ok(())
 }
 
 #[cfg(windows)]
@@ -562,6 +644,25 @@ impl Identity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_child_gets_no_path_in_the_app_image() {
+        let left = |value: &str| outside(Path::new("/tmp/.mount_x"), OsStr::new(value));
+        for (value, rest) in [
+            ("/tmp/.mount_x/usr/lib/:/tmp/.mount_x//lib/:", None),
+            ("/tmp/.mount_x", None),
+            (
+                "/tmp/.mount_x/usr/bin/:/usr/bin:/bin",
+                Some("/usr/bin:/bin"),
+            ),
+            ("/tmp/.mount_xy/lib::/lib", Some("/tmp/.mount_xy/lib::/lib")),
+            ("Adwaita:dark", Some("Adwaita:dark")),
+            ("", Some("")),
+        ] {
+            assert_eq!(left(value), rest.map(OsString::from), "{value}");
+        }
+    }
 
     #[test]
     fn the_app_image_is_the_one_the_executable_is_in() {

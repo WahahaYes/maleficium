@@ -17,6 +17,8 @@ dunce = "1.0.5"
 mfw-structure = { path = "../mfw-structure" }
 # The file watcher (one notify thread per project).
 notify = "9"
+# A file or a link opens in the user's program for it.
+open = "5.4.4"
 # Whether two paths are one file or folder on disk.
 same-file = "1.0.6"
 schemars = "1.2.2"

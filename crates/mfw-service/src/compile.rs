@@ -202,7 +202,7 @@ pub struct JobInfo {
     pub main: Utf8UnixPathBuf,
     /// Who asked for it.
     pub actor: Actor,
-    /// What the prechecks found as it was asked for; an export has none.
+    /// What the prechecks found as it was last asked for; an export has none.
     pub prechecks: Vec<Finding>,
     pub progress: Progress,
     pub state: JobState,
@@ -347,6 +347,7 @@ impl Task {
 
 /// What was asked for: a job, as the registry and the worker that runs it
 /// share it.
+#[derive(Clone)]
 struct Job {
     id: String,
     slot: SlotKey,
@@ -356,7 +357,7 @@ struct Job {
     /// The main file it compiles or exports (root-relative).
     main: Utf8UnixPathBuf,
     actor: Actor,
-    /// What the start's prechecks found.
+    /// What the prechecks of the last start that asked for it found.
     prechecks: Vec<Finding>,
     /// Fired by cancel: the running engine or convert child is killed, and
     /// no later run spawns.
@@ -907,7 +908,8 @@ pub(crate) fn start_export(
 }
 
 /// Put `new` in its slot: join the job its root has queued there when that runs
-/// the same task of the same main (one of another is superseded), else queue
+/// the same task of the same main (one of another is superseded), which then has
+/// the findings of `new`, else queue
 /// `new` last behind the running one, else start it on a worker. Returns the job
 /// and whether it was joined. Fails, with the slot as it was, once the session
 /// shuts down or when no worker can start.
@@ -924,6 +926,12 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     let mut superseded = None;
     if let Some(job) = own {
         if job.task == new.task && job.main == new.main {
+            if job.prechecks != new.prechecks
+                && let Some(tracked) = reg.jobs.get_mut(&job.id)
+            {
+                Arc::make_mut(&mut tracked.job).prechecks = new.prechecks.clone();
+                reg.tell(&job.id, cx.bus());
+            }
             return Ok((job.id.clone(), true));
         }
         superseded = reg.stop(&job.id, "superseded", cx.bus());
@@ -1658,7 +1666,8 @@ mod tests {
     }
 
     /// A start's prechecks see what a client wrote right before it, which the
-    /// project's watcher has not told of yet.
+    /// project's watcher has not told of yet. A queued run has the findings of
+    /// the last start that joined it.
     #[test]
     fn prechecks_see_the_files_as_just_written() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1680,10 +1689,11 @@ mod tests {
         };
         call("fileStat", serde_json::json!({"rel": "main.tex"}));
         assert!(crate::session::is_watched(cx, id));
-        let missing = || match call("compileStart", serde_json::json!({})) {
-            Response::CompileStart(started) => started.prechecks.len(),
+        let start = || match call("compileStart", serde_json::json!({})) {
+            Response::CompileStart(started) => started,
             other => panic!("{other:?}"),
         };
+        let missing = || start().prechecks.len();
         assert_eq!(missing(), 1);
         let main = serde_json::json!({"mainRel": "main.tex"});
         call("packageAddInteractive", main);
@@ -1694,6 +1704,18 @@ mod tests {
         let save = serde_json::json!({"rel": "main.tex", "text": "x", "base": text});
         call("fileSave", save);
         assert_eq!(missing(), 0, "no longer asked for");
+
+        let lock = hold_lock(cx, id);
+        assert_eq!([missing(), missing()], [0, 0], "one runs, one waits");
+        let save = serde_json::json!({"rel": "main.tex", "text": text, "base": "x"});
+        call("fileSave", save);
+        let joined = start();
+        assert!(joined.joined && joined.prechecks.len() == 1, "{joined:?}");
+        let info = crate::session::info(cx);
+        let mut held = info.projects[0].compiles.iter();
+        let held = held.find(|c| c.id == joined.job).unwrap();
+        assert_eq!(held.prechecks, joined.prechecks);
+        drop(lock);
     }
 
     /// One slot per main: a start while a compile runs queues one run, which

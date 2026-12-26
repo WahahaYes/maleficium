@@ -23,7 +23,8 @@ use crate::window::Main;
 
 /// The scheme the Article tab's frame loads from. The window CSP's
 /// `frame-src` names it (`maleficium-article:`, and on Windows
-/// `http://maleficium-article.localhost`).
+/// `http://maleficium-article.localhost`), and `data:`, which is what the
+/// download of a listing is.
 pub const SCHEME: &str = "maleficium-article";
 
 /// The latest page per project id: `(token, html)`.

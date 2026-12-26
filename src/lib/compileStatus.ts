@@ -1,0 +1,91 @@
+// compileStatus.ts — what the status bar says: a compile's progress or result,
+// or whatever else was said last.
+
+import { compileLogText } from './compile';
+import type { JobInfo, Progress } from './generated/api';
+
+function phaseText(p: Progress): string | null {
+  switch (p.phase) {
+    case null:
+    case 'first-compile':
+      return null;
+    case 'format':
+      return 'format';
+    case 'tex':
+      return `TeX pass ${p.pass}` + (p.detail ? ` (${p.detail})` : '');
+    case 'bibliography':
+      return p.detail ?? 'bibtex';
+    case 'xdvipdfmx':
+      return 'PDF';
+    case 'writing':
+      return `writing ${p.detail ?? 'output'}`;
+  }
+}
+
+/**
+ * One short status-bar line for a running compile, most telling first (it
+ * truncates from the end), or null before any signal.
+ */
+export function progressLabel(p: Progress): string | null {
+  const parts: string[] = [];
+  if (p.firstCompile) parts.push('first compile');
+  const phase = phaseText(p);
+  if (phase) parts.push(phase);
+  if (p.fetched > 0) {
+    parts.push(`${p.fetched} downloaded` + (p.file ? ` (${p.file})` : ''));
+  }
+  return parts.length ? parts.join(' · ') : null;
+}
+
+export interface StatusLine {
+  phase: 'idle' | 'compiling' | 'success' | 'failure';
+  /** When the compile that runs began, in milliseconds since 1970. */
+  since: number | null;
+  message: string;
+  /** The pdf's path, beside the result that left it. */
+  title?: string;
+}
+
+/**
+ * The status line over the compile `job` of the document on view, last heard of
+ * at the moment `jobAt`. The newer of the compile and what was `said` has the
+ * message. That a compile runs shows beside either, its result beside its own
+ * message alone.
+ */
+export function statusLine({
+  starting,
+  job,
+  jobAt,
+  said,
+  saidAt,
+}: {
+  /** A compile was asked for that the session has not told of. */
+  starting: boolean;
+  job: JobInfo | undefined;
+  jobAt: number;
+  said: string;
+  saidAt: number;
+}): StatusLine {
+  const state = job?.state;
+  if (job && state && state.type !== 'ended') {
+    const now =
+      state.type === 'waiting'
+        ? 'waiting for another compile to end'
+        : (progressLabel(job.progress) ?? job.main);
+    return {
+      phase: 'compiling',
+      since: state.type === 'running' ? state.sinceMs : null,
+      message: jobAt > saidAt ? now : said,
+    };
+  }
+  if (starting) return { phase: 'compiling', since: null, message: said };
+  const outcome = state?.type === 'ended' ? state.outcome : null;
+  if (!job || jobAt <= saidAt || outcome?.kind !== 'compile')
+    return { phase: 'idle', since: null, message: said };
+  return {
+    phase: outcome.status === 'success' ? 'success' : 'failure',
+    since: null,
+    message: compileLogText(outcome, job.main),
+    title: outcome.pdfPath ?? undefined,
+  };
+}

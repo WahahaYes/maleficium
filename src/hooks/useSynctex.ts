@@ -8,7 +8,6 @@ import { useState } from 'react';
 import { useLatest } from './useLatest';
 import type { RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
-import type { CompilePhase } from './useCompile';
 import { errorText } from '../lib/errorText';
 import type { PreviewSource } from '../lib/preview-bus';
 import {
@@ -24,16 +23,17 @@ import { workspace } from '../lib/workspace';
 
 export interface UseSynctexDeps {
   pdfUrl: string | null;
-  /** The main file behind the shown pdf; null when it has no session root. */
+  /** The document on view; null when none is. */
   source: PreviewSource | null;
-  compilePhase: CompilePhase;
+  /** A compile of `source` runs. */
+  compiling: boolean;
   /** Switch the editor to a file. */
   select: (path: string) => Promise<void>;
   viewportRef: RefObject<EditorViewportHandle | null>;
 }
 
 export function useSynctex(deps: UseSynctexDeps) {
-  const { pdfUrl, source, compilePhase, select, viewportRef } = deps;
+  const { pdfUrl, source, compiling, select, viewportRef } = deps;
 
   const [currentLine, setCurrentLine] = useState(1);
   const currentLineRef = useLatest(currentLine);
@@ -61,7 +61,7 @@ export function useSynctex(deps: UseSynctexDeps) {
 
   async function handleForwardSync() {
     if (!pdfUrl) return;
-    if (!syncAvailable(pdfUrl, compilePhase === 'compiling')) {
+    if (!syncAvailable(pdfUrl, compiling)) {
       workspace.setStatus('SyncTeX is unavailable while compiling');
       return;
     }
@@ -80,7 +80,7 @@ export function useSynctex(deps: UseSynctexDeps) {
 
   async function handleInverseSync(page: number, x: number, y: number) {
     if (!pdfUrl) return;
-    if (!syncAvailable(pdfUrl, compilePhase === 'compiling')) {
+    if (!syncAvailable(pdfUrl, compiling)) {
       workspace.setStatus('SyncTeX is unavailable while compiling');
       return;
     }
@@ -116,7 +116,7 @@ export function useSynctex(deps: UseSynctexDeps) {
 
   /** Forward SyncTeX from an editor double-click on `line` of `file`. */
   const forwardSyncLine = (file: string, line: number) => {
-    if (!pdfUrl || !syncAvailable(pdfUrl, compilePhase === 'compiling')) return;
+    if (!pdfUrl || !syncAvailable(pdfUrl, compiling)) return;
     if (line !== currentLineRef.current) setCurrentLine(line);
     void forwardPage(file, line).then((target) => {
       if (!shouldTurnPage(target, pageNumberRef.current)) return;

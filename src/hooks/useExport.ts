@@ -19,7 +19,7 @@ import {
   type ExportOutcome,
   type JobStarted,
 } from '../lib/generated/api';
-import type { PreviewSource, SessionRoot } from '../lib/preview-bus';
+import type { PreviewSource } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
 import { baseName, joinPath, withExtension } from '../lib/paths';
 import { workspace } from '../lib/workspace';
@@ -88,7 +88,10 @@ async function writeTo<T>(
   return await write(true);
 }
 
-export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoot | null }) {
+export function useExport(deps: {
+  pdf: PreviewSource | null;
+  project: { rootId: string; path: string } | null;
+}) {
   const [bundleReport, setBundleReport] = useState<BundleReport | null>(null);
   const [run, setRun] = useState<ExportRun | null>(null);
 
@@ -108,12 +111,8 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     start: () => Promise<JobStarted>,
   ): Promise<ExportOutcome | null> {
     try {
-      return await exportJob(start, {
-        started: ({ job }) => setRun(startRun(label, job)),
-        progress: () => {},
-        // Cancel shows only once the job has started.
-        cancelAsked: () => false,
-      });
+      // Cancel shows only once the job has started.
+      return await exportJob(start, (job) => setRun(startRun(label, job)));
     } catch (err) {
       if (err instanceof Kept) return null;
       return { status: 'failed', message: errorText(err, 300), exported: null };

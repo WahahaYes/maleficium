@@ -12,9 +12,6 @@ export interface PreviewSource {
   mainRel: string;
 }
 
-/** A granted session root: the id commands take, and its desktop path. */
-export type SessionRoot = { rootId: string; path: string };
-
 /** The pdf on show. */
 export interface PreviewDoc {
   source: PreviewSource;

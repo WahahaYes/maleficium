@@ -28,9 +28,8 @@ export function useExternalChanges() {
       .stat(path)
       .catch(() => undefined);
     const gone = 'deleted on disk: ' + path;
-    const { active, status } = workspace.get();
-    if (stat === null && active?.path === path) workspace.setStatus(gone);
-    if (stat && status === gone) workspace.setStatus('ready');
+    if (stat === null && workspace.get().active?.path === path) workspace.setStatus(gone);
+    if (stat) workspace.unsay(gone);
     if (stat === null || !workspace.get().buffers.has(path)) return;
     let onDisk: string;
     try {

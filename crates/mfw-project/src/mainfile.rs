@@ -256,6 +256,7 @@ impl MainFile {
 mod tests {
     use super::MainSource::{Config, Magic, Scan, Single};
     use super::*;
+    use crate::Dirs;
     use crate::test_scratch::{self, project};
     use crate::unsaved;
 
@@ -294,7 +295,7 @@ mod tests {
     #[test]
     fn a_choice_wins_over_a_comment_and_a_comment_over_the_scan() {
         let rel = Utf8UnixPath::new;
-        let (p, root) = &project(
+        let (_, root) = &project(
             "mainfile-order",
             &[
                 ("main.tex", MAIN),
@@ -305,6 +306,9 @@ mod tests {
                 ("z.tex", "\\documentclass{book}\n"),
             ],
         );
+        // Other tests need the roots.json that this one takes away.
+        let dirs = Dirs::under(&test_scratch::dir("mainfile-order-dirs"));
+        let p = &Project::at(root.clone(), &dirs, &Default::default());
         let scanned = MainResolution {
             rel: Some("main.tex".into()),
             source: Scan,

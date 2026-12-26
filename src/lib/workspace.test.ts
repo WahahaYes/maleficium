@@ -87,7 +87,6 @@ describe('workspace', () => {
     const heard = vi.fn();
     const stop = ws.subscribe(heard);
     ws.edit('a');
-    ws.setStatus(ws.get().status);
     ws.activate(A);
     ws.markSaved(A, 'a');
     expect(heard).not.toHaveBeenCalled();

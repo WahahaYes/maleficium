@@ -3,7 +3,7 @@
 // where the pane is wide enough, else below it.
 //
 // The PDF tab is the SyncTeX bitmap view. The Article tab renders the last
-// compile's reader bundle in a sandboxed frame. Sync is
+// compile of the main file, whichever PDF shows, in a sandboxed frame. Sync is
 // forward-only: the caret's section posts its anchor into the frame and the
 // bytes scroll there; the article never reports back. While it is
 // open, the Article tab loads once for each new pdf. It also reloads by hand,
@@ -48,10 +48,12 @@ export interface ArticlePaneProps {
   src: string | null;
   loading: boolean;
   error: string | null;
-  /** The preview's stamp when a load last began, whatever came of it. */
+  /** The stamp when a load last began, whatever came of it. */
   triedStamp: string | null;
-  /** False with no compiled output to read. */
-  canLoad: boolean;
+  /** Which writing of the main file's pdf there is; null with none to read. */
+  stamp: string | null;
+  /** A compile of the main file runs: no load begins. */
+  compiling: boolean;
   onLoad: () => void;
   /** The caret section's anchor, scrolled to inside the article frame. */
   anchor: string | null;
@@ -60,8 +62,6 @@ export interface ArticlePaneProps {
 export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, 'onZoom'> {
   /** Each project starts with a fresh PDF view. */
   projectId: string | null;
-  /** True while a compile runs (article reload stays off). */
-  compiling?: boolean;
   article: ArticlePaneProps;
   /** Collapses the preview column. */
   onHide: () => void;
@@ -73,25 +73,14 @@ const NARROW = '@container (max-width: 250px)';
 const WIDE = '@container (min-width: 740px)';
 const TAB_SX = { minHeight: 36, py: 0.5, [NARROW]: { minWidth: 0, px: 0.5 } };
 
-export default function PreviewPane({
-  projectId,
-  compiling = false,
-  article,
-  onHide,
-  ...pdf
-}: PreviewPaneProps) {
+export default function PreviewPane({ projectId, article, onHide, ...pdf }: PreviewPaneProps) {
   const [tab, setTab] = useState<PreviewTab>('pdf');
   const [articleZoom, setArticleZoom] = useState(100);
   const [articleMode, setArticleMode] = useState<ArticleMode>(loadArticleMode);
   const appDark = useTheme().palette.mode === 'dark';
 
-  const { canLoad, triedStamp, loading, onLoad } = article;
-  const loads = shouldLoadArticle(
-    tab === 'article',
-    triedStamp,
-    canLoad ? pdf.stamp : null,
-    compiling || loading,
-  );
+  const { stamp, triedStamp, loading, compiling, onLoad } = article;
+  const loads = shouldLoadArticle(tab === 'article', triedStamp, stamp, compiling || loading);
   useEffect(() => {
     if (loads) onLoad();
   }, [loads, onLoad]);
@@ -149,7 +138,7 @@ export default function PreviewPane({
               title={compiling ? 'Unavailable while compiling' : 'Reload article'}
               startIcon={<RefreshIcon fontSize="small" />}
               onClick={article.onLoad}
-              disabled={compiling || article.loading || !article.canLoad}
+              disabled={compiling || loading || stamp === null}
             >
               Reload
             </Button>
@@ -223,7 +212,7 @@ export default function PreviewPane({
           src={article.src}
           loading={article.loading}
           error={article.error}
-          canLoad={article.canLoad}
+          canLoad={stamp !== null}
           compiling={compiling}
           zoomPercent={articleZoom}
           onLoad={article.onLoad}
