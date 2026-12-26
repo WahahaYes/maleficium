@@ -45,6 +45,22 @@ function focusEditor(view: EditorView) {
   view.focus();
 }
 
+/**
+ * `focusEditor` for an effect. An open dialog stops watching the focus while the
+ * effects of a render run, so this waits for them: then the dialog takes it back,
+ * and what had the focus in it gets it again.
+ */
+function focusEditorAfterEffects(view: EditorView) {
+  queueMicrotask(() => {
+    if (!view.dom.isConnected) return;
+    const before = document.activeElement;
+    focusEditor(view);
+    // Not view.hasFocus, which is false in a window behind another.
+    const taken = document.activeElement !== view.contentDOM;
+    if (taken && before instanceof HTMLElement) before.focus();
+  });
+}
+
 export interface EditorViewportProps {
   value: string;
   onChange: (v: string) => void;
@@ -283,7 +299,7 @@ function EditorViewport({
       const from = Math.min(ln.from + select.col, ln.to);
       const to = Math.min(from + select.len, view.state.doc.length);
       view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
-      focusEditor(view);
+      focusEditorAfterEffects(view);
     } catch {
       /* the document changed under the hit — ignore */
     }
@@ -299,7 +315,7 @@ function EditorViewport({
     try {
       const ln = view.state.doc.line(Math.min(line, view.state.doc.lines));
       view.dispatch({ selection: { anchor: ln.from }, scrollIntoView: true });
-      focusEditor(view);
+      focusEditorAfterEffects(view);
     } catch {
       /* line out of range — ignore */
     }

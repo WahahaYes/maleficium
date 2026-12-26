@@ -24,7 +24,7 @@ function inEditor(t: EventTarget | null): boolean {
 /** Whether the key event comes from inside a modal dialog, which owns the keyboard while it is up. */
 export function inModal(t: EventTarget | null): boolean {
   const el = t as { closest?: (selector: string) => unknown } | null;
-  return !!el?.closest?.('[role="dialog"][aria-modal="true"]');
+  return !!el?.closest?.('.MuiDialog-root');
 }
 
 /**
