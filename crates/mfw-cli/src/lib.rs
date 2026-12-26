@@ -49,6 +49,7 @@ options (before or after the mode):
        --engine <path>    run this engine binary
        --dumps <dir>      hand the engine these format dumps
        --tex <dir>        read the TeX files in <dir>, installed there when it is missing
+                          (a folder that is there needs its bundle's SHA256SUM file)
 ";
 
 /// One line per mode, then the options.
@@ -63,6 +64,7 @@ options (before or after the mode):
        --engine <path>    run this engine binary
        --dumps <dir>      hand the engine these format dumps
        --tex <dir>        read the TeX files in <dir>, installed there when it is missing
+                          (a folder that is there needs its bundle's SHA256SUM file)
 ";
 
 /// What a command line asks for.
