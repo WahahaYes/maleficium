@@ -33,13 +33,13 @@ export function useMainFile() {
     // A resolve for a root that is no longer open never touches the open
     // project's main file.
     if (r !== workspace.get().project?.root) return null;
-    if (turn !== newest.current) return res.mainFile;
+    if (turn !== newest.current) return res.main;
     const { source, candidates } = res;
     const k = known.current;
     if (opened?.endsWith('.tex')) k.magic = undefined;
     // A file that came does not change what Compile builds.
     const kept = [k.magic, k.own, k.shown].find((f) => f && candidates.includes(f));
-    const main = (source === 'scan' && kept) || res.mainFile;
+    const main = (source === 'scan' && kept) || res.main;
     k.shown = main ?? undefined;
     if (source === 'magic') k.magic = k.shown;
     else if (source === 'config' || !k.own) k.own = k.shown;
@@ -68,8 +68,8 @@ export function useMainFile() {
   async function chooseMain(path: string) {
     const { project } = workspace.get();
     if (!project) return;
-    await setMainFile(project.rootId, project.root, path);
-    workspace.setStatus('main file: ' + path);
+    const failure = await setMainFile(project.rootId, project.root, path);
+    workspace.setStatus(failure ?? 'main file: ' + path);
   }
 
   return {

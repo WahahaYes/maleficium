@@ -92,6 +92,17 @@ it('closing writes the unsaved text of every file, showing or not, and keeps one
   expect(left()).toEqual(['/p/d.tex']);
 
   open();
+  // Opened, or given another name, while the others are saved: both stay.
+  duringSave = () => {
+    duringSave = () => {};
+    workspace.openBuffer('/p/e.tex', 'on disk');
+    workspace.rename('/p/d.tex', '/p/f.tex');
+  };
+  await handleCloseOthers('/p/d.tex');
+  expect(left().sort()).toEqual(['/p/e.tex', '/p/f.tex']);
+  await handleCloseAll();
+
+  open();
   disk.clear();
   locked.add('b.tex');
   const failure = 'save failed: /p/b.tex (write failed)';
@@ -100,6 +111,8 @@ it('closing writes the unsaved text of every file, showing or not, and keeps one
   expect(left()).toContain('/p/b.tex');
   expect(workspace.get().buffers.get('/p/b.tex')).toMatchObject({ value: 'new b', dirty: true });
   locked.clear();
+  // Opened while the others are saved: that closes too.
+  duringSave = () => workspace.openBuffer('/p/e.tex', 'on disk');
   expect(await handleCloseAll()).toBe(null);
   expect(left()).toEqual([]);
   expect(Object.fromEntries(disk)).toEqual({

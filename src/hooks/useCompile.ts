@@ -195,9 +195,10 @@ export function useCompile(deps: UseCompileDeps) {
     // The session names a link by its target; the tree can compile the link.
     let mainRel = src?.mainRel;
     let r: CompileOutcome;
-    // The window can go to another project while the engine works.
+    // The window can go to another project while files are saved or the engine works.
     const left = () => src !== null && src.rootId !== workspace.get().project?.rootId;
     if (!src) r = refusedOutcome('compile target is outside the project: ' + target);
+    else if (left()) r = refusedOutcome('another project was opened');
     else {
       try {
         r = await compileJob(src.rootId, src.mainRel, {

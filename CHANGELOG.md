@@ -149,6 +149,10 @@
 - **A paper that drops its widgets and the package has none.** The widget list and the exports refused such a paper, asking for a recompile that did not help. A compile that fails keeps the widgets of the last good one.
 - **An exported page shows figures from the whole project.** A path with `..`, such as `\includegraphics{../figures/plot}` in a paper with a folder of its own, showed a placeholder; now only a path that leaves the project does.
 - **A compile still running at a project switch leaves the new project alone.** Its PDF, message and warnings showed in the project opened meanwhile, which was not compiled. The new project now compiles once that run ends, and until then shows no PDF or article of another project. **Compile this file** in its file tree waits for that run too, where it did nothing.
+- **The project you open last is the one that opens.** When two were opened in quick succession, the slower one could replace the other, or show its files in the other's tree. A figure that was showing also stayed on show in the next project, and a compile asked for just before the switch opened the old project again.
+- **A click in the PDF saves the file you leave.** When it led to another file, the one you were editing kept its unsaved text until you came back to it.
+- **Export Project as Zip includes unsaved text.** It left out what was not saved yet. Every open file is now saved first, and when one cannot be saved the export stops and names it.
+- **Choosing a main file says when it could not be recorded.** The choice had no effect, and nothing said so.
 - **A save refused because the file changed on disk asks what to keep.** It could fail with only a line in the log.
 - **A cancelled compile is reported as cancelled.** A cancelled or superseded run's outcome names `cancelled` as its failure.
 - **The app does not start without a usable data folder, and names it.** It crashed, on Windows without a word and on Linux without naming the folder; on macOS it opened and could not keep its state.

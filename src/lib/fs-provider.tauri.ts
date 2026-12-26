@@ -29,7 +29,6 @@ export const desktopFs: FsProvider = {
     return entries.map((e) => ({
       name: e.name,
       isDirectory: e.entryType === 'dir',
-      isFile: e.entryType === 'file',
     }));
   },
   rename: async (from, to) => {
@@ -40,7 +39,7 @@ export const desktopFs: FsProvider = {
   },
   stat: async (path): Promise<FileStat | null> => {
     const s = await request('fileStat', projectPath(path));
-    return s && { size: s.size, isDirectory: s.isDir, isFile: s.isFile };
+    return s && { size: s.size, isDirectory: s.isDir };
   },
 };
 

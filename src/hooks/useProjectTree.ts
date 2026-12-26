@@ -43,6 +43,14 @@ export interface UseProjectTreeDeps {
   syncOverlays: (afresh?: boolean) => Promise<void>;
 }
 
+interface OpenOptions {
+  /** Build the main file even without a usable cache. */
+  compile?: boolean;
+  /** The main file of a project just created. */
+  main?: string;
+  turn?: number;
+}
+
 /** Whether this window hears of changes to the open project's files. */
 function isWatched(watch: Watch | null): boolean {
   return watch?.state === 'watching' && hearsSession();
@@ -64,16 +72,20 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   const root = useWorkspace((s) => s.project?.root ?? null);
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
+  /** Show the files of `r`; false when they cannot be listed, or `r` is no longer open. */
   const listTree = useCallback(
     async (r: string): Promise<boolean> => {
+      const left = () => r !== workspace.get().project?.root;
       let t: TreeEntry[];
       try {
         t = await listDir1Level(r);
       } catch (e) {
+        if (left()) return false;
         setTree([]);
         workspace.setStatus(`could not list ${r}: ${errorText(e, 120)}`);
         return false;
       }
+      if (left()) return false;
       setTree(t);
       return true;
     },
@@ -114,9 +126,18 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   // Recents for File > Open Recent as state. Restored entries re-validate
   // via stat.
   const [recentProjects, setRecentProjects] = useState<string[]>(() => getRecentProjects());
+  /** The opens asked for so far, and the newest of them that was granted. */
+  const asked = useRef(0);
+  const newest = useRef(0);
+  /** Whether a project asked for after `turn` was granted: the open of that turn stops. */
+  const late = (turn: number) => turn < newest.current;
   /** Open project `r`: the previous project's files close, the main file
-   *  opens and compiles (with `compile: false`, only from a usable cache). */
-  async function openRoot(r: string, opts?: { compile?: boolean; main?: string }) {
+   *  opens and compiles (with `compile: false`, only from a usable cache).
+   *  `turn` is when it was asked for: now, unless something came before it. */
+  async function openRoot(
+    r: string,
+    { compile = true, main, turn = ++asked.current }: OpenOptions = {},
+  ) {
     // The backend grant comes first: validation fails closed on invalid
     // roots (empty/NUL/relative/missing/non-dir), and the grant binds the
     // root for the service. A failed grant leaves the current
@@ -124,14 +145,15 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     const grant = await openProjectRoot(r);
     if (!grant.ok || !grant.path || !grant.rootId) {
       const reason = (grant.error ?? 'grant failed').slice(0, 200);
-      workspace.setStatus('open refused: ' + reason);
+      if (!late(turn)) workspace.setStatus('open refused: ' + reason);
       return;
     }
+    newest.current = Math.max(newest.current, turn);
     // The previous project's files close first (unsaved text is saved);
     // one that cannot be saved stays open and the switch is called off.
-    const unsaved = await closeAll();
-    if (unsaved !== null) {
-      workspace.setStatus('open cancelled: ' + unsaved);
+    const unsaved = late(turn) ? null : await closeAll();
+    if (unsaved !== null || late(turn)) {
+      if (!late(turn)) workspace.setStatus('open cancelled: ' + unsaved);
       // Opening it dropped this window's unsaved text there, and it may be
       // the project that stays open.
       await closeProjectRoot(grant.rootId);
@@ -151,26 +173,39 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // Drop the previous root's main file now: resolveMain below is async,
     // and a compile fired mid-switch must never see the old root's target.
     clearMainFile();
-    // A freshly created project names its main file; record it under the
-    // backend's root id before resolving.
-    if (opts?.main) void setMainFile(grant.rootId, grant.path, opts.main);
     setRecentProjects(touchRecentProject(canon));
     trash.clear();
+    // A freshly created project names its main file; record it under the
+    // backend's root id before resolving.
+    const unrecorded = main ? await setMainFile(grant.rootId, canon, main) : null;
+    if (late(turn)) return;
+    /** Added to what the open or its compile said last, which would cover it. */
+    const sayUnrecorded = () => {
+      if (!unrecorded || late(turn)) return;
+      workspace.setStatus(`${workspace.get().status}; ${unrecorded}`);
+    };
     // A folder that cannot be listed has said so, and has no file to open.
-    if (!(await listTree(canon))) return;
+    if (!(await listTree(canon))) {
+      sayUnrecorded();
+      return;
+    }
     workspace.setStatus('opened ' + canon);
     const m = await resolveMain(canon, grant.rootId, null);
+    if (late(turn)) return;
     workspace.setStatus(
       m ? `opened ${canon} (main: ${m})` : `opened ${canon} (no main file found)`,
     );
     // Open the main file on project select. No main → no document open:
     // the editor shows its empty pane.
     if (m) await handleSelect(m);
+    if (late(turn)) return;
     // Compile on open, once the editor is populated, so the preview and
     // the article are current. `compile: false` (the first-launch tour)
     // builds only from a usable cache, never starting a cold build. Open
     // never fails because the compile did.
-    if (m) void warmCompile(m, { rootId: grant.rootId, path: canon }, opts?.compile !== false);
+    const project = { rootId: grant.rootId, path: canon };
+    const built = m ? warmCompile(m, project, compile) : Promise.resolve();
+    void built.then(sayUnrecorded);
   }
 
   async function open() {
@@ -183,23 +218,24 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   }
 
   /** Open the welcome tour (written into app data the first time); `compile` builds it. */
-  async function openWelcome(compile = true) {
+  async function openWelcome(compile = true, turn = ++asked.current) {
     try {
       const c = await welcomeProject();
-      await openRoot(c.root, { compile, main: c.main });
+      await openRoot(c.root, { compile, main: c.main, turn });
     } catch (e) {
-      workspace.setStatus('welcome project unavailable: ' + errorText(e));
+      if (!late(turn)) workspace.setStatus('welcome project unavailable: ' + errorText(e));
     }
   }
 
   // Restore-on-launch: the most recent project that still resolves, else
   // the welcome tour (opened without starting the engine download). Runs
-  // once, and does nothing once the user has opened a project; recents are
+  // once, and gives way to a project the user opened meanwhile; recents are
   // pruned only when every one fails validation.
   const restoredRef = useRef(false);
   useEffect(() => {
     if (restoredRef.current) return;
     restoredRef.current = true;
+    const turn = ++asked.current;
     void (async () => {
       const recents = getRecentProjects();
       const target = await launchTarget(recents, async (r) => {
@@ -208,16 +244,15 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         if (grant.rootId) await closeProjectRoot(grant.rootId);
         return grant.path;
       });
-      // A project the user opened while the recents were checked wins.
-      if (workspace.get().project) return;
+      if (late(turn)) return;
       if (target !== 'welcome') {
-        await openRoot(target.open);
+        await openRoot(target.open, { turn });
         return;
       }
       if (recents.length > 0) {
         setRecentProjects(pruneRecentProjects((kept) => !recents.includes(kept)));
       }
-      await openWelcome(false);
+      await openWelcome(false, turn);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

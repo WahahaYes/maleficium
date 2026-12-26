@@ -68,7 +68,12 @@ const withBuffers = (s: WorkspaceState, buffers: Map<string, BufferState>): Work
 
 /** The transitions, each `(state, …args) => state`. */
 export const transitions = {
-  setProject: (s: WorkspaceState, project: Project | null): WorkspaceState => ({ ...s, project }),
+  /** Open a project; nothing of another one stays on show. */
+  setProject: (s: WorkspaceState, project: Project | null): WorkspaceState => ({
+    ...s,
+    project,
+    active: project?.root === s.project?.root ? s.active : null,
+  }),
 
   /** Add the buffer if the path has none, apply the buffer cap, and show it. */
   openBuffer: (s: WorkspaceState, path: string, content: string): WorkspaceState => {
