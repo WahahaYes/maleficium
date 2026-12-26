@@ -6,9 +6,9 @@ rules:
     files: '^(src-tauri|crates)/.*\.rs$'
     message: a process spawned outside proc::run and proc::spawn_detached
     why: >-
-      proc::run (crates/mfw-project/src/proc.rs) is the one child runner: it streams output, holds a deadline from the spawn, kills the whole process tree on timeout or cancel, opens no console window on Windows, and runs the stale-install precheck. proc::spawn_detached beside it starts the one program that must outlive this process, the app. A Command spawned elsewhere loses all of that. Opening a file with the user's app (the open crate) is not a child we run, and the engine spawns none. Test code (tests/ folders, the fake engine, the cfg(test) helper in src-tauri/engine/src/session.rs) may spawn freely.
+      proc::run (crates/mfw-project/src/proc.rs) is the one child runner: it streams output, holds a deadline from the spawn, kills the whole process tree on timeout or cancel, opens no console window on Windows, and runs the stale-install precheck. proc::spawn_detached beside it starts what must outlive this process: the app, and the user's own program for a file or a link (proc::open_outside). A Command spawned elsewhere loses all of that. Both keep the paths of a mounted AppImage out of the child's environment. The engine spawns none. Test code (tests/ folders, the fake engine, the cfg(test) helper in src-tauri/engine/src/session.rs) may spawn freely.
     fix: >-
-      build a proc::ChildSpec and call proc::run with a deadline and a CancelToken, mapping its Ended; collect stdout lines in the on_line callback. Only for the app started on its own, call proc::spawn_detached.
+      build a proc::ChildSpec and call proc::run with a deadline and a CancelToken, mapping its Ended; collect stdout lines in the on_line callback. For the app started on its own call proc::spawn_detached, and for a file or a link proc::open_outside.
     examples:
       bad:
         - 'let out = std::process::Command::new("fc-list").output()'

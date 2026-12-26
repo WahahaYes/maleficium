@@ -4,7 +4,7 @@
 //! spawn ([`Identity`]). A program that is to outlive this process is not a
 //! child of it, and [`spawn_detached`] starts it.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -227,11 +227,46 @@ fn spawn(spec: &ChildSpec) -> Result<(Child, Tree), String> {
 
 fn command(spec: &ChildSpec) -> Command {
     let mut cmd = Command::new(&spec.program);
+    if let Some(image) = std::env::var_os("APPDIR") {
+        for (name, value) in std::env::vars_os() {
+            match outside(Path::new(&image), &value) {
+                Some(rest) if rest == value => &mut cmd,
+                Some(rest) => cmd.env(name, rest),
+                None => cmd.env_remove(name),
+            };
+        }
+    }
     cmd.args(&spec.args)
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&spec.cwd)
         .stdin(Stdio::null());
     cmd
+}
+
+/// `value`, a path or a list of them, without what lies in `image`, the folder
+/// an AppImage is mounted at: its libraries and modules break the programs of
+/// the system. `None` when nothing is left.
+fn outside(image: &Path, value: &OsStr) -> Option<OsString> {
+    let paths = || std::env::split_paths(value);
+    if !paths().any(|path| path.starts_with(image)) {
+        return Some(value.to_owned());
+    }
+    let rest = paths().filter(|path| !path.starts_with(image) && !path.as_os_str().is_empty());
+    let rest = std::env::join_paths(rest).ok()?;
+    (!rest.is_empty()).then_some(rest)
+}
+
+/// Opens `target`, a file or an address, in the user's program for it. The
+/// error does not name it.
+pub fn open_outside(target: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut xdg_open = ChildSpec::new("xdg-open", "/");
+        xdg_open.args = vec![target.into()];
+        spawn_detached(&xdg_open)
+    }
+    #[cfg(not(target_os = "linux"))]
+    open::that_detached(target).map_err(|e| e.kind().to_string())
 }
 
 /// Starts `spec` so that it outlives this process and whatever ends the tree
@@ -562,6 +597,25 @@ impl Identity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_child_gets_no_path_in_the_app_image() {
+        let left = |value: &str| outside(Path::new("/tmp/.mount_x"), OsStr::new(value));
+        for (value, rest) in [
+            ("/tmp/.mount_x/usr/lib/:/tmp/.mount_x//lib/:", None),
+            ("/tmp/.mount_x", None),
+            (
+                "/tmp/.mount_x/usr/bin/:/usr/bin:/bin",
+                Some("/usr/bin:/bin"),
+            ),
+            ("/tmp/.mount_xy/lib::/lib", Some("/tmp/.mount_xy/lib::/lib")),
+            ("Adwaita:dark", Some("Adwaita:dark")),
+            ("", Some("")),
+        ] {
+            assert_eq!(left(value), rest.map(OsString::from), "{value}");
+        }
+    }
 
     #[test]
     fn the_app_image_is_the_one_the_executable_is_in() {

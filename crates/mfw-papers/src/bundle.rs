@@ -22,7 +22,7 @@ mod reader;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
 use mfw_project::engine::EngineCfg;
-use mfw_project::proc::CancelToken;
+use mfw_project::proc::{self, CancelToken};
 use mfw_project::{Project, export, guard, outputs};
 
 use serde::{Deserialize, Serialize};
@@ -97,7 +97,7 @@ impl Export {
                 let r = scratch_export(p, engine, main_rel, PREVIEWS, cancel)?;
                 if *open {
                     let path = &r.0.path;
-                    open::that_detached(path)
+                    proc::open_outside(path)
                         .map_err(|e| format!("cannot open {path} in the browser: {e}"))?;
                 }
                 Ok(r)
