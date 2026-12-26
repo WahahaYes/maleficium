@@ -28,21 +28,16 @@ pub fn search(
 ) -> Result<SearchResult, String> {
     live::with(p, indexes, |l| {
         search::search(&l.index, q, main_rel.map(Utf8UnixPath::as_str), max)
-    })?
+    })
 }
 
 /// The best files for a finder query.
-pub fn find_files(
-    p: &Project,
-    indexes: &Indexes,
-    query: &str,
-    max: usize,
-) -> Result<Vec<FileMatch>, String> {
+pub fn find_files(p: &Project, indexes: &Indexes, query: &str, max: usize) -> Vec<FileMatch> {
     live::with(p, indexes, |l| search::find_files(&l.index, query, max))
 }
 
 /// Every macro the project defines, for rendering its math.
-pub fn macros(p: &Project, indexes: &Indexes) -> Result<Vec<ProjectMacro>, String> {
+pub fn macros(p: &Project, indexes: &Indexes) -> Vec<ProjectMacro> {
     live::with(p, indexes, |l| l.index.macro_list())
 }
 
@@ -65,7 +60,7 @@ pub fn definition(
             .unwrap_or("");
         Ok(definition::ref_at(line, at.col)
             .map(|r| definition::lookup(&l.index, &r, main_rel.map(Utf8UnixPath::as_str))))
-    })?
+    })
 }
 
 /// A 1-based line and UTF-16 column of a file: of `text`, its text as the
@@ -101,7 +96,7 @@ mod tests {
         let r = search(p, indexes, &q, main, MAX_HITS).unwrap();
         let files: Vec<&str> = r.files.iter().map(|f| f.rel.as_str()).collect();
         assert_eq!(files, ["main.tex", "ch/a.tex"]);
-        assert_eq!(find_files(p, indexes, "cha", 5).unwrap()[0].rel, "ch/a.tex");
+        assert_eq!(find_files(p, indexes, "cha", 5)[0].rel, "ch/a.tex");
         let at = |line, col, text: Option<&str>| {
             let at = Position {
                 rel: "main.tex".into(),
@@ -132,7 +127,7 @@ mod tests {
             std::fs::write(dir.join(format!("f{n:04}.tex")), body).unwrap();
         }
         live::set_watched(indexes, p.id, true);
-        live::with(p, indexes, |_| ()).unwrap();
+        live::with(p, indexes, |_| ());
         let q = Query {
             pattern: r"\\ref\{sec:\d+\}".into(),
             regex: true,
@@ -148,7 +143,7 @@ mod tests {
         assert_eq!(r.hits as usize + r.truncated as usize, 3000);
         assert!(ms < 3_000, "regex search {ms} ms over the 3 s cap");
         let t = Instant::now();
-        let f = find_files(p, indexes, "f29", MAX_FILE_MATCHES).unwrap();
+        let f = find_files(p, indexes, "f29", MAX_FILE_MATCHES);
         println!(
             "search budget: finder over 3000 files in {} ms",
             t.elapsed().as_millis()

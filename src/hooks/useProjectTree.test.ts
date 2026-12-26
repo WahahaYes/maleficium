@@ -83,7 +83,7 @@ beforeEach(() => {
       case 'fileRead':
         return { op, result: id };
       case 'outputInfo':
-        return { op, result: { fresh: false } };
+        return { op, result: { stamp: null } };
       case 'templateCreate':
         return { op, result: { root: `/${id}`, main: `${id}.tex` } };
       case 'syncInverse':

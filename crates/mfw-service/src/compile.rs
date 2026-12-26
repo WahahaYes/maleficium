@@ -11,8 +11,9 @@ use serde::Serialize;
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -32,18 +33,17 @@ use mfw_project::proc::CancelToken;
 use mfw_project::structure::{self, Diagnostics};
 use mfw_project::{Project, RootId};
 
-/// One compile timeout for every caller: a job and the CLI export both
-/// give the engine this long before killing it.
-pub(crate) const COMPILE_TIMEOUT_SECS: u64 = 120;
-
 /// The longest a [`poll`] waits for a running job to finish.
 pub(crate) const MAX_POLL_WAIT_MS: u64 = 60_000;
+
+/// How many finished jobs a slot keeps: another client's later runs leave the
+/// earlier ones to those who still poll them.
+const FINISHED_KEPT: usize = 8;
 
 /// How a compile job resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum JobStatus {
-    Running,
     Success,
     Failed,
     TimedOut,
@@ -66,7 +66,6 @@ pub enum CompileFailure {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CompileOutcome {
-    /// Never [`JobStatus::Running`].
     pub status: JobStatus,
     /// Why there is no pdf; `None` on success.
     pub failure: Option<CompileFailure>,
@@ -111,7 +110,6 @@ impl CompileOutcome {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportOutcome {
-    /// Never [`JobStatus::Running`].
     pub status: JobStatus,
     /// Why nothing was exported; empty on success.
     pub message: String,
@@ -235,7 +233,7 @@ pub struct JobStarted {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum SlotKey {
     Compile(RootId, Utf8UnixPathBuf),
-    Export(RootId, std::path::PathBuf),
+    Export(RootId, PathBuf),
 }
 
 impl SlotKey {
@@ -249,14 +247,14 @@ impl SlotKey {
 /// What a job runs.
 #[derive(Clone, PartialEq)]
 enum Task {
-    Compile { out: MainOutputs, timeout_secs: u64 },
+    Compile(MainOutputs),
     Export(Export),
 }
 
 impl Task {
     fn kind(&self) -> JobKind {
         match self {
-            Task::Compile { .. } => JobKind::Compile,
+            Task::Compile(_) => JobKind::Compile,
             Task::Export(Export::Bundle(_)) => JobKind::Bundle,
             Task::Export(Export::Preview { .. }) => JobKind::Preview,
         }
@@ -266,7 +264,7 @@ impl Task {
     fn log_kind(&self, id: &str, main: &Utf8UnixPath, prechecks: &[Finding]) -> LogKind {
         let (job, main) = (Some(id.to_owned()), Some(main.to_owned()));
         match self {
-            Task::Compile { .. } => {
+            Task::Compile(_) => {
                 let prechecks = prechecks.to_vec();
                 let what = CompileWhat::Started { prechecks };
                 LogKind::Compile { job, main, what }
@@ -287,7 +285,7 @@ impl Task {
             _ => CompileFailure::Cancelled,
         };
         match self {
-            Task::Compile { .. } => JobOutcome::Compile(CompileOutcome::ended(
+            Task::Compile(_) => JobOutcome::Compile(CompileOutcome::ended(
                 status,
                 Some(failure),
                 format!("compile {why}"),
@@ -390,33 +388,37 @@ impl Job {
     }
 }
 
-/// One slot's jobs: the running one, the one queued behind it,
-/// and the last finished one (the only finished job kept). A compile slot
-/// keeps when the pdf its last compile that ran left was written, and whether
-/// that compile succeeded.
+/// One slot's jobs: the running one, the one queued behind it, and the last
+/// [`FINISHED_KEPT`] that finished, oldest first.
 #[derive(Default)]
 struct Slot {
     running: Option<String>,
     queued: Option<String>,
-    last: Option<String>,
-    left: Option<(SystemTime, bool)>,
+    finished: VecDeque<String>,
 }
 
 #[derive(Default)]
 struct Registry {
     jobs: HashMap<String, Job>,
     slots: HashMap<SlotKey, Slot>,
+    /// By a main file's canonical path, when the pdf that its last compile that
+    /// ran left was written, and whether that compile succeeded.
+    left: HashMap<PathBuf, (SystemTime, bool)>,
+    /// By the same path, how the last compile to finish ended.
+    last: HashMap<PathBuf, CompileOutcome>,
 }
 
 impl Registry {
     /// Settle `id` with `outcome`, published on `bus`: it leaves its slot's
-    /// running or queued place and becomes the slot's last job, dropping
-    /// the one before.
+    /// running or queued place and becomes the slot's last job.
     fn finish(&mut self, id: &str, outcome: JobOutcome, bus: &Bus) {
         let Some(job) = self.jobs.get_mut(id) else {
             return;
         };
         bus.publish(&job.event(id, JobUpdate::Done(outcome.clone())));
+        if let (Task::Compile(out), JobOutcome::Compile(ended)) = (&job.task, &outcome) {
+            self.last.insert(out.main(), ended.clone());
+        }
         job.outcome = Some(outcome);
         let Some(slot) = self.slots.get_mut(&job.slot) else {
             return;
@@ -426,7 +428,10 @@ impl Registry {
                 *place = None;
             }
         }
-        if let Some(old) = slot.last.replace(id.to_string()) {
+        slot.finished.push_back(id.to_string());
+        if slot.finished.len() > FINISHED_KEPT
+            && let Some(old) = slot.finished.pop_front()
+        {
             self.jobs.remove(&old);
         }
     }
@@ -524,11 +529,7 @@ fn settle(out: &MainOutputs, c: &engine::Compiled) {
 
 /// The outcome of the engine's run, before diagnostics: the pdf on success,
 /// otherwise why there is none.
-fn outcome_of(
-    out: &MainOutputs,
-    compiled: Result<&engine::Compiled, String>,
-    timeout_secs: u64,
-) -> CompileOutcome {
+fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) -> CompileOutcome {
     let c = match compiled {
         Ok(c) => c,
         Err(message) => return CompileOutcome::failed(CompileFailure::SpawnFailed, message),
@@ -541,7 +542,10 @@ fn outcome_of(
         Ending::Failed => (Some(CompileFailure::EngineError), failure_text(c)),
         Ending::TimedOut => (
             Some(CompileFailure::EngineError),
-            format!("compile timed out after {timeout_secs}s (engine produced no exit — killed)"),
+            format!(
+                "compile timed out after {}s (engine produced no exit — killed)",
+                engine::TIMEOUT.as_secs()
+            ),
         ),
         Ending::Cancelled => (
             Some(CompileFailure::Cancelled),
@@ -586,7 +590,6 @@ fn run_engine(
     cx: &Service,
     out: &MainOutputs,
     cancel: &CancelToken,
-    timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<engine::Compiled, String> {
     cx.engine().require_exe()?;
@@ -595,7 +598,7 @@ fn run_engine(
         outputs::clear(&sidecar);
     }
     let backdated = backdate(&sidecar);
-    let compiled = engine::compile(out, cx.dirs(), cx.engine(), cancel, timeout_secs, on_line)?;
+    let compiled = engine::compile(out, cx.dirs(), cx.engine(), cancel, on_line)?;
     // A good run that wrote no sidecar: the document does not load the
     // package, so the paper has no widgets.
     let untouched = std::fs::metadata(&sidecar).and_then(|m| m.modified()).ok() == backdated;
@@ -613,17 +616,16 @@ fn sequence(
     main_rel: &Utf8UnixPath,
     out: &MainOutputs,
     cancel: &CancelToken,
-    timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> CompileOutcome {
-    let mut compiled = run_engine(cx, out, cancel, timeout_secs, on_line);
+    let mut compiled = run_engine(cx, out, cancel, on_line);
     if cancel.is_cancelled() {
         compiled = Ok(cancelled_compile());
     }
     if let Ok(c) = &compiled {
         settle(out, c);
     }
-    let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone), timeout_secs);
+    let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone));
     match diagnostics(cx, root_id, main_rel, usize::MAX) {
         Ok(d) => outcome.diagnostics = d.diagnostics,
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
@@ -699,10 +701,9 @@ fn of_widgets(
 impl Service {
     /// Fire the exit token (conversions outside jobs stop), cancel every
     /// unfinished job and give the workers a second to kill their children:
-    /// the process exit hook calls this. Only jobs are waited for: an in-app
-    /// article or document-structure conversion whose thread has not yet seen
-    /// the token when the process exits leaves its converter, in its own
-    /// process group, running until the converter's timeout.
+    /// the process exit hook calls this. Only jobs are waited for: the converter
+    /// of an in-app article or a document structure whose thread has not yet
+    /// seen the token ends with this process.
     pub fn shutdown(&self) {
         self.exit_token().cancel();
         let jobs = self.jobs();
@@ -750,13 +751,13 @@ fn joinable(cx: &Service, root_id: RootId, main: &Utf8UnixPath, started_at: Syst
     };
     let floor = started_at - Duration::from_secs(2);
     started_at > last_change
-        && structure::graph_rels(p, cx.indexes(), main).is_ok_and(|rels| {
-            rels.iter().all(|rel| {
+        && structure::graph_rels(p, cx.indexes(), main)
+            .iter()
+            .all(|rel| {
                 std::fs::metadata(p.root().join(rel))
                     .and_then(|m| m.modified())
                     .map_or(true, |t| t < floor)
             })
-        })
 }
 
 /// Start compiling `rel` of `root_id` on behalf of `actor`: joins the
@@ -768,7 +769,6 @@ pub(crate) fn start(
     cx: &Service,
     root_id: RootId,
     rel: &Utf8UnixPath,
-    timeout_secs: u64,
     actor: Actor,
 ) -> Result<JobStarted, String> {
     if cx.stale().is_some() {
@@ -791,8 +791,13 @@ pub(crate) fn start(
     let fresh = running
         .filter(|(t, _)| joinable(cx, root_id, &main, *t))
         .map(|(_, id)| id);
-    let task = Task::Compile { out, timeout_secs };
-    let new = Job::new(key, task, main.clone(), actor, prechecks.clone());
+    let new = Job::new(
+        key,
+        Task::Compile(out),
+        main.clone(),
+        actor,
+        prechecks.clone(),
+    );
     let (job, joined) = enqueue(cx, fresh, new)?;
     Ok(JobStarted {
         job,
@@ -860,7 +865,7 @@ fn enqueue(cx: &Service, fresh: Option<String>, new: Job) -> Result<(String, boo
         superseded = reg.stop(&q, "superseded", cx.bus());
         cx.jobs().settled.notify_all();
     }
-    let Registry { jobs, slots } = &mut *reg;
+    let Registry { jobs, slots, .. } = &mut *reg;
     let slot = slots.entry(key.clone()).or_default();
     let id = cx.jobs().next_id();
     if slot.running.is_some() {
@@ -892,20 +897,12 @@ fn run_task(
         cancel, task, main, ..
     } = run;
     match task {
-        Task::Compile { out, timeout_secs } => JobOutcome::Compile(locked(
-            cx,
-            root_id,
-            main,
-            out,
-            cancel,
-            *timeout_secs,
-            on_line,
-        )),
+        Task::Compile(out) => JobOutcome::Compile(locked(cx, root_id, main, out, cancel, on_line)),
         Task::Export(export) => {
             let r = cx.project(root_id).and_then(|p| {
                 let main = &structure::main_of(&p, main)?;
                 let (mut b, written) = export.run(&p, cx.engine(), main, cancel)?;
-                if outdated(cx, root_id, main, written) {
+                if outdated(cx, &p, main, written) {
                     let kind = BundleWarningKind::EarlierCompile;
                     let message = format!("the compiled PDF behind this page is older than the last compile of {main}: the text is from the source as it is now, and the rest may not match it");
                     b.warnings.insert(0, BundleWarning { kind, message });
@@ -961,7 +958,7 @@ fn work(cx: &Service, key: &SlotKey, first: Run) {
     }
 }
 
-/// The compile sequence under the outputs flock of `(root, main)`. Waiting
+/// The compile sequence under the outputs flock of the main file. Waiting
 /// for it is cancellable.
 fn locked(
     cx: &Service,
@@ -969,7 +966,6 @@ fn locked(
     main: &Utf8UnixPath,
     out: &MainOutputs,
     cancel: &CancelToken,
-    timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> CompileOutcome {
     let wait = &mut || {
@@ -983,21 +979,19 @@ fn locked(
         Ok(None) => return CompileOutcome::cancelled(),
         Err(e) => return CompileOutcome::failed(CompileFailure::SpawnFailed, e),
     };
-    let outcome = sequence(cx, root_id, main, out, cancel, timeout_secs, on_line);
+    let outcome = sequence(cx, root_id, main, out, cancel, on_line);
     let pdf = out.outdir.join(&out.pdf_name);
-    let left = std::fs::metadata(&pdf).and_then(|m| m.modified());
-    let key = SlotKey::Compile(root_id, main.to_owned());
-    if let Ok(left) = left
-        && let Some(slot) = cx.jobs().reg().slots.get_mut(&key)
-    {
-        slot.left = Some((left, outcome.status == JobStatus::Success));
+    if let Ok(written) = std::fs::metadata(&pdf).and_then(|m| m.modified()) {
+        let left = (written, outcome.status == JobStatus::Success);
+        cx.jobs().reg().left.insert(out.main(), left);
     }
-    crate::session::output_changed(cx, root_id, main, out);
+    crate::session::output_changed(cx, out);
     outcome
 }
 
 /// Remove the outputs of `main_rel`, which go with those of every main file in
-/// its folder, and tell the clients of each one compiled here. How many files went.
+/// its folder, and tell the clients of each one whose pdf a compile here left.
+/// How many files went.
 pub(crate) fn clean(
     cx: &Service,
     root_id: RootId,
@@ -1005,24 +999,14 @@ pub(crate) fn clean(
 ) -> Result<usize, String> {
     let p = &cx.project(root_id)?;
     let main = structure::main_of(p, main_rel)?;
-    let dir = outputs::outputs_of(p, &main)?.dir;
+    let out = outputs::outputs_of(p, &main)?;
     let removed = outputs::clean_outputs(p, &main)?;
-    let mut mains: BTreeSet<_> = cx
-        .jobs()
-        .reg()
-        .slots
-        .keys()
-        .filter_map(|key| match key {
-            SlotKey::Compile(root, m) if *root == root_id => Some(m.clone()),
-            _ => None,
-        })
-        .filter(|m| m.parent() == main.parent())
-        .collect();
-    mains.insert(main);
+    let mut mains = BTreeSet::from([out.main()]);
+    let beside = |m: &&PathBuf| m.parent() == Some(&out.dir);
+    mains.extend(cx.jobs().reg().left.keys().filter(beside).cloned());
     for main in mains {
-        let file = dir.join(main.file_name().unwrap_or_default());
-        let out = outputs::main_outputs(cx.dirs().cache(), &file)?;
-        crate::session::output_changed(cx, root_id, &main, &out);
+        let out = outputs::main_outputs(cx.dirs().cache(), &main)?;
+        crate::session::output_changed(cx, &out);
     }
     Ok(removed)
 }
@@ -1053,35 +1037,22 @@ pub(crate) fn poll(
     }
 }
 
-/// How this session's last compile of `main_rel` ended; `None` before one has.
-pub(crate) fn last_outcome(
-    cx: &Service,
-    root_id: RootId,
-    main_rel: &Utf8UnixPath,
-) -> Result<Option<CompileOutcome>, String> {
-    let main = structure::main_of(&cx.project(root_id)?, main_rel)?;
-    let reg = cx.jobs().reg();
-    let slot = reg.slots.get(&SlotKey::Compile(root_id, main));
-    let last = slot.and_then(|s| reg.jobs.get(s.last.as_ref()?));
-    Ok(match last.and_then(|j| j.outcome.as_ref()) {
-        Some(JobOutcome::Compile(o)) => Some(o.clone()),
-        _ => None,
-    })
-}
-
 /// Whether the pdf an export read, last written at `written`, is older than
-/// this session's last compile of `main` (canonical) that ran: that compile
-/// left a newer one, or left this one and did not succeed.
+/// this session's last compile of `main` (canonical) that ran, from whichever
+/// project: that compile left a newer one, or left this one and did not succeed.
 pub(crate) fn outdated(
     cx: &Service,
-    root_id: RootId,
+    p: &Project,
     main: &Utf8UnixPath,
     written: Option<SystemTime>,
 ) -> bool {
-    let reg = cx.jobs().reg();
-    let slot = reg.slots.get(&SlotKey::Compile(root_id, main.to_owned()));
-    slot.and_then(|s| s.left)
-        .zip(written)
+    let left = cx
+        .jobs()
+        .reg()
+        .left
+        .get(&p.root().join(main.as_str()))
+        .copied();
+    left.zip(written)
         .is_some_and(|((left, succeeded), written)| {
             written < left || (written == left && !succeeded)
         })
@@ -1113,7 +1084,6 @@ const MAX_DIAGNOSTICS: usize = 100;
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LastCompile {
-    /// Never [`JobStatus::Running`].
     pub status: JobStatus,
     /// Why it left no pdf; `None` on success.
     pub failure: Option<CompileFailure>,
@@ -1127,12 +1097,10 @@ pub struct LastCompile {
 pub struct OutputInfo {
     /// `None` when no compile has left a pdf.
     pub stamp: Option<OutputStamp>,
-    /// Whether a previous compile left a pdf.
-    pub fresh: bool,
     /// The pdf's absolute path, when there is one.
     pub pdf_path: Option<String>,
     pub diagnostics: Diagnostics,
-    /// How this session's last compile ended.
+    /// How this session's last compile ended, from whichever project.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last: Option<LastCompile>,
@@ -1154,15 +1122,15 @@ pub(crate) fn output_info(
     let o = outputs::outputs_of(p, main_rel)?;
     let stamp = outputs::output_stamp(&o)?;
     let pdf = o.outdir.join(&o.pdf_name);
+    let last = cx.jobs().reg().last.get(&o.main()).cloned();
     Ok(OutputInfo {
-        fresh: stamp.is_some(),
         pdf_path: stamp
             .is_some()
             .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
             .transpose()?,
         stamp,
         diagnostics: diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
-        last: last_outcome(cx, root_id, main_rel)?.map(|o| LastCompile {
+        last: last.map(|o| LastCompile {
             status: o.status,
             failure: o.failure,
             message: o.message,
@@ -1182,11 +1150,9 @@ mod tests {
     use mfw_papers::bundle::{BundleDest, BundleProfile};
 
     impl JobRecord {
-        /// The outcome's status, or [`JobStatus::Running`].
-        fn status(&self) -> JobStatus {
-            self.outcome
-                .as_ref()
-                .map_or(JobStatus::Running, JobOutcome::status)
+        /// The outcome's status; none while it runs.
+        fn status(&self) -> Option<JobStatus> {
+            self.outcome.as_ref().map(JobOutcome::status)
         }
 
         /// The finished compile's outcome.
@@ -1220,10 +1186,10 @@ mod tests {
         let dir = crate::testing::folder("job");
         let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
         let unknown = "0".repeat(32).parse().unwrap();
-        assert!(start(cx, unknown, Utf8UnixPath::new("main.tex"), 5, Actor::User).is_err());
+        assert!(start(cx, unknown, Utf8UnixPath::new("main.tex"), Actor::User).is_err());
         for bad in mfw_project::test_scratch::escapes() {
             assert!(
-                start(cx, id, Utf8UnixPath::new(bad), 5, Actor::User).is_err(),
+                start(cx, id, Utf8UnixPath::new(bad), Actor::User).is_err(),
                 "{bad}"
             );
         }
@@ -1249,23 +1215,23 @@ mod tests {
     #[test]
     fn an_outcome_carries_the_pdf_path_or_says_why_there_is_none() {
         let o = outputs_at(std::path::Path::new("/tmp/paper"));
-        let r = outcome_of(&o, Ok(&compiled(Ending::Success)), 120);
+        let r = outcome_of(&o, Ok(&compiled(Ending::Success)));
         let pdf = std::path::Path::new("/tmp/paper")
             .join("out")
             .join("main.pdf");
         assert_eq!(r.pdf_path, Some(pdf.to_string_lossy().into_owned()));
         assert!(r.failure.is_none() && r.message.is_empty());
-        let r = outcome_of(&o, Ok(&compiled(Ending::TimedOut)), 120);
+        let r = outcome_of(&o, Ok(&compiled(Ending::TimedOut)));
         assert!(r.pdf_path.is_none());
         assert_eq!(r.failure, Some(CompileFailure::EngineError));
-        assert!(r.message.contains("120s"));
-        let r = outcome_of(&o, Ok(&compiled(Ending::Cancelled)), 120);
+        assert!(r.message.contains("after 120s"));
+        let r = outcome_of(&o, Ok(&compiled(Ending::Cancelled)));
         assert_eq!(
             (r.status, r.failure),
             (JobStatus::Cancelled, Some(CompileFailure::Cancelled))
         );
         assert_eq!(r.message, "compile cancelled");
-        let r = outcome_of(&o, Err(String::from("no engine")), 120);
+        let r = outcome_of(&o, Err(String::from("no engine")));
         assert_eq!(r.failure, Some(CompileFailure::SpawnFailed));
         assert_eq!(r.message, "no engine");
     }
@@ -1290,7 +1256,7 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "closing", r#"{"compile": []}"#);
         cx.shutdown();
-        let refused = start(cx, id, Utf8UnixPath::new("main.tex"), 5, Actor::User);
+        let refused = start(cx, id, Utf8UnixPath::new("main.tex"), Actor::User);
         assert_eq!(refused.unwrap_err(), "Maleficium is closing");
     }
 
@@ -1313,20 +1279,13 @@ mod tests {
     }
 
     /// Starts a compile of `main.tex` of `id`.
-    fn run(cx: &Service, id: RootId, timeout_secs: u64) -> JobStarted {
-        start(
-            cx,
-            id,
-            Utf8UnixPath::new("main.tex"),
-            timeout_secs,
-            Actor::User,
-        )
-        .unwrap()
+    fn run(cx: &Service, id: RootId) -> JobStarted {
+        start(cx, id, Utf8UnixPath::new("main.tex"), Actor::User).unwrap()
     }
 
     /// Compiles `main.tex` of `id` to the end.
     fn compile(cx: &Service, id: RootId) -> JobRecord {
-        poll(cx, &run(cx, id, 60).job, 30_000, 50).unwrap()
+        poll(cx, &run(cx, id).job, 30_000, 50).unwrap()
     }
 
     /// A project of one main file whose engine runs play `script`.
@@ -1437,11 +1396,11 @@ mod tests {
             r#"{"compile": [{"out": "a"}, {"out": "b"}, {"out": "c"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF-1"}}]}"#,
         );
         let none = output_info(cx, id, main, Some(5)).unwrap();
-        assert!(!none.fresh && !none.diagnostics.compiled && none.last.is_none());
+        assert!(!none.diagnostics.compiled && none.last.is_none());
         assert_eq!((none.stamp, none.pdf_path, none.log), (None, None, None));
         let compiled = compile(cx, id).compiled();
         let info = output_info(cx, id, main, Some(2)).unwrap();
-        assert!(info.fresh && info.diagnostics.compiled);
+        assert!(info.diagnostics.compiled);
         assert_eq!(info.last.unwrap().status, JobStatus::Success);
         assert_eq!(info.stamp.unwrap().bytes, 6);
         assert_eq!(info.log.as_deref(), Some("b\nc"));
@@ -1454,24 +1413,23 @@ mod tests {
     #[test]
     fn engine_lines_reach_the_job_and_subscribers_while_it_runs() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let events = cx.attach(ClientKind::Window, "window").subscribe();
+        let window = cx.attach(ClientKind::Window, "window");
+        let events = window.subscribe();
         let id = scripted(
             cx,
             "stream",
             r#"{"compile": [{"out": "first"}, {"err": "second"}, {"sleep_ms": 1500}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#,
         );
-        let job = run(cx, id, 60).job;
+        let job = run(cx, id).job;
         let live = poll_until(cx, &job, |r| {
             // Two pipes, so in either order.
             ["first", "second"]
                 .iter()
                 .all(|&l| r.lines.iter().any(|have| have == l))
         });
-        assert_eq!(live.status(), JobStatus::Running, "{live:?}");
+        assert_eq!(live.status(), None, "{live:?}");
         let rec = poll_until(cx, &job, |_| false).compiled();
         assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
-        let last = last_outcome(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
-        assert_eq!(last.as_ref(), Some(&rec), "the last run's outcome is kept");
         let heard: Vec<JobUpdate> = events
             .try_iter()
             .filter(|event| matches!(event, SessionEvent::Job { .. }))
@@ -1532,29 +1490,12 @@ mod tests {
         }
     }
 
-    /// The deadline runs from the spawn: an engine that hangs with its
-    /// output open still times out.
-    #[test]
-    fn an_engine_hanging_with_its_output_open_times_out() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        let id = scripted(cx, "hang", HANG);
-        let t0 = std::time::Instant::now();
-        let job = run(cx, id, 1).job;
-        let rec = poll_until(cx, &job, |_| false);
-        assert_eq!(rec.status(), JobStatus::TimedOut, "{rec:?}");
-        assert!(
-            t0.elapsed() < std::time::Duration::from_secs(5),
-            "{:?}",
-            t0.elapsed()
-        );
-    }
-
     #[test]
     fn a_cancel_mid_run_kills_the_engine() {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "cancel", HANG);
         let t0 = std::time::Instant::now();
-        let job = run(cx, id, 60).job;
+        let job = run(cx, id).job;
         poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "started"));
         cancel(cx, &job).unwrap();
         let rec = poll_until(cx, &job, |_| false).compiled();
@@ -1642,8 +1583,8 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch());
         let (id, root) = settled(cx, "join");
         let lock = hold_lock(cx, id);
-        let e = run(cx, id, 60);
-        let f = run(cx, id, 60);
+        let e = run(cx, id);
+        let f = run(cx, id);
         assert!(!f.joined && f.job != e.job, "no watcher: {f:?}");
         drop(lock);
         assert_eq!(compile_status(cx, &f.job), JobStatus::Success);
@@ -1679,9 +1620,9 @@ mod tests {
         assert!(!a.joined, "{a:?}");
         assert!(b.joined && b.job == a.job, "nothing changed: {b:?}");
         std::fs::write(root.join("main.tex"), "y").unwrap();
-        let c = run(cx, id, 60);
+        let c = run(cx, id);
         assert!(!c.joined && c.job != a.job, "edited since a started: {c:?}");
-        let d = run(cx, id, 60);
+        let d = run(cx, id);
         assert!(
             d.joined && d.job == c.job,
             "the queued run takes later starts: {d:?}"
@@ -1689,13 +1630,21 @@ mod tests {
         drop(lock);
         assert_eq!(compile_status(cx, &c.job), JobStatus::Success);
         assert_eq!(runs(&root, "compile"), 4, "e, f, a, then the queued c");
+        // Whoever started a may ask how it ended after later compiles, but not
+        // after ever so many.
+        for _ in 2..FINISHED_KEPT {
+            compile(cx, id);
+        }
+        assert_eq!(compile_status(cx, &a.job), JobStatus::Success);
+        compile(cx, id);
+        assert!(poll(cx, &a.job, 0, 0).is_err());
 
         let (cancelled, _) = settled(cx, "join-cancelled");
         crate::session::hold(cx, &cx.project(cancelled).unwrap(), clients[0].id(), true);
         let lock = hold_lock(cx, cancelled);
-        let g = run(cx, cancelled, 60);
+        let g = run(cx, cancelled);
         cancel(cx, &g.job).unwrap();
-        let h = run(cx, cancelled, 60);
+        let h = run(cx, cancelled);
         assert!(!h.joined && h.job != g.job, "g was cancelled: {h:?}");
         drop(lock);
         assert_eq!(compile_status(cx, &h.job), JobStatus::Success);
@@ -1712,15 +1661,15 @@ mod tests {
         );
         let root = cx.roots().get(id).unwrap();
         other.roots().open(&root.to_string_lossy()).unwrap();
-        let first = run(cx, id, 60).job;
+        let first = run(cx, id).job;
         poll_until(cx, &first, |r| r.lines.iter().any(|l| l == "started"));
-        let second = run(other, id, 60).job;
+        let second = run(other, id).job;
         let waiting = poll_until(other, &second, |r| {
             r.lines
                 .iter()
                 .any(|l| l.starts_with("waiting for another compile"))
         });
-        assert_eq!(waiting.status(), JobStatus::Running, "{waiting:?}");
+        assert_eq!(waiting.status(), None, "{waiting:?}");
         assert_eq!(
             runs(&root, "compile"),
             1,
@@ -1733,7 +1682,10 @@ mod tests {
 
     /// How `job` ended, waiting for it.
     fn compile_status(cx: &Service, job: &str) -> JobStatus {
-        poll(cx, job, 30_000, 50).unwrap().status()
+        poll(cx, job, 30_000, 50)
+            .unwrap()
+            .status()
+            .expect("it ended")
     }
 
     /// Bundle and preview exports run as jobs in one slot per destination: a
@@ -1775,7 +1727,8 @@ mod tests {
             Some(JobOutcome::Export(o)) => o,
             other => panic!("not a finished export: {other:?}"),
         };
-        let events = cx.attach(ClientKind::Window, "window").subscribe();
+        let window = cx.attach(ClientKind::Window, "window");
+        let events = window.subscribe();
         let done = exported(&start(bundle()).job);
         assert_eq!(done.status, JobStatus::Success, "{done:?}");
         // Its outcome reaches subscribers under the main it exports.
@@ -1852,19 +1805,19 @@ mod tests {
         let fails = r#"{"compile": [{"exit": 1}]}"#;
         let line = |job: &str, start: &str| {
             let rec = poll_until(cx, job, |r| r.lines.iter().any(|l| l.starts_with(start)));
-            assert_eq!(rec.status(), JobStatus::Running, "{start}: {rec:?}");
+            assert_eq!(rec.status(), None, "{start}: {rec:?}");
         };
         expect(false, "no compile yet");
         play(good, 0);
-        assert_eq!(compile(cx, id).status(), JobStatus::Success);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Success));
         expect(false, "succeeded");
         play(fails, 0);
-        assert_eq!(compile(cx, id).status(), JobStatus::Failed);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Failed));
         expect(true, "failed");
         std::fs::write(&pdf, "%PDF other%%EOF").unwrap();
         expect(false, "another process compiled after the failure");
         play(HANG, 0);
-        let job = run(cx, id, 60).job;
+        let job = run(cx, id).job;
         line(&job, "started");
         cancel(cx, &job).unwrap();
         assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
@@ -1882,7 +1835,7 @@ mod tests {
             ("write", "%PDF next%%EOF"),
         ] {
             play(&writes(step), 0);
-            let job = run(cx, id, 60).job;
+            let job = run(cx, id).job;
             line(&job, "started");
             let refused = || export_pdf().is_err_and(|e| e.contains("main.tex is not whole"));
             let partial = step == "write_partial";
@@ -1901,10 +1854,10 @@ mod tests {
             }
         }
         play(good, 0);
-        assert_eq!(compile(cx, id).status(), JobStatus::Success);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Success));
         // One cancelled while another process's compile holds the lock never ran.
         let lock = hold_lock(cx, id);
-        let job = run(cx, id, 60).job;
+        let job = run(cx, id).job;
         line(&job, "waiting for another compile");
         cancel(cx, &job).unwrap();
         assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
@@ -1919,9 +1872,9 @@ mod tests {
         while runs(&root, "convert") == before && t0.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(compile(cx, id).status(), JobStatus::Success);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Success));
         std::fs::rename(root.join("main.tex"), root.join("renamed.tex")).unwrap();
-        assert_eq!(poll(cx, &slow, 0, 0).unwrap().status(), JobStatus::Running);
+        assert_eq!(poll(cx, &slow, 0, 0).unwrap().status(), None);
         assert!(warned(&slow).is_some(), "compiled during the conversion");
         std::fs::rename(root.join("renamed.tex"), root.join("main.tex")).unwrap();
 
@@ -1982,9 +1935,11 @@ mod tests {
         let superseded = exported(&queued.job);
         assert_eq!(superseded.status, JobStatus::Cancelled);
         assert_eq!(superseded.message, "export superseded");
-        // The slot keeps only its last finished job: `other`, as there is no
-        // other.tex.
         cancel(cx, &running.job).unwrap();
-        assert_eq!(exported(&other.job).status, JobStatus::Failed);
+        assert_eq!(
+            exported(&other.job).status,
+            JobStatus::Failed,
+            "no other.tex"
+        );
     }
 }

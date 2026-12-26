@@ -77,7 +77,7 @@ Agents write text with their own file tools.
 
 ### The app and its agents
 
-An agent works in the session of the app on the same data folder. When no app is open, its first message starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then says `mode: window`. The engine and the cache are the app's: `--engine`, `--dumps` and `--cache-dir` count only for an app that the agent starts, or in a private session.
+An agent works in the session of the app on the same data folder. When no app is open, its first message starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then gives no `reason`. The engine and the cache are the app's: `--engine`, `--dumps` and `--cache-dir` count only for an app that the agent starts, or in a private session.
 
 The app runs without a window while an agent is connected. Starting Maleficium opens the window in the same session, with the agents' running compiles and their log. Closing the window saves the open files, and your agents and their compiles go on.
 
@@ -85,7 +85,7 @@ The app ends 10 seconds after the window is closed and the last agent has left. 
 
 After an update, an app without a window ends in the same way once its running jobs are done, and the agent's next message starts the new version. Until then it takes no new compile. An app with a window offers you a restart instead.
 
-Where the app cannot be started, the agent has a private session in its own process. `info` then says `mode: private`, and `reason` says why:
+Where the app cannot be started, the agent has a private session in its own process. The `reason` in `info` then says why:
 
 - There is no display, as on a server or in CI. On Linux, set `DISPLAY` and `WAYLAND_DISPLAY` empty to have none.
 - The system does not let the app outlive the agent's program.
@@ -102,7 +102,7 @@ An agent can open any folder your account can read. File, search and replace cal
 - **In an open project:** `replace` `apply` writes the changes it previewed, in the files the preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. Undoing a replace puts the old text back over later edits too, and what it writes over is in the file's **File History**. `add_interactive_package` adds one file and never replaces one.
 - **Where the agent says, another project included:** `scaffold` `create` makes a folder, and is refused when that folder already holds something. `export_write` can write anywhere outside the project it exports, and replaces a file or an earlier export only when the agent passes `overwrite`. A file it writes is named `.pdf`, `.zip` or `.html`, by what it holds, and it never writes over the compiled PDF. Its `preview` writes to the app's own folder and can open your browser.
 - **Where the paper says:** a compile writes the files the paper names.
-- **Not offered:** saving and renaming files, the revision history, the app's settings, and changing the text you have not saved. In the app's session `structure`, `search` and a replace's `preview` read that text in place of the file's, a compile and `file` `read` do not, and a replace is refused in a file that has some.
+- **Not offered:** saving and renaming files, the revision history, the app's settings, and changing the text you have not saved. In the app's session `structure`, `search` and a replace's `preview` read that text in place of the file's when the agent opened the same folder as you, a compile and `file` `read` do not, and a replace is refused in a file that has some.
 
 Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `paper`, `replace` and `export_write` are marked destructive, `paper` because of the files a compile may write. `paper` and `export_write` are marked as reaching the network: a compile may download TeX packages, and a `preview` shown in the browser runs widgets that may load from any site.
 

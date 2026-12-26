@@ -12,8 +12,6 @@ export type Rel = string;
 
 export type RootId = string;
 
-export type SessionMode = "window" | "private";
-
 export type Watch = { "state": "watching" } | { "state": "unavailable", reason: string, };
 
 export type ProjectInfo = { rootId: RootId, path: string, main: string | null, watch: Watch, };
@@ -32,9 +30,10 @@ export type ClientInfo = { id: number, kind: ClientKind,
  */
 name: string, };
 
-export type SessionInfo = { pid: number, mode: SessionMode, 
+export type SessionInfo = { pid: number, 
 /**
- * Why the session is private.
+ * Why the session is private, one process's own that nothing else can
+ * join. `None` in the app's.
  */
 reason: string | null, version: string, dataDir: string, projects: Array<SessionProject>, clients: Array<ClientInfo>, 
 /**
@@ -65,15 +64,11 @@ export type OutputInfo = {
  */
 stamp: OutputStamp | null, 
 /**
- * Whether a previous compile left a pdf.
- */
-fresh: boolean, 
-/**
  * The pdf's absolute path, when there is one.
  */
 pdfPath: string | null, diagnostics: Diagnostics, 
 /**
- * How this session's last compile ended.
+ * How this session's last compile ended, from whichever project.
  */
 last?: LastCompile, 
 /**
@@ -81,11 +76,7 @@ last?: LastCompile,
  */
 log?: string, };
 
-export type LastCompile = { 
-/**
- * Never [`JobStatus::Running`].
- */
-status: JobStatus, 
+export type LastCompile = { status: JobStatus, 
 /**
  * Why it left no pdf; `None` on success.
  */
@@ -260,7 +251,7 @@ prechecks: Array<Finding>,
  */
 unsaved: Array<string>, };
 
-export type JobStatus = "running" | "success" | "failed" | "timed-out" | "cancelled";
+export type JobStatus = "success" | "failed" | "timed-out" | "cancelled";
 
 export type Progress = { 
 /**
@@ -280,11 +271,7 @@ fetched: number,
  */
 fetchFailed: number, };
 
-export type CompileOutcome = { 
-/**
- * Never [`JobStatus::Running`].
- */
-status: JobStatus, 
+export type CompileOutcome = { status: JobStatus, 
 /**
  * Why there is no pdf; `None` on success.
  */
@@ -307,11 +294,7 @@ diagnostics: Array<Diagnostic>,
  */
 pdfPath: string | null, };
 
-export type ExportOutcome = { 
-/**
- * Never [`JobStatus::Running`].
- */
-status: JobStatus, 
+export type ExportOutcome = { status: JobStatus, 
 /**
  * Why nothing was exported; empty on success.
  */
@@ -329,7 +312,7 @@ export type JobRecord = {
  */
 lines: Array<string>, progress: Progress, outcome: JobOutcome | null, };
 
-export type SessionEvent = { "event": "projectOpened", root: RootId, path: string, } | { "event": "projectClosed", root: RootId, } | { "event": "mainChanged", root: RootId, main: string, } | { "event": "filesChanged", root: RootId, changes: Array<WatchEvent>, origin: Origin, } | { "event": "outputChanged", root: RootId, main: string, stamp: OutputStamp | null, } | { "event": "updated", path: string, } | { "event": "job", job: string, kind: JobKind, root: string, main: string, actor: Actor, update: JobUpdate, } | { "event": "log" } & LogEntry;
+export type SessionEvent = { "event": "projectClosed", root: RootId, } | { "event": "mainChanged", root: RootId, main: string, } | { "event": "filesChanged", root: RootId, changes: Array<WatchEvent>, origin: Origin, } | { "event": "outputChanged", root: RootId, main: string, stamp: OutputStamp | null, } | { "event": "updated", path: string, } | { "event": "job", job: string, kind: JobKind, root: string, main: string, actor: Actor, update: JobUpdate, } | { "event": "log" } & LogEntry;
 
 export type Origin = "external" | { "client": number };
 

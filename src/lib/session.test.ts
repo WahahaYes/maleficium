@@ -47,10 +47,7 @@ it('keeps each changed file until the window has looked', () => {
 });
 
 it('holds the projects with the main file chosen', () => {
-  const chosen = after(
-    { event: 'projectOpened', root, path: '/p' },
-    { event: 'mainChanged', root, main: 'main.tex' },
-  );
+  const chosen = after({ event: 'mainChanged', root, main: 'main.tex' });
   expect(chosen.get(root)!.main).toBe('main.tex');
   expect(reduceSession(chosen, { event: 'projectClosed', root }).size).toBe(0);
 });

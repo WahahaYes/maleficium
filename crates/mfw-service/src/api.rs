@@ -1,6 +1,6 @@
-//! One typed operation contract, which the desktop's Tauri commands serve. A
-//! small `macro_rules!` list names each
-//! operation once; it generates the `Request` and `Response` enums,
+//! One typed operation contract, which every client calls: the window, agents
+//! and the command line. A small `macro_rules!` list names each operation once;
+//! it generates the `Request` and `Response` enums,
 //! `RequestKind` and [`Attached::call`]. Per operation, hand-written: its params
 //! struct and its thin handler into the domain modules.
 //!
@@ -547,13 +547,7 @@ fn session_info(cx: &Service, _p: SessionInfoParams) -> Result<SessionInfo, Stri
 
 fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
     let main = mainfile::given_or_resolved(&cx.project(p.root_id)?, p.main_rel.map(Into::into))?;
-    crate::compile::start(
-        cx,
-        p.root_id,
-        &main,
-        crate::compile::COMPILE_TIMEOUT_SECS,
-        actor,
-    )
+    crate::compile::start(cx, p.root_id, &main, actor)
 }
 
 /// Blocks up to `wait_ms` for a running job: adapters call it off their
@@ -582,7 +576,7 @@ fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<Exported, String> {
     let project = &cx.project(p.root_id)?;
     let main = structure::main_of(project, &p.main_rel)?;
     let (mut exported, written) = export::pdf(project, &main, &p.dest, p.overwrite)?;
-    exported.warning = outdated(cx, p.root_id, &main, written)
+    exported.warning = outdated(cx, project, &main, written)
         .then(|| format!("this PDF is older than the last compile of {main}"));
     Ok(exported)
 }
@@ -698,7 +692,7 @@ fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, 
 }
 
 fn macros(cx: &Service, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
-    search::macros(&cx.project(p.root_id)?, cx.indexes())
+    Ok(search::macros(&cx.project(p.root_id)?, cx.indexes()))
 }
 
 fn search_text(cx: &Service, p: SearchTextParams) -> Result<SearchResult, String> {
@@ -712,12 +706,12 @@ fn search_text(cx: &Service, p: SearchTextParams) -> Result<SearchResult, String
 }
 
 fn search_files(cx: &Service, p: SearchFilesParams) -> Result<Vec<FileMatch>, String> {
-    search::find_files(
+    Ok(search::find_files(
         &cx.project(p.root_id)?,
         cx.indexes(),
         &p.name,
         p.max.unwrap_or(search::MAX_FILE_MATCHES),
-    )
+    ))
 }
 
 fn fuzzy_rank(_cx: &Service, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> {
@@ -748,13 +742,15 @@ fn replace_apply(
     p: ReplaceApplyParams,
     client: u64,
 ) -> Result<ReplaceApplied, String> {
+    let project = &cx.project(p.root_id)?;
     replace::apply(
-        &cx.project(p.root_id)?,
+        project,
         cx.indexes(),
         &cx.owns().by(client),
         cx.plans(),
         &p.token,
         &paths(p.keep_open),
+        &crate::session::unsaved(cx, project),
     )
 }
 
@@ -875,7 +871,6 @@ pub fn typescript() -> String {
     let mut decls = vec![
         fs::Rel::decl(&cfg),
         RootId::decl(&cfg),
-        crate::session::SessionMode::decl(&cfg),
         crate::session::Watch::decl(&cfg),
         ProjectInfo::decl(&cfg),
         crate::session::SessionProject::decl(&cfg),
