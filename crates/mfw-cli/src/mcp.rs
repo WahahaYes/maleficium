@@ -126,7 +126,7 @@ const GROUPS: &[Group] = &[
             action(
                 "delete",
                 RequestKind::FileTrash,
-                "moves the file `rel` to the trash and returns a `token`. It is refused unless `confirm` repeats `rel`. A folder is refused.",
+                "moves the file `rel` to the trash and returns a `token`. It is refused unless `confirm` repeats `rel`, and while the file has unsaved text in the user's editor. A folder is refused.",
             ),
             action(
                 "undo",
