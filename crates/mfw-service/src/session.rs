@@ -136,12 +136,12 @@ pub(crate) fn opened(cx: &Service, p: &Project) -> Project {
 }
 
 /// Why a watcher ended.
-const MOVED: &str = "the project folder was moved or replaced";
+const ENDED: &str = "the project folder was moved or replaced, or its watcher failed";
 
 fn watch_of(watching: Option<&Result<Arc<Watching>, String>>) -> Watch {
     let reason = match watching {
         Some(Ok(w)) if !w.ended() => return Watch::Watching,
-        Some(Ok(_)) => MOVED,
+        Some(Ok(_)) => ENDED,
         Some(Err(reason)) => reason,
         None => "no watcher has started yet",
     };
@@ -205,7 +205,7 @@ fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<Watch
         return;
     }
     if watching.is_some_and(|w| w.is_ok_and(|w| w.ended())) {
-        return unwatched(cx, root, MOVED);
+        return unwatched(cx, root, ENDED);
     }
     let mut lost = unsaved(cx, &p);
     lost.retain(|rel| changes.iter().any(|c| c.rel == *rel));

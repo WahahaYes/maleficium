@@ -1344,7 +1344,7 @@ mod tests {
         std::fs::write(dir.join("c.tex"), "x").unwrap();
         assert!(!crate::session::is_watched(cx, open.root_id));
         until(
-            "warn app watchUnavailable: Changes on disk are not noticed: the project folder was moved or replaced",
+            "warn app watchUnavailable: Changes on disk are not noticed: the project folder was moved or replaced, or its watcher failed",
         );
     }
 

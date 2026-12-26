@@ -286,7 +286,8 @@ pub fn start(
 }
 
 impl Watching {
-    /// Whether the folder it watched went away, so that it hears nothing more.
+    /// Whether it hears nothing more: the folder it watched went away, or its
+    /// thread failed.
     pub fn ended(&self) -> bool {
         self.alive.strong_count() == 0
     }
