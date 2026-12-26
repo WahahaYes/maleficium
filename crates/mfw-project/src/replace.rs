@@ -123,7 +123,6 @@ pub fn apply(
         history::check_keepable(f.file.rel.as_str(), f.after.len())
             .map_err(|e| format!("nothing replaced, the new text of {e}"))?;
     }
-    // The index can lag behind the disk, and holds an unsaved buffer's text.
     let written = held.files.iter();
     let written = written.filter(|f| !keep_open.contains(&f.file.rel));
     let targets: Vec<&Planned> = written.collect();
@@ -133,6 +132,7 @@ pub fn apply(
     let abs = abs.collect::<Result<Vec<_>, _>>()?;
     // Each write refuses this again. Here nothing is written yet.
     unsaved::spare(p, own.client, &abs).map_err(|e| format!("nothing replaced, {e}"))?;
+    // The index can lag behind the disk, and holds an unsaved buffer's text.
     let mut stale = Vec::new();
     for (f, abs) in targets.iter().zip(&abs) {
         let mut disk = Vec::new();
