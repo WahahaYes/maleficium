@@ -232,8 +232,8 @@ impl Service {
         &self.log().bus
     }
     /// The open projects, each with all that the session holds of it. Locked to
-    /// look one up or change it, and for nothing slower: never while an index,
-    /// the unsaved texts or the log is locked, nor the other way round, and never
+    /// look one up or change it, and for nothing slower: never while a main file, an
+    /// index, the unsaved texts or the log is locked, nor the other way round, and never
     /// while a watcher is waited for, whose thread locks it too. Only the bus is
     /// locked under it.
     pub(crate) fn projects(&self) -> MutexGuard<'_, HashMap<RootId, session::Open>> {

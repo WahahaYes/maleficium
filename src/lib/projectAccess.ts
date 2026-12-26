@@ -1,5 +1,5 @@
 import { bindProjectRoot } from './fs-provider';
-import type { Watch } from './generated/api';
+import type { MainResolution, Watch } from './generated/api';
 import { request } from './service.tauri';
 
 /**
@@ -16,6 +16,7 @@ export type OpenResult = {
   ok: boolean;
   path: string | null;
   rootId: string | null;
+  main: MainResolution | null;
   watch: Watch | null;
   error: string | null;
 };
@@ -24,9 +25,9 @@ export async function openProjectRoot(root: string): Promise<OpenResult> {
   try {
     const p = await request('projectOpen', { path: root });
     bindProjectRoot(p.rootId, p.path);
-    return { ok: true, path: p.path, rootId: p.rootId, watch: p.watch, error: null };
+    return { ok: true, ...p, error: null };
   } catch (e) {
-    return { ok: false, path: null, rootId: null, watch: null, error: String(e) };
+    return { ok: false, path: null, rootId: null, main: null, watch: null, error: String(e) };
   }
 }
 

@@ -8,20 +8,20 @@ import { errorText } from '../lib/errorText';
 import { createFile, renamePath } from '../lib/files';
 import { moveToTrash, undoTrash } from '../lib/trash';
 import { outputsClean } from '../lib/compile';
-import { sourceFor } from '../lib/preview-bus';
+import type { PreviewSource } from '../lib/preview-bus';
 import { changeFiles, inTurn, onceSaved } from '../lib/saveOpen';
 import type { FileHistory } from '../lib/file-history';
 import { workspace } from '../lib/workspace';
 
 export interface UseFileOpsDeps {
-  mainFile: string | null;
+  mainDoc: PreviewSource | null;
   trash: FileHistory;
   reloadTree: (r: string) => Promise<unknown>;
   handleSelect: (path: string) => Promise<void>;
 }
 
 export function useFileOps(deps: UseFileOpsDeps) {
-  const { mainFile, trash, reloadTree, handleSelect } = deps;
+  const { mainDoc, trash, reloadTree, handleSelect } = deps;
 
   async function handleCreate(dirPath: string, name: string) {
     try {
@@ -73,19 +73,15 @@ export function useFileOps(deps: UseFileOpsDeps) {
   }
 
   async function handleClean() {
-    const { project: open, active } = workspace.get();
-    const target = mainFile ?? active?.path ?? null;
-    const project = open ? [{ rootId: open.rootId, path: open.root }] : [];
-    const src = target ? sourceFor(target, project) : null;
-    if (!src) {
-      workspace.setStatus('Clean: nothing to clean (no project file)');
+    if (!mainDoc) {
+      workspace.setStatus('Clean: nothing to clean (no main file)');
       return;
     }
     // The backend owns the outdir: Clean names the main file, never a path.
-    const r = await outputsClean(src.rootId, src.mainRel);
+    const r = await outputsClean(mainDoc.rootId, mainDoc.mainRel);
     if (r.ok) {
       workspace.setStatus(
-        r.removed > 0 ? `Cleaned ${src.mainRel} (${r.removed} files)` : 'Clean: already clean',
+        r.removed > 0 ? `Cleaned ${mainDoc.mainRel} (${r.removed} files)` : 'Clean: already clean',
       );
       const root = workspace.get().project?.root;
       if (root) await reloadTree(root);

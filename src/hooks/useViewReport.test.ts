@@ -15,7 +15,7 @@ it('tells how the preview took a pdf once, however often it opens it', () => {
   reportPreview(source, '1');
   const told = vi.mocked(invoke).mock.calls.map(([, args]) => args);
   const report = (preview: object) => ({
-    req: { op: 'viewReport', params: { rootId: 'r1', rel: null, preview } },
+    req: { op: 'viewReport', params: { rootId: 'r1', rel: null, opened: false, preview } },
   });
   const opened = report({ type: 'ok', main: 'main.tex', stamp: '1' });
   expect(told).toEqual([

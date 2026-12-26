@@ -231,16 +231,27 @@ impl Live {
     }
 }
 
-/// Run `f` on the project's index, current as of now: built on first use, and
-/// stat-walked first unless a watcher keeps it current, with the unsaved texts
-/// laid over it.
-pub fn with<T>(p: &Project, f: impl FnOnce(&Live) -> T) -> T {
+/// The index with the unsaved texts laid over it, walked first when `is_old` says
+/// so, or when it was never built. Every read of an index goes through here.
+fn read(p: &Project, is_old: impl FnOnce(&Live) -> bool) -> MutexGuard<'_, Live> {
     let mut l = lock(&p.live);
-    if !l.built || l.watcher.strong_count() == 0 {
+    if !l.built || is_old(&l) {
         l.walk(&p.root);
     }
     l.lay_unsaved(p);
-    f(&l)
+    l
+}
+
+/// Run `f` on the project's index, current as of now: stat-walked first unless a
+/// watcher keeps it current.
+pub fn with<T>(p: &Project, f: impl FnOnce(&Live) -> T) -> T {
+    f(&read(p, |l| l.watcher.strong_count() == 0))
+}
+
+/// Run `f` on the project's index with no walk: it has what the session wrote and
+/// what a watcher told.
+pub(crate) fn held<T>(p: &Project, f: impl FnOnce(&Live) -> T) -> T {
+    f(&read(p, |_| false))
 }
 
 /// The text of `rel` as indexed, and the file's view.
@@ -265,7 +276,7 @@ pub(crate) fn watched_by(p: &Project, alive: &Arc<()>) {
 }
 
 /// Have the next read walk the root: changes to it were missed, or not told yet.
-pub(crate) fn walk_again(p: &Project) {
+pub fn walk_again(p: &Project) {
     lock(&p.live).built = false;
 }
 

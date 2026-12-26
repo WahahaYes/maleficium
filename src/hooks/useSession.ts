@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { errorText } from '../lib/errorText';
-import type { LogEntry, SessionEvent } from '../lib/generated/api';
+import type { LogEntry, MainResolution, SessionEvent } from '../lib/generated/api';
 import { addEntries, LOG_HELD } from '../lib/logView';
 import { request, subscribe } from '../lib/service.tauri';
 import { reduceSession, type SessionState } from '../lib/session';
@@ -55,8 +55,11 @@ function listen() {
         workspace.setStatus('could not read the log: ' + errorText(e)),
       );
       request('sessionInfo', {}).then(
-        (info) => info.updated && takeUpdated(),
-        (e: unknown) => workspace.setStatus('could not look for an update: ' + errorText(e)),
+        (info) => {
+          for (const p of info.projects) heardMain(p.rootId, p.main);
+          if (info.updated) takeUpdated();
+        },
+        (e: unknown) => workspace.setStatus('could not read the session: ' + errorText(e)),
       );
     },
     (e: unknown) => {
@@ -95,6 +98,16 @@ export function useUpdated(): boolean {
 /** Whether the session's events reach this window, as far as it knows. */
 export function hearsSession() {
   return listening;
+}
+
+/** An answer of the session said which main file `root` has. */
+export function heardMain(root: string, main: MainResolution) {
+  take({ event: 'mainChanged', root, main });
+}
+
+/** The main file of `root` as last heard, root-relative. */
+export function mainOf(root: string): string | null {
+  return state.get(root)?.main?.rel ?? null;
 }
 
 /** The changed files of `root` were looked at. */

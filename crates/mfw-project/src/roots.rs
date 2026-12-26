@@ -110,9 +110,9 @@ pub(crate) fn remember(p: &Project, main: Option<&Utf8UnixPath>) -> Result<(), S
     dirs::write_whole(&file(&p.dirs), &json).map_err(|e| format!("roots.json is unwritable: {e}"))
 }
 
-/// The main file chosen for the project.
-pub(crate) fn chosen_main(p: &Project) -> Option<Utf8UnixPathBuf> {
-    load(&p.dirs).ok()?.remove(&p.id)?.main
+/// The main file chosen for the project, unless `roots.json` cannot be read.
+pub(crate) fn chosen_main(p: &Project) -> Result<Option<Utf8UnixPathBuf>, String> {
+    Ok(load(&p.dirs)?.remove(&p.id).and_then(|r| r.main))
 }
 
 /// The folder remembered as `id`, if it still has that id.
@@ -127,7 +127,7 @@ pub(crate) fn remembered(id: RootId, dirs: &Dirs) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mainfile::{main_rel, set_association};
+    use crate::mainfile::set_association;
     use crate::test_scratch::{dir, project};
 
     /// Dirs no other test uses.
@@ -174,7 +174,7 @@ mod tests {
         open();
         let later = &Project::reopen(id, dirs, &Default::default()).unwrap();
         assert_eq!(later.root(), root);
-        assert_eq!(main_rel(later).unwrap(), main);
+        assert_eq!(chosen_main(later).unwrap().unwrap(), main);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(
             Project::reopen(id, dirs, &Default::default()).is_err(),

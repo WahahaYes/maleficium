@@ -74,7 +74,7 @@ function harness(over: Partial<UseFileOpsDeps> = {}) {
   const state = { selected: [] as string[], reloads: 0 };
   const trash = new FileHistory();
   const deps = (): UseFileOpsDeps => ({
-    mainFile: '/p/main.tex',
+    mainDoc: { rootId: 'p1', rootPath: '/p', mainRel: 'main.tex' },
     trash,
     reloadTree: async () => {
       state.reloads++;
@@ -125,7 +125,7 @@ describe('useFileOps delete → undo', () => {
       token: 'fig.tex__fig.tex__7',
     });
     expect(workspace.get().buffers.has('/p/fig.tex')).toBe(false);
-    expect(workspace.get().active).toEqual({ path: '/p/main.tex', kind: 'text' });
+    expect(workspace.get().active).toMatchObject({ path: '/p/main.tex', kind: 'text' });
 
     await ops().handleUndo();
 
@@ -313,12 +313,12 @@ describe('useFileOps clean', () => {
     expect(said()).toBe('Clean: already clean');
   });
 
-  it('refuses a target outside every root without calling the backend', async () => {
+  it('cleans nothing without a main file, whatever shows', async () => {
     vi.mocked(invoke).mockClear();
-    const { ops } = harness({ mainFile: '/elsewhere/main.tex' });
+    const { ops } = harness({ mainDoc: null });
     await ops().handleClean();
     expect(invoke).not.toHaveBeenCalled();
-    expect(said()).toBe('Clean: nothing to clean (no project file)');
+    expect(said()).toBe('Clean: nothing to clean (no main file)');
   });
 
   it('reports a backend refusal', async () => {

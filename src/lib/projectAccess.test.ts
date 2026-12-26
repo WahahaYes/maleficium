@@ -11,13 +11,14 @@ beforeEach(() => {
 });
 
 describe('openProjectRoot', () => {
-  it('carries the backend root id with the canonical path', async () => {
+  it('carries what the session says of the project', async () => {
+    const main = { rel: 'main.tex', source: 'scan', candidates: [], rev: 1 };
     vi.mocked(invoke).mockResolvedValueOnce({
       op: 'projectOpen',
       result: {
         path: '/home/u/paper',
         rootId: '1a2b3c4d',
-        main: null,
+        main,
         watch: { state: 'watching' },
       },
     });
@@ -25,6 +26,7 @@ describe('openProjectRoot', () => {
       ok: true,
       path: '/home/u/paper',
       rootId: '1a2b3c4d',
+      main,
       watch: { state: 'watching' },
       error: null,
     });
@@ -49,6 +51,7 @@ describe('openProjectRoot', () => {
       ok: false,
       path: null,
       rootId: null,
+      main: null,
       watch: null,
       error: 'forbidden path (not absolute): x',
     });

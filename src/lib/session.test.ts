@@ -46,10 +46,15 @@ it('keeps each changed file until the window has looked', () => {
   expect(after(missed, { event: 'changesSeen', root }).get(root)!.missed).toBe(false);
 });
 
-it('holds the projects with the main file chosen', () => {
-  const chosen = after({ event: 'mainChanged', root, main: 'main.tex' });
-  expect(chosen.get(root)!.main).toBe('main.tex');
-  expect(reduceSession(chosen, { event: 'projectClosed', root }).size).toBe(0);
+it('holds the newest main file of each open project, in whatever order they come', () => {
+  const main = (rel: string, rev: number): SessionEvent => ({
+    event: 'mainChanged',
+    root,
+    main: { rel, source: 'scan', candidates: [], rev },
+  });
+  const heard = after(main('main.tex', 2), main('answered late.tex', 1));
+  expect(heard.get(root)!.main!.rel).toBe('main.tex');
+  expect(reduceSession(heard, { event: 'projectClosed', root }).size).toBe(0);
 });
 
 const line = (job: string, text: string, of = root): SessionEvent => ({

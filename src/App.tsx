@@ -3,7 +3,7 @@ import Box from '@mui/material/Box';
 import CompileButton from './components/CompileButton';
 import LogPanel from './components/LogPanel';
 import MenuBar from './components/MenuBar';
-import { baseName, relUnder } from './lib/paths';
+import { relUnder } from './lib/paths';
 import { type EditorViewportHandle } from './components/EditorViewport';
 import EditorPane from './components/EditorPane';
 import PreviewPane from './components/PreviewPane';
@@ -111,21 +111,11 @@ export default function App({
   const history = useRevisionHistory();
 
   const syncOverlays = useBufferSync(projectId, buffers, relInProject);
-  useViewReport(projectId, relInProject(fileName));
+  const reportView = useViewReport(projectId, relInProject(fileName), !ws.active?.fellBack);
 
-  const {
-    mainFile,
-    mainDoc,
-    mainSource,
-    mainCandidates,
-    clearMain,
-    resolveMain,
-    refreshMain,
-    chooseMain,
-  } = useMainFile();
+  const { mainFile, mainDoc, mainSource, mainCandidates, chooseMain } = useMainFile();
   const handleSelect = useFileSelection({
     refreshRevisionCount: history.refreshRevisionCount,
-    resolveMain,
   });
   // Tree-driven main association (double-click / context menu on a .tex row).
   const selectAndSetMain = async (path: string) => {
@@ -160,7 +150,7 @@ export default function App({
     closePrecheck,
     precheckPopup,
     setPrecheckPopup,
-  } = useCompile({ mainFile, mainDoc, syncOverlays });
+  } = useCompile({ mainDoc, syncOverlays, reportView });
   const save = useSaveFile({
     refreshRevisionCount: history.refreshRevisionCount,
     compileAfterSave,
@@ -172,9 +162,6 @@ export default function App({
       setTree,
       checkExternal,
       trash,
-      resolveMain,
-      refreshMain,
-      clearMainFile: clearMain,
       handleSelect,
       warmCompile,
       closeAll: handleCloseAll,
@@ -183,7 +170,7 @@ export default function App({
   const addPackage = useAddInteractivePackage({ compile: () => compile(), reloadTree });
 
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
-    mainFile,
+    mainDoc,
     trash,
     reloadTree,
     handleSelect,
@@ -225,12 +212,6 @@ export default function App({
   // same project-file predicate the registry gates on.
   const isProjectFile = (p: string | null) =>
     root != null && p != null && relUnder(root, p) !== null;
-  const workingLabel = (() => {
-    const t = mainFile ?? fileName;
-    if (!t) return '';
-    const base = baseName(t) || t;
-    return relOf(t) === t ? base : `${relOf(t)}`;
-  })();
   const exporter = useExport({
     pdf: previewDoc?.source ?? null,
     project: root && projectId ? { rootId: projectId, path: root } : null,
@@ -345,7 +326,7 @@ export default function App({
         sections={menuSections}
         status={
           <CompileButton
-            targetLabel={workingLabel}
+            targetLabel={mainDoc?.mainRel ?? 'the main file'}
             compiling={compilePhase === 'compiling'}
             onCompile={() => runMenuCommand('tools.compile')}
             onCancel={() => runMenuCommand('tools.cancel')}

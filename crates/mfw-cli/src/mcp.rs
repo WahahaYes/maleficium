@@ -80,12 +80,12 @@ const GROUPS: &[Group] = &[
             action(
                 "grant",
                 RequestKind::ProjectOpen,
-                "opens the folder at the absolute `path`; returns its `rootId`, `path`, `main` file and `watch`. The same folder always has the same id, in later sessions too.",
+                "opens the folder at the absolute `path`; returns its `rootId`, `path`, `main` and `watch`. `main` `rel` is its main file, null when it has none: the one the user chose, else the one that the `%!TEX root` comment of the `.tex` file they opened last names, else one with a `\\documentclass`, else the only `.tex` file. The user's window has the same one, so it can change while you work. The same folder always has the same id, in later sessions too.",
             ),
             action(
                 "info",
                 RequestKind::SessionInfo,
-                "lists the projects open in this session with the `clients` that hold each and its `compiles`, by anyone: those that run or wait, and the last that ended of each main file. Also those clients, the version, the data folder, as `reason` why the session is private, null in the open app's, and as `updated` whether Maleficium was replaced since and needs a restart.",
+                "lists the projects open in this session with their `main` file, the `clients` that hold each and its `compiles`, by anyone: those that run or wait, and the last that ended of each main file. Also those clients, the version, the data folder, as `reason` why the session is private, null in the open app's, and as `updated` whether Maleficium was replaced since and needs a restart.",
             ),
             action(
                 "log",
@@ -144,7 +144,7 @@ const GROUPS: &[Group] = &[
             action(
                 "start",
                 RequestKind::CompileStart,
-                "starts a compile and returns its `job` id and `prechecks`, warnings that do not stop it. An empty list does not mean nothing is missing: packages are checked only once a first compile has cached the package list. While the document compiles, a new job waits its turn; `joined` is true when one of this project was already waiting, and `job` is that one. `unsaved` lists the files whose text in the user's editor is not saved, so the compile does not read it.",
+                "starts a compile of `mainRel`, or of the project's main file as it is now, the one the user's window shows. It returns the file as `mainRel`, the `job` id and `prechecks`, warnings that do not stop it. An empty list does not mean nothing is missing: packages are checked only once a first compile has cached the package list. While the document compiles, a new job waits its turn; `joined` is true when one of this project was already waiting, and `job` is that one. `unsaved` lists the files whose text in the user's editor is not saved, so the compile does not read it.",
             ),
             action(
                 "poll",
