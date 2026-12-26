@@ -299,8 +299,6 @@ struct Run {
     main: Utf8UnixPathBuf,
     actor: Actor,
     prechecks: Vec<Finding>,
-    /// It waited behind another run, so nobody started it just now.
-    queued: bool,
 }
 
 struct Job {
@@ -357,8 +355,8 @@ impl Job {
         }
     }
 
-    /// What a worker runs for job `id`, which was `queued` or not.
-    fn run(&self, id: &str, queued: bool) -> Run {
+    /// What a worker runs for job `id`.
+    fn run(&self, id: &str) -> Run {
         Run {
             job: id.to_string(),
             cancel: self.cancel.clone(),
@@ -367,7 +365,6 @@ impl Job {
             main: self.main.clone(),
             actor: self.actor,
             prechecks: self.prechecks.clone(),
-            queued,
         }
     }
 
@@ -445,7 +442,7 @@ impl Registry {
         }
         let outcome = job.task.ended(JobStatus::Cancelled, why);
         let kind = job.task.log_kind(id, &job.main, &job.prechecks);
-        let entry = LogEntry::ended(Actor::App, job.root, kind, &outcome, 0.0);
+        let entry = LogEntry::ended(job.actor, job.root, kind, &outcome, 0.0);
         self.finish(id, outcome, bus);
         Some(entry)
     }
@@ -826,7 +823,7 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     if slot.running.is_some() {
         slot.queued.push_back(id.clone());
     } else {
-        let first = new.run(&id, false);
+        let first = new.run(&id);
         let cx = cx.clone();
         std::thread::Builder::new()
             .spawn(move || work(&cx, &key, first))
@@ -892,14 +889,13 @@ fn work(cx: &Service, key: &SlotKey, first: Run) {
             run_task(cx, &run, &mut on_line)
         }))
         .unwrap_or_else(|_| run.task.ended(JobStatus::Failed, "worker lost"));
-        let actor = if run.queued { Actor::App } else { run.actor };
         let secs = began.elapsed().as_secs_f64();
         cx.log()
-            .add(LogEntry::ended(actor, run.root, kind, &outcome, secs));
+            .add(LogEntry::ended(run.actor, run.root, kind, &outcome, secs));
         let mut reg = cx.jobs().reg();
         reg.finish(&run.job, outcome, cx.bus());
         let queued = reg.slots.get_mut(key).and_then(|s| s.queued.pop_front());
-        next = queued.and_then(|id| Some(reg.jobs.get(&id)?.run(&id, true)));
+        next = queued.and_then(|id| Some(reg.jobs.get(&id)?.run(&id)));
         if let Some(slot) = reg.slots.get_mut(key) {
             slot.running = next.as_ref().map(|r| r.job.clone());
         }

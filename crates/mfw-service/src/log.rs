@@ -1158,8 +1158,8 @@ mod tests {
     }
 
     /// A compile is an entry when it starts and one when it ends, by whoever
-    /// started it, or by the app when it had to wait for another. A refused
-    /// one is one entry. An export is one entry, at its end.
+    /// asked for it, also when it had to wait for another. A refused one is one
+    /// entry. An export is one entry, at its end.
     #[test]
     fn a_job_is_logged_as_it_ends() {
         let dir = folder("log-jobs");
@@ -1253,12 +1253,15 @@ mod tests {
         std::fs::write(paper.join("main.tex"), "y").unwrap();
         let queued = start();
         assert_ne!(hanging, queued);
+        let cancelled = "info agent finished: Compile of main.tex cancelled";
+        call(agent, "jobCancel", json!({"job": queued}));
+        assert_eq!(told(), [started, cancelled], "it never ran");
+        let queued = start();
         call(agent, "jobCancel", json!({"job": hanging}));
         end(&hanging);
         end(&queued);
-        let cancelled = "info agent finished: Compile of main.tex cancelled";
-        let waited = "info app finished: Compiled main.tex in N s";
-        assert_eq!(told(), [started, cancelled, started, waited]);
+        let waited = "info agent finished: Compiled main.tex in N s";
+        assert_eq!(told(), [cancelled, started, waited]);
 
         let dest = dir.join("web").to_string_lossy().into_owned();
         let bundle =
