@@ -9,7 +9,7 @@ use typed_path::Utf8UnixPath;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::SystemTime;
 
 use mfw_structure::{Disk, FileView, ProjectIndex, Unindexed};
@@ -31,8 +31,9 @@ pub struct Live {
     /// Disk text bytes held per file, summed in `text_bytes`.
     text_len: HashMap<String, u64>,
     text_bytes: u64,
-    /// A watcher reports changes, so reads skip the stat walk.
-    watched: bool,
+    /// The latest watcher's sign of life. While it lives it reports changes, so
+    /// reads skip the stat walk.
+    watcher: Weak<()>,
     built: bool,
     /// Files the walk left out at `MAX_FILES`.
     pub truncated: usize,
@@ -221,7 +222,7 @@ impl Live {
 /// stat-walked first unless a watcher keeps it current.
 pub fn with<T>(p: &Project, f: impl FnOnce(&Live) -> T) -> T {
     let mut l = lock(&p.live);
-    if !l.built || !l.watched {
+    if !l.built || l.watcher.strong_count() == 0 {
         l.walk(&p.root);
     }
     f(&l)
@@ -240,11 +241,11 @@ pub(crate) fn indexed_text<'a>(
     Ok((text, f))
 }
 
-/// Whether a watcher reports this root's changes from now on. The next read
-/// walks the root either way: what was read before may be out of date.
-pub(crate) fn set_watched(p: &Project, watched: bool) {
+/// A watcher reports the project's changes from now on, for as long as `alive`
+/// lives. The next read walks the root: what was read before may be out of date.
+pub(crate) fn watched_by(p: &Project, alive: &Arc<()>) {
     let mut l = lock(&p.live);
-    l.watched = watched;
+    l.watcher = Arc::downgrade(alive);
     l.built = false;
 }
 
@@ -340,7 +341,8 @@ mod tests {
         std::fs::remove_file(dir.join("d/x.tex")).unwrap();
         std::fs::write(dir.join("d/y.tex"), "y").unwrap();
         // What was read before the watch is not trusted.
-        set_watched(p, true);
+        let alive = Arc::new(());
+        watched_by(p, &alive);
         assert_eq!(rels(p), ["a.tex", "d/y.tex"]);
         std::fs::write(dir.join("a.tex"), "changed!").unwrap();
         // No batch yet: a watched index is not re-walked.

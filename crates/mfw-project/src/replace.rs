@@ -230,6 +230,7 @@ mod tests {
     use super::*;
     use crate::test_scratch;
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     /// A project and the session's state of it.
     struct Session {
@@ -366,7 +367,8 @@ mod tests {
         // not reported yet is kept, and so is a saved text under an unsaved
         // buffer the caller did not say it holds.
         std::fs::write(s.dir.join("b.tex"), "x").unwrap();
-        live::set_watched(&s.p, true);
+        let alive = Arc::new(());
+        live::watched_by(&s.p, &alive);
         let refused = |change: &dyn Fn(), kept: &str| {
             let p = s.preview(&q("x"), "y");
             assert_eq!(p.files.len(), 2);

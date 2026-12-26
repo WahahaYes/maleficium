@@ -16,8 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
 use std::time::{Duration, Instant};
 use typed_path::Utf8UnixPathBuf;
 
@@ -93,7 +92,8 @@ impl Drop for Changed<'_> {
 /// A project's watcher thread, which stops when this is dropped.
 pub struct Watching {
     inbox: mpsc::Sender<Msg>,
-    ended: Arc<AtomicBool>,
+    /// Lives as long as the thread watches.
+    alive: Weak<()>,
 }
 
 /// What a watcher thread receives: a raw event, a flush to answer once its
@@ -234,7 +234,6 @@ pub fn start(
 ) -> Result<Watching, String> {
     let root = &p.root;
     let failed = |e: &dyn std::fmt::Display| format!("watch failed for {}: {e}", root.display());
-    live::set_watched(p, false);
     if !root.is_dir() {
         return Err(format!("project root not a directory: {}", root.display()));
     }
@@ -257,36 +256,39 @@ pub fn start(
     watcher
         .watch(root, notify::RecursiveMode::Recursive)
         .map_err(|e| failed(&e))?;
+    // The watcher keeps the index current from here on, for as long as the
+    // thread has `alive`.
+    let alive = Arc::new(());
+    live::watched_by(p, &alive);
+    let watching = Watching {
+        inbox,
+        alive: Arc::downgrade(&alive),
+    };
     let (watched, own) = (p.clone(), own.clone());
-    let ended = Arc::new(AtomicBool::new(false));
-    let over = ended.clone();
     std::thread::Builder::new()
         .name(format!("maleficium-watch-{}", p.id))
         .spawn(move || {
             let p = &watched;
-            // The watcher keeps the index current from here on, so reads skip
-            // the stat walk.
-            live::set_watched(p, true);
+            let mut alive = Some(alive);
             let batch = |events| {
                 if folder_at(&p.root) == folder {
                     process_batch(p, &own, &on_change, events);
                     return ControlFlow::Continue(());
                 }
-                live::set_watched(p, false);
-                over.store(true, Ordering::Release);
+                drop(alive.take());
                 on_change(None, Vec::new());
                 ControlFlow::Break(())
             };
             run_loop(batch, rx, watcher)
         })
         .map_err(|e| failed(&e))?;
-    Ok(Watching { inbox, ended })
+    Ok(watching)
 }
 
 impl Watching {
     /// Whether the folder it watched went away, so that it hears nothing more.
     pub fn ended(&self) -> bool {
-        self.ended.load(Ordering::Acquire)
+        self.alive.strong_count() == 0
     }
 
     /// Process the pending batch now. False when the watcher has ended or did
@@ -308,7 +310,7 @@ impl Drop for Watching {
 /// Collects events for [`DEBOUNCE_MS`], then gives them to `batch`, which says
 /// whether the watch goes on.
 fn run_loop(
-    batch: impl Fn(Vec<Result<Event, notify::Error>>) -> ControlFlow<()>,
+    mut batch: impl FnMut(Vec<Result<Event, notify::Error>>) -> ControlFlow<()>,
     rx: mpsc::Receiver<Msg>,
     _watcher: RecommendedWatcher,
 ) {

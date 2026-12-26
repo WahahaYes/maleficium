@@ -74,6 +74,7 @@ pub struct Position {
 mod tests {
     use super::*;
     use crate::test_scratch::project;
+    use std::sync::Arc;
     use std::time::Instant;
 
     #[test]
@@ -122,7 +123,8 @@ mod tests {
             );
             std::fs::write(dir.join(format!("f{n:04}.tex")), body).unwrap();
         }
-        live::set_watched(p, true);
+        let alive = Arc::new(());
+        live::watched_by(p, &alive);
         live::with(p, |_| ());
         let q = Query {
             pattern: r"\\ref\{sec:\d+\}".into(),
