@@ -93,7 +93,7 @@ fn load(dirs: &Dirs) -> Result<BTreeMap<RootId, Remembered>, String> {
 pub(crate) fn remember(p: &Project, main: Option<&Utf8UnixPath>) -> Result<(), String> {
     let _lock = dirs::lock(&p.dirs.data().join("roots.lock"))
         .map_err(|e| format!("roots.json cannot be locked: {e}"))?;
-    let mut all = load(p.dirs)?;
+    let mut all = load(&p.dirs)?;
     let had = all.remove(&p.id).and_then(|r| r.main);
     while all.len() >= MAX_REMEMBERED
         && let Some(oldest) = all.iter().min_by_key(|(_, r)| r.last_used)
@@ -102,25 +102,24 @@ pub(crate) fn remember(p: &Project, main: Option<&Utf8UnixPath>) -> Result<(), S
         all.remove(&id);
     }
     let now = Remembered {
-        path: p.root.clone(),
+        path: p.root.to_path_buf(),
         main: main.map(Utf8UnixPath::to_owned).or(had),
         last_used: crate::now_ms(),
     };
     all.insert(p.id, now);
     let json = serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?;
-    dirs::write_whole(&file(p.dirs), &json).map_err(|e| format!("roots.json is unwritable: {e}"))
+    dirs::write_whole(&file(&p.dirs), &json).map_err(|e| format!("roots.json is unwritable: {e}"))
 }
 
 /// The main file chosen for the project.
 pub(crate) fn chosen_main(p: &Project) -> Option<Utf8UnixPathBuf> {
-    load(p.dirs).ok()?.remove(&p.id)?.main
+    load(&p.dirs).ok()?.remove(&p.id)?.main
 }
 
-/// The open projects' canonical folders by id. A folder stays readable until
-/// this is dropped.
+/// The open projects by id.
 pub struct Roots {
     dirs: Dirs,
-    open: Mutex<HashMap<RootId, PathBuf>>,
+    open: Mutex<HashMap<RootId, Project>>,
 }
 
 impl Roots {
@@ -132,51 +131,43 @@ impl Roots {
         }
     }
 
-    fn opened(&self) -> MutexGuard<'_, HashMap<RootId, PathBuf>> {
+    fn opened(&self) -> MutexGuard<'_, HashMap<RootId, Project>> {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Open the folder at `path`; its id.
     pub fn open(&self, path: &str) -> Result<RootId, String> {
-        let root = guard::canonical_root(path)?;
-        let id = RootId::of(&root);
-        self.add(id, root);
-        Ok(id)
+        Ok(self.add(guard::canonical_root(path)?).id)
     }
 
-    /// Opens `root` as `id` and remembers it. A project that cannot be
+    /// Opens `root`, unless it is, and remembers it. A project that cannot be
     /// remembered is still open in this session.
-    fn add(&self, id: RootId, root: PathBuf) {
-        self.opened().insert(id, root.clone());
-        let dirs = &self.dirs;
-        if let Err(e) = remember(&Project { id, root, dirs }, None) {
-            eprintln!("project {id} is open but not remembered: {e}");
+    fn add(&self, root: PathBuf) -> Project {
+        let p = Project::at(root, &self.dirs);
+        let p = self.opened().entry(p.id).or_insert(p).clone();
+        if let Err(e) = remember(&p, None) {
+            eprintln!("project {} is open but not remembered: {e}", p.id);
         }
+        p
     }
 
-    /// The canonical folder of the project `id`. One an earlier session opened
-    /// is opened again if its folder still has that id.
-    pub fn get(&self, id: RootId) -> Result<PathBuf, String> {
-        if let Some(root) = self.opened().get(&id).cloned() {
-            return Ok(root);
+    /// The project `id`. One an earlier session opened is opened again if its
+    /// folder still has that id.
+    pub fn project(&self, id: RootId) -> Result<Project, String> {
+        if let Some(p) = self.opened().get(&id) {
+            return Ok(p.clone());
         }
         let root = load(&self.dirs)?
             .remove(&id)
             .and_then(|r| guard::canonical_root(r.path.to_str()?).ok())
             .filter(|root| RootId::of(root) == id)
             .ok_or_else(|| format!("unknown project root: {id}"))?;
-        self.add(id, root.clone());
-        Ok(root)
+        Ok(self.add(root))
     }
 
-    /// The project `id`.
-    pub fn project(&self, id: RootId) -> Result<Project<'_>, String> {
-        let root = self.get(id)?;
-        Ok(Project {
-            id,
-            root,
-            dirs: &self.dirs,
-        })
+    /// Let go of the project `id`.
+    pub fn close(&self, id: RootId) {
+        self.opened().remove(&id);
     }
 }
 
@@ -199,7 +190,7 @@ mod tests {
         let (p, root) = project("roots-ü", &[]);
         let id = roots.open(&root.join("..").join("roots-ü").to_string_lossy());
         assert_eq!(id, Ok(p.id));
-        assert_eq!(roots.get(p.id).unwrap(), root);
+        assert_eq!(roots.project(p.id).unwrap().root(), root);
         for bad in ["relative/dir", "/tmp/a\0b", ""] {
             assert!(roots.open(bad).is_err(), "{bad:?}");
         }
@@ -221,15 +212,15 @@ mod tests {
             .open(&root.to_string_lossy())
             .unwrap();
         let later = Roots::new(dirs.clone());
-        assert_eq!(later.get(id).unwrap(), root);
+        assert_eq!(later.project(id).unwrap().root(), root);
         assert_eq!(main_rel(&later.project(id).unwrap()).unwrap(), main);
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(Roots::new(dirs.clone()).get(id).is_err(), "it is gone");
+        assert!(Roots::new(dirs.clone()).project(id).is_err(), "it is gone");
         #[cfg(unix)]
         {
             let (_, other) = project("roots-later-other", &[]);
             std::os::unix::fs::symlink(other, &root).unwrap();
-            let e = Roots::new(dirs).get(id).unwrap_err();
+            let e = Roots::new(dirs).project(id).err().unwrap();
             assert_eq!(e, format!("unknown project root: {id}"));
         }
     }

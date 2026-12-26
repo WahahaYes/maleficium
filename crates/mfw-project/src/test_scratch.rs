@@ -103,7 +103,7 @@ pub fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 }
 
 /// A project in a new folder `name` holding `files`, and that folder.
-pub fn project(name: &str, files: &[(&str, &str)]) -> (crate::Project<'static>, PathBuf) {
+pub fn project(name: &str, files: &[(&str, &str)]) -> (crate::Project, PathBuf) {
     static DIRS: std::sync::LazyLock<crate::Dirs> = std::sync::LazyLock::new(crate::Dirs::scratch);
     let dir = dir(name);
     let _ = std::fs::remove_dir_all(&dir);
@@ -114,10 +114,5 @@ pub fn project(name: &str, files: &[(&str, &str)]) -> (crate::Project<'static>, 
         std::fs::write(file, text).unwrap();
     }
     let root = dunce::canonicalize(&dir).unwrap();
-    let project = crate::Project {
-        id: crate::RootId::of(&root),
-        root: root.clone(),
-        dirs: &DIRS,
-    };
-    (project, root)
+    (crate::Project::at(root.clone(), &DIRS), root)
 }

@@ -7,7 +7,6 @@
 //! files, "buffer" when an unsaved editor buffer was read) plus a `revision`
 //! over the text it read.
 
-use crate::live::Indexes;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
@@ -193,26 +192,18 @@ pub fn outline_text(rel: &Utf8UnixPath, text: &str) -> OutlineDoc {
 }
 
 /// Outline of one file of the project, as indexed.
-pub fn outline_of(
-    p: &Project,
-    indexes: &Indexes,
-    rel: &Utf8UnixPath,
-) -> Result<OutlineDoc, String> {
+pub fn outline_of(p: &Project, rel: &Utf8UnixPath) -> Result<OutlineDoc, String> {
     let rel = fs::rel_to(&p.root, &fs::resolve_in(p, rel.as_str())?)?;
-    live::with(p, indexes, |l| {
+    live::with(p, |l| {
         let (text, f) = live::indexed_text(l, &rel)?;
         Ok(outline_doc(&rel, text, f.source, f.revision.to_string()))
     })
 }
 
 /// Files and input edges reachable from a main file.
-pub fn file_graph(
-    p: &Project,
-    indexes: &Indexes,
-    main_rel: &Utf8UnixPath,
-) -> Result<FileGraph, String> {
+pub fn file_graph(p: &Project, main_rel: &Utf8UnixPath) -> Result<FileGraph, String> {
     let main = main_of(p, main_rel)?;
-    Ok(live::with(p, indexes, |l| {
+    Ok(live::with(p, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let mut edges = doc.edges.clone();
@@ -237,13 +228,9 @@ pub fn file_graph(
 }
 
 /// Label definitions and reference uses across the document.
-pub fn labels_refs(
-    p: &Project,
-    indexes: &Indexes,
-    main_rel: &Utf8UnixPath,
-) -> Result<LabelsRefs, String> {
+pub fn labels_refs(p: &Project, main_rel: &Utf8UnixPath) -> Result<LabelsRefs, String> {
     let main = main_of(p, main_rel)?;
-    Ok(live::with(p, indexes, |l| {
+    Ok(live::with(p, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let mut labels = Vec::new();
@@ -292,13 +279,9 @@ pub fn labels_refs(
 }
 
 /// Citation uses across the document, checked against its bibliographies.
-pub fn citations(
-    p: &Project,
-    indexes: &Indexes,
-    main_rel: &Utf8UnixPath,
-) -> Result<Citations, String> {
+pub fn citations(p: &Project, main_rel: &Utf8UnixPath) -> Result<Citations, String> {
     let main = main_of(p, main_rel)?;
-    Ok(live::with(p, indexes, |l| {
+    Ok(live::with(p, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let mut cites = Vec::new();
@@ -388,15 +371,11 @@ fn font_families() -> Option<HashSet<String>> {
 /// package is checked once a compile has cached the bundle index, a font
 /// where fontconfig lists the fonts. A file with no unsaved text over it is read
 /// as it is on disk now: a watcher tells of a write only a moment later.
-pub fn precompile_checks(
-    p: &Project,
-    indexes: &Indexes,
-    main_rel: &Utf8UnixPath,
-) -> Result<Vec<ms::Finding>, String> {
+pub fn precompile_checks(p: &Project, main_rel: &Utf8UnixPath) -> Result<Vec<ms::Finding>, String> {
     let main = main_of(p, main_rel)?;
-    let bundle = engine::bundle_files(&engine::cache_dir(p.dirs));
-    live::walk_again(indexes, p.id);
-    Ok(live::with(p, indexes, |l| {
+    let bundle = engine::bundle_files(&engine::cache_dir(&p.dirs));
+    live::walk_again(p);
+    Ok(live::with(p, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let files: Vec<(String, &ms::Symbols)> = doc_symbols(&doc, ix)
@@ -431,11 +410,7 @@ pub fn precompile_checks(
 /// any compile there is no engine log yet, so this returns `compiled: false`
 /// with empty diagnostics instead of failing with a filesystem error.
 /// Returns every one: `truncated` is 0.
-pub fn diagnostics(
-    p: &Project,
-    indexes: &Indexes,
-    main_rel: &Utf8UnixPath,
-) -> Result<Diagnostics, String> {
+pub fn diagnostics(p: &Project, main_rel: &Utf8UnixPath) -> Result<Diagnostics, String> {
     let o = outputs::outputs_of(p, main_rel)?;
     let main = fs::rel_to(&p.root, &o.dir.join(&o.main_file))?;
     if !outputs::log_file(&o.outdir, &o.main_file).is_file() {
@@ -455,14 +430,14 @@ pub fn diagnostics(
     let (root, dir) = (p.root.to_string_lossy(), o.dir.to_string_lossy());
     let is_file = |rel: &Utf8UnixPath| p.root.join(rel.as_str()).is_file();
     let mut diagnostics = ms::diagnostics(last, &root, &dir, &is_file);
-    diagnostics.extend(tex_log_warnings(p, indexes, main_rel, &tex)?);
+    diagnostics.extend(tex_log_warnings(p, main_rel, &tex)?);
     Ok(Diagnostics {
         source: "disk".into(),
         revision: ms::revision([("log", log.as_str()), ("tex", tex.as_str())]),
         main,
         diagnostics,
         truncated: 0,
-        missing: missing_of(p.dirs, last),
+        missing: missing_of(&p.dirs, last),
         compiled: true,
     })
 }
@@ -473,7 +448,6 @@ pub fn diagnostics(
 /// duplicate label.
 fn tex_log_warnings(
     p: &Project,
-    indexes: &Indexes,
     main_rel: &Utf8UnixPath,
     tex: &str,
 ) -> Result<Vec<ms::Diagnostic>, String> {
@@ -481,8 +455,8 @@ fn tex_log_warnings(
     if warnings.is_empty() {
         return Ok(Vec::new());
     }
-    let lr = labels_refs(p, indexes, main_rel)?;
-    let cites = citations(p, indexes, main_rel)?.cites;
+    let lr = labels_refs(p, main_rel)?;
+    let cites = citations(p, main_rel)?.cites;
     let at = |uses: &[KeyUse], key: &str, line: Option<u32>| {
         uses.iter()
             .filter(|u| u.key == key)
@@ -566,14 +540,14 @@ mod tests {
         for (log, file) in logs.iter().zip(files) {
             std::fs::write(file(&o.outdir, &o.main_file), log).unwrap();
         }
-        let d = diagnostics(p, &Indexes::default(), paper_main()).unwrap();
+        let d = diagnostics(p, paper_main()).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
         d
     }
 
     const MAIN: &str = "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\\label{sec:intro}\n\\input{chapters/a}\n\\include{chapters/b}\n\\input{../escape}\n\\input{missing}\nSee \\ref{sec:a} \\ref{nope} \\cite{knuth, ghost}\n\\bibliography{refs}\n\\end{document}\n";
 
-    fn sample(name: &'static str) -> (Project<'static>, PathBuf) {
+    fn sample(name: &'static str) -> (Project, PathBuf) {
         project(
             name,
             &[
@@ -591,8 +565,7 @@ mod tests {
     #[test]
     fn graph_walks_inputs_from_the_main_dir() {
         let (p, _) = &sample("st-graph");
-        let indexes = &Indexes::default();
-        let g = file_graph(p, indexes, paper_main()).unwrap();
+        let g = file_graph(p, paper_main()).unwrap();
         assert_eq!(g.source, "disk");
         assert_eq!(g.main, "paper/main.tex");
         let files: Vec<(&str, bool)> = g.files.iter().map(|f| (f.rel.as_str(), f.exists)).collect();
@@ -624,8 +597,7 @@ mod tests {
     #[test]
     fn labels_refs_resolve_across_files() {
         let (p, _) = &sample("st-labels");
-        let indexes = &Indexes::default();
-        let lr = labels_refs(p, indexes, paper_main()).unwrap();
+        let lr = labels_refs(p, paper_main()).unwrap();
         let dup: Vec<(&str, &str, bool)> = lr
             .labels
             .iter()
@@ -650,8 +622,7 @@ mod tests {
     #[test]
     fn citations_check_the_bibliography() {
         let (p, _) = &sample("st-cites");
-        let indexes = &Indexes::default();
-        let c = citations(p, indexes, paper_main()).unwrap();
+        let c = citations(p, paper_main()).unwrap();
         assert_eq!(c.bib_files.len(), 1);
         assert_eq!(c.bib_files[0].rel.as_deref(), Some(path("paper/refs.bib")));
         assert_eq!(c.bib_files[0].entries, 2);
@@ -673,29 +644,23 @@ mod tests {
     #[test]
     fn revision_tracks_content() {
         let (p, root) = &sample("st-rev");
-        let indexes = &Indexes::default();
-        let a = labels_refs(p, indexes, paper_main()).unwrap().revision;
-        assert_eq!(a, labels_refs(p, indexes, paper_main()).unwrap().revision);
+        let a = labels_refs(p, paper_main()).unwrap().revision;
+        assert_eq!(a, labels_refs(p, paper_main()).unwrap().revision);
         std::fs::write(root.join("paper/chapters/b.tex"), "changed\n").unwrap();
-        assert_ne!(a, labels_refs(p, indexes, paper_main()).unwrap().revision);
+        assert_ne!(a, labels_refs(p, paper_main()).unwrap().revision);
     }
 
     #[test]
     fn buffers_laid_over_the_index_are_read_and_named() {
         let (p, _) = &sample("st-overlay");
-        let indexes = &Indexes::default();
-        assert_eq!(
-            labels_refs(p, indexes, paper_main()).unwrap().source,
-            "disk"
-        );
+        assert_eq!(labels_refs(p, paper_main()).unwrap().source, "disk");
         live::overlay(
-            indexes,
-            p.id,
+            p,
             path("paper/chapters/b.tex"),
             Some("\\label{fresh}".into()),
         )
         .unwrap();
-        let lr = labels_refs(p, indexes, paper_main()).unwrap();
+        let lr = labels_refs(p, paper_main()).unwrap();
         assert_eq!(lr.source, "buffer");
         assert!(lr.labels.iter().any(|l| l.key == "fresh"));
     }
@@ -703,8 +668,7 @@ mod tests {
     #[test]
     fn outline_and_escapes() {
         let (p, _) = &sample("st-outline");
-        let indexes = &Indexes::default();
-        let o = outline_of(p, indexes, path("paper/chapters/a.tex")).unwrap();
+        let o = outline_of(p, path("paper/chapters/a.tex")).unwrap();
         assert_eq!(o.rel, "paper/chapters/a.tex");
         assert_eq!(o.entries[0].title, "A");
         assert_eq!(o.source, "disk");
@@ -714,8 +678,8 @@ mod tests {
             (held.source.as_str(), &*held.entries[0].title),
             ("buffer", "Draft")
         );
-        assert!(outline_of(p, indexes, path("../x.tex")).is_err());
-        assert!(file_graph(p, indexes, path("paper")).is_err());
+        assert!(outline_of(p, path("../x.tex")).is_err());
+        assert!(file_graph(p, path("paper")).is_err());
     }
 
     #[test]

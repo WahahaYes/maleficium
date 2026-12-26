@@ -2,7 +2,6 @@
 //! stands in for it, and holds for the whole process, so this is one test.
 #![cfg(unix)]
 
-use mfw_project::live::Indexes;
 use mfw_project::replace::{self, Plans};
 use mfw_project::watch::OwnWrites;
 use mfw_project::{Dirs, Roots, export, fs, history, outputs};
@@ -34,7 +33,7 @@ fn a_failed_write_keeps_the_old_text() {
     let root = dir.join("proj");
     let id = roots.open(&root.to_string_lossy()).unwrap();
     let (p, own) = (&roots.project(id).unwrap(), &OwnWrites::default());
-    let (indexes, plans) = (&Indexes::default(), &Plans::default());
+    let plans = &Plans::default();
     let rel = Utf8UnixPath::new;
     let read = |name: &str| std::fs::read(root.join(name)).unwrap();
     let revisions = |name: &str| -> Vec<Vec<u8>> {
@@ -77,9 +76,9 @@ fn a_failed_write_keeps_the_old_text() {
             pattern: "x".into(),
             ..Default::default()
         };
-        let plan = replace::preview(p, indexes, plans, &q, &"y".repeat(2_000), None).unwrap();
+        let plan = replace::preview(p, plans, &q, &"y".repeat(2_000), None).unwrap();
         assert_eq!(plan.files.len(), 2);
-        replace::apply(p, indexes, own, plans, &plan.token, &[], &[]).unwrap_err()
+        replace::apply(p, own, plans, &plan.token, &[], &[]).unwrap_err()
     };
     let e = replace();
     assert!(

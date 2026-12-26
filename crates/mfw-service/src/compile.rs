@@ -637,7 +637,7 @@ pub(crate) fn diagnostics(
     max: usize,
 ) -> Result<Diagnostics, String> {
     let p = &cx.project(root_id)?;
-    let mut d = structure::diagnostics(p, cx.indexes(), main_rel)?;
+    let mut d = structure::diagnostics(p, main_rel)?;
     let o = outputs::outputs_of(p, main_rel)?;
     if d.compiled && o.outdir.join(&o.pdf_name).is_file() {
         match widgets::read(p, main_rel) {
@@ -752,7 +752,7 @@ pub(crate) fn start(
     }
     let main = mfw_project::fs::rel_to(p.root(), &abs)?;
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
-    let prechecks = structure::precompile_checks(p, cx.indexes(), &main).unwrap_or_default();
+    let prechecks = structure::precompile_checks(p, &main).unwrap_or_default();
     let key = SlotKey::Compile(out.main());
     let new = Job::new(
         key,
@@ -1489,7 +1489,7 @@ mod tests {
     fn prechecks_see_the_files_as_just_written() {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "just-written", r#"{"compile": [{"exit": 0}]}"#);
-        let root = cx.roots().get(id).unwrap();
+        let root = cx.project(id).unwrap().root().to_owned();
         let text = "\\usepackage{maleficium-interactive}";
         std::fs::write(root.join("main.tex"), text).unwrap();
         // The listing of a bundle without the package.
@@ -1530,7 +1530,7 @@ mod tests {
     fn starts_join_the_queued_run_and_services_take_turns() {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "join", r#"{"compile": [{"exit": 0}]}"#);
-        let root = cx.roots().get(id).unwrap();
+        let root = cx.project(id).unwrap().root().to_owned();
         let cx = &Service::new(cx.0.config.clone());
         let clients = [ClientKind::Agent, ClientKind::Window].map(|kind| cx.attach(kind, "test"));
         let lock = hold_lock(cx, id);
@@ -1574,7 +1574,7 @@ mod tests {
                 r#"{"compile": [{"exit": 0}]}"#
             ),
         );
-        let root = cx.roots().get(id).unwrap();
+        let root = cx.project(id).unwrap().root().to_owned();
         other.roots().open(&root.to_string_lossy()).unwrap();
         let first = run(cx, id).job;
         poll_until(cx, &first, |r| r.lines.iter().any(|l| l == "started"));
@@ -1603,7 +1603,7 @@ mod tests {
     fn compiles_of_one_file_take_turns_across_projects() {
         let cx = &Service::new(ServiceConfig::scratch());
         let inner = scripted(cx, "overlap/paper", r#"{"compile": [{"exit": 0}]}"#);
-        let dir = cx.roots().get(inner).unwrap();
+        let dir = cx.project(inner).unwrap().root().to_owned();
         let above = dir.parent().unwrap().to_string_lossy();
         let outer = cx.roots().open(&above).unwrap();
         let ask = |id: RootId| {
@@ -1688,7 +1688,7 @@ mod tests {
             &serde_json::json!({"convert": [{"write": {"path": "{out}", "text": page}}]})
                 .to_string(),
         );
-        let root = cx.roots().get(id).unwrap();
+        let root = cx.project(id).unwrap().root().to_owned();
         let o = outputs::outputs_of(&cx.project(id).unwrap(), main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join("main.pdf"), "%PDF%%EOF").unwrap();

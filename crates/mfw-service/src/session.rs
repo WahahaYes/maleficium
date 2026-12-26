@@ -82,7 +82,7 @@ pub struct SessionInfo {
 /// How long a project stays open once no client holds it.
 const UNREFERENCED_FOR: Duration = Duration::from_secs(10 * 60);
 
-/// An open project of the session. Its index is in [`Service::indexes`].
+/// An open project of the session.
 #[derive(Default)]
 pub(crate) struct Open {
     /// Each client that holds it: its opens less its closes.
@@ -133,7 +133,7 @@ fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
     }
     // The watcher is the session's own: it must not keep the session alive.
     let session = Arc::downgrade(&cx.0);
-    let started = watch::start(p, cx.owns(), cx.indexes(), move |by, changes| {
+    let started = watch::start(p, cx.owns(), move |by, changes| {
         if let Some(session) = session.upgrade() {
             files_changed(&Service(session), root, by, changes);
         }
@@ -267,7 +267,7 @@ pub(crate) fn sweep(cx: &Service, now: Instant) {
         let since = open.unreferenced_since;
         let stays = since.is_none_or(|t| now.saturating_duration_since(t) < UNREFERENCED_FOR);
         if !stays {
-            live::close(cx.indexes(), *root);
+            cx.roots().close(*root);
             cx.bus()
                 .publish(&SessionEvent::ProjectClosed { root: *root });
             closed.push(*root);
@@ -473,27 +473,30 @@ impl Bus {
 /// A client's unsaved text of a file. The index shows a file's last one.
 pub(crate) struct Overlay {
     client: u64,
-    root: RootId,
+    /// The project it came through.
+    project: Project,
     rel: Utf8UnixPathBuf,
     text: String,
 }
 
-fn newest(all: &[Overlay], root: RootId, rel: &Utf8UnixPath) -> Option<String> {
-    let last = all.iter().rfind(|o| o.root == root && o.rel == rel);
+fn newest(all: &[Overlay], p: &Project, rel: &Utf8UnixPath) -> Option<String> {
+    let last = all
+        .iter()
+        .rfind(|o| o.project.id() == p.id() && o.rel == rel);
     last.map(|o| o.text.clone())
 }
 
 /// Lay `client`'s text over a file, or lift it (no text), which shows the
 /// text laid before it again.
 pub(crate) fn sync_buffer(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
-    let (root, rel) = (p.root_id, Utf8UnixPathBuf::from(p.rel));
+    let (project, rel) = (cx.project(p.root_id)?, Utf8UnixPathBuf::from(p.rel));
     let mut all = cx.overlays();
-    all.retain(|o| (o.client, o.root, &o.rel) != (client, root, &rel));
-    let shown = p.text.clone().or_else(|| newest(&all, root, &rel));
-    live::overlay(cx.indexes(), root, &rel, shown)?;
+    all.retain(|o| (o.client, o.project.id(), &o.rel) != (client, p.root_id, &rel));
+    let shown = p.text.clone().or_else(|| newest(&all, &project, &rel));
+    live::overlay(&project, &rel, shown)?;
     all.extend(p.text.map(|text| Overlay {
         client,
-        root,
+        project,
         rel,
         text,
     }));
@@ -503,10 +506,10 @@ pub(crate) fn sync_buffer(cx: &Service, p: BufferSyncParams, client: u64) -> Res
 /// Lift every text of `client`, or those in `root` alone.
 pub(crate) fn release(cx: &Service, client: u64, root: Option<RootId>) {
     let mut all = cx.overlays();
-    let theirs = |o: &mut Overlay| o.client == client && root.is_none_or(|r| r == o.root);
+    let theirs = |o: &mut Overlay| o.client == client && root.is_none_or(|r| r == o.project.id());
     let lifted: Vec<_> = all.extract_if(.., theirs).collect();
-    for Overlay { root, rel, .. } in lifted {
-        if let Err(e) = live::overlay(cx.indexes(), root, &rel, newest(&all, root, &rel)) {
+    for Overlay { project, rel, .. } in lifted {
+        if let Err(e) = live::overlay(&project, &rel, newest(&all, &project, &rel)) {
             eprintln!("an unsaved text was not lifted: {e}");
         }
     }
@@ -536,15 +539,15 @@ pub(crate) fn spare_unsaved(
 
 /// [`unsaved`], of the clients that `whose` takes.
 fn unsaved_by(cx: &Service, p: &Project, whose: impl Fn(u64) -> bool) -> Vec<Utf8UnixPathBuf> {
-    let copied = |o: &Overlay| (o.root, o.rel.clone(), o.text.clone());
+    let copied = |o: &Overlay| (o.project.clone(), o.rel.clone(), o.text.clone());
     let texts: Vec<_> = cx
         .overlays()
         .iter()
         .filter(|o| whose(o.client))
         .map(copied)
         .collect();
-    let differs = |(root, rel, text): (RootId, Utf8UnixPathBuf, String)| {
-        let file = guard::resolved(&cx.project(root).ok()?.root().join(rel.as_str()));
+    let differs = |(through, rel, text): (Project, Utf8UnixPathBuf, String)| {
+        let file = guard::resolved(&through.root().join(rel.as_str()));
         let rel = rel_to(p.root(), &file).ok()?;
         (read_bytes(p, &rel).ok().as_deref() != Some(text.as_bytes())).then_some(rel)
     };
@@ -611,7 +614,7 @@ mod tests {
         };
         let shown = || {
             let text = |l: &live::Live| l.index.get("main.tex").unwrap().text.map(str::to_owned);
-            live::with(p, cx.indexes(), text).unwrap()
+            live::with(p, text).unwrap()
         };
         let unsaved = || super::unsaved(cx, p);
         let disk = "\\documentclass{article}";
@@ -806,8 +809,9 @@ mod tests {
         // A watcher that could not start is tried again on the next open.
         close(&a);
         sweep(cx, in_minutes(11));
+        let p = &cx.project(id).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
-        hold(cx, &cx.project(id).unwrap(), a.id(), false);
+        hold(cx, p, a.id(), false);
         assert!(matches!(watch(), Watch::Unavailable { .. }));
         std::fs::create_dir_all(dir).unwrap();
         open(&a, dir);
@@ -1165,7 +1169,7 @@ mod tests {
             };
             let p = &cx.project(id).unwrap();
             let files = |l: &live::Live| l.index.iter().map(|f| f.rel.to_string()).collect();
-            let files: Vec<String> = live::with(p, cx.indexes(), files);
+            let files: Vec<String> = live::with(p, files);
             let refs: Vec<_> = found.refs.into_iter().map(|r| r.key).collect();
             format!("{} in {}", refs.join(" "), files.join(" "))
         };

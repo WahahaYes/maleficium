@@ -22,9 +22,9 @@ pub struct ServiceConfig {
     pub log: log::LogSink,
 }
 
-/// The state of one session: open projects with their live indexes and
-/// watchers, clients, jobs, and held replace plans. Clones share the same state, so a
-/// worker thread can carry one. Each test builds its own.
+/// The state of one session: open projects with their watchers, clients,
+/// jobs, and held replace plans. Clones share the same state, so a worker
+/// thread can carry one. Each test builds its own.
 #[derive(Clone)]
 pub struct Service(Arc<State>);
 
@@ -110,7 +110,6 @@ struct State {
     jobs: compile::Jobs,
     log: Arc<log::Log>,
     projects: Mutex<HashMap<RootId, session::Open>>,
-    indexes: Indexes,
     overlays: Mutex<Vec<session::Overlay>>,
     plans: Plans,
     owns: OwnWrites,
@@ -145,15 +144,13 @@ impl Service {
         let updates = Arc::new(session::Updates::new(identity, log.clone()));
         let check = updates.clone();
         config.engine.precheck = Some(Arc::new(move || check.check()));
-        let indexes = Indexes::default();
         Self(Arc::new(State {
             roots: Roots::new(config.dirs.clone()),
             config,
             jobs: Default::default(),
             log,
             projects: Default::default(),
-            owns: OwnWrites::new(&indexes),
-            indexes,
+            owns: Default::default(),
             overlays: Default::default(),
             plans: Default::default(),
             exit: Default::default(),
@@ -207,7 +204,7 @@ impl Service {
         &self.0.roots
     }
     /// The project `id`, open here or remembered.
-    pub fn project(&self, id: RootId) -> Result<Project<'_>, String> {
+    pub fn project(&self, id: RootId) -> Result<Project, String> {
         self.roots().project(id)
     }
     pub(crate) fn jobs(&self) -> &compile::Jobs {
@@ -235,9 +232,6 @@ impl Service {
         let lock = self.0.clients.lock();
         lock.unwrap_or_else(PoisonError::into_inner)
     }
-    pub(crate) fn indexes(&self) -> &Indexes {
-        &self.0.indexes
-    }
     /// The clients' unsaved texts, one per client and file, in the order they
     /// were laid. Locked before an index, never under one.
     pub(crate) fn overlays(&self) -> MutexGuard<'_, Vec<session::Overlay>> {
@@ -260,7 +254,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use mfw_project::engine::EngineCfg;
-use mfw_project::live::Indexes;
 use mfw_project::replace::Plans;
 use mfw_project::watch::OwnWrites;
 use mfw_project::{Dirs, Project, RootId, Roots, proc};

@@ -73,7 +73,7 @@ struct Given {
 }
 
 impl Given {
-    fn open(&self) -> Project<'_> {
+    fn open(&self) -> Project {
         self.roots.project(self.id).unwrap()
     }
 

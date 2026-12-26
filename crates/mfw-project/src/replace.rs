@@ -11,7 +11,6 @@ use std::io::Read;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::history::ReplaceUndone;
-use crate::live::Indexes;
 use crate::watch::OwnWrites;
 use crate::{Project, RootId, fs, history, live};
 use mfw_structure::replace::{self, BufferEdit, Planned, ReplaceApplied, ReplacePreview};
@@ -39,13 +38,12 @@ impl Plans {
 /// Plan replacing every match of `q` with `replacement`.
 pub fn preview(
     p: &Project,
-    indexes: &Indexes,
     plans: &Plans,
     q: &Query,
     replacement: &str,
     main_rel: Option<&Utf8UnixPath>,
 ) -> Result<ReplacePreview, String> {
-    let (files, hunks_truncated) = live::with(p, indexes, |l| {
+    let (files, hunks_truncated) = live::with(p, |l| {
         replace::plan(&l.index, q, replacement, main_rel.map(Utf8UnixPath::as_str))
     })?;
     let replacements = files.iter().map(|f| f.file.replacements).sum();
@@ -96,7 +94,6 @@ pub fn preview(
 /// file, written or not, is in the returned history batch.
 pub fn apply(
     p: &Project,
-    indexes: &Indexes,
     own: &OwnWrites,
     plans: &Plans,
     token: &str,
@@ -111,7 +108,7 @@ pub fn apply(
             .ok_or_else(|| "unknown or expired replace plan: preview again".to_string())?;
         plans.remove(i).1
     };
-    let stale: Vec<String> = live::with(p, indexes, |l| {
+    let stale: Vec<String> = live::with(p, |l| {
         held.files
             .iter()
             .filter(|f| {
@@ -236,33 +233,30 @@ mod tests {
 
     /// A project and the session's state of it.
     struct Session {
-        p: Project<'static>,
+        p: Project,
         dir: PathBuf,
-        indexes: Indexes,
         own: OwnWrites,
         plans: Plans,
     }
 
     fn session(name: &'static str, files: &[(&str, &str)]) -> Session {
         let (p, dir) = test_scratch::project(name, files);
-        let indexes = Indexes::default();
         Session {
             p,
             dir,
-            own: OwnWrites::new(&indexes),
-            indexes,
+            own: OwnWrites::default(),
             plans: Plans::default(),
         }
     }
 
     impl Session {
         fn preview(&self, q: &Query, replacement: &str) -> ReplacePreview {
-            preview(&self.p, &self.indexes, &self.plans, q, replacement, None).unwrap()
+            preview(&self.p, &self.plans, q, replacement, None).unwrap()
         }
 
         fn apply(&self, token: &str, open: &[Utf8UnixPathBuf]) -> Result<ReplaceApplied, String> {
             let (p, plans) = (&self.p, &self.plans);
-            apply(p, &self.indexes, &self.own, plans, token, open, &[])
+            apply(p, &self.own, plans, token, open, &[])
         }
 
         fn undo(&self, batch: &str, open: &[Utf8UnixPathBuf]) -> Result<ReplaceUndone, String> {
@@ -372,7 +366,7 @@ mod tests {
         // not reported yet is kept, and so is a saved text under an unsaved
         // buffer the caller did not say it holds.
         std::fs::write(s.dir.join("b.tex"), "x").unwrap();
-        live::set_watched(&s.indexes, s.p.id, true);
+        live::set_watched(&s.p, true);
         let refused = |change: &dyn Fn(), kept: &str| {
             let p = s.preview(&q("x"), "y");
             assert_eq!(p.files.len(), 2);
@@ -384,11 +378,11 @@ mod tests {
         };
         let edit = || std::fs::write(s.dir.join("b.tex"), "x outside").unwrap();
         refused(&edit, "x outside");
-        live::touch(&s.p, &s.indexes, &["b.tex"]);
+        live::touch(&s.p, &["b.tex"]);
         let b = Utf8UnixPath::new("b.tex");
-        live::overlay(&s.indexes, s.p.id, b, Some("x unsaved".into())).unwrap();
+        live::overlay(&s.p, b, Some("x unsaved".into())).unwrap();
         refused(&|| (), "x outside");
-        live::overlay(&s.indexes, s.p.id, b, None).unwrap();
+        live::overlay(&s.p, b, None).unwrap();
         // So is what comes while the plan's texts go into history, which waits
         // here for its lock: an edit, or a link that leads out of the project.
         #[cfg(unix)]
@@ -417,7 +411,7 @@ mod tests {
         );
         #[cfg(unix)]
         {
-            live::touch(&s.p, &s.indexes, &["b.tex"]);
+            live::touch(&s.p, &["b.tex"]);
             let swap = || {
                 std::fs::remove_file(s.dir.join("b.tex")).unwrap();
                 std::os::unix::fs::symlink(&outside, s.dir.join("b.tex")).unwrap();
@@ -427,7 +421,7 @@ mod tests {
             std::fs::remove_file(s.dir.join("b.tex")).unwrap();
         }
         edit();
-        live::touch(&s.p, &s.indexes, &["b.tex"]);
+        live::touch(&s.p, &["b.tex"]);
         // So is a file that takes no writes, before the others are written.
         // (Root writes it anyway.)
         #[cfg(unix)]
@@ -456,13 +450,7 @@ mod tests {
     #[test]
     fn open_buffers_come_back_as_edits_and_join_the_batch() {
         let s = &session("rp-open", &[("a.tex", "x on disk"), ("b.tex", "x")]);
-        live::overlay(
-            &s.indexes,
-            s.p.id,
-            Utf8UnixPath::new("a.tex"),
-            Some("x unsaved".into()),
-        )
-        .unwrap();
+        live::overlay(&s.p, Utf8UnixPath::new("a.tex"), Some("x unsaved".into())).unwrap();
         let p = s.preview(&q("x"), "y");
         // The same file however the caller spells it.
         let open = [fs::project_path("./a.tex").unwrap()];

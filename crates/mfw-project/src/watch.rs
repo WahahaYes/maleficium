@@ -27,8 +27,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
-use crate::live::{self, Indexes};
-use crate::{Project, guard};
+use crate::{Project, guard, live};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -60,20 +59,17 @@ enum Sig {
 
 /// Expected disk state by normalized absolute path, each with the client that
 /// left it. A clone shares the record, and marks its writes as its client's.
-/// The indexes given to `new` learn of a change at its end, before the watcher
-/// tells of it.
 #[derive(Clone, Default)]
 pub struct OwnWrites {
     left: Arc<Mutex<Left>>,
-    indexes: Indexes,
     client: u64,
 }
 
 type Left = HashMap<String, (Sig, u64)>;
 
 /// The record, held while a client changes the disk and marks what it changed:
-/// the watcher judges no path meanwhile. The end of it has the index read what
-/// changed.
+/// the watcher judges no path meanwhile. The end of it has the project's index
+/// read what changed, before the watcher tells of it.
 pub struct Changing<'a> {
     // Dropped first, so no other write waits for the index.
     left: MutexGuard<'a, Left>,
@@ -83,15 +79,14 @@ pub struct Changing<'a> {
 
 /// The paths a client changed in a project, which its index reads on drop.
 struct Changed<'a> {
-    p: &'a Project<'a>,
-    indexes: &'a Indexes,
+    p: &'a Project,
     paths: Vec<String>,
 }
 
 impl Drop for Changed<'_> {
     fn drop(&mut self) {
-        let Self { p, indexes, paths } = self;
-        live::touch(p, indexes, paths);
+        let Self { p, paths } = self;
+        live::touch(p, paths);
     }
 }
 
@@ -150,14 +145,6 @@ fn sig_of(path: &Path) -> Sig {
 }
 
 impl OwnWrites {
-    /// An empty record, whose writes `indexes` learn of.
-    pub fn new(indexes: &Indexes) -> Self {
-        Self {
-            indexes: indexes.clone(),
-            ..Self::default()
-        }
-    }
-
     /// The same record, for what `client` writes.
     pub fn by(&self, client: u64) -> Self {
         Self {
@@ -172,12 +159,11 @@ impl OwnWrites {
 
     /// Taken before the checks that a change to `p` on disk rests on, and held
     /// until the change is marked.
-    pub fn changing<'a>(&'a self, p: &'a Project<'a>) -> Changing<'a> {
+    pub fn changing<'a>(&'a self, p: &'a Project) -> Changing<'a> {
         Changing {
             left: self.left(),
             changed: Changed {
                 p,
-                indexes: &self.indexes,
                 paths: Vec::new(),
             },
             client: self.client,
@@ -244,12 +230,11 @@ impl Changing<'_> {
 pub fn start(
     p: &Project,
     own: &OwnWrites,
-    indexes: &Indexes,
     on_change: impl Fn(Option<u64>, Vec<WatchEvent>) + Send + 'static,
 ) -> Result<Watching, String> {
-    let (root_id, root) = (p.id, &p.root);
+    let root = &p.root;
     let failed = |e: &dyn std::fmt::Display| format!("watch failed for {}: {e}", root.display());
-    live::set_watched(indexes, root_id, false);
+    live::set_watched(p, false);
     if !root.is_dir() {
         return Err(format!("project root not a directory: {}", root.display()));
     }
@@ -272,27 +257,22 @@ pub fn start(
     watcher
         .watch(root, notify::RecursiveMode::Recursive)
         .map_err(|e| failed(&e))?;
-    let (thread_root, dirs) = (root.clone(), p.dirs.clone());
-    let (own, thread_indexes) = (own.clone(), indexes.clone());
+    let (watched, own) = (p.clone(), own.clone());
     let ended = Arc::new(AtomicBool::new(false));
     let over = ended.clone();
     std::thread::Builder::new()
-        .name(format!("maleficium-watch-{root_id}"))
+        .name(format!("maleficium-watch-{}", p.id))
         .spawn(move || {
-            let p = Project {
-                id: root_id,
-                root: thread_root,
-                dirs: &dirs,
-            };
+            let p = &watched;
             // The watcher keeps the index current from here on, so reads skip
             // the stat walk.
-            live::set_watched(&thread_indexes, p.id, true);
+            live::set_watched(p, true);
             let batch = |events| {
                 if folder_at(&p.root) == folder {
-                    process_batch(&p, &own, &thread_indexes, &on_change, events);
+                    process_batch(p, &own, &on_change, events);
                     return ControlFlow::Continue(());
                 }
-                live::set_watched(&thread_indexes, p.id, false);
+                live::set_watched(p, false);
                 over.store(true, Ordering::Release);
                 on_change(None, Vec::new());
                 ControlFlow::Break(())
@@ -373,15 +353,14 @@ fn change_of(kind: &EventKind) -> Option<WatchChange> {
 fn process_batch(
     p: &Project,
     own: &OwnWrites,
-    indexes: &Indexes,
     on_change: &impl Fn(Option<u64>, Vec<WatchEvent>),
     events: Vec<Result<Event, notify::Error>>,
 ) {
-    let (root_id, root) = (p.id, &p.root);
+    let root = &p.root;
     let missed = |e: &Result<Event, _>| e.as_ref().map_or(true, Event::need_rescan);
     let missed = events.iter().any(missed);
     if missed {
-        live::walk_again(indexes, root_id);
+        live::walk_again(p);
         on_change(None, Vec::new());
     }
     // Collapse the burst to the latest change per path (order: first seen).
@@ -449,7 +428,7 @@ fn process_batch(
         .into_iter()
         .map(|rel| root.join(rel).to_string_lossy().into_owned())
         .collect();
-    live::touch(p, indexes, &abs);
+    live::touch(p, &abs);
     // Hidden paths (build outputs, version control) are never shown, so a
     // change there is nothing to react to.
     order.retain(|rel| !rel.split('/').any(crate::fs::is_hidden_name));
@@ -502,18 +481,17 @@ mod tests {
         }
     }
 
-    /// The registries of one session, and what its watcher reported.
+    /// What the clients of one session wrote, and what its watcher reported.
     #[derive(Default)]
     struct Session {
         own: OwnWrites,
-        indexes: Indexes,
         heard: Arc<Mutex<Heard>>,
     }
 
     impl Session {
         fn start(&self, p: &Project) -> Watching {
             let heard = self.heard.clone();
-            start(p, &self.own, &self.indexes, hear_in(heard)).unwrap()
+            start(p, &self.own, hear_in(heard)).unwrap()
         }
 
         /// Everything heard, once the change of `rel` by `by` is among it or
@@ -536,7 +514,7 @@ mod tests {
         fn assert_indexed(&self, p: &Project, rel: &str, text: &str) {
             let held = || {
                 let text = |l: &live::Live| l.index.get(rel).unwrap().text.map(str::to_owned);
-                live::with(p, &self.indexes, text)
+                live::with(p, text)
             };
             // A write told in two reports is in the index after the second.
             wait(|| held().as_deref() == Some(text));
@@ -635,7 +613,7 @@ mod tests {
         let batch = |events| {
             // The watcher may still be reporting its last batch elsewhere.
             let heard = Arc::<Mutex<Heard>>::default();
-            process_batch(p, &s.own, &s.indexes, &hear_in(heard.clone()), events);
+            process_batch(p, &s.own, &hear_in(heard.clone()), events);
             heard.lock().unwrap().clone()
         };
         let dropped = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
@@ -659,14 +637,14 @@ mod tests {
         let came = || ch(EventKind::Create(notify::event::CreateKind::Folder));
         let held = || ch(EventKind::Modify(ModifyKind::Any));
         for (events, shown) in [(vec![came(), held()], 1), (vec![held()], 0)] {
-            process_batch(p, &s.own, &s.indexes, &on_change, events);
+            process_batch(p, &s.own, &on_change, events);
             let changes = std::mem::take(&mut *last.lock().unwrap());
             assert_eq!(changes.len(), shown);
             assert!(changes.iter().all(|c| c.change == WatchChange::Create));
         }
         for want in [WatchChange::Modify, WatchChange::Delete] {
             let events = vec![Ok(removed.clone().add_path(p.root.join("a.tex")))];
-            process_batch(p, &s.own, &s.indexes, &on_change, events);
+            process_batch(p, &s.own, &on_change, events);
             assert_eq!(last.lock().unwrap().pop().unwrap().change, want);
             let _ = std::fs::remove_file(dir.join("a.tex"));
         }

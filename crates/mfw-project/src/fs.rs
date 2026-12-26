@@ -5,12 +5,14 @@
 use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::history::{RecordOutcome, RevisionSkipReason, Store};
+use crate::live::Live;
 use crate::watch::{Changing, OwnWrites};
 use crate::{Dirs, RootId, guard};
 
@@ -35,15 +37,27 @@ pub(crate) fn is_hidden_name(name: &str) -> bool {
     SUFFIX.iter().any(|s| name.ends_with(s))
 }
 
-/// An open project: its id, its canonical folder and the app's dirs. Other
-/// crates get one from [`crate::Roots::project`] alone, so its folder was granted.
-pub struct Project<'a> {
+/// An open project: its id, its canonical folder, the app's dirs and its live
+/// index. Clones are the same project. Other crates get one from
+/// [`crate::Roots`] alone, so its folder was granted.
+#[derive(Clone)]
+pub struct Project {
     pub(crate) id: RootId,
-    pub(crate) root: PathBuf,
-    pub(crate) dirs: &'a Dirs,
+    pub(crate) root: Arc<Path>,
+    pub(crate) dirs: Arc<Dirs>,
+    pub(crate) live: Arc<Mutex<Live>>,
 }
 
-impl Project<'_> {
+impl Project {
+    /// The one at `root`, a canonical folder. Its index is read on first use.
+    pub(crate) fn at(root: PathBuf, dirs: &Dirs) -> Self {
+        Self {
+            id: RootId::of(&root),
+            root: root.into(),
+            dirs: Arc::new(dirs.clone()),
+            live: Default::default(),
+        }
+    }
     pub fn id(&self) -> RootId {
         self.id
     }
@@ -51,7 +65,7 @@ impl Project<'_> {
         &self.root
     }
     pub fn dirs(&self) -> &Dirs {
-        self.dirs
+        &self.dirs
     }
 }
 
@@ -524,7 +538,7 @@ pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, S
 /// List one directory level, sorted dirs-first. Hidden/build names skipped.
 pub fn list_dir(p: &Project, rel: &Utf8UnixPath) -> Result<Vec<FileEntry>, String> {
     let dir = if rel.as_str().is_empty() || rel.as_str() == "." {
-        p.root.clone()
+        p.root.to_path_buf()
     } else {
         resolve_in(p, rel.as_str())?
     };
@@ -912,7 +926,7 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let own = &OwnWrites::default();
         let (p, dir) = project("fs-linked-data", &[]);
-        let dirs = &Dirs::under(&link.join("missing/../data"));
+        let dirs = Arc::new(Dirs::under(&link.join("missing/../data")));
         let p = &Project { dirs, ..p };
         std::fs::write(dir.join("a.tex"), "hello").unwrap();
         let abs = dir.join("a.tex").to_string_lossy().to_string();

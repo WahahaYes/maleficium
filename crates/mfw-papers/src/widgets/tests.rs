@@ -6,7 +6,7 @@ const REAL_SIDECAR: &str = include_str!("../../testdata/interactive/main.mfw");
 
 /// An open project whose main.tex left a pdf and the given sidecar in the
 /// outdir, and the pdf.
-fn compiled(name: &'static str, sidecar: Option<&str>) -> (Project<'static>, PathBuf) {
+fn compiled(name: &'static str, sidecar: Option<&str>) -> (Project, PathBuf) {
     let (p, _) = mfw_project::test_scratch::project(name, &[("main.tex", "x")]);
     let o = outputs::outputs_of(&p, Utf8UnixPath::new("main.tex")).unwrap();
     std::fs::create_dir_all(&o.outdir).unwrap();

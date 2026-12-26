@@ -5,7 +5,7 @@
 use crate::Project;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use crate::live::{self, Indexes, indexed_text};
+use crate::live::{self, indexed_text};
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::{self, Lookup};
 use mfw_structure::search::{self, FileMatch, Query, SearchResult};
@@ -21,35 +21,33 @@ pub const MAX_FILE_MATCHES: usize = 50;
 /// Search the project; files of `main_rel`'s document rank first.
 pub fn search(
     p: &Project,
-    indexes: &Indexes,
     q: &Query,
     main_rel: Option<&Utf8UnixPath>,
     max: usize,
 ) -> Result<SearchResult, String> {
-    live::with(p, indexes, |l| {
+    live::with(p, |l| {
         search::search(&l.index, q, main_rel.map(Utf8UnixPath::as_str), max)
     })
 }
 
 /// The best files for a finder query.
-pub fn find_files(p: &Project, indexes: &Indexes, query: &str, max: usize) -> Vec<FileMatch> {
-    live::with(p, indexes, |l| search::find_files(&l.index, query, max))
+pub fn find_files(p: &Project, query: &str, max: usize) -> Vec<FileMatch> {
+    live::with(p, |l| search::find_files(&l.index, query, max))
 }
 
 /// Every macro the project defines, for rendering its math.
-pub fn macros(p: &Project, indexes: &Indexes) -> Vec<ProjectMacro> {
-    live::with(p, indexes, |l| l.index.macro_list())
+pub fn macros(p: &Project) -> Vec<ProjectMacro> {
+    live::with(p, |l| l.index.macro_list())
 }
 
 /// Where the reference at a position is defined, `None` when it holds none. Inputs
 /// resolve from `main_rel`'s folder, else from the root.
 pub fn definition(
     p: &Project,
-    indexes: &Indexes,
     at: &Position,
     main_rel: Option<&Utf8UnixPath>,
 ) -> Result<Option<Lookup>, String> {
-    live::with(p, indexes, |l| {
+    live::with(p, |l| {
         let text = match &at.text {
             Some(t) => t,
             None => indexed_text(l, &at.rel)?.0,
@@ -80,7 +78,6 @@ mod tests {
 
     #[test]
     fn searches_find_text_files_and_definitions() {
-        let indexes = &Indexes::default();
         let (p, _) = &project(
             "search",
             &[
@@ -93,10 +90,10 @@ mod tests {
             pattern: "needle".into(),
             ..Default::default()
         };
-        let r = search(p, indexes, &q, main, MAX_HITS).unwrap();
+        let r = search(p, &q, main, MAX_HITS).unwrap();
         let files: Vec<&str> = r.files.iter().map(|f| f.rel.as_str()).collect();
         assert_eq!(files, ["main.tex", "ch/a.tex"]);
-        assert_eq!(find_files(p, indexes, "cha", 5)[0].rel, "ch/a.tex");
+        assert_eq!(find_files(p, "cha", 5)[0].rel, "ch/a.tex");
         let at = |line, col, text: Option<&str>| {
             let at = Position {
                 rel: "main.tex".into(),
@@ -104,7 +101,7 @@ mod tests {
                 col,
                 text: text.map(str::to_string),
             };
-            definition(p, indexes, &at, main).unwrap()
+            definition(p, &at, main).unwrap()
         };
         assert_eq!(at(1, 3, None).unwrap().definitions[0].rel, "ch/a.tex");
         // The text the caller holds is read in place of the saved file.
@@ -116,7 +113,6 @@ mod tests {
     /// Budget pin: a regex search over a synthetic 3000-file project.
     #[test]
     fn budget_regex_search() {
-        let indexes = &Indexes::default();
         let (p, dir) = &project("search-budget", &[]);
         for n in 0..3000 {
             let body = format!(
@@ -126,15 +122,15 @@ mod tests {
             );
             std::fs::write(dir.join(format!("f{n:04}.tex")), body).unwrap();
         }
-        live::set_watched(indexes, p.id, true);
-        live::with(p, indexes, |_| ());
+        live::set_watched(p, true);
+        live::with(p, |_| ());
         let q = Query {
             pattern: r"\\ref\{sec:\d+\}".into(),
             regex: true,
             ..Default::default()
         };
         let t = Instant::now();
-        let r = search(p, indexes, &q, None, MAX_HITS).unwrap();
+        let r = search(p, &q, None, MAX_HITS).unwrap();
         let ms = t.elapsed().as_millis();
         println!(
             "search budget: regex over {} files, {} hits (+{} capped) in {ms} ms",
@@ -143,7 +139,7 @@ mod tests {
         assert_eq!(r.hits as usize + r.truncated as usize, 3000);
         assert!(ms < 3_000, "regex search {ms} ms over the 3 s cap");
         let t = Instant::now();
-        let f = find_files(p, indexes, "f29", MAX_FILE_MATCHES);
+        let f = find_files(p, "f29", MAX_FILE_MATCHES);
         println!(
             "search budget: finder over 3000 files in {} ms",
             t.elapsed().as_millis()
