@@ -6,38 +6,8 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 import { invoke, type Channel } from '@tauri-apps/api/core';
-import { resolveMainFileTauri, setMainFile } from './mainFile.tauri';
 import { compileJob, exportBundle, exportJob, exportPreview, refusedOutcome } from './compile';
 import type { JobKind, JobState, Progress, SessionEvent } from './generated/api';
-
-describe('main-file adapter', () => {
-  it('resolves through the operation contract', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({
-      op: 'mainResolve',
-      result: { main: '/r/main.tex', source: 'scan', candidates: [] },
-    });
-    const res = await resolveMainFileTauri('1a2b3c4d', '/r/ch.tex');
-    expect(invoke).toHaveBeenLastCalledWith('call', {
-      req: {
-        op: 'mainResolve',
-        params: { rootId: '1a2b3c4d', openedAbs: '/r/ch.tex' },
-      },
-    });
-    expect(res).toMatchObject({ main: '/r/main.tex', source: 'scan' });
-  });
-  it('stores the association as a rel under the root id', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ op: 'mainSet', result: null });
-    // The frontend never hashes: it passes the id projectOpen returned, even
-    // for non-ASCII roots (UTF-8 backend hash of '/home/josé/thèse').
-    await setMainFile('53bf67b2', '/home/josé/thèse', '/home/josé/thèse/chapitres/thèse.tex');
-    expect(invoke).toHaveBeenLastCalledWith('call', {
-      req: {
-        op: 'mainSet',
-        params: { rootId: '53bf67b2', rel: 'chapitres/thèse.tex' },
-      },
-    });
-  });
-});
 
 describe('paper bundle export adapter', () => {
   it('starts a job with the profile and cap', async () => {

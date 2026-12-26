@@ -16,7 +16,9 @@ vi.mock('../lib/service.tauri', () => ({
   },
   // The log never comes: only the update may tell React of a change.
   request: (op: string) =>
-    op === 'sessionInfo' ? Promise.resolve({ updated: session.updated }) : new Promise(() => {}),
+    op === 'sessionInfo'
+      ? Promise.resolve({ projects: [], updated: session.updated })
+      : new Promise(() => {}),
 }));
 vi.mock('../lib/quit.tauri', () => ({ restart: vi.fn() }));
 // A render to text subscribes to no store, so this does.

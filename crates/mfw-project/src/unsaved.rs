@@ -1,7 +1,7 @@
 //! The clients' unsaved texts: what each has typed into a file and not saved.
 //!
 //! A text belongs to a file, whichever project it came through. Every read of
-//! an index lays the texts over the files its project holds (`live::with`), so
+//! an index lays the texts over the files its project holds (`live::read`), so
 //! one opened later shows them too. A change to a file under the text of another
 //! client is refused where every change begins (`OwnWrites::changing`).
 //!

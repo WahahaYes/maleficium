@@ -310,7 +310,7 @@ it('quitting waits for a running replace, rename and delete', async () => {
 
   // It holds no React state, so its handlers are driven directly.
   const ops = useFileOps({
-    mainFile: null,
+    mainDoc: null,
     trash: new FileHistory(),
     reloadTree: async () => {},
     handleSelect: async () => {},

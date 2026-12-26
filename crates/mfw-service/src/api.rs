@@ -21,7 +21,8 @@ use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
-    RootId, export, fs, history, mainfile, outputs, replace, search, structure, synctex, unsaved,
+    RootId, export, fs, history, live, mainfile, outputs, replace, search, structure, synctex,
+    unsaved,
 };
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
@@ -82,7 +83,6 @@ params! {
     },
     ProjectCloseParams { root_id: RootId },
     SessionInfoParams {},
-    MainResolveParams { root_id: RootId, opened_abs: Option<String> },
     MainSetParams { root_id: RootId, rel: Rel },
     FileReadParams { root_id: RootId, rel: Rel },
     FileReadBytesParams { root_id: RootId, rel: Rel },
@@ -291,6 +291,10 @@ params! {
     ViewReportParams {
         /// The file the window shows now.
         rel: Option<Rel>,
+        /// Whether the user opened it or switched to it. Without it, it shows
+        /// because another one closed.
+        #[serde(default)]
+        opened: bool,
         /// How its preview took a pdf.
         preview: Option<PreviewShown>,
         /// The project of both. A report does not hold it open.
@@ -299,7 +303,8 @@ params! {
 }
 
 /// What a handler that `operations!` lists with `actor` or `client` takes of
-/// the caller: the actor it stands for, or its id.
+/// the caller: the actor it stands for, or its id. Every operation that changes
+/// what a project holds takes the id: the change is the client's.
 macro_rules! caller {
     (actor, $attached:expr) => {
         $attached.actor()
@@ -307,6 +312,17 @@ macro_rules! caller {
     (client, $attached:expr) => {
         $attached.id()
     };
+}
+
+/// After an operation that took the client's id, the project it named may have
+/// another main file.
+macro_rules! operated {
+    ($attached:expr, $root:expr, client) => {
+        if let Some(root) = $root {
+            crate::session::operated($attached.service(), root);
+        }
+    };
+    ($attached:expr, $root:expr $(, actor)?) => {};
 }
 
 macro_rules! operations {
@@ -403,8 +419,10 @@ macro_rules! operations {
                     }
                     match req {
                         $(Request::$op(p) => {
-                            $handler(self.service(), p $(, caller!($caller, self))?)
-                                .map(Response::$op)
+                            let done = $handler(self.service(), p $(, caller!($caller, self))?)
+                                .map(Response::$op);
+                            operated!(self, root $(, $caller)?);
+                            done
                         })*
                     }
                 });
@@ -429,7 +447,9 @@ macro_rules! operations {
                     self.hold(root)?;
                     match req {
                         $(BlobRequest::$blob(p) => {
-                            $reader(self.service(), p $(, caller!($bcaller, self))?)
+                            let done = $reader(self.service(), p $(, caller!($bcaller, self))?);
+                            operated!(self, root $(, $bcaller)?);
+                            done
                         })*
                     }
                 });
@@ -454,8 +474,7 @@ operations! {
         ProjectOpen via project_open(ProjectOpenParams, client) -> ProjectInfo,
         ProjectClose via project_close(ProjectCloseParams, client) -> (),
         SessionInfo via session_info(SessionInfoParams) -> SessionInfo,
-        MainResolve via main_resolve(MainResolveParams) -> MainResolution,
-        MainSet via main_set(MainSetParams) -> (),
+        MainSet via main_set(MainSetParams) -> MainResolution,
         FileRead via file_read(FileReadParams) -> String,
         FileList via file_list(FileListParams) -> Vec<fs::FileEntry>,
         FileStat via file_stat(FileStatParams) -> Option<FileStat>,
@@ -527,6 +546,9 @@ fn log_tail(cx: &Service, p: LogTailParams) -> Result<Vec<LogEntry>, String> {
 }
 
 fn view_report(cx: &Service, p: ViewReportParams, actor: Actor) -> Result<(), String> {
+    if let (true, Some(root), Some(rel)) = (p.opened, p.root_id, &p.rel) {
+        crate::session::viewed(cx, root, rel);
+    }
     let entry = LogEntry::viewing(actor, p.root_id, p.rel, p.preview);
     cx.log().add(entry);
     Ok(())
@@ -545,8 +567,20 @@ fn session_info(cx: &Service, _p: SessionInfoParams) -> Result<SessionInfo, Stri
     Ok(crate::session::info(cx))
 }
 
+/// Why a compile that names no file is refused.
+const NO_MAIN_FILE: &str = "no main file: no .tex file has a \\documentclass. Use Set as Main File or Compile This File, or name a file as `mainRel`";
+
 fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
-    let main = mainfile::given_or_resolved(&cx.project(p.root_id)?, p.main_rel.map(Into::into))?;
+    let main = match p.main_rel {
+        Some(rel) => rel.into(),
+        None => {
+            let project = &cx.project(p.root_id)?;
+            // An agent may have written it just now, and no watcher told yet.
+            live::walk_again(project);
+            let main = crate::session::main_file(cx, project).rel;
+            main.ok_or(NO_MAIN_FILE)?
+        }
+    };
     crate::compile::start(cx, p.root_id, &main, actor)
 }
 
@@ -777,24 +811,10 @@ fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), Str
     unsaved::lay(&cx.project(p.root_id)?, client, &p.rel, p.text)
 }
 
-fn main_resolve(cx: &Service, p: MainResolveParams) -> Result<MainResolution, String> {
-    let project = &cx.project(p.root_id)?;
-    Ok(mainfile::resolve(project, p.opened_abs.as_deref()))
-}
-
-fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
+fn main_set(cx: &Service, p: MainSetParams) -> Result<MainResolution, String> {
     let project = &cx.project(p.root_id)?;
     mainfile::set_association(project, &p.rel)?;
-    main_changed(cx, project, p.rel);
-    Ok(())
-}
-
-/// Tell the clients the project's main file, now that `chosen` was.
-fn main_changed(cx: &Service, project: &mfw_project::Project, chosen: Rel) {
-    cx.bus().publish(&SessionEvent::MainChanged {
-        root: project.id(),
-        main: mainfile::main_rel(project).unwrap_or_else(|| chosen.into()),
-    });
+    Ok(crate::session::main_file(cx, project))
 }
 
 fn file_read(cx: &Service, p: FileReadParams) -> Result<String, String> {
@@ -822,10 +842,8 @@ fn file_list(cx: &Service, p: FileListParams) -> Result<Vec<fs::FileEntry>, Stri
 fn file_rename(cx: &Service, p: FileRenameParams, client: u64) -> Result<(), String> {
     let project = &cx.project(p.root_id)?;
     fs::rename_path(project, &cx.owns().by(client), &p.old_rel, &p.new_rel)?;
-    match mainfile::follow_rename(project, &p.old_rel, &p.new_rel) {
-        Ok(true) => main_changed(cx, project, p.new_rel),
-        Ok(false) => {}
-        Err(e) => eprintln!("the main file does not follow its rename: {e}"),
+    if let Err(e) = mainfile::follow_rename(project, &p.old_rel, &p.new_rel) {
+        eprintln!("the main file does not follow its rename: {e}");
     }
     Ok(())
 }
@@ -998,7 +1016,7 @@ mod tests {
             FileGraph FileList FileMkdir FileRead FileReadBytes FileRename FileSave \
             FileStat FileTrash FileUndoTrash FuzzyRank HistoryGet HistoryList \
             HistoryRestore JobCancel \
-            JobPoll LabelsRefs LogTail Macros MainResolve MainSet Outline OutputInfo \
+            JobPoll LabelsRefs LogTail Macros MainSet Outline OutputInfo \
             OutputPdfBytes OutputsClean PackageAddInteractive ProjectClose ProjectOpen ReplaceApply \
             ReplacePreview ReplaceUndo SearchFiles SearchText SessionInfo SyncForward \
             SyncInverse TemplateCreate TemplateList ViewReport";

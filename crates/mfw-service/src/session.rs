@@ -5,10 +5,11 @@ use crate::compile::JobInfo;
 use crate::log::{FileOp, Log, LogEntry, LogKind, SessionWhat};
 use crate::{Actor, ClientKind, Service};
 use mfw_project::fs::rel_to;
+use mfw_project::mainfile::{self, MainResolution};
 use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
 use mfw_project::proc::Identity;
 use mfw_project::watch::{self, WatchEvent, Watching};
-use mfw_project::{Project, RootId, unsaved};
+use mfw_project::{Project, RootId, live, unsaved};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -16,17 +17,16 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use ts_rs::TS;
-use typed_path::Utf8UnixPathBuf;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// An open project: the id the other operations take, its canonical path and
-/// its main file (root-relative), when it has one.
+/// its main file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectInfo {
     pub root_id: RootId,
     pub path: String,
-    #[ts(as = "Option<String>")]
-    pub main: Option<Utf8UnixPathBuf>,
+    pub main: MainResolution,
     pub watch: Watch,
 }
 
@@ -205,6 +205,7 @@ fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<Watch
         changes: changes.clone(),
         origin: by.map_or(Origin::External, Origin::Client),
     });
+    main_file(cx, &p);
     if by.is_some() {
         return;
     }
@@ -221,11 +222,44 @@ fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<Watch
     }
 }
 
-fn project(p: &Project, watch: Watch) -> ProjectInfo {
+/// The main file of the open project `p` as of now.
+pub(crate) fn main_file(cx: &Service, p: &Project) -> MainResolution {
+    live::with(p, |_| ());
+    resolve_main(cx, p)
+}
+
+/// Resolve the main file again after an operation that may have changed `root`.
+/// The index has the change already, so no folder is walked.
+pub(crate) fn operated(cx: &Service, root: RootId) {
+    let p = cx.projects().get(&root).map(|o| o.project.clone());
+    if let Some(p) = p {
+        resolve_main(cx, &p);
+    }
+}
+
+/// The user opened `rel` of `root` in the window, which does not open `root`.
+pub(crate) fn viewed(cx: &Service, root: RootId, rel: &Utf8UnixPath) {
+    let p = cx.projects().get(&root).map(|o| o.project.clone());
+    if let Some(p) = p {
+        mainfile::opened(&p, rel);
+        resolve_main(cx, &p);
+    }
+}
+
+/// The one place that resolves a main file: the clients hear of it when it
+/// changed, in the order it did.
+fn resolve_main(cx: &Service, p: &Project) -> MainResolution {
+    mainfile::resolve(p, |main| {
+        let (root, main) = (p.id(), main.clone());
+        cx.bus().publish(&SessionEvent::MainChanged { root, main });
+    })
+}
+
+fn project(cx: &Service, p: &Project, watch: Watch) -> ProjectInfo {
     ProjectInfo {
         root_id: p.id(),
         path: p.root().to_string_lossy().into_owned(),
-        main: mfw_project::mainfile::main_rel(p),
+        main: main_file(cx, p),
         watch,
     }
 }
@@ -255,7 +289,7 @@ pub(crate) fn open_project(cx: &Service, path: &str, client: u64) -> Result<Proj
     cx.unsaved().lift(client, Some(p.id()));
     let watch = hold(cx, p, client, true);
     sweep(cx, Instant::now());
-    Ok(project(p, watch))
+    Ok(project(cx, p, watch))
 }
 
 /// Drop one ref of `client` to `root`, and its unsaved texts there.
@@ -273,10 +307,13 @@ pub(crate) fn close_project(cx: &Service, root: RootId, client: u64) {
 pub(crate) fn detach(cx: &Service, client: u64) {
     let who = cx.clients().remove(&client);
     cx.bus().senders().remove(&client);
-    for open in cx.projects().values_mut() {
+    let let_go = |(root, open): (&RootId, &mut Open)| {
         open.let_go(client);
-    }
+        *root
+    };
+    let open: Vec<_> = cx.projects().iter_mut().map(let_go).collect();
     cx.unsaved().lift(client, None);
+    open.into_iter().for_each(|root| operated(cx, root));
     if let Some(ClientInfo { kind, name, .. }) = who
         && kind == ClientKind::Agent
     {
@@ -323,7 +360,7 @@ pub(crate) fn info(cx: &Service) -> SessionInfo {
     let mut projects: Vec<_> = open
         .into_iter()
         .map(|(p, clients, watch)| SessionProject {
-            project: project(&p, watch),
+            project: project(cx, &p, watch),
             clients,
             compiles: compiles
                 .iter()
@@ -405,12 +442,8 @@ impl Updates {
 pub enum SessionEvent {
     /// The session let go of a project that no client held any more.
     ProjectClosed { root: RootId },
-    /// The user chose the project's main file, or the chosen one was renamed.
-    MainChanged {
-        root: RootId,
-        #[ts(as = "String")]
-        main: Utf8UnixPathBuf,
-    },
+    /// The project's main file is another one, or found another way.
+    MainChanged { root: RootId, main: MainResolution },
     /// Files the project shows changed on disk. The client that wrote them
     /// does not hear of it. No changes: some were missed, so any file may have.
     FilesChanged {
@@ -503,10 +536,8 @@ mod tests {
     use crate::compile::{JobState, JobStatus};
     use crate::testing::{call, folder, try_call};
     use crate::{Attached, ServiceConfig};
-    use mfw_project::live;
     use serde_json::json;
     use std::sync::mpsc::TryRecvError;
-    use typed_path::Utf8UnixPath;
 
     fn open(by: &Attached, dir: &std::path::Path) -> ProjectInfo {
         match call(by, "projectOpen", json!({"path": dir})) {
@@ -532,8 +563,8 @@ mod tests {
             cx.attach(ClientKind::Agent, "agent"),
         );
         let (paper, empty) = (open(&a, &dir.join("paper")), open(&b, &dir.join("empty")));
-        assert_eq!(paper.main, Some("main.tex".into()));
-        assert_eq!(empty.main, None);
+        assert_eq!(paper.main.rel, Some("main.tex".into()));
+        assert_eq!(empty.main.rel, None);
         let i = info(cx);
         assert_eq!(i.pid, std::process::id());
         assert_eq!(i.reason.as_deref(), Some("it is a test's"));
@@ -692,7 +723,7 @@ mod tests {
         let heard =
             std::iter::from_fn(|| to_a.recv_timeout(Duration::from_secs(20)).ok()).find(told);
         assert!(
-            matches!(heard, Some(SessionEvent::MainChanged { root, main }) if root == id && main == "main.tex")
+            matches!(heard, Some(SessionEvent::MainChanged { root, main }) if root == id && main.rel == Some("main.tex".into()))
         );
         // It follows a rename, by an agent too.
         for (from, to) in [("main.tex", "paper.tex"), ("paper.tex", "main.tex")] {
@@ -701,7 +732,7 @@ mod tests {
             let heard =
                 std::iter::from_fn(|| to_a.recv_timeout(Duration::from_secs(20)).ok()).find(told);
             assert!(
-                matches!(heard, Some(SessionEvent::MainChanged { main, .. }) if main == to),
+                matches!(heard, Some(SessionEvent::MainChanged { main, .. }) if main.rel == Some(to.into())),
                 "{to}"
             );
         }
@@ -777,6 +808,137 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         open(&a, dir);
         assert_eq!(watch(), Watch::Watching);
+    }
+
+    /// One main file for every client: an agent that names none compiles what the
+    /// window hears of. The comment of the chapter opened last decides, whatever
+    /// happens while another file shows, until the user chooses.
+    #[test]
+    fn the_window_and_an_agent_have_one_main_file() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let dir = &folder("session-main");
+        let write = |rel: &str, text: &str| std::fs::write(dir.join(rel), text).unwrap();
+        let class = "\\documentclass{article}";
+        write("appendix.tex", class);
+        write("ch.tex", "%!TEX root = thesis.tex");
+        write("thesis.tex", "\\input{ch}");
+        let (window, agent) = (
+            cx.attach(ClientKind::Window, "window"),
+            cx.attach(ClientKind::Agent, "agent"),
+        );
+        let events = window.subscribe();
+        let opened = open(&window, dir);
+        let id = opened.root_id;
+        let shows = |rel: &str| {
+            let shows = json!({"rootId": id, "rel": rel, "opened": true});
+            call(&window, "viewReport", shows);
+        };
+        let shown = std::cell::RefCell::new(opened.main);
+        // The main file both have, as the window hears it and the agent compiles it.
+        let both = || {
+            let Response::CompileStart(started) =
+                call(&agent, "compileStart", json!({"rootId": id}))
+            else {
+                panic!("not started");
+            };
+            call(
+                &agent,
+                "jobPoll",
+                json!({"job": started.job, "waitMs": 60_000}),
+            );
+            for event in events.try_iter() {
+                if let SessionEvent::MainChanged { root, main } = event
+                    && main.rev > shown.borrow().rev
+                {
+                    assert_eq!(root, id);
+                    shown.replace(main);
+                }
+            }
+            let info = info(cx).projects.pop().unwrap().project.main;
+            assert_eq!(info, *shown.borrow());
+            assert_eq!(info.rel.as_ref(), Some(&started.main_rel));
+            started.main_rel.into_string()
+        };
+        assert_eq!(both(), "appendix.tex");
+        shows("ch.tex");
+        assert_eq!(both(), "thesis.tex");
+        // The chapter's tab may be closed from here on.
+        shows("fig.png");
+
+        let trashed = std::cell::RefCell::new(String::new());
+        let trash = || {
+            let gone = json!({"rootId": id, "rel": "thesis.tex", "confirm": "thesis.tex"});
+            let Response::FileTrash(gone) = call(&window, "fileTrash", gone) else {
+                panic!("not deleted");
+            };
+            trashed.replace(gone.token);
+        };
+        let undo = || {
+            let token = trashed.borrow().clone();
+            call(
+                &window,
+                "fileUndoTrash",
+                json!({"rootId": id, "token": token}),
+            );
+        };
+        let set = |rel: &str| {
+            call(&window, "mainSet", json!({"rootId": id, "rel": rel}));
+        };
+        let rename = |from: &str, to: &str| {
+            let rename = json!({"rootId": id, "oldRel": from, "newRel": to});
+            call(&window, "fileRename", rename);
+        };
+        let neighbour = || {
+            let shows = json!({"rootId": id, "rel": "appendix.tex"});
+            call(&window, "viewReport", shows);
+        };
+        let steps: [(&str, &dyn Fn(), &str); 10] = [
+            ("a tab closes onto its neighbour", &neighbour, "thesis.tex"),
+            ("the main file is deleted", &trash, "appendix.tex"),
+            ("the delete is undone", &undo, "thesis.tex"),
+            (
+                "an agent edits a file",
+                &|| write("ch.tex", "%!TEX root=thesis.tex\n"),
+                "thesis.tex",
+            ),
+            ("a document comes", &|| write("0.tex", class), "thesis.tex"),
+            ("the main file shows", &|| shows("thesis.tex"), "thesis.tex"),
+            (
+                "the chapter is renamed",
+                &|| rename("ch.tex", "ch1.tex"),
+                "thesis.tex",
+            ),
+            (
+                "a file with no comment shows",
+                &|| shows("0.tex"),
+                "appendix.tex",
+            ),
+            ("the user chooses", &|| set("0.tex"), "0.tex"),
+            (
+                "the choice is renamed",
+                &|| rename("0.tex", "1.tex"),
+                "1.tex",
+            ),
+        ];
+        for (what, step, main) in steps {
+            step();
+            assert_eq!(both(), main, "{what}");
+        }
+        // The window hears of a change from outside with nobody asking.
+        std::fs::remove_file(dir.join("1.tex")).unwrap();
+        let heard = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(20)).ok())
+            .find_map(|event| match event {
+                SessionEvent::MainChanged { main, .. } => main.rel,
+                _ => None,
+            });
+        assert_eq!(heard, Some("appendix.tex".into()));
+        for rel in ["appendix.tex", "thesis.tex"] {
+            std::fs::remove_file(dir.join(rel)).unwrap();
+        }
+        write("ch1.tex", "");
+        write("ch2.tex", "");
+        let why = try_call(&agent, "compileStart", json!({"rootId": id})).unwrap_err();
+        assert!(why.contains("no main file"), "{why}");
     }
 
     fn has_ended(job: &JobInfo) -> bool {

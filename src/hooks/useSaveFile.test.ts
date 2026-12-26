@@ -28,7 +28,7 @@ it('asks for a compile after a save that changed the file, and says when one fai
   let select: ReturnType<typeof useFileSelection> = async () => {};
   const Host = () => {
     save = useSaveFile({ refreshRevisionCount, compileAfterSave });
-    select = useFileSelection({ refreshRevisionCount, resolveMain: async () => null });
+    select = useFileSelection({ refreshRevisionCount });
     return null;
   };
   renderToString(createElement(Host));

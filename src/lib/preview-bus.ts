@@ -1,7 +1,6 @@
 // preview-bus.ts — which pdf the preview shows, and the app's requests to it
 // (zoom).
 
-import { relUnder } from './paths';
 import type { SessionProject } from './session';
 import type { ZoomAction } from './zoom';
 
@@ -15,15 +14,6 @@ export interface PreviewSource {
 
 /** A granted session root: the id commands take, and its desktop path. */
 export type SessionRoot = { rootId: string; path: string };
-
-/** The source whose root contains `abs`, or null when no root does. */
-export function sourceFor(abs: string, roots: readonly SessionRoot[]): PreviewSource | null {
-  for (const r of roots) {
-    const mainRel = relUnder(r.path, abs);
-    if (mainRel !== null) return { rootId: r.rootId, rootPath: r.path, mainRel };
-  }
-  return null;
-}
 
 /** The pdf on show. */
 export interface PreviewDoc {
