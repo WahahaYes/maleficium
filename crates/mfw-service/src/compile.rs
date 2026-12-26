@@ -598,7 +598,7 @@ fn keep(staged: &MainOutputs, out: &MainOutputs, whole: bool) -> Result<(), Stri
 /// diagnostics after every compile.
 fn sequence(
     cx: &Service,
-    root_id: RootId,
+    p: &Project,
     main_rel: &Utf8UnixPath,
     out: &MainOutputs,
     cancel: &CancelToken,
@@ -619,7 +619,7 @@ fn sequence(
         Err(e) => eprintln!("the run of {main_rel} was not cleared: {e}"),
         Ok(()) => {}
     }
-    match diagnostics(cx, root_id, main_rel, usize::MAX) {
+    match diagnostics(p, main_rel, usize::MAX) {
         Ok(d) => outcome.diagnostics = d.diagnostics,
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }
@@ -631,12 +631,10 @@ fn sequence(
 /// the first `max`, the rest counted in `truncated`. A paper that does not
 /// read ([`widgets::read`]) is one error, on the main file's first line.
 pub(crate) fn diagnostics(
-    cx: &Service,
-    root_id: RootId,
+    p: &Project,
     main_rel: &Utf8UnixPath,
     max: usize,
 ) -> Result<Diagnostics, String> {
-    let p = &cx.project(root_id)?;
     let mut d = structure::diagnostics(p, main_rel)?;
     let o = outputs::outputs_of(p, main_rel)?;
     if d.compiled && o.outdir.join(&o.pdf_name).is_file() {
@@ -850,10 +848,15 @@ fn run_task(cx: &Service, run: &Run, on_line: &mut dyn FnMut(&CompileLine)) -> J
         root,
         ..
     } = run;
+    // Held to the end, though the session may close the project meanwhile.
+    let p = cx.project(*root);
     match task {
-        Task::Compile(out) => JobOutcome::Compile(locked(cx, *root, main, out, cancel, on_line)),
+        Task::Compile(out) => JobOutcome::Compile(match p {
+            Ok(p) => locked(cx, &p, main, out, cancel, on_line),
+            Err(e) => CompileOutcome::failed(CompileFailure::SpawnFailed, e),
+        }),
         Task::Export(export) => {
-            let r = cx.project(*root).and_then(|p| {
+            let r = p.and_then(|p| {
                 let main = &structure::main_of(&p, main)?;
                 let (mut b, written) = export.run(&p, cx.engine(), main, cancel)?;
                 if outdated(cx, &p, main, written) {
@@ -911,7 +914,7 @@ fn work(cx: &Service, key: &SlotKey, first: Run) {
 /// for it is cancellable.
 fn locked(
     cx: &Service,
-    root_id: RootId,
+    p: &Project,
     main: &Utf8UnixPath,
     out: &MainOutputs,
     cancel: &CancelToken,
@@ -928,7 +931,7 @@ fn locked(
         Ok(None) => return CompileOutcome::cancelled(),
         Err(e) => return CompileOutcome::failed(CompileFailure::SpawnFailed, e),
     };
-    let outcome = sequence(cx, root_id, main, out, cancel, on_line);
+    let outcome = sequence(cx, p, main, out, cancel, on_line);
     let pdf = out.outdir.join(&out.pdf_name);
     if let Ok(written) = std::fs::metadata(&pdf).and_then(|m| m.modified()) {
         let left = (written, outcome.status == JobStatus::Success);
@@ -1080,7 +1083,7 @@ pub(crate) fn output_info(
             .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
             .transpose()?,
         stamp,
-        diagnostics: diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
+        diagnostics: diagnostics(p, main_rel, MAX_DIAGNOSTICS)?,
         last,
         log: log_lines
             .filter(|_| outputs::log_file(&o.outdir, &o.main_file).is_file())
@@ -1345,7 +1348,7 @@ mod tests {
                 format!("main.tex:1: widget three: {why}"),
             ]
         );
-        let cut = diagnostics(cx, id, Utf8UnixPath::new("main.tex"), 2).unwrap();
+        let cut = diagnostics(&cx.project(id).unwrap(), Utf8UnixPath::new("main.tex"), 2).unwrap();
         assert_eq!((cut.diagnostics.len(), cut.truncated), (2, 1));
     }
 
