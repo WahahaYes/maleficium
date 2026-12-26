@@ -17,14 +17,20 @@ import {
   touchRecentProject,
 } from '../lib/recentProjects';
 import type { FileHistory } from '../lib/file-history';
-import type { SessionRoot } from '../lib/preview-bus';
 import { welcomeProject } from '../lib/templates';
 import { joinPath } from '../lib/paths';
 import { touched } from '../lib/externalChange';
 import type { Watch } from '../lib/generated/api';
 import { openPaths, workspace } from '../lib/workspace';
 import { setMainFile } from './useMainFile';
-import { changesSeen, heardMain, hearsSession, mainOf, useSession } from './useSession';
+import {
+  changesSeen,
+  heardMain,
+  heardOf,
+  hearsSession,
+  readSession,
+  useSession,
+} from './useSession';
 import { useWorkspace } from './useWorkspace';
 
 export interface UseProjectTreeDeps {
@@ -33,7 +39,7 @@ export interface UseProjectTreeDeps {
   checkExternal: (paths: readonly string[]) => Promise<void>;
   trash: FileHistory;
   handleSelect: (path: string) => Promise<void>;
-  warmCompile: (mainRel: string, project: SessionRoot, cold?: boolean) => Promise<void>;
+  warmCompile: (mainRel: string, cold?: boolean) => Promise<void>;
   /** Close every open file, saving its unsaved text; why one could not be saved and stays open, or null. */
   closeAll: () => Promise<string | null>;
   /** Give the index the unsaved text; `afresh` when it has none of this window's. */
@@ -155,6 +161,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     }
     const canon = grant.path;
     if (grant.main) heardMain(grant.rootId, grant.main);
+    // Its compiles from before.
+    void readSession();
     const previous = workspace.get().project;
     workspace.setProject({
       root: canon,
@@ -170,17 +178,16 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     const opened = { rootId: grant.rootId, root: canon };
     const unrecorded = main ? await setMainFile(opened, main) : null;
     if (late(turn)) return;
-    /** Added to what the open or its compile said last, which would cover it. */
+    /** Once the open has said the rest, which would take it away. */
     const sayUnrecorded = () => {
-      if (!unrecorded || late(turn)) return;
-      workspace.setStatus(`${workspace.get().status}; ${unrecorded}`);
+      if (unrecorded && !late(turn)) workspace.setRemark(unrecorded);
     };
     // A folder that cannot be listed has said so, and has no file to open.
     if (!(await reloadTree(canon))) {
       sayUnrecorded();
       return;
     }
-    const mainRel = mainOf(grant.rootId);
+    const mainRel = heardOf(grant.rootId)?.main?.rel;
     const m = mainRel && joinPath(canon, mainRel);
     workspace.setStatus(
       m ? `opened ${canon} (main: ${m})` : `opened ${canon} (no main file found)`,
@@ -193,8 +200,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // the article are current. `compile: false` (the first-launch tour)
     // builds only from a usable cache, never starting a cold build. Open
     // never fails because the compile did.
-    const project = { rootId: grant.rootId, path: canon };
-    const built = mainRel ? warmCompile(mainRel, project, compile) : Promise.resolve();
+    const built = mainRel ? warmCompile(mainRel, compile) : Promise.resolve();
     void built.then(sayUnrecorded);
   }
 

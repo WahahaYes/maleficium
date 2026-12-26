@@ -77,8 +77,9 @@ export function articleScrollMessage(id: string): { mfw: 1; type: 'article-scrol
 }
 
 /**
- * Whether the Article tab should load by itself: it is open, the preview has
- * another pdf than the one last tried, and neither a compile nor a load runs.
+ * Whether the Article tab should load by itself: it is open, the main file
+ * has another pdf than the one last tried, and neither a compile of it nor a load
+ * runs.
  */
 export function shouldLoadArticle(
   open: boolean,

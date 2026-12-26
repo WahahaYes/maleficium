@@ -41,7 +41,7 @@ export async function changesEnded(): Promise<boolean> {
   const waiting = 'waiting for a replace, rename, delete or restore to finish';
   workspace.setStatus(waiting);
   while (changes.size > 0) await Promise.allSettled(changes);
-  if (workspace.get().status === waiting) workspace.setStatus('ready');
+  workspace.unsay(waiting);
   return true;
 }
 

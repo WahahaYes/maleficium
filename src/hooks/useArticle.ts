@@ -13,7 +13,7 @@ export function useArticle(projectId: string | null) {
   const [anchors, setAnchors] = useState<ArticleAnchor[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** The preview's stamp when a load last began, whatever came of it. */
+  /** The pdf's stamp when a load last began, whatever came of it. */
   const [stamp, setStamp] = useState<string | null>(null);
 
   // Another project starts with no page.

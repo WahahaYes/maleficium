@@ -1,7 +1,7 @@
 // CompileButton.tsx — the compile/cancel icon button.
 //
 // Play starts a compile; while one runs the same button shows Stop and
-// cancels it. The tooltip names the file that will be compiled.
+// cancels it. The tooltip names the file.
 
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
@@ -9,29 +9,29 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StopIcon from '@mui/icons-material/Stop';
 
 export default function CompileButton({
-  targetLabel,
+  mainRel,
   compiling,
   onCompile,
   onCancel,
 }: {
-  /** The file Compile builds. */
-  targetLabel: string;
-  compiling: boolean;
+  /** The file Compile builds; null with none. */
+  mainRel: string | null;
+  /** The document on view while its compile runs. */
+  compiling: string | null;
   onCompile: () => void;
   onCancel: () => void;
 }) {
+  const label =
+    compiling !== null ? `Cancel ${compiling}` : `Compile ${mainRel ?? 'the main file'}`;
   return (
-    <Tooltip
-      title={compiling ? `Cancel ${targetLabel}` : `Compile ${targetLabel}`}
-      placement="bottom"
-    >
+    <Tooltip title={label} placement="bottom">
       <IconButton
         size="small"
-        color={compiling ? 'error' : 'primary'}
-        aria-label={compiling ? `Cancel ${targetLabel}` : `Compile ${targetLabel}`}
-        onClick={() => (compiling ? onCancel() : onCompile())}
+        color={compiling !== null ? 'error' : 'primary'}
+        aria-label={label}
+        onClick={() => (compiling !== null ? onCancel() : onCompile())}
       >
-        {compiling ? <StopIcon fontSize="small" /> : <PlayArrowIcon fontSize="small" />}
+        {compiling !== null ? <StopIcon fontSize="small" /> : <PlayArrowIcon fontSize="small" />}
       </IconButton>
     </Tooltip>
   );

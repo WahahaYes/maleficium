@@ -14,12 +14,13 @@ import CircleIcon from '@mui/icons-material/Circle';
 import HistoryIcon from '@mui/icons-material/History';
 import RestoreFromTrashIcon from '@mui/icons-material/RestoreFromTrash';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
-import type { CompilePhase } from '../hooks/useCompile';
+import { useEffect, useState } from 'react';
+import type { StatusLine } from '../lib/compileStatus';
 
 /** Theme palette key a status colour is drawn from. */
 type PaletteKey = 'success.main' | 'error.main' | 'warning.main' | 'text.secondary';
 
-const PHASE_COLOR: Record<CompilePhase, PaletteKey> = {
+const PHASE_COLOR: Record<StatusLine['phase'], PaletteKey> = {
   idle: 'text.secondary',
   compiling: 'warning.main',
   success: 'success.main',
@@ -37,6 +38,16 @@ function LabeledIcon({ label, children }: { label: string; children: React.React
   );
 }
 
+/** The seconds since `since`. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, []);
+  return <> {Math.max(0, Math.floor((now - since) / 1000))}s</>;
+}
+
 export default function StatusBar({
   mainFile,
   mainFileTitle,
@@ -44,10 +55,7 @@ export default function StatusBar({
   revisionCount,
   revisionTitle,
   onOpenHistory,
-  phase,
-  timer,
-  message,
-  messageTitle,
+  status,
   warnings,
   onOpenWarnings,
 }: {
@@ -59,15 +67,12 @@ export default function StatusBar({
   revisionCount: number;
   revisionTitle: string;
   onOpenHistory: () => void;
-  phase: CompilePhase;
-  timer: number;
-  message: string;
-  /** Tooltip for the message; defaults to the message itself. */
-  messageTitle?: string;
-  /** Pre-compile findings of the latest run; the chip opens their panel. */
+  status: StatusLine;
+  /** Pre-compile findings of the document on view; the chip opens their panel. */
   warnings: number;
   onOpenWarnings: () => void;
 }) {
+  const { phase, since, message, title } = status;
   const color = PHASE_COLOR[phase];
   const warningsTitle = `${warnings} pre-compile warning${warnings === 1 ? '' : 's'} — click to review`;
   const trashTitle = `${historyCount} deleted file${historyCount === 1 ? '' : 's'} restorable (Edit → Undo Delete)`;
@@ -94,13 +99,15 @@ export default function StatusBar({
           </LabeledIcon>
         )}
       </Box>
-      <Tooltip title={messageTitle ?? message}>
+      <Tooltip title={title ?? message}>
         <Typography
           variant="caption"
           noWrap
           sx={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
         >
-          {phase === 'idle' ? '' : `${phase}${phase === 'compiling' ? ` ${timer}s` : ''} · `}
+          {phase === 'idle' ? null : phase}
+          {since === null ? null : <Elapsed key={since} since={since} />}
+          {phase === 'idle' ? null : ' · '}
           {message}
         </Typography>
       </Tooltip>

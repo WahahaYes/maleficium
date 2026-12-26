@@ -360,7 +360,7 @@ main: string,
  */
 actor: Actor, 
 /**
- * What the prechecks found as it was asked for; an export has none.
+ * What the prechecks found as it was last asked for; an export has none.
  */
 prechecks: Array<Finding>, progress: Progress, state: JobState, };
 

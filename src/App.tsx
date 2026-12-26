@@ -25,7 +25,6 @@ import {
   type WorkspaceState,
 } from './lib/workspace';
 import { useWorkspace } from './hooks/useWorkspace';
-import { compileLogTitle } from './lib/compile';
 import { requestZoom } from './lib/preview-bus';
 import { errorText } from './lib/errorText';
 import { historyAvailability } from './lib/history.view';
@@ -88,7 +87,7 @@ export default function App({
   const shell = useShellLayout();
   // What is open lives in the workspace store; App reads it here for rendering.
   const ws = useWorkspace(wholeWorkspace);
-  const { buffers, status: log } = ws;
+  const { buffers } = ws;
   const fileName = ws.active?.path ?? null;
   // Non-text selection (image/video/pdf/binary): rich preview, never the editor.
   const previewFile = ws.active?.kind === 'preview' ? ws.active.path : null;
@@ -131,14 +130,11 @@ export default function App({
 
   const { logCollapsed } = shell;
   const {
+    view,
+    status,
+    mainCompiling,
     compile,
     cancel,
-    compilePhase,
-    outcome,
-    compileTimer,
-    compiled,
-    built,
-    progress,
     autoCompile,
     setAutoCompile,
     compileAfterSave,
@@ -155,7 +151,8 @@ export default function App({
     refreshRevisionCount: history.refreshRevisionCount,
     compileAfterSave,
   });
-  const previewDoc = usePreviewDoc(projectId, built, mainDoc);
+  const compiling = status.phase === 'compiling';
+  const previewDoc = usePreviewDoc(view);
   const pdfUrl = previewDoc?.pdfUrl ?? null;
   const { reloadTree, listFiles, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
@@ -167,7 +164,7 @@ export default function App({
       closeAll: handleCloseAll,
       syncOverlays,
     });
-  const addPackage = useAddInteractivePackage({ compile: () => compile(), reloadTree });
+  const addPackage = useAddInteractivePackage({ compile, reloadTree });
 
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
     mainDoc,
@@ -201,7 +198,7 @@ export default function App({
   } = useSynctex({
     pdfUrl,
     source: previewDoc?.source ?? null,
-    compilePhase,
+    compiling,
     select: handleSelect,
     viewportRef,
   });
@@ -221,7 +218,7 @@ export default function App({
     hasDocument: fileName != null,
     isProjectFile: isProjectFile(fileName),
     dirty: fileName != null && !!buffers.get(fileName)?.dirty,
-    compiling: compilePhase === 'compiling',
+    compiling,
     autoCompile,
     precheckCount: precheck?.findings.length ?? 0,
     pdfOpen: pdfUrl != null,
@@ -314,7 +311,6 @@ export default function App({
   const articleSync = useArticleSync({
     mainDoc,
     projectId,
-    previewStamp: previewDoc?.stamp ?? null,
     currentLine,
     sections: outline.sections,
   });
@@ -326,8 +322,8 @@ export default function App({
         sections={menuSections}
         status={
           <CompileButton
-            targetLabel={mainDoc?.mainRel ?? 'the main file'}
-            compiling={compilePhase === 'compiling'}
+            mainRel={mainDoc?.mainRel ?? null}
+            compiling={compiling ? (view?.mainRel ?? 'the compile') : null}
             onCompile={() => runMenuCommand('tools.compile')}
             onCancel={() => runMenuCommand('tools.cancel')}
           />
@@ -440,15 +436,15 @@ export default function App({
             onInverse={(page, x, y) => {
               void handleInverseSync(page, x, y);
             }}
-            syncDisabled={compilePhase === 'compiling'}
-            compiling={compilePhase === 'compiling'}
+            syncDisabled={compiling}
             onHide={shell.collapsePreview}
             article={{
               src: article.src,
               loading: article.loading,
               error: article.error,
               triedStamp: article.stamp,
-              canLoad: mainDoc != null && pdfUrl != null,
+              stamp: articleSync.stamp,
+              compiling: mainCompiling,
               onLoad: articleSync.loadNow,
               anchor: articleSync.anchor,
             }}
@@ -475,11 +471,7 @@ export default function App({
           relInProject(fileName) ?? fileName ?? ''
         } — click to open History`}
         onOpenHistory={() => void history.openHistory()}
-        // Another message says nothing of the compile.
-        phase={compilePhase === 'compiling' || log === outcome ? compilePhase : 'idle'}
-        timer={compileTimer}
-        message={compilePhase === 'compiling' ? (progress ?? log) : log}
-        messageTitle={compilePhase === 'compiling' ? undefined : compileLogTitle(log, compiled)}
+        status={status}
         warnings={precheck?.findings.length ?? 0}
         onOpenWarnings={openPrecheck}
       />

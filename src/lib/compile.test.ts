@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canAddPackage, compileLogText, describeMissing, refusedOutcome } from './compile';
+import { canAddPackage, compileLogText, describeMissing } from './compile';
 import type { CompileOutcome } from './generated/api';
 import type { MissingReason } from './generated/structure';
 
@@ -60,7 +60,13 @@ describe('describeMissing', () => {
 
 describe('compileLogText', () => {
   const run = (over: Partial<CompileOutcome>): CompileOutcome => ({
-    ...refusedOutcome(''),
+    status: 'failed',
+    failure: 'engine-error',
+    message: '',
+    missing: null,
+    diagnostics: [],
+    truncated: 0,
+    pdfPath: null,
     ...over,
   });
   const SENTENCE =
@@ -99,5 +105,12 @@ describe('compileLogText', () => {
     expect(compileLogText(r, 'main.tex')).toBe(
       `${describeMissing({ reason: 'bundle-changed' })}\ncompiled main.tex`,
     );
+  });
+
+  it('names the main file of a clean run, and says when the engine did not start', () => {
+    const good = run({ status: 'success', failure: null, pdfPath: '/tmp/out.pdf' });
+    expect(compileLogText(good, 'chapters/thesis.tex')).toBe('compiled chapters/thesis.tex');
+    const dead = run({ failure: 'spawn-failed', message: 'no engine' });
+    expect(compileLogText(dead, 'main.tex')).toBe('no engine (engine sidecar failed to start)');
   });
 });
