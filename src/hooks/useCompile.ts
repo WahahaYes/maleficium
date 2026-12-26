@@ -71,13 +71,12 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   );
   /** Finding-set key last popped per target. */
   const popped = useRef(new Map<string, string>());
-  /** The main file whose findings the panel shows. */
+  /** The compile whose findings the panel shows, once it is the one on view. */
   const [panelOf, setPanelOf] = useState<string | null>(null);
   const precheck: PrecheckFindings | null =
     job && job.prechecks.length > 0
       ? { target: joinPath(rootPath, job.main), rootPath, findings: job.prechecks }
       : null;
-  if (panelOf !== null && panelOf !== precheck?.target) setPanelOf(null);
 
   /**
    * Compile `file`, or with null the main file as it is once the compile
@@ -118,7 +117,7 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
       await jobTold(job);
       compiledByHand(rootId, file && mainRel);
       if (stopped.aborted) await cancelJob(job).catch(() => {});
-      if (popup && !left(rootId)) popUp(joinPath(root, mainRel), prechecks);
+      if (popup && !left(rootId)) popUp(job, joinPath(root, mainRel), prechecks);
     } catch (e) {
       if (!left(rootId)) workspace.setStatus('compile failed: ' + errorText(e));
     } finally {
@@ -126,18 +125,18 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
     }
   }
 
-  /** Open the panel on findings of `target` that it has not popped up with. */
-  function popUp(target: string, findings: Finding[]) {
+  /** Open the panel on the findings of `job`, unless it popped up with them for `target` before. */
+  function popUp(job: string, target: string, findings: Finding[]) {
     const key = findingsKey(findings);
     const lastShown = popped.current.get(target);
     if (!shouldPop({ enabled: precheckPopup, key, lastShown })) return;
     popped.current.set(target, key);
-    setPanelOf(target);
+    setPanelOf(job);
   }
 
   /** Stop every compile of the document on view, and those about to start. */
   const cancel = async () => {
-    for (const { stop } of starts) stop.abort();
+    for (const s of starts) if (s.rootId === rootId) s.stop.abort();
     const open = (heardOf(rootId)?.compiles ?? []).filter(
       (c) => c.job.main === view?.mainRel && isOpen(c.job),
     );
@@ -205,9 +204,9 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
     setAutoCompile,
     compileAfterSave,
     precheck,
-    precheckOpen: precheck !== null && panelOf === precheck.target,
+    precheckOpen: precheck !== null && panelOf === job?.id,
     /** Open the panel on request (status-bar chip or Tools menu). */
-    openPrecheck: () => setPanelOf(precheck?.target ?? null),
+    openPrecheck: () => setPanelOf(job?.id ?? null),
     closePrecheck: (dontShowAgain: boolean) => {
       setPanelOf(null);
       if (dontShowAgain) setPrecheckPopup(false);

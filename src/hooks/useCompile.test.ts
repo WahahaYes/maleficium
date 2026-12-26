@@ -47,10 +47,11 @@ const resolution = (): MainResolution => ({
 /** The compiles the service was asked for, and how many events told of them. */
 let jobs: { root: string; job: JobInfo }[] = [];
 let jobRev = 0;
+let lastId = 0;
 /** What the checks before a compile find. */
 let prechecks: Finding[];
-/** What holds back the answer to a start. */
-let answers: Promise<void>;
+/** What holds back a start, as the checks before a compile do. */
+let checked: Promise<void>;
 /** The articles that were built. */
 let articles: string[];
 /** What the index has of each file that is not saved. */
@@ -58,7 +59,9 @@ const laid = new Map<string, string | null>();
 /** What holds back the index. */
 let indexed: () => Promise<unknown>;
 
-const tell = (e: SessionEvent) => channel.onmessage(e);
+/** The events on their way, while they come later than the answers. */
+let late: SessionEvent[] | null = null;
+const tell = (e: SessionEvent) => void (late ? late.push(e) : channel.onmessage(e));
 /** A job is in `state` now, which the window hears of unless `silent`. */
 function move(entry: (typeof jobs)[number], state: JobInfo['state'], silent = false) {
   entry.job = { ...entry.job, state };
@@ -76,7 +79,7 @@ function start(file: string, actor: Actor = 'agent', silent = false): string {
   const [root, rel] = file.split('/');
   const progress = { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 };
   const job: JobInfo = {
-    id: `j${jobs.length + 1}`,
+    id: `j${++lastId}`,
     kind: 'compile',
     main: rel,
     actor,
@@ -160,10 +163,10 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
         choose(params.rootId!, params.rel === 'ch.tex' ? 'thesis.tex' : 'main.tex');
       return { op, result: null };
     case 'compileStart': {
+      await checked;
       if (!params.mainRel && !main) throw 'no main file';
       const mainRel = params.mainRel ?? main!;
       const job = start(`${params.rootId}/${mainRel}`, 'user');
-      await answers;
       return { op, result: { job, mainRel, joined: false, prechecks, unsaved: [] } };
     }
     case 'jobCancel': {
@@ -252,7 +255,7 @@ beforeEach(async () => {
   main = 'main.tex';
   jobs = [];
   prechecks = [];
-  answers = Promise.resolve();
+  checked = Promise.resolve();
   indexed = async () => {};
   articles = [];
   react = createRoot(element());
@@ -399,10 +402,18 @@ it("an agent's compile of the document on view shows like the window's own", asy
   expect(line()).toBe('compiling: save failed');
   await step(() => end('a/main.tex', 'failed'));
   expect(line()).toBe('failure: failed: a/main.tex');
+  await step(() => workspace.setRemark('not recorded'));
+  expect(line()).toBe('failure: failed: a/main.tex; not recorded');
+  await step(() => workspace.setStatus('saved'));
+  expect(line()).toBe('idle: saved');
   // One of another file says nothing here.
   await step(() => start('a/b.tex'));
   await step(() => end('a/b.tex'));
-  expect(line()).toBe('failure: failed: a/main.tex');
+  expect(line()).toBe('idle: saved');
+  // The main file compiled by hand stays the same document, which does not open again.
+  const { view } = hooks;
+  await step(() => void hooks.handleCompileFile('/a/main.tex'));
+  expect(hooks.view).toBe(view);
 });
 
 it('Cancel stops the compiles of the document on view, whoever asked, and no other', async () => {
@@ -414,16 +425,37 @@ it('Cancel stops the compiles of the document on view, whoever asked, and no oth
   expect(open()).toEqual(['a/b.tex running']);
   expect(line()).toBe('failure: cancelled: a/main.tex');
 
-  // Pressed before the start answered.
-  let answer!: () => void;
-  answers = new Promise((done) => (answer = done));
+  // Pressed before the session has the compile.
+  let go!: () => void;
+  checked = new Promise((done) => (go = done));
   await step(() => void hooks.compile());
-  await step(() => end('a/main.tex'));
   await step(() => start('a/main.tex'));
   expect(hooks.status.phase).toBe('compiling');
   await step(() => void hooks.cancel());
-  await step(answer);
+  await step(go);
   expect(open()).toEqual(['a/b.tex running']);
+  // Pressed once the start answered, before the window was told of the compile.
+  late = [];
+  await step(() => void hooks.compile());
+  expect(hooks.status.phase).toBe('compiling');
+  await step(() => void hooks.cancel());
+  await step(() => {
+    const events = late!;
+    late = null;
+    events.forEach(tell);
+  });
+  expect(open()).toEqual(['a/b.tex running']);
+  // One about to start in a project that was left goes on.
+  checked = new Promise((done) => (go = done));
+  await step(() => void hooks.compile());
+  await openProject('b');
+  expect(hooks.status.phase).toBe('idle');
+  await step(() => start('b/main.tex'));
+  await step(() => void hooks.cancel());
+  await step(go);
+  expect(open()).toEqual(['a/b.tex running', 'a/main.tex running']);
+  await step(() => end('a/main.tex'));
+  await openProject('a');
   // And before the session was asked.
   await step(() => workspace.openBuffer('/a/main.tex', 'on disk'));
   await step(() => workspace.setText('/a/main.tex', 'typed'), 600);
@@ -521,9 +553,14 @@ it("the warnings pop up once for the window's own compile, and are there for any
   await step(() => hooks.openPrecheck());
   expect(hooks.precheckOpen).toBe(true);
   await step(() => end('a/main.tex'));
-  prechecks = [];
-  await step(() => start('a/main.tex'));
-  expect([hooks.precheck, hooks.precheckOpen]).toEqual([null, false]);
+  // Behind an agent's compile with others, they pop up once the window's own runs.
+  await step(() => start('a/b.tex'));
+  await step(() => choose('a', 'b.tex'));
+  prechecks = [{ kind: 'external-tool', name: 'biber', path: 'b.tex', line: 4 }];
+  await step(() => void hooks.compile());
+  expect(hooks.precheckOpen).toBe(false);
+  await step(() => end('a/b.tex'));
+  expect(hooks.precheckOpen).toBe(true);
 });
 
 it('without a main file a compile says so, and saves say nothing', async () => {

@@ -70,7 +70,7 @@ function withCompile(all: readonly Compile[], c: Compile): Compile[] {
 
 /** The compile of `main` to show: the one that runs, else that waits, else the last that ended. */
 export function compileOf(
-  project: SessionProject | undefined,
+  project: Pick<SessionProject, 'compiles'> | undefined,
   main: string | undefined,
 ): Compile | undefined {
   const own = (project?.compiles ?? []).filter((c) => c.job.main === main);
