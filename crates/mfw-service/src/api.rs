@@ -299,7 +299,8 @@ params! {
 }
 
 /// What a handler that `operations!` lists with `actor` or `client` takes of
-/// the caller: the actor it stands for, or its id.
+/// the caller: the actor it stands for, or its id. Every operation that changes
+/// what a project holds takes the id: the change is the client's.
 macro_rules! caller {
     (actor, $attached:expr) => {
         $attached.actor()
@@ -307,6 +308,17 @@ macro_rules! caller {
     (client, $attached:expr) => {
         $attached.id()
     };
+}
+
+/// After an operation that took the client's id, the project it named may have
+/// another main file.
+macro_rules! operated {
+    ($attached:expr, $root:expr, client) => {
+        if let Some(root) = $root {
+            crate::session::operated($attached.service(), root);
+        }
+    };
+    ($attached:expr, $root:expr $(, actor)?) => {};
 }
 
 macro_rules! operations {
@@ -394,13 +406,6 @@ macro_rules! operations {
                 Ok(())
             }
 
-            /// The project an operation named may have another main file now.
-            fn operated(&self, root: Option<RootId>) {
-                if let Some(root) = root {
-                    crate::session::operated(self.service(), root);
-                }
-            }
-
             /// Run one operation for this client. Errors are plain strings.
             pub fn call(&self, req: Request) -> Result<Response, String> {
                 let (root, plan) = (req.root(), planned(&req));
@@ -408,14 +413,14 @@ macro_rules! operations {
                     if req.kind() != RequestKind::ProjectClose {
                         self.hold(root)?;
                     }
-                    let done = match req {
+                    match req {
                         $(Request::$op(p) => {
-                            $handler(self.service(), p $(, caller!($caller, self))?)
-                                .map(Response::$op)
+                            let done = $handler(self.service(), p $(, caller!($caller, self))?)
+                                .map(Response::$op);
+                            operated!(self, root $(, $caller)?);
+                            done
                         })*
-                    };
-                    self.operated(root);
-                    done
+                    }
                 });
                 if let Some(plan) = plan {
                     self.log(root, plan, done.as_ref().map(Some));
@@ -436,13 +441,13 @@ macro_rules! operations {
                 };
                 let done = caught(|| {
                     self.hold(root)?;
-                    let done = match req {
+                    match req {
                         $(BlobRequest::$blob(p) => {
-                            $reader(self.service(), p $(, caller!($bcaller, self))?)
+                            let done = $reader(self.service(), p $(, caller!($bcaller, self))?);
+                            operated!(self, root $(, $bcaller)?);
+                            done
                         })*
-                    };
-                    self.operated(root);
-                    done
+                    }
                 });
                 if let Some(plan) = plan {
                     self.log(root, plan, done.as_ref().map(|_| None));

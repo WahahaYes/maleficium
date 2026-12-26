@@ -228,8 +228,7 @@ pub(crate) fn main_file(cx: &Service, p: &Project) -> MainResolution {
     resolve_main(cx, p)
 }
 
-/// Resolve the main file again after an operation on `root`, whatever it
-/// changed. The index has that already, so no folder is walked.
+/// Resolve the main file again after an operation that may have changed `root`. The index has that already, so no folder is walked.
 pub(crate) fn operated(cx: &Service, root: RootId) {
     let p = cx.projects().get(&root).map(|o| o.project.clone());
     if let Some(p) = p {
@@ -307,10 +306,13 @@ pub(crate) fn close_project(cx: &Service, root: RootId, client: u64) {
 pub(crate) fn detach(cx: &Service, client: u64) {
     let who = cx.clients().remove(&client);
     cx.bus().senders().remove(&client);
-    for open in cx.projects().values_mut() {
+    let let_go = |(root, open): (&RootId, &mut Open)| {
         open.let_go(client);
-    }
+        *root
+    };
+    let open: Vec<_> = cx.projects().iter_mut().map(let_go).collect();
     cx.unsaved().lift(client, None);
+    open.into_iter().for_each(|root| operated(cx, root));
     if let Some(ClientInfo { kind, name, .. }) = who
         && kind == ClientKind::Agent
     {
