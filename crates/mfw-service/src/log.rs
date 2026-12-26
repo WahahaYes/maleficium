@@ -338,7 +338,12 @@ impl LogKind {
             LogKind::Compile { main, what, .. } => {
                 let main = main.as_deref().map_or("the document", |m| m.as_str());
                 let done = match what {
-                    CompileWhat::Finished { secs, problems, .. } => {
+                    CompileWhat::Finished {
+                        secs,
+                        problems,
+                        more,
+                        ..
+                    } => {
                         let of = |s| problems.iter().filter(|d| d.severity == s).count();
                         let found: Vec<String> =
                             [(Severity::Error, "error"), (Severity::Warning, "warning")]
@@ -347,7 +352,12 @@ impl LogKind {
                                 .map(|(s, what)| count(of(s), what))
                                 .collect();
                         let colon = if found.is_empty() { "" } else { ": " };
-                        format!("Compiled {main} in {secs:.1} s{colon}{}", found.join(", "))
+                        let found = found.join(", ");
+                        let rest = match more {
+                            0 => String::new(),
+                            more => format!(" and {more} more"),
+                        };
+                        format!("Compiled {main} in {secs:.1} s{colon}{found}{rest}")
                     }
                     CompileWhat::Started { .. } | CompileWhat::Refused => {
                         format!("Compiling {main}")
@@ -432,7 +442,7 @@ impl LogKind {
             LogKind::Compile { what, .. } => match what {
                 CompileWhat::Started { prechecks } => prechecks.truncate(LISTED),
                 CompileWhat::Finished { problems, more, .. } => {
-                    *more = problems.len().saturating_sub(LISTED);
+                    *more += problems.len().saturating_sub(LISTED);
                     problems.truncate(LISTED);
                 }
                 CompileWhat::Refused => {}
@@ -560,7 +570,7 @@ impl LogEntry {
                         status: o.status,
                         secs,
                         problems: o.diagnostics.clone(),
-                        more: 0,
+                        more: o.truncated,
                         missing: o.missing.clone(),
                     };
                 }

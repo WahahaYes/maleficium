@@ -37,6 +37,9 @@ use mfw_project::{Project, RootId};
 /// The longest a [`poll`] waits for a running job to finish.
 pub(crate) const MAX_POLL_WAIT_MS: u64 = 60_000;
 
+/// The most diagnostics told of a compile; the rest are counted.
+const MAX_DIAGNOSTICS: usize = 100;
+
 /// How many finished jobs a slot keeps of each project: another client's later
 /// runs leave the earlier ones to those who still poll them.
 const FINISHED_KEPT: usize = 8;
@@ -75,8 +78,11 @@ pub struct CompileOutcome {
     /// The dependency the run lacked, when that is why it failed (or the
     /// bundle changed under a clean run).
     pub missing: Option<MissingDependency>,
-    /// The structure and widget diagnostics read after the compile.
+    /// The structure and widget diagnostics read after the compile: the first
+    /// 100, errors before warnings when there are more.
     pub diagnostics: Vec<Diagnostic>,
+    /// How many diagnostics are left out.
+    pub truncated: usize,
     /// The pdf's absolute path, on success.
     pub pdf_path: Option<String>,
 }
@@ -102,6 +108,7 @@ impl CompileOutcome {
             message,
             missing: None,
             diagnostics: Vec::new(),
+            truncated: 0,
             pdf_path: None,
         }
     }
@@ -178,7 +185,9 @@ pub struct JobRecord {
 /// them so: it subscribes, asks for `sessionInfo`, takes the compiles there, and
 /// then every compile that an event tells of with a higher `rev`, those heard
 /// before the answer included. One that ended stays until a later one of the
-/// same main file in the same project has ended.
+/// same main file in the same project has ended. A project's compiles go with
+/// its [`SessionEvent::ProjectClosed`]: once it is open again, a new `sessionInfo`
+/// has them.
 ///
 /// The lines are no part of it. Each comes once, as a [`SessionEvent::JobLine`],
 /// and a client has those printed since it subscribed. An event for the progress
@@ -653,6 +662,7 @@ fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) ->
         message,
         missing: c.missing.clone(),
         diagnostics: Vec::new(),
+        truncated: 0,
         pdf_path: (c.status == Ending::Success).then(|| {
             out.outdir
                 .join(&out.pdf_name)
@@ -712,8 +722,8 @@ fn sequence(
         Err(e) => eprintln!("the run of {main_rel} was not cleared: {e}"),
         Ok(()) => {}
     }
-    match diagnostics(cx, root_id, main_rel, usize::MAX) {
-        Ok(d) => outcome.diagnostics = d.diagnostics,
+    match diagnostics(cx, root_id, main_rel) {
+        Ok(d) => (outcome.diagnostics, outcome.truncated) = (d.diagnostics, d.truncated),
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }
     outcome
@@ -721,13 +731,13 @@ fn sequence(
 
 /// What the last compile reported ([`structure::diagnostics`]) and, once it
 /// has left a PDF, what there is to say about the compiled paper's widgets:
-/// the first `max`, the rest counted in `truncated`. A paper that does not
+/// the first [`MAX_DIAGNOSTICS`], errors before warnings when there are more, and
+/// the rest counted in `truncated`. A paper that does not
 /// read ([`widgets::read`]) is one error, on the main file's first line.
 pub(crate) fn diagnostics(
     cx: &Service,
     root_id: RootId,
     main_rel: &Utf8UnixPath,
-    max: usize,
 ) -> Result<Diagnostics, String> {
     let p = &cx.project(root_id)?;
     let mut d = structure::diagnostics(p, cx.indexes(), main_rel)?;
@@ -747,8 +757,11 @@ pub(crate) fn diagnostics(
             }),
         }
     }
-    d.truncated = d.diagnostics.len().saturating_sub(max);
-    d.diagnostics.truncate(max);
+    d.truncated = d.diagnostics.len().saturating_sub(MAX_DIAGNOSTICS);
+    if d.truncated > 0 {
+        d.diagnostics.sort_by_key(|d| d.severity != Severity::Error);
+        d.diagnostics.truncate(MAX_DIAGNOSTICS);
+    }
     Ok(d)
 }
 
@@ -1127,9 +1140,6 @@ pub(crate) fn cancel(cx: &Service, job: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Diagnostics [`output_info`] reports; the rest are counted.
-const MAX_DIAGNOSTICS: usize = 100;
-
 /// How a compile ended.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1197,7 +1207,7 @@ pub(crate) fn output_info(
             .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
             .transpose()?,
         stamp,
-        diagnostics: diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
+        diagnostics: diagnostics(cx, root_id, main_rel)?,
         last,
         log: log_lines
             .filter(|_| outputs::log_file(&o.outdir, &o.main_file).is_file())
@@ -1450,7 +1460,7 @@ mod tests {
     /// A widget's diagnostic is on the line its macro ends on, in the file it
     /// is in; without a position, on the main file's first line.
     #[test]
-    fn a_widgets_diagnostic_is_on_its_line_and_the_rest_are_counted() {
+    fn a_widgets_diagnostic_is_on_its_line() {
         let cx = &Service::new(ServiceConfig::scratch());
         let mut record = String::from("mfw 2\n");
         for (id, at) in [
@@ -1482,8 +1492,43 @@ mod tests {
                 format!("main.tex:1: widget three: {why}"),
             ]
         );
-        let cut = diagnostics(cx, id, Utf8UnixPath::new("main.tex"), 2).unwrap();
-        assert_eq!((cut.diagnostics.len(), cut.truncated), (2, 1));
+    }
+
+    /// What a compile tells is cut to the first diagnostics, the errors among
+    /// them wherever they came, and its outcome, its output and the log count the
+    /// rest.
+    #[test]
+    fn a_compile_with_many_diagnostics_tells_the_first_and_counts_the_rest() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let warning = |n| serde_json::json!({"err": format!("warning: main.tex:{n}: Overfull")});
+        let warnings: Vec<_> = (1..=MAX_DIAGNOSTICS + 20).map(warning).collect();
+        let mut fails = warnings.clone();
+        fails.push(serde_json::json!({"err": "error: main.tex:7: Undefined control sequence"}));
+        fails.push(serde_json::json!({"exit": 1}));
+        let script = [warnings, fails].map(|run| serde_json::json!({"compile": run}).to_string());
+        let id = scripted(cx, "many", &script.join("\n"));
+        for (first, left, logged) in [
+            (Severity::Warning, 20, ": 100 warnings and 20 more"),
+            (
+                Severity::Error,
+                21,
+                "main.tex failed: Undefined control sequence (main.tex:7)",
+            ),
+        ] {
+            let ended = compile(cx, id).compiled();
+            assert_eq!(ended.diagnostics.len(), MAX_DIAGNOSTICS);
+            assert_eq!(ended.diagnostics[0].severity, first);
+            assert_eq!(ended.truncated, left);
+            let info = output_info(cx, id, Utf8UnixPath::new("main.tex"), None).unwrap();
+            assert_eq!(info.diagnostics.diagnostics, ended.diagnostics);
+            assert_eq!(info.diagnostics.truncated, left);
+            let last = serde_json::json!({"kinds": ["compile"], "max": 1});
+            let last = cx.log().tail(&serde_json::from_value(last).unwrap());
+            let last = serde_json::to_value(&last[0]).unwrap();
+            let message = last["message"].as_str().unwrap();
+            assert!(message.ends_with(logged), "{message}");
+            assert_eq!(last["kind"]["what"]["more"], 50 + left);
+        }
     }
 
     #[test]

@@ -80,6 +80,7 @@ async function end() {
           failure: null,
           missing: null,
           diagnostics: [],
+          truncated: 0,
           pdfPath: `/out/${root}.pdf`,
         },
       },

@@ -149,7 +149,7 @@ const GROUPS: &[Group] = &[
             action(
                 "poll",
                 RequestKind::JobPoll,
-                "reports a compile or export job: `outcome` is null while it runs, then holds `status`, `message` and, for a compile, `diagnostics` and `pdfPath`, or for an export `exported`, whose `path` is what it wrote.",
+                "reports a compile or export job: `outcome` is null while it runs, then holds `status`, `message` and, for a compile, `pdfPath` and `diagnostics` (100 at most, `truncated` counts the rest), or for an export `exported`, whose `path` is what it wrote.",
             ),
             action(
                 "cancel",

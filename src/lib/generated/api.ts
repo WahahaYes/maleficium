@@ -304,9 +304,14 @@ message: string,
  */
 missing: MissingDependency | null, 
 /**
- * The structure and widget diagnostics read after the compile.
+ * The structure and widget diagnostics read after the compile: the first
+ * 100, errors before warnings when there are more.
  */
 diagnostics: Array<Diagnostic>, 
+/**
+ * How many diagnostics are left out.
+ */
+truncated: number, 
 /**
  * The pdf's absolute path, on success.
  */

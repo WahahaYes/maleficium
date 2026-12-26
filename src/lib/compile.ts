@@ -19,6 +19,7 @@ export function refusedOutcome(message: string): CompileOutcome {
     message,
     missing: null,
     diagnostics: [],
+    truncated: 0,
     pdfPath: null,
   };
 }
