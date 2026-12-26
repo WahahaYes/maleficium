@@ -26,7 +26,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
-use crate::{Project, guard, live};
+use crate::{Project, guard, live, unsaved};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -61,7 +61,7 @@ enum Sig {
 #[derive(Clone, Default)]
 pub struct OwnWrites {
     left: Arc<Mutex<Left>>,
-    client: u64,
+    pub(crate) client: u64,
 }
 
 type Left = HashMap<String, (Sig, u64)>;
@@ -157,17 +157,21 @@ impl OwnWrites {
         self.left.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Taken before the checks that a change to `p` on disk rests on, and held
-    /// until the change is marked.
-    pub fn changing<'a>(&'a self, p: &'a Project) -> Changing<'a> {
-        Changing {
-            left: self.left(),
+    /// The one way to change files of `p`: those at `paths`, each a file or a
+    /// folder with all in it. Refused while another client has unsaved text
+    /// there. Taken before the disk is looked at for the change, and held until
+    /// that is marked.
+    pub fn changing<'a>(&'a self, p: &'a Project, paths: &[&Path]) -> Result<Changing<'a>, String> {
+        let left = self.left();
+        unsaved::spare(p, self.client, paths)?;
+        Ok(Changing {
+            left,
             changed: Changed {
                 p,
                 paths: Vec::new(),
             },
             client: self.client,
-        }
+        })
     }
 
     /// The client that left `abs` as it still is on disk. Where the disk
@@ -532,7 +536,7 @@ mod tests {
         let abs = dir.join("a.tex");
         // A save's echoes are suppressed however many arrive.
         std::fs::write(&abs, "mine").unwrap();
-        s.own.changing(p).mark_written(&abs, b"mine");
+        s.own.changing(p, &[]).unwrap().mark_written(&abs, b"mine");
         assert!(s.is_echo(&abs));
         assert!(s.is_echo(&abs));
         // An external edit right after it is reported, and the record is
@@ -543,7 +547,7 @@ mod tests {
         assert!(!s.is_echo(&abs));
         // One checked in the middle of a write is judged once that is marked.
         let own = s.own.by(7);
-        let mut changing = own.changing(p);
+        let mut changing = own.changing(p, &[]).unwrap();
         std::fs::write(&abs, "mo").unwrap();
         let (checks, checking) = mpsc::channel();
         let writer = std::thread::scope(|on| {
@@ -563,13 +567,16 @@ mod tests {
         assert!(!s.is_echo(&dir.join("b.tex")));
         // A removal matches an absent path only.
         let old = dir.join("old.tex");
-        s.own.changing(p).mark_removed(&old);
+        s.own.changing(p, &[]).unwrap().mark_removed(&old);
         assert!(s.is_echo(&old));
         std::fs::write(&old, "recreated elsewhere").unwrap();
         assert!(!s.is_echo(&old));
         // A settled path is recorded from what the disk holds.
         std::fs::write(dir.join("new.tex"), "moved content").unwrap();
-        s.own.changing(p).mark_settled(&dir.join("new.tex"));
+        s.own
+            .changing(p, &[])
+            .unwrap()
+            .mark_settled(&dir.join("new.tex"));
         assert!(s.is_echo(&dir.join("new.tex")));
         // A rename that only changes letter case is an echo under both names,
         // though the old one may still open the file. An edit after it is not.

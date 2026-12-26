@@ -1,18 +1,18 @@
 //! The live index of a project: built by walking the root,
 //! kept current by change batches (the app's watcher) or by a stat walk
-//! before each read (a root that cannot be watched), with unsaved buffers
-//! laid over it by the app. Lives in memory; nothing is written anywhere.
+//! before each read (a root that cannot be watched), with the clients' unsaved
+//! texts laid over it at each read. Lives in memory; nothing is written anywhere.
 
-use crate::Project;
 use crate::fs::is_hidden_name;
+use crate::{Project, unsaved};
 use typed_path::Utf8UnixPath;
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::SystemTime;
 
-use mfw_structure::{Disk, FileView, ProjectIndex, Unindexed};
+use mfw_structure::{Disk, FileView, ProjectIndex, Source, Unindexed};
 
 /// Files larger than this are listed without text.
 const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -40,7 +40,7 @@ pub struct Live {
 }
 
 /// The index, locked. After a panic under the lock it may be half changed, so
-/// the next read takes every file from disk again; the unsaved texts stay.
+/// the next read takes every file from disk again.
 fn lock(live: &Mutex<Live>) -> MutexGuard<'_, Live> {
     live.lock().unwrap_or_else(|poisoned| {
         live.clear_poison();
@@ -216,15 +216,30 @@ impl Live {
             self.forget(&k);
         }
     }
+
+    /// Lay the unsaved texts over the project's files as they are now.
+    fn lay_unsaved(&mut self, p: &Project) {
+        let texts = unsaved::shown(p);
+        let laid = self.index.iter().filter(|f| f.source == Source::Buffer);
+        let lifted = laid.filter(|f| !texts.contains_key(f.rel));
+        for rel in lifted.map(|f| f.rel.to_owned()).collect::<Vec<_>>() {
+            self.index.set_overlay(&rel, None);
+        }
+        for (rel, text) in texts {
+            self.index.set_overlay(&rel, Some(text));
+        }
+    }
 }
 
 /// Run `f` on the project's index, current as of now: built on first use, and
-/// stat-walked first unless a watcher keeps it current.
+/// stat-walked first unless a watcher keeps it current, with the unsaved texts
+/// laid over it.
 pub fn with<T>(p: &Project, f: impl FnOnce(&Live) -> T) -> T {
     let mut l = lock(&p.live);
     if !l.built || l.watcher.strong_count() == 0 {
         l.walk(&p.root);
     }
+    l.lay_unsaved(p);
     f(&l)
 }
 
@@ -272,20 +287,6 @@ pub(crate) fn touch<S: AsRef<str>>(p: &Project, paths: &[S]) {
     if l.built {
         l.touch(&p.root, &rels);
     }
-}
-
-/// Lay an unsaved buffer over `rel`, or lift it (`None`).
-pub fn overlay(p: &Project, rel: &Utf8UnixPath, text: Option<String>) -> Result<(), String> {
-    crate::guard::reject_empty_nul(rel.as_str())?;
-    // Components, not a `/` split: on Windows `a\..\..` climbs too.
-    let escapes = Path::new(rel.as_str())
-        .components()
-        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
-    if escapes {
-        return Err(format!("forbidden path (outside project): {}", rel));
-    }
-    lock(&p.live).index.set_overlay(rel.as_str(), text);
-    Ok(())
 }
 
 #[cfg(test)]
@@ -373,7 +374,7 @@ mod tests {
 
         // A reader that panics, here in the middle of a change, leaves the index
         // to be read again, under the unsaved text laid over it.
-        overlay(p, Utf8UnixPath::new("a.tex"), Some("typed".into())).unwrap();
+        unsaved::lay(p, 0, Utf8UnixPath::new("a.tex"), Some("typed".into())).unwrap();
         let half = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut l = p.live.lock().unwrap();
             l.index.set_disk("a.tex", Disk::Text("half".into()));
@@ -384,7 +385,7 @@ mod tests {
         assert_eq!(rels(p), ["a.tex", "e/f/g.tex"]);
         let text = |l: &Live| l.index.get("a.tex").unwrap().text.map(str::to_owned);
         assert_eq!(with(p, text).as_deref(), Some("typed"));
-        overlay(p, Utf8UnixPath::new("a.tex"), None).unwrap();
+        unsaved::lay(p, 0, Utf8UnixPath::new("a.tex"), None).unwrap();
         assert_eq!(with(p, text).as_deref(), Some("changed!"));
 
         // A link that leaves the project is never read, whether it was there
@@ -411,15 +412,15 @@ mod tests {
     }
 
     #[test]
-    fn overlays_are_confined_to_the_root() {
+    fn unsaved_texts_are_confined_to_the_root() {
         let (p, _) = &project("ix-overlay", &[("a.tex", "disk")]);
-        overlay(p, Utf8UnixPath::new("a.tex"), Some("buf".into())).unwrap();
+        unsaved::lay(p, 0, Utf8UnixPath::new("a.tex"), Some("buf".into())).unwrap();
         with(p, |l| {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("buf"))
         });
         for bad in crate::test_scratch::escapes() {
             assert!(
-                overlay(p, Utf8UnixPath::new(bad), Some("y".into())).is_err(),
+                unsaved::lay(p, 0, Utf8UnixPath::new(bad), Some("y".into())).is_err(),
                 "{bad}"
             );
         }
@@ -469,7 +470,7 @@ mod tests {
 
         let tvcg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../refs/TVCG_Paper_Ref");
         if let Ok(root) = dunce::canonicalize(&tvcg) {
-            let p = &Project::at(root, &p.dirs);
+            let p = &Project::at(root, &p.dirs, &p.unsaved);
             let t = Instant::now();
             let n = with(p, |l| l.index.len());
             let ms = t.elapsed().as_millis();

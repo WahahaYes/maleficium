@@ -65,7 +65,7 @@ pub enum Actor {
 
 /// One client of a [`Service`]: it calls the operations as the [`Actor`] its
 /// kind stands for.
-/// Clones are the same client, whose overlays and project refs go with the last
+/// Clones are the same client, whose unsaved texts and project refs go with the last
 /// of them.
 #[derive(Clone)]
 pub struct Attached(Arc<Client>);
@@ -73,7 +73,7 @@ pub struct Attached(Arc<Client>);
 struct Client {
     service: Service,
     kind: ClientKind,
-    /// The key of its events' channel, its overlays and its project refs.
+    /// The key of its events' channel, its unsaved texts and its project refs.
     id: u64,
 }
 
@@ -109,7 +109,7 @@ struct State {
     jobs: compile::Jobs,
     log: Arc<log::Log>,
     projects: Mutex<HashMap<RootId, session::Open>>,
-    overlays: Mutex<Vec<session::Overlay>>,
+    unsaved: Unsaved,
     plans: Plans,
     owns: OwnWrites,
     exit: proc::CancelToken,
@@ -149,7 +149,7 @@ impl Service {
             log,
             projects: Default::default(),
             owns: Default::default(),
-            overlays: Default::default(),
+            unsaved: Default::default(),
             plans: Default::default(),
             exit: Default::default(),
             clients: Default::default(),
@@ -199,7 +199,8 @@ impl Service {
     }
     /// The project at the folder `path`, open from now on.
     pub fn open(&self, path: &str) -> Result<Project, String> {
-        Ok(session::opened(self, &Project::open(path, self.dirs())?))
+        let p = Project::open(path, self.dirs(), self.unsaved())?;
+        Ok(session::opened(self, &p))
     }
     /// The project `id`, open from now on: one that is not is opened if an
     /// earlier session or this one had it open.
@@ -207,7 +208,8 @@ impl Service {
         if let Some(open) = self.projects().get(&id) {
             return Ok(open.project.clone());
         }
-        Ok(session::opened(self, &Project::reopen(id, self.dirs())?))
+        let p = Project::reopen(id, self.dirs(), self.unsaved())?;
+        Ok(session::opened(self, &p))
     }
     pub(crate) fn jobs(&self) -> &compile::Jobs {
         &self.0.jobs
@@ -225,7 +227,7 @@ impl Service {
     }
     /// The open projects, each with all that the session holds of it. Locked to
     /// look one up or change it, and for nothing slower: never while an index,
-    /// the overlays or the log is locked, nor the other way round, and never
+    /// the unsaved texts or the log is locked, nor the other way round, and never
     /// while a watcher is waited for, whose thread locks it too. Only the bus is
     /// locked under it.
     pub(crate) fn projects(&self) -> MutexGuard<'_, HashMap<RootId, session::Open>> {
@@ -237,11 +239,9 @@ impl Service {
         let lock = self.0.clients.lock();
         lock.unwrap_or_else(PoisonError::into_inner)
     }
-    /// The clients' unsaved texts, one per client and file, in the order they
-    /// were laid. Locked before an index, never under one.
-    pub(crate) fn overlays(&self) -> MutexGuard<'_, Vec<session::Overlay>> {
-        let lock = self.0.overlays.lock();
-        lock.unwrap_or_else(PoisonError::into_inner)
+    /// The clients' unsaved texts, which every open project shares.
+    pub(crate) fn unsaved(&self) -> &Unsaved {
+        &self.0.unsaved
     }
     pub(crate) fn plans(&self) -> &Plans {
         &self.0.plans
@@ -261,6 +261,6 @@ use std::time::Instant;
 use mfw_project::engine::EngineCfg;
 use mfw_project::replace::Plans;
 use mfw_project::watch::OwnWrites;
-use mfw_project::{Dirs, Project, RootId, proc};
+use mfw_project::{Dirs, Project, RootId, Unsaved, proc};
 use serde::Serialize;
 use ts_rs::TS;

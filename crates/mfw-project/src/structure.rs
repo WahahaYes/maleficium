@@ -654,12 +654,8 @@ mod tests {
     fn buffers_laid_over_the_index_are_read_and_named() {
         let (p, _) = &sample("st-overlay");
         assert_eq!(labels_refs(p, paper_main()).unwrap().source, "disk");
-        live::overlay(
-            p,
-            path("paper/chapters/b.tex"),
-            Some("\\label{fresh}".into()),
-        )
-        .unwrap();
+        let b = path("paper/chapters/b.tex");
+        crate::unsaved::lay(p, 0, b, Some("\\label{fresh}".into())).unwrap();
         let lr = labels_refs(p, paper_main()).unwrap();
         assert_eq!(lr.source, "buffer");
         assert!(lr.labels.iter().any(|l| l.key == "fresh"));

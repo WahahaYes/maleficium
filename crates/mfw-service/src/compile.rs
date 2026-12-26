@@ -870,7 +870,7 @@ pub(crate) fn start(
         main_rel: main,
         joined,
         prechecks,
-        unsaved: crate::session::unsaved(cx, p),
+        unsaved: mfw_project::unsaved::files(p),
     })
 }
 
@@ -902,7 +902,7 @@ pub(crate) fn start_export(
         main_rel: main_rel.to_owned(),
         joined,
         prechecks: Vec::new(),
-        unsaved: crate::session::unsaved(cx, p),
+        unsaved: mfw_project::unsaved::files(p),
     })
 }
 
