@@ -57,7 +57,8 @@ Every build output has a tier, a fresh size, and a command that removes it:
 | `src-tauri/binaries/` | input, pinned by `scripts/engine-key.sh` | 114 MB | `make fetch-engine` |
 | `src-tauri/resources/dumps/` | input, pinned by `scripts/dumps-key.sh` | 3 MB | `make fetch-engine` |
 | `~/.cache/maleficium/engines/` | cache, one directory per key | 114 MB per engine key | `make fetch-engine` |
-| `io.github.wahahayes.maleficium.dev/` in the system's cache folder | cache, one directory per checkout | ~70 MB each | the next debug compile |
+| `io.github.wahahayes.maleficium.dev/` in the system's cache folder | cache, one directory per checkout | ~25 MB each | the next debug compile |
+| `maleficium-tex/` in the system's local app-data folder | input, pinned by `pins.toml`, one directory per pin, shared by every checkout | 2.9 GB | the next compile (1.5 GB to download) |
 | `node_modules/` | cache | ~480 MB | `npm ci` (~15 s warm) |
 | `target/`, `src-tauri/engine/target/` | cache | ~1.6 GB after `cargo check` | rebuilt on demand |
 | `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 8 MB | `git checkout` (media bits: `python3 e2e/fixtures/gen-media.py`) |

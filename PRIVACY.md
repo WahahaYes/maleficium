@@ -10,19 +10,20 @@ Maleficium runs entirely on your machine. There is no account, no server, and no
 - The log, `maleficium-log/log.jsonl` in the app-data folder, has a line for each start, crash, project opened or closed, agent connected, file opened in the editor, saved or changed, PDF shown in the preview, compile and export. A line names files, folders and errors. It never copies a file's text on purpose, but a compile's line holds TeX's own errors and warnings, and the line of an export that failed holds the converter's error. Both can quote a few words of the paper. Once the log is past 5 MB it becomes `log.1.jsonl`, in place of the one before. Both stay on your machine, and you can delete them whenever Maleficium is not running.
 - Those folders are named after the app id, `io.github.wahahayes.maleficium`:
 
-  | OS | App data (history, logs) | Cache (TeX support files, build outputs) |
+  | OS | App data (history, logs) | Cache (build outputs) |
   | --- | --- | --- |
   | Linux | `~/.local/share/<app id>` (or `$XDG_DATA_HOME`) | `~/.cache/<app id>` (or `$XDG_CACHE_HOME`) |
   | macOS | `~/Library/Application Support/<app id>` | `~/Library/Caches/<app id>` |
   | Windows | `%APPDATA%\<app id>` | `%LOCALAPPDATA%\<app id>` |
 
-  Uninstalling keeps both, so your history survives a reinstall. To remove everything, delete them after uninstalling, and on macOS `~/Library/WebKit/<app id>` too. Deleting the cache is always safe: the TeX support files download again on the next online compile.
+- The TeX files are in a folder of their own, `maleficium-tex`, about 2.9 GB: on Linux in `~/.local/share` (or `$XDG_DATA_HOME`), on macOS in `~/Library/Application Support`, on Windows in `%LOCALAPPDATA%`.
+- Uninstalling keeps these folders, so your history survives a reinstall. To remove everything, delete them after uninstalling, and on macOS `~/Library/WebKit/<app id>` too. Deleting the cache or the TeX files is always safe: the next compile makes the cache again, and downloads the TeX files again.
 
 - There is no telemetry and no auto-updater. The app never reports usage, contents, or diagnostics anywhere.
 
 ## Network
 
-The app itself uses the network only to download TeX support files its Tectonic engine has not cached: on the first compile, and later only to fill cache gaps while the machine is online. After that everything works offline.
+The app itself uses the network only to download the TeX files, about 1.5 GB, from Maleficium's releases on GitHub. The first compile or converted page on a computer does it, yours or an agent's. After that everything works offline, until a new version of Maleficium comes with newer TeX files.
 
 A paper's widgets are code its author wrote, and they may contact other sites. This holds in the app's Article tab, in Preview in Browser and in exported paper bundles. A widget runs without asking, may load from any site and may send it what the widget holds. A site it contacts sees your IP address and browser. The app does not limit this or list the sites ([details](docs/INTERACTIVE-PAPERS.md#what-a-widget-may-load)). Open only papers you trust.
 
@@ -30,7 +31,7 @@ An export copies every file the paper and its widgets' pages name into the page,
 
 ## The MCP server
 
-- It speaks over stdio, runs only when your agent starts it, and needs no network beyond the engine download.
+- It speaks over stdio, runs only when your agent starts it, and needs no network beyond the download of the TeX files.
 - The MCP server starts the app, without a window, when it is not open. It passes your agent's messages to the app, and the agent works in the session your window shows. The app listens for this on a local socket, never on the network: on Linux in `/tmp/maleficium-<your user id>` and on macOS in your account's temp folder, both open to your account alone, and on Windows on a named pipe that only your account may open. Any program that runs as you can connect to it, as it can start the MCP server itself. Where the app cannot be started, as with no display, the agent has a session of its own in the MCP server's process.
 - The app keeps running without its window while an agent is connected, and ends 10 seconds after the last one leaves. To end it sooner, open Maleficium and choose **File > Quit**, whoever is connected. An agent that goes on after that starts it again.
 - In the app's session an agent can also read the paths of your open projects, the names of the other agents, and text you have not saved, through its structure and search tools and the preview of a replace.

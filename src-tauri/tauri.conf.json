@@ -47,7 +47,7 @@
     "homepage": "https://github.com/wahahayes/maleficium",
     "category": "Productivity",
     "shortDescription": "Desktop-native LaTeX editor",
-    "longDescription": "Maleficium is a desktop-native LaTeX editor.\nIt bundles the Tectonic engine for fully offline compiles after the first bundle download.",
+    "longDescription": "Maleficium is a desktop-native LaTeX editor.\nIt bundles the Tectonic engine. The first compile downloads the TeX files, about 1.5 GB, and later ones work offline.",
     "copyright": "Copyright 2026 Ethan Wilson",
     "license": "AGPL-3.0-only",
     "externalBin": ["binaries/maleficium-engine"],

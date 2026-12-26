@@ -79,7 +79,7 @@ Agents write text with their own file tools.
 
 ### The app and its agents
 
-An agent works in the session of the app on the same data folder. When no app is open, its first message starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then gives no `reason`. The engine and the cache are the app's: `--engine`, `--dumps` and `--cache-dir` count only for an app that the agent starts, or in a private session.
+An agent works in the session of the app on the same data folder. When no app is open, its first message starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then gives no `reason`. The engine, the TeX files and the cache are the app's: `--engine`, `--dumps`, `--tex` and `--cache-dir` count only for an app that the agent starts, or in a private session.
 
 The app runs without a window while an agent is connected. Starting Maleficium opens the window in the same session, with the agents' running compiles and their log. Closing the window saves the open files, and your agents and their compiles go on.
 
@@ -106,7 +106,7 @@ An agent can open any folder your account can read. File, search and replace cal
 - **Where the paper says:** a compile writes the files the paper names.
 - **Not offered:** saving and renaming files, the revision history, the app's settings, and changing the text you have not saved. In the app's session `structure`, `search` and a replace's `preview` read that text in place of the file's when the agent opened the same folder as you, a compile and `file` `read` do not, a replace or a delete of a file that has some is refused, and the undo of a replace leaves that file alone.
 
-Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `paper`, `replace` and `export_write` are marked destructive, `paper` because of the files a compile may write. `paper` and `export_write` are marked as reaching the network: a compile may download TeX packages, and a `preview` shown in the browser runs widgets that may load from any site.
+Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `paper`, `replace` and `export_write` are marked destructive, `paper` because of the files a compile may write. `paper` and `export_write` are marked as reaching the network: the first compile on a computer downloads the TeX files, about 1.5 GB (2.9 GB on disk), and a `preview` shown in the browser runs widgets that may load from any site.
 
 ## One-shot export command
 

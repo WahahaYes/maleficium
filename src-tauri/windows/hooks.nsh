@@ -15,8 +15,8 @@
   ${EndIf}
 !macroend
 
-; Cached TeX files can have paths past 260 characters, which only a \\?\ path
-; reaches. The installer's own delete leaves them.
+; The TeX files 0.5.0 cached can have paths past 260 characters, which only a
+; \\?\ path reaches. The installer's own delete leaves them.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
