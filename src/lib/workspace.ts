@@ -41,10 +41,19 @@ export interface WorkspaceState {
   status: string;
   /** The `moment` it was said. */
   statusAt: number;
+  /** Shown after whatever the status bar says, a compile's result too, until something else is said. */
+  remark: string | null;
 }
 
 export function initialWorkspace(): WorkspaceState {
-  return { project: null, buffers: new Map(), active: null, status: 'ready', statusAt: 0 };
+  return {
+    project: null,
+    buffers: new Map(),
+    active: null,
+    status: 'ready',
+    statusAt: 0,
+    remark: null,
+  };
 }
 
 /** The active document's text; empty for a preview, a large-file placeholder or no document. */
@@ -138,7 +147,10 @@ export const transitions = {
     ...s,
     status,
     statusAt: moment(),
+    remark: null,
   }),
+
+  setRemark: (s: WorkspaceState, remark: string): WorkspaceState => ({ ...s, remark }),
 
   /** Take back `status`, unless something else was said since. */
   unsay: (s: WorkspaceState, status: string): WorkspaceState =>
@@ -183,6 +195,7 @@ export function createWorkspace(initial: Partial<WorkspaceState> = {}): Workspac
     rename: (...a) => apply(transitions.rename(state, ...a)),
     drop: (...a) => apply(transitions.drop(state, ...a)),
     setStatus: (...a) => apply(transitions.setStatus(state, ...a)),
+    setRemark: (...a) => apply(transitions.setRemark(state, ...a)),
     unsay: (...a) => apply(transitions.unsay(state, ...a)),
   };
 }

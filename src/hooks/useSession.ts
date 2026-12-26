@@ -10,7 +10,7 @@ import { workspace } from '../lib/workspace';
 let state: SessionState = new Map();
 let log: readonly LogEntry[] = [];
 let updated = false;
-/** The jobs this window was told of. */
+/** The jobs this window was told of, also those that `state` has let go of. */
 const told = new Set<string>();
 const readers = new Set<() => void>();
 let asked = false;
@@ -119,11 +119,11 @@ export function heardMain(root: string, main: MainResolution) {
 /** What this window has heard of the project `root`. */
 export const heardOf = (root: string) => state.get(root);
 
-/** Resolves once `test` holds for what this window has heard of the session. */
-export function heard(test: () => boolean): Promise<void> {
+/** Resolves once this window was told of `job`. */
+export function jobTold(job: string): Promise<void> {
   return new Promise((resolve) => {
     const look = () => {
-      if (!test()) return;
+      if (!told.has(job)) return;
       readers.delete(look);
       resolve();
     };
@@ -131,9 +131,6 @@ export function heard(test: () => boolean): Promise<void> {
     look();
   });
 }
-
-/** Resolves once this window was told of `job`. */
-export const jobTold = (job: string) => heard(() => told.has(job));
 
 /** This window compiled `file` of `root` by hand, or with null its main file. */
 export function compiledByHand(root: string, file: string | null) {

@@ -253,7 +253,7 @@ it.each([
 ])('a new project adds to %s that its main file was not recorded', async (_, refuses, said) => {
   refused = ['mainSet a', ...refuses];
   await windowHooks().openRoot('/a', { ...cached, main: 'a.tex' });
-  const unrecorded = /; main file not recorded: a\.tex \(disk full\)$/;
-  await vi.waitFor(() => expect(workspace.get().status).toMatch(unrecorded));
+  const unrecorded = 'main file not recorded: a.tex (disk full)';
+  await vi.waitFor(() => expect(workspace.get().remark).toBe(unrecorded));
   expect(workspace.get().status).toMatch(said);
 });

@@ -19,7 +19,7 @@ import { request } from '../lib/service.tauri';
 import { compileOf, isOpen } from '../lib/session';
 import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
-import { compiledByHand, heard, heardOf, jobTold, useSession } from './useSession';
+import { compiledByHand, heardOf, jobTold, useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
 /** How long a compile waits for the session to have the saved text and the view. */
@@ -62,7 +62,9 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   /** The compiles asked for that the session has not told of yet. */
   const [starts, setStarts] = useState<readonly { rootId: string; stop: AbortController }[]>([]);
   const starting = starts.some((s) => s.rootId === rootId);
-  const status = statusLine({ starting, job, jobAt, said, saidAt });
+  const remark = useWorkspace((s) => s.remark);
+  const line = statusLine({ starting, job, jobAt, said, saidAt });
+  const status = remark ? { ...line, message: `${line.message}; ${remark}` } : line;
 
   const [precheckPopup, setPrecheckPopupState] = useState(() =>
     loadSwitch(DEVICE_PREF_KEYS.precheckPopup),
@@ -79,23 +81,20 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
 
   /**
    * Compile `file`, or with null the main file as it is once the compile
-   * starts. Answers with the job, once the session told of it. `saved` says
-   * that the disk has every text.
+   * starts. Resolves once the session told of it. `saved` says that the disk has
+   * every text.
    */
-  async function start(
-    file: string | null,
-    { popup = false, saved = false } = {},
-  ): Promise<string | null> {
+  async function start(file: string | null, { popup = false, saved = false } = {}): Promise<void> {
     const { project, buffers } = workspace.get();
     if (!project) {
       workspace.setStatus(NO_TEX_FILE);
-      return null;
+      return;
     }
     const { rootId, root } = project;
     const rel = file && relUnder(root, file);
     if (file && !rel) {
       workspace.setStatus('compile blocked: the file is outside the project: ' + file);
-      return null;
+      return;
     }
     const own = { rootId, stop: new AbortController() };
     const stopped = own.stop.signal;
@@ -109,10 +108,10 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
         const waited = new Promise((done) => setTimeout(done, SYNC_WAIT_MS));
         await Promise.race([Promise.allSettled([syncOverlays(), reportView()]), waited]);
       }
-      if (left(rootId)) return null;
+      if (left(rootId)) return;
       if (stopped.aborted) {
         workspace.setStatus('compile cancelled');
-        return null;
+        return;
       }
       const { job, mainRel, prechecks } = await request('compileStart', { rootId, mainRel: rel });
       // By then a main file that changed before the start is known too.
@@ -120,10 +119,8 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
       compiledByHand(rootId, file && mainRel);
       if (stopped.aborted) await cancelJob(job).catch(() => {});
       if (popup && !left(rootId)) popUp(joinPath(root, mainRel), prechecks);
-      return job;
     } catch (e) {
       if (!left(rootId)) workspace.setStatus('compile failed: ' + errorText(e));
-      return null;
     } finally {
       setStarts((all) => all.filter((s) => s !== own));
     }
@@ -176,9 +173,9 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   };
 
   /**
-   * Compile the main file of the project just opened, and wait for its end.
-   * Without cached output it skips (a cold build waits for the user's Ctrl+R)
-   * unless `cold` is set: a project just created or opened by name.
+   * Compile the main file of the project just opened. Without cached output it
+   * skips (a cold build waits for the user's Ctrl+R) unless `cold` is set: a
+   * project just created or opened by name.
    */
   async function warmCompile(mainRel: string, cold = false) {
     const rootId = workspace.get().project?.rootId;
@@ -190,15 +187,14 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
       workspace.setStatus('preview will build on first Compile (no cached output)');
       return;
     }
-    const job = await start(null, { saved: true });
-    await heard(() => !heardOf(rootId)?.compiles.some((c) => c.job.id === job && isOpen(c.job)));
+    await start(null, { saved: true });
   }
 
   return {
     view,
     status,
     mainCompiling,
-    compile: async () => void (await start(null, { popup: true })),
+    compile: () => start(null, { popup: true }),
     handleCompileFile: async (path: string) => {
       if (path.endsWith('.tex')) await start(path, { popup: true });
       else workspace.setStatus(NO_TEX_FILE);

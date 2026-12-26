@@ -178,10 +178,9 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     const opened = { rootId: grant.rootId, root: canon };
     const unrecorded = main ? await setMainFile(opened, main) : null;
     if (late(turn)) return;
-    /** Added to what the open or its compile said last, which would cover it. */
+    /** Once the open has said the rest, which would take it away. */
     const sayUnrecorded = () => {
-      if (!unrecorded || late(turn)) return;
-      workspace.setStatus(`${workspace.get().status}; ${unrecorded}`);
+      if (unrecorded && !late(turn)) workspace.setRemark(unrecorded);
     };
     // A folder that cannot be listed has said so, and has no file to open.
     if (!(await reloadTree(canon))) {
