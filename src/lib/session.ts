@@ -42,7 +42,7 @@ const HEARD_NOTHING: SessionProject = {
 };
 
 export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): SessionState {
-  if (e.event === 'updated' || e.event === 'log') return s;
+  if (e.event === 'updated' || e.event === 'log' || e.event === 'job') return s;
   const project = s.get(e.root) ?? HEARD_NOTHING;
   const becomes = (now: Partial<SessionProject>) => new Map(s).set(e.root, { ...project, ...now });
   switch (e.event) {
@@ -60,15 +60,14 @@ export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): S
       for (const c of e.changes) changed.add(c.rel);
       return becomes({ changed, missed: project.missed || e.changes.length === 0 });
     }
-    case 'job': {
-      if (e.kind !== 'compile' || e.update.type !== 'line') return s;
+    case 'jobLine': {
       let was = project.transcript;
       if (was?.older.has(e.job)) return s;
       if (was?.job !== e.job) {
         const older = was ? new Set(was.older).add(was.job) : new Set<string>();
         was = { job: e.job, lines: [], older };
       }
-      const lines = [...was.lines, e.update.text].slice(-LINES_KEPT);
+      const lines = [...was.lines, e.text].slice(-LINES_KEPT);
       return becomes({ transcript: { ...was, lines } });
     }
     case 'changesSeen':

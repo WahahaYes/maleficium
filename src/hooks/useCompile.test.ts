@@ -62,22 +62,29 @@ async function end() {
   const [root] = started[started.length - 1].split('/');
   channel.onmessage({
     event: 'job',
-    job: `j${started.length}`,
-    kind: 'compile',
     root,
-    main: 'main.tex',
-    actor: 'user',
-    update: {
-      type: 'done',
+    rev: 1,
+    job: {
+      id: `j${started.length}`,
       kind: 'compile',
-      status: 'success',
-      message: '',
-      failure: null,
-      missing: null,
-      diagnostics: [],
-      pdfPath: `/out/${root}.pdf`,
+      main: 'main.tex',
+      actor: 'user',
+      prechecks: [],
+      progress: { firstCompile: false, phase: null, pass: 0, fetched: 0, fetchFailed: 0 },
+      state: {
+        type: 'ended',
+        outcome: {
+          kind: 'compile',
+          status: 'success',
+          message: '',
+          failure: null,
+          missing: null,
+          diagnostics: [],
+          pdfPath: `/out/${root}.pdf`,
+        },
+      },
     },
-  } as SessionEvent);
+  });
   await settle();
 }
 

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { JobKind, OutputStamp, SessionEvent } from './generated/api';
+import type { OutputStamp, SessionEvent } from './generated/api';
 import { decideExternal } from './externalChange';
 import { previewOf } from './preview-bus';
 import { LINES_KEPT, reduceSession, type SessionState } from './session';
@@ -52,14 +52,11 @@ it('holds the projects with the main file chosen', () => {
   expect(reduceSession(chosen, { event: 'projectClosed', root }).size).toBe(0);
 });
 
-const line = (job: string, text: string, of = root, kind: JobKind = 'compile'): SessionEvent => ({
-  event: 'job',
-  job,
-  kind,
+const line = (job: string, text: string, of = root): SessionEvent => ({
+  event: 'jobLine',
   root: of,
-  main: 'main.tex',
-  actor: 'user',
-  update: { type: 'line', stream: 'stderr', text },
+  job,
+  text,
 });
 
 it('keeps the last lines of the newest compile of each project', () => {
@@ -67,7 +64,6 @@ it('keeps the last lines of the newest compile of each project', () => {
     line('j1', 'old'),
     line('j2', 'new'),
     line('j1', 'late'),
-    line('j3', 'page', root, 'bundle'),
     line('j4', 'theirs', 'r2'),
   );
   expect(heard.get(root)!.transcript).toMatchObject({ job: 'j2', lines: ['new'] });

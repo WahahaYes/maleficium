@@ -1,13 +1,14 @@
 import { blob, request, subscribe } from './service.tauri';
-import type { CompileLine, MissingDependency } from './generated/structure';
+import type { MissingDependency } from './generated/structure';
 import type {
   BundleProfile,
   CompileOutcome,
   ExportOutcome,
   Exported,
+  JobInfo,
   JobOutcome,
   JobStarted,
-  SessionEvent,
+  Progress,
 } from './generated/api';
 
 /** A compile that never ran: refused at its start, or with nothing to start. */
@@ -27,14 +28,12 @@ export function compiledOk(o: CompileOutcome): boolean {
   return o.status === 'success' && o.pdfPath !== null;
 }
 
-type JobEvent = Extract<SessionEvent, { event: 'job' }>;
-
 /** What a job's follower hears before its outcome. */
 export type JobFollow = {
   /** The start's answer: the job and, for a compile, its prechecks. */
   started: (s: JobStarted) => void;
-  /** Each line heard after the start. */
-  line: (l: CompileLine) => void;
+  /** How far the running job is, each time it tells. */
+  progress: (p: Progress) => void;
   /** A cancel asked before the start answered stops the job once it has an id. */
   cancelAsked: () => boolean;
 };
@@ -45,26 +44,26 @@ export type JobFollow = {
  */
 async function followJob(start: () => Promise<JobStarted>, on: JobFollow): Promise<JobOutcome> {
   let job: string | null = null;
-  const early: JobEvent[] = [];
+  const early: JobInfo[] = [];
   let settle: (o: JobOutcome) => void = () => {};
   const done = new Promise<JobOutcome>((resolve) => {
     settle = resolve;
   });
-  const take = ({ update }: JobEvent) => {
-    if (update.type === 'line') on.line(update);
-    else settle(update);
+  const take = ({ progress, state }: JobInfo) => {
+    if (state.type === 'running') on.progress(progress);
+    else if (state.type === 'ended') settle(state.outcome);
   };
   // Subscribed before the start: a short job can end before it answers.
   const off = await subscribe((e) => {
     if (e.event !== 'job') return;
-    if (job === null) early.push(e);
-    else if (e.job === job) take(e);
+    if (job === null) early.push(e.job);
+    else if (e.job.id === job) take(e.job);
   });
   try {
     const started = await start();
     job = started.job;
     on.started(started);
-    for (const e of early) if (e.job === job) take(e);
+    for (const j of early) if (j.id === job) take(j);
     if (on.cancelAsked()) {
       await cancelJob(job).catch(() => {
         /* already settled: its outcome is on its way */

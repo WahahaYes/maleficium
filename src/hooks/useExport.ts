@@ -110,7 +110,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     try {
       return await exportJob(start, {
         started: ({ job }) => setRun(startRun(label, job)),
-        line: () => {},
+        progress: () => {},
         // Cancel shows only once the job has started.
         cancelAsked: () => false,
       });
