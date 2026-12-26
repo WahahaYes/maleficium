@@ -101,7 +101,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     [listTree, refreshMain],
   );
 
-  /** Every file of the open project, root-relative. */
+  /** The files the index knows of the open project, root-relative. */
   const listFiles = useCallback(async (): Promise<string[]> => {
     if (!projectId) return [];
     try {

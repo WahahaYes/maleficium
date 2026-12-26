@@ -41,7 +41,7 @@ export interface FileTreeProps {
   onCreate?: (dirPath: string, name: string) => void;
   onRename?: (path: string, newName: string) => void;
   onExpandDir?: (dirPath: string, asked: boolean) => Promise<TreeEntry[]>;
-  /** Every file of the project, root-relative, for the filter. */
+  /** The files the project index knows, root-relative, for the filter. */
   listFiles: () => Promise<string[]>;
   /** The paths of the open folders. */
   openDirs: ReadonlySet<string>;
