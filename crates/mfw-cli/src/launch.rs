@@ -337,7 +337,7 @@ async fn hello(endpoint: &Endpoint) -> io::Result<Hello> {
 
 /// Has `host` show its window, or say why it cannot open one.
 async fn show(endpoint: &Endpoint, host: &Hello) -> io::Result<Result<(), String>> {
-    allow_focus(host);
+    allow_focus(Some(host.pid));
     let show = Show {
         token: token(|name| std::env::var(name).ok()),
     };
@@ -359,18 +359,18 @@ fn token(var: impl Fn(&str) -> Option<String>) -> Option<String> {
     given.find(|token| is_token(token))
 }
 
-/// Lets the host take the focus. Windows gives that right to the program in
-/// front and to one it started, as this launch is. The window's taskbar button
-/// flashes when it is refused.
+/// Lets the program `pid`, or any, take the focus. Windows gives that right to
+/// the program in front and to one it started, as a launch is. The taskbar
+/// button of a window that is refused flashes.
 #[cfg(windows)]
-fn allow_focus(host: &Hello) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+pub fn allow_focus(pid: Option<u32>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
     // SAFETY: takes a number and no pointer.
-    unsafe { AllowSetForegroundWindow(host.pid) };
+    unsafe { AllowSetForegroundWindow(pid.unwrap_or(ASFW_ANY)) };
 }
 
 #[cfg(not(windows))]
-fn allow_focus(_: &Hello) {}
+pub fn allow_focus(_: Option<u32>) {}
 
 /// The host's reply to a control line, on a connection of its own.
 async fn ask(endpoint: &Endpoint, line: &str) -> io::Result<String> {

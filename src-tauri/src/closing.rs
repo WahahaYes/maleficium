@@ -108,6 +108,9 @@ pub fn quit<R: Runtime>(app: AppHandle<R>) -> tauri::Result<()> {
 /// Closes the window, ends the app and starts the one that is installed now.
 #[tauri::command]
 pub fn restart<R: Runtime>(app: AppHandle<R>) -> tauri::Result<()> {
+    // The new app opens its window once this one's is gone, and the right to
+    // give the focus with it.
+    mfw_cli::launch::allow_focus(None);
     close(&app, Next::Restart)
 }
 
