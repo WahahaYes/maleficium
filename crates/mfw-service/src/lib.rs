@@ -222,6 +222,12 @@ impl Service {
     pub(crate) fn log(&self) -> &log::Log {
         &self.0.log
     }
+    /// Log that something failed which no operation or job answers for, in the
+    /// project `root` when it is about one.
+    pub fn problem(&self, root: Option<RootId>, message: String) {
+        let what = log::SessionWhat::Problem { message };
+        self.log().add(log::LogEntry::session(root, what).warn());
+    }
     pub(crate) fn bus(&self) -> &session::Bus {
         &self.log().bus
     }
@@ -231,13 +237,11 @@ impl Service {
     /// while a watcher is waited for, whose thread locks it too. Only the bus is
     /// locked under it.
     pub(crate) fn projects(&self) -> MutexGuard<'_, HashMap<RootId, session::Open>> {
-        let lock = self.0.projects.lock();
-        lock.unwrap_or_else(PoisonError::into_inner)
+        mfw_project::lock(&self.0.projects)
     }
     /// The attached clients.
     pub(crate) fn clients(&self) -> MutexGuard<'_, BTreeMap<u64, session::ClientInfo>> {
-        let lock = self.0.clients.lock();
-        lock.unwrap_or_else(PoisonError::into_inner)
+        mfw_project::lock(&self.0.clients)
     }
     /// The clients' unsaved texts, which every open project shares.
     pub(crate) fn unsaved(&self) -> &Unsaved {
@@ -255,7 +259,7 @@ impl Service {
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use mfw_project::engine::EngineCfg;

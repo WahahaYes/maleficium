@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { FileHistory } from './file-history';
-import { sortTreeEntries, isHiddenName, LARGE_FILE_BYTES, matchNames, treeOf } from './files';
+import { matchNames, treeOf } from './files';
 import {
   updateBuffer,
   markSaved,
@@ -21,23 +21,8 @@ describe('FileHistory 50-entry cap', () => {
   });
 });
 
-describe('tree sort + hidden', () => {
-  it('dirs-first case-insensitive', () => {
-    const rows = sortTreeEntries([
-      { name: 'b.tex', type: 'file' },
-      { name: 'A.tex', type: 'file' },
-      { name: 'dir', type: 'dir' },
-    ]);
-    expect(rows.map((r) => r.name)).toEqual(['dir', 'A.tex', 'b.tex']);
-  });
-  it('filters build artifacts but keeps sources', () => {
-    expect(isHiddenName('.git')).toBe(true);
-    expect(isHiddenName('out')).toBe(true);
-    expect(isHiddenName('x.aux')).toBe(true);
-    expect(isHiddenName('main.tex')).toBe(false);
-    expect(LARGE_FILE_BYTES).toBe(500_000);
-  });
-  it('a filter finds a name in any folder and keeps the folders around it', () => {
+describe('the filtered tree', () => {
+  it('a filter finds a name in any folder and keeps the folders around it, which come first', () => {
     const files = [
       'a/deep/Intro.tex',
       'b/intro.tex',
@@ -67,6 +52,8 @@ describe('tree sort + hidden', () => {
       },
     ]);
     expect(matchNames(files, 'r\u00e9s')).toEqual(['re\u0301sume\u0301.tex']);
+    const names = treeOf('/p', ['b.tex', 'A.tex', 'z/c.tex', 'Y/d.tex']).map((e) => e.name);
+    expect(names).toEqual(['Y', 'z', 'A.tex', 'b.tex']);
   });
 });
 

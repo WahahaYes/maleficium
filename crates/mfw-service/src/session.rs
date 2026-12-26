@@ -14,7 +14,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
@@ -134,9 +134,17 @@ fn with_open<T>(cx: &Service, p: &Project, f: impl FnOnce(&mut Open) -> T) -> T 
     made
 }
 
-/// The open project of `p`'s folder.
+/// The open project of `p`'s folder, remembered as used now. One that cannot be
+/// remembered is open all the same.
 pub(crate) fn opened(cx: &Service, p: &Project) -> Project {
-    with_open(cx, p, |open| open.project.clone())
+    let open = with_open(cx, p, |open| open.project.clone());
+    if let Err(e) = p.remember() {
+        cx.problem(
+            Some(p.id()),
+            format!("the project is open but not remembered: {e}"),
+        );
+    }
+    open
 }
 
 /// Why a watcher ended.
@@ -162,7 +170,7 @@ pub(crate) fn is_watched(cx: &Service, root: RootId) -> bool {
 
 /// Start the project's watcher when it has none, or the one it has ended.
 fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
-    let one = starting.lock().unwrap_or_else(PoisonError::into_inner);
+    let one = mfw_project::lock(starting);
     let root = p.id();
     if is_watched(cx, root) {
         return Watch::Watching;
@@ -389,7 +397,10 @@ pub(crate) fn output_changed(cx: &Service, out: &MainOutputs) {
     let path = out.main();
     let stamp = match output_stamp(out) {
         Ok(stamp) => stamp,
-        Err(e) => return eprintln!("the outputs of {} were not looked at: {e}", path.display()),
+        Err(e) => {
+            let what = format!("the outputs of {} were not looked at: {e}", path.display());
+            return cx.problem(None, what);
+        }
     };
     let open: Vec<_> = cx.projects().values().map(|o| o.project.clone()).collect();
     for p in open {
@@ -506,7 +517,7 @@ pub(crate) struct Bus(Arc<Mutex<HashMap<u64, Sender<SessionEvent>>>>);
 
 impl Bus {
     fn senders(&self) -> MutexGuard<'_, HashMap<u64, Sender<SessionEvent>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        mfw_project::lock(&self.0)
     }
 
     pub(crate) fn publish(&self, event: &SessionEvent) {

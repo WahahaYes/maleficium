@@ -422,7 +422,7 @@ export type SessionWhat = { "type": "started", version: string, pid: number, dat
 /**
  * The source file's name and the line.
  */
-location: string, } | { "type": "projectOpened", path: string, } | { "type": "projectClosed" } | { "type": "mainSet", rel: string, } | { "type": "agentConnected", name: string, } | { "type": "agentLeft", name: string, } | { "type": "updated" } | { "type": "watchUnavailable", reason: string, } | { "type": "viewing", rel?: Rel, preview?: PreviewShown, };
+location: string, } | { "type": "projectOpened", path: string, } | { "type": "projectClosed" } | { "type": "mainSet", rel: string, } | { "type": "agentConnected", name: string, } | { "type": "agentLeft", name: string, } | { "type": "updated" } | { "type": "watchUnavailable", reason: string, } | { "type": "problem", message: string, } | { "type": "viewing", rel?: Rel, preview?: PreviewShown, };
 
 export type PreviewShown = { "type": "ok", main: Rel, 
 /**

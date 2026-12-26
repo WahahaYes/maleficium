@@ -15,7 +15,7 @@ use mfw_project::RootId;
 use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use tauri::http::{Request, Response};
 use tauri::{Manager, Runtime, State, UriSchemeContext};
 
@@ -40,19 +40,19 @@ impl Shelf {
     /// Shelves `html` in place of the project's last page; its token.
     fn put(&self, root_id: RootId, html: String) -> String {
         let token = fresh_token();
-        let mut pages = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pages = mfw_project::lock(&self.0);
         pages.insert(root_id, (token.clone(), html));
         token
     }
 
     /// Drops every page, once no window shows one.
     pub fn clear(&self) {
-        let mut pages = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pages = mfw_project::lock(&self.0);
         pages.clear();
     }
 
     fn get(&self, token: &str) -> Option<String> {
-        let pages = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let pages = mfw_project::lock(&self.0);
         let page = pages.values().find(|(t, _)| t == token);
         page.map(|(_, html)| html.clone())
     }

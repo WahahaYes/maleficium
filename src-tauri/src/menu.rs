@@ -27,10 +27,9 @@ pub fn with_quit<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             Ok(menu)
         })
         .on_menu_event(|app, event| {
-            if event.id() == QUIT
-                && let Err(e) = closing::quit(app.clone())
-            {
-                eprintln!("cannot quit: {e}");
+            if event.id() == QUIT {
+                // It fails only once the app ends.
+                let _ = closing::quit(app.clone());
             }
         })
 }

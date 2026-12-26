@@ -843,7 +843,8 @@ fn file_rename(cx: &Service, p: FileRenameParams, client: u64) -> Result<(), Str
     let project = &cx.project(p.root_id)?;
     fs::rename_path(project, &cx.owns().by(client), &p.old_rel, &p.new_rel)?;
     if let Err(e) = mainfile::follow_rename(project, &p.old_rel, &p.new_rel) {
-        eprintln!("the main file does not follow its rename: {e}");
+        let what = format!("the main file does not follow its rename: {e}");
+        cx.problem(Some(p.root_id), what);
     }
     Ok(())
 }

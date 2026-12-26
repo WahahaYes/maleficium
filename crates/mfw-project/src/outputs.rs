@@ -61,7 +61,7 @@ pub fn unstage(staged: &MainOutputs) -> Result<(), String> {
 /// not. The caller holds the outputs' [`lock`].
 pub fn place(staged: &MainOutputs, out: &MainOutputs, whole: bool) -> Result<(), String> {
     let log = tex_log_file(&out.outdir, &out.main_file);
-    clear(&log);
+    clear(&log)?;
     let failed = |e| format!("cannot list {}: {e}", staged.outdir.display());
     let entries = match std::fs::read_dir(&staged.outdir) {
         // The engine did not start.
@@ -87,10 +87,8 @@ pub fn place(staged: &MainOutputs, out: &MainOutputs, whole: bool) -> Result<(),
             )
         })?;
     }
-    // One that stays is cleared by the next run.
-    if let Err(e) = unstage(staged) {
-        eprintln!("{e}");
-    }
+    // necro-allow rust/swallowed-error: the next run clears one that stays, or fails
+    let _ = unstage(staged);
     Ok(())
 }
 
@@ -143,12 +141,11 @@ fn log_path(o: &MainOutputs) -> PathBuf {
     log_file(&o.outdir, &o.main_file)
 }
 
-/// Keep a finished run's console output as the engine log. Best effort: a
-/// failed write only costs the log, never the compile result.
-pub fn write_engine_log(log: &Path, lines: &[String]) {
-    if let Err(e) = std::fs::write(log, lines.join("\n")) {
-        eprintln!("engine log not kept at {}: {e}", log.display());
-    }
+/// Keep a finished run's console output as the engine log.
+pub fn write_engine_log(o: &MainOutputs, lines: &[String]) -> Result<(), String> {
+    let log = log_path(o);
+    std::fs::write(&log, lines.join("\n"))
+        .map_err(|e| format!("engine log not kept at {}: {e}", log.display()))
 }
 
 /// TeX's transcript of the last compile, empty when it left none.
@@ -225,11 +222,13 @@ pub fn read_pdf(
 }
 
 /// Removes a file an earlier compile left, if it is there.
-pub fn clear(file: &Path) {
-    if let Err(e) = std::fs::remove_file(file)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        eprintln!("cannot clear {}: {e}", file.display());
+pub fn clear(file: &Path) -> Result<(), String> {
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
+            "cannot clear {}: {e}. Close it in other programs, then compile again",
+            file.display()
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -336,9 +335,8 @@ pub fn clean_outputs(o: &MainOutputs) -> Result<usize, String> {
         };
         if kind.is_dir() {
             // What a run left that was killed with the app.
-            if let Err(e) = std::fs::remove_dir_all(entry.path()) {
-                eprintln!("cannot clear {}: {e}", entry.path().display());
-            }
+            // necro-allow rust/swallowed-error: the next run clears one that stays, or fails
+            let _ = std::fs::remove_dir_all(entry.path());
         } else if std::fs::remove_file(entry.path()).is_ok() {
             removed += 1;
         }

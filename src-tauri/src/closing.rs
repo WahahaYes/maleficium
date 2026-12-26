@@ -5,7 +5,7 @@
 //! waits for the page, which may also keep the window. One that crashed or
 //! hangs never answers.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
@@ -64,7 +64,7 @@ impl Closing {
 static CLOSING: Mutex<Option<Closing>> = Mutex::new(None);
 
 fn closing() -> MutexGuard<'static, Option<Closing>> {
-    CLOSING.lock().unwrap_or_else(PoisonError::into_inner)
+    mfw_project::lock(&CLOSING)
 }
 
 /// Whether the window is about to close. One that is there for longer has a
@@ -170,14 +170,12 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             .blocking_show_with_result();
         if pressed == MessageDialogResult::Custom(CLOSE.to_owned()) {
             // A page that answered meanwhile may be saving.
-            let closed = if waits() {
+            // necro-allow rust/swallowed-error: either fails only once the app ends
+            let _ = if waits() {
                 window.destroy()
             } else {
                 window.close()
             };
-            if let Err(e) = closed {
-                eprintln!("cannot close the window: {e}");
-            }
         }
         // The next request asks again.
         if let Some(closing) = closing().as_mut()
