@@ -8,7 +8,7 @@ export const desktopProjectIndex: ProjectIndexProvider = {
   bufferSync: (rootId, rel, text) =>
     request('bufferSync', { rootId, rel, text }).then(() => undefined),
   search: (rootId, query, mainRel) => request('searchText', { rootId, query, mainRel, max: 1000 }),
-  findFiles: (rootId, name) => request('searchFiles', { rootId, name, max: null }),
+  findFiles: (rootId, name, max) => request('searchFiles', { rootId, name, max: max ?? null }),
   rank: (query, items) => request('fuzzyRank', { query, items, max: null }),
   definitionAt: (rootId, rel, place, mainRel) =>
     request('definitionAt', { rootId, rel, ...place, mainRel }),

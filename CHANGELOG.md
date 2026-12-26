@@ -158,6 +158,7 @@
 - **A cancelled compile is reported as cancelled.** A cancelled or superseded run's outcome names `cancelled` as its failure.
 - **The app does not start without a usable data folder, and names it.** It crashed, on Windows without a word and on Linux without naming the folder; on macOS it opened and could not keep its state.
 - **`maleficium --version` and `--help` print and exit.** They opened the editor window. `--version` prints the version, `--help` lists every mode, and any other unknown argument prints the usage to stderr and exits with code 2, without opening a window.
+- **Filter files finds a file in any folder.** It looked only at the names in the project folder itself, and at no more than the rows shown. The tree is cut down to the files whose name matches and the folders that hold them; the name of a folder does not count. Clearing the filter brings back the folders as they were open, and opening another project clears it. Folders also stay open while the project search is up. As in Go to File, linked files are not found.
 
 ## 0.5.0 - 2026-12-04
 

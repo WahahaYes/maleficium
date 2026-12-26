@@ -97,6 +97,8 @@ export default function App({
   const root = ws.project?.root ?? null;
   const projectId = ws.project?.rootId ?? null;
   const [tree, setTree] = useState<TreeEntry[]>([]);
+  // The tree's open folders, held here so they stay open while the project search replaces it.
+  const [openDirs, setOpenDirs] = useState<ReadonlySet<string>>(new Set());
   const [trash] = useState(() => new FileHistory());
 
   // Viewport bridge assigned via viewportRef prop. Without it
@@ -165,7 +167,7 @@ export default function App({
   });
   const previewDoc = usePreviewDoc(projectId, built, mainDoc);
   const pdfUrl = previewDoc?.pdfUrl ?? null;
-  const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
+  const { reloadTree, listFiles, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
       setTree,
       checkExternal,
@@ -384,6 +386,9 @@ export default function App({
               onCreate: handleCreate,
               onRename: handleRename,
               onExpandDir: expandDir,
+              listFiles,
+              openDirs,
+              onOpenDirs: setOpenDirs,
               rootDir: root,
               mainFile,
             }}
