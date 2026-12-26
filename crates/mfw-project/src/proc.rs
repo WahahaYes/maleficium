@@ -279,20 +279,19 @@ pub fn open_outside(target: &str) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 pub fn open_outside(target: &str) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
-    let mut why = String::from("no program opens it");
+    let mut why = None;
     for mut opener in open::commands(target) {
         leave_image(&mut opener);
         opener
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0);
+            .process_group(0)
+            .current_dir("/");
         let mut child = match opener.spawn() {
             Ok(child) => child,
-            Err(e) => {
-                why = e.kind().to_string();
-                continue;
-            }
+            // Not installed.
+            Err(_) => continue,
         };
         let end = Instant::now() + OPENER_FAILS;
         let ended = loop {
@@ -302,7 +301,7 @@ pub fn open_outside(target: &str) -> Result<(), String> {
             }
         };
         match ended {
-            Ok(Some(status)) if !status.success() => why = status.to_string(),
+            Ok(Some(status)) if !status.success() => why = why.or(Some(status)),
             Ok(Some(_)) => return Ok(()),
             _ => {
                 reap(child);
@@ -310,7 +309,7 @@ pub fn open_outside(target: &str) -> Result<(), String> {
             }
         }
     }
-    Err(why)
+    Err(why.map_or("no program opens it".into(), |status| status.to_string()))
 }
 
 /// Starts `spec` so that it outlives this process and whatever ends the tree
