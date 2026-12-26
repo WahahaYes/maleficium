@@ -159,8 +159,8 @@ impl OwnWrites {
 
     /// The one way to change files of `p`: those at `paths`, each a file or a
     /// folder with all in it. Refused while another client has unsaved text
-    /// there. Taken before the disk is looked at for the change, and held until
-    /// that is marked.
+    /// there. Taken before what the files hold is read, and held until the change
+    /// is marked.
     pub fn changing<'a>(&'a self, p: &'a Project, paths: &[&Path]) -> Result<Changing<'a>, String> {
         let left = self.left();
         unsaved::spare(p, self.client, paths)?;
