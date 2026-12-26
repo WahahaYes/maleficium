@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use anyhow::{anyhow, bail};
 use mfw_papers::bundle::BundleProfile;
+use mfw_project::tex::{TexFiles, TexStep};
 use mfw_service::api::{
     CompileStartParams, ExportBundleParams, JobPollParams, ProjectOpenParams, Request, Response,
 };
@@ -145,18 +146,37 @@ fn run_job(client: &Attached, start: Request) -> Result<(Vec<String>, JobOutcome
         let gb = install.download_bytes as f64 / 1e9;
         eprintln!("the TeX files are not on this computer: downloading {gb:.1} GB first");
     }
+    let mut told = None;
     loop {
         let poll = Request::JobPoll(JobPollParams {
             job: started.job.clone(),
-            wait_ms: Some(60_000),
+            wait_ms: Some(10_000),
             tail: None,
         });
-        if let Response::JobPoll(record) = client.call(poll)?
-            && let Some(outcome) = record.outcome
-        {
-            return Ok((record.lines, outcome));
+        if let Response::JobPoll(record) = client.call(poll)? {
+            if let Some(outcome) = record.outcome {
+                return Ok((record.lines, outcome));
+            }
+            if let Some(at) = record.progress.tex_files.map(install_line)
+                && told.as_ref() != Some(&at)
+            {
+                eprintln!("{at}");
+                told = Some(at);
+            }
         }
     }
+}
+
+/// Where an install is. It changes with the step and each tenth of it.
+fn install_line(at: TexFiles) -> String {
+    let step = match at.step {
+        TexStep::Waiting => return "waiting for another install of the TeX files".to_owned(),
+        TexStep::Download => "downloading",
+        TexStep::Check => "checking",
+        TexStep::Unpack => "unpacking",
+    };
+    let percent = at.done.saturating_mul(10) / at.total.max(1) * 10;
+    format!("{step} the TeX files: {percent}%")
 }
 
 /// Prints the usage and `msg`; the exit code of a usage error.
@@ -166,4 +186,21 @@ fn usage_error(msg: &str) -> anyhow::Result<ExitCode> {
     );
     eprintln!("error: {msg}");
     Ok(ExitCode::from(2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_install_tells_its_step_and_each_tenth_of_it() {
+        let line = |step, done, total| install_line(TexFiles { step, done, total });
+        let (at, total) = (|n: u64| n * 1_000_000, 1_506_521_641);
+        let download = |mb| line(TexStep::Download, at(mb), total);
+        assert_eq!(download(610), "downloading the TeX files: 40%");
+        assert_eq!(download(610), download(700));
+        assert_ne!(download(700), download(800));
+        assert_eq!(line(TexStep::Unpack, 5, 5), "unpacking the TeX files: 100%");
+        assert!(line(TexStep::Waiting, 0, 0).starts_with("waiting"));
+    }
 }
