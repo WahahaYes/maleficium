@@ -57,7 +57,7 @@ pub fn run(
     on: &mut dyn FnMut(Install<'_>),
 ) -> Conversion {
     match tex::ensure(spec.engine, cancel, on) {
-        Ok(()) => run_within(spec, Duration::from_secs(TIMEOUT_SECS), cancel),
+        Ok(_in_use) => run_within(spec, Duration::from_secs(TIMEOUT_SECS), cancel),
         Err(why) => failed(why),
     }
 }

@@ -1007,7 +1007,7 @@ fn run_task(
     match task {
         Task::Compile(out) => JobOutcome::Compile(match p {
             Ok(p) => match tex::ensure(cx.engine(), cancel, on_install) {
-                Ok(()) => locked(cx, &p, main, out, cancel, on_line),
+                Ok(_in_use) => locked(cx, &p, main, out, cancel, on_line),
                 Err(_) if cancel.is_cancelled() => CompileOutcome::cancelled(),
                 Err(e) => CompileOutcome::failed(CompileFailure::TexFiles, e),
             },

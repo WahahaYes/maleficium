@@ -125,8 +125,9 @@ impl Options {
         let engine = EngineCfg {
             exe: self.engine.clone().or(env.exe),
             dumps: self.dumps.clone().or(env.dumps),
+            tex_pinned: self.tex.is_none() && env.tex_pinned,
             tex: self.tex.clone().unwrap_or(env.tex),
-            precheck: None,
+            ..EngineCfg::default()
         };
         let path = log::file(&dirs);
         log::install_panic_hook(path.clone());
@@ -316,6 +317,7 @@ mod tests {
             assert!(host.is_ok() && window);
             assert_eq!(config.private, None);
             assert!(config.dirs.data().ends_with("window/D"));
+            assert!(!config.engine.tex_pinned);
             // Its restart has a window too, and names every folder.
             let again = Options {
                 data_dir: Some(config.dirs.data().into()),
