@@ -1,8 +1,9 @@
 #!/bin/sh
 # dumps-key.sh -- print the identity of the latexml format dumps,
 # dumps-<latexml version>-<tex sha256[:12]>: the latexml version pinned by
-# src-tauri/engine/Cargo.lock and the TeX files' zip pinned in pins.toml. A dump is valid for exactly one such pair, so build-engine.sh
-# stamps the dumps with it and the engine release names its dumps by it.
+# src-tauri/engine/Cargo.lock and the TeX files' zip pinned in pins.toml. A
+# dump is valid for exactly one such pair, so build-engine.sh stamps the dumps
+# with it and the engine release names its dumps by it.
 # POSIX sh.
 set -eu
 unset CDPATH
