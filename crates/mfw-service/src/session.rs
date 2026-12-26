@@ -824,18 +824,15 @@ mod tests {
         call(&a, "fileStat", json!({"rootId": id, "rel": "main.tex"}));
         assert_eq!(holders(), Some(vec![a.id()]), "named again");
 
-        // A closed project is wholly gone: a job that still has it reads the
-        // disk, and its id opens it anew, while its folder is there.
-        let job = cx.project(id).unwrap();
+        // A closed project is wholly gone, its watcher too, though a job still
+        // has it. Its id opens it anew, while its folder is there.
+        let _job = cx.project(id).unwrap();
+        assert!(is_watched(cx, id));
+        let watching = cx.projects()[&id].watching.clone().unwrap().unwrap();
+        let watching = Arc::downgrade(&{ watching });
         close(&a);
         sweep(cx, in_minutes(11));
-        std::fs::write(dir.join("later.tex"), "x").unwrap();
-        let reads = || live::with(&job, |l| l.index.get("later.tex").is_some());
-        let soon = (0..500).any(|_| {
-            std::thread::sleep(Duration::from_millis(10));
-            reads()
-        });
-        assert!(soon, "its watcher left");
+        assert!(watching.upgrade().is_none());
         std::fs::remove_dir_all(dir).unwrap();
         assert!(cx.project(id).is_err());
         std::fs::create_dir_all(dir).unwrap();
