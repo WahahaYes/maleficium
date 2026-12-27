@@ -264,18 +264,14 @@ describe('restoring a revision', () => {
     expect(fig()).toMatchObject({ value: 'old body', dirty: false });
   });
 
-  it('restores again over what is typed while the request runs', async () => {
-    let typing = true;
+  it('keeps what is typed while the request runs, and says so', async () => {
     const store = () => {
-      if (typing) workspace.edit('typed, sent');
-      typing = false;
+      workspace.edit('typed, sent');
       return oldBody();
     };
-    expect(await restoring(store, 'typed')).toEqual([
-      { text: 'typed, waiting', base: 'fig body' },
-      { text: 'typed, sent', base: 'old body' },
-    ]);
-    expect(fig()).toMatchObject({ value: 'old body', dirty: false });
+    expect(await restoring(store, 'typed')).toHaveLength(1);
+    expect(fig()).toMatchObject({ value: 'typed, sent', dirty: true, disk: 'old body' });
+    expect(said()).toBe('restored fig.tex on disk; the editor keeps what you typed since');
   });
 
   it('keeps text that cannot be saved, and has its file looked at', async () => {

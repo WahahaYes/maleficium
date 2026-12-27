@@ -96,23 +96,20 @@ export function useRevisionHistory() {
       try {
         const buffer = () => workspace.get().buffers.get(fileName);
         const restore = async () => {
-          for (;;) {
-            const sent = buffer();
-            const unsaved = sent?.dirty ? { text: sent.value, base: sent.disk } : null;
-            const send = () => history.restoreRevision(projectId, rel, rev, unsaved);
-            const bytes = await (unsaved ? sendText(fileName, send) : send());
-            const text = new TextDecoder().decode(bytes);
-            const now = buffer();
-            if (!now?.dirty || now.value === sent?.value) {
-              workspace.reload(fileName, text);
-              return;
-            }
-            // Typed while the request ran: history keeps that too.
-            workspace.acknowledgeDisk(fileName, text);
+          const sent = buffer();
+          const unsaved = sent?.dirty ? { text: sent.value, base: sent.disk } : null;
+          const send = () => history.restoreRevision(projectId, rel, rev, unsaved);
+          const bytes = await (unsaved ? sendText(fileName, send) : send());
+          const text = new TextDecoder().decode(bytes);
+          if (buffer()?.value === sent?.value) {
+            workspace.reload(fileName, text);
+            return 'restored ' + rel;
           }
+          // Typed while the request ran: the next save keeps the revision in history.
+          workspace.acknowledgeDisk(fileName, text);
+          return `restored ${rel} on disk; the editor keeps what you typed since`;
         };
-        await changeFiles(() => inTurn(fileName, restore));
-        workspace.setStatus('restored ' + rel);
+        workspace.setStatus(await changeFiles(() => inTurn(fileName, restore)));
       } catch (e) {
         workspace.setStatus(`${rel} not restored: ${String(e)}`);
         return;
