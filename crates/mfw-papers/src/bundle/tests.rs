@@ -28,7 +28,7 @@ fn an_export_never_replaces_the_project_or_a_file_it_uses() {
     for (at, why) in spelled {
         let to = dir.join(at);
         let e = check_destination(&root, &over(&to.to_string_lossy(), BundleProfile::Folder));
-        assert!(e.is_err_and(|e| e.contains(why)), "{at}");
+        assert!(e.is_err_and(|e| String::from(e).contains(why)), "{at}");
     }
 
     // A figure outside the project, under a second name of the same file.

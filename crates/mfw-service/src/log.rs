@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
-use crate::api::{LogTailParams, Request, Response};
+use crate::api::{ExportAnswer, LogTailParams, Request, Response};
 use crate::compile::{CompileFailure, CompileOutcome, JobOutcome, JobStatus};
 use crate::session::{Bus, SessionEvent};
 use crate::{Actor, Service};
@@ -52,7 +52,7 @@ pub struct LogEntry {
     /// The project it is about.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub root: Option<RootId>,
+    pub root_id: Option<RootId>,
     pub kind: LogKind,
     /// Why it failed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -238,7 +238,6 @@ pub enum FileOp {
     ReplaceUndone {
         batch: String,
     },
-    Mkdir,
     /// By something outside the session. No files: some changes were missed.
     ChangedOnDisk,
     /// Changed from outside while a client held unsaved text of them.
@@ -408,7 +407,6 @@ impl LogKind {
                     FileOp::ReplaceUndone { .. } => {
                         (format!("Undid a replace in {}", of()), "Undo of a replace")
                     }
-                    FileOp::Mkdir => (format!("Made the folder {files}"), "Creation of the folder"),
                     FileOp::ChangedOnDisk if rels.is_empty() => {
                         let missed = "Changes on disk were missed";
                         (format!("{missed}: any file may have changed"), missed)
@@ -493,7 +491,7 @@ impl LogEntry {
             at: mfw_project::now_ms(),
             level: Level::Info,
             actor,
-            root,
+            root_id: root,
             message: kind.said().0,
             error: None,
             kind,
@@ -723,7 +721,6 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
             let to = p.new_rel.clone().into();
             file(FileOp::Renamed { to }, &p.old_rel)
         }
-        Request::FileMkdir(p) => file(FileOp::Mkdir, &p.rel),
         Request::FileTrash(p) if p.confirm.as_deref() == Some(&*p.rel) => {
             file(FileOp::Trashed, &p.rel)
         }
@@ -781,10 +778,12 @@ pub(crate) fn answered(
 ) -> Option<LogEntry> {
     let done = |kind| LogEntry::new(actor, root, kind);
     Some(match response {
+        // The one who asked decides whether to overwrite.
+        _ if response.taken().is_some() => return None,
         Response::CompileStart(_) | Response::ExportBundle(_) | Response::ExportPreview(_) => {
             return None;
         }
-        Response::FileSave(kept) => match kept.reason.and_then(|r| r.lost()) {
+        Response::FileSave(saved) => match &saved.lost {
             Some(why) => done(kind)
                 .say(&format!(", but not in its history: {why}"))
                 .warn(),
@@ -816,9 +815,9 @@ pub(crate) fn answered(
         Response::TemplateCreate(made) if !made.written => return None,
         Response::TemplateCreate(made) => {
             done(LogKind::file(FileOp::Created, vec![made.main.clone()]))
-                .say(&format!(" in {}", made.root))
+                .say(&format!(" in {}", made.path))
         }
-        Response::ExportPdf(wrote) => match &wrote.warning {
+        Response::ExportPdf(ExportAnswer::Done(wrote)) => match &wrote.warning {
             Some(warning) => done(kind).say(&format!(": {warning}")).warn(),
             None => done(kind),
         },
@@ -958,7 +957,7 @@ impl Log {
         let held = self.held();
         let asked = held.entries.iter().rev().filter(|e| {
             p.since.is_none_or(|seq| e.seq > seq)
-                && p.root_id.is_none_or(|root| e.root == Some(root))
+                && p.root_id.is_none_or(|root| e.root_id == Some(root))
                 && p.min_level.is_none_or(|level| e.level >= level)
                 && p.kinds.as_ref().is_none_or(|k| k.contains(&e.kind.name()))
         });
@@ -1073,6 +1072,7 @@ mod tests {
         let out = folder("log-ops-out");
         std::fs::write(dir.join("a.tex"), "SECRET one SECRET").unwrap();
         std::fs::write(dir.join("b.tex"), "b").unwrap();
+        std::fs::create_dir(dir.join("sec")).unwrap();
         let window = &cx.attach(ClientKind::Window, "window");
         let agent = &cx.attach(ClientKind::Agent, "claude-code");
         let Response::ProjectOpen(opened) = call(window, "projectOpen", json!({"path": dir}))
@@ -1081,7 +1081,7 @@ mod tests {
         };
         let seen = &Cell::new(0);
         let version = env!("CARGO_PKG_VERSION");
-        let told = || news_but(cx, seen, &["a.tex", "b.tex"]);
+        let told = || news_but(cx, seen, &["a.tex", "b.tex", "sec"]);
         assert_eq!(
             told(),
             [
@@ -1111,7 +1111,6 @@ mod tests {
             (window, "fileSave", json!({"rel": "new.tex", "text": big, "base": ""}), "warn user saved: Saved new.tex, but not in its history: it is over 2 MB"),
             (window, "fileRename", json!({"oldRel": "a.tex", "newRel": "b.tex"}), "error user renamed: Rename of a.tex failed: b.tex already exists: move or rename it first"),
             (window, "fileRename", json!({"oldRel": "b.tex", "newRel": "c.tex"}), "info user renamed: Renamed b.tex to c.tex"),
-            (window, "fileMkdir", json!({"rel": "sec"}), "info user mkdir: Made the folder sec"),
             (window, "mainSet", json!({"rel": "a.tex"}), "info user mainSet: The main file is a.tex"),
             (agent, "packageAddInteractive", json!({"mainRel": "sec/m.tex"}), "info agent created: Created sec/maleficium-interactive.sty"),
             (agent, "packageAddInteractive", json!({"mainRel": "sec/m.tex"}), "error agent created: Creation of sec/maleficium-interactive.sty failed: sec/maleficium-interactive.sty already exists; it is left as it is"),
@@ -1132,7 +1131,7 @@ mod tests {
         let (Ok(Response::TemplateCreate(made)), told) = welcome() else {
             panic!("no welcome");
         };
-        let created = format!("info user created: Created welcome.tex in {}", made.root);
+        let created = format!("info user created: Created welcome.tex in {}", made.path);
         assert_eq!(told, [created]);
         assert!(welcome().1.is_empty(), "it was there");
 
@@ -1333,7 +1332,8 @@ mod tests {
         let dest = dir.join("web").to_string_lossy().into_owned();
         let bundle =
             json!({"rootId": root, "mainRel": "main.tex", "dest": dest, "profile": "folder"});
-        let Response::ExportBundle(job) = call(agent, "exportBundle", bundle) else {
+        let Response::ExportBundle(ExportAnswer::Done(job)) = call(agent, "exportBundle", bundle)
+        else {
             panic!("no export");
         };
         end(&job.job);

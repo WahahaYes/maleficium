@@ -12,12 +12,12 @@ import {
   exportZip,
 } from '../lib/compile';
 import { errorText } from '../lib/errorText';
-import {
-  PASS_OVERWRITE,
-  type BundleProfile,
-  type Exported,
-  type ExportOutcome,
-  type JobStarted,
+import type {
+  BundleProfile,
+  ExportAnswer,
+  Exported,
+  ExportOutcome,
+  JobStarted,
 } from '../lib/generated/api';
 import type { PreviewSource } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
@@ -71,22 +71,20 @@ class Kept extends Error {}
  * the save dialog (`asked`), or here when the service finds it there. Rejects
  * with `Kept` when they do not.
  */
-async function writeTo<T>(
-  { dest, asked }: Dest,
-  write: (overwrite: boolean) => Promise<T>,
+async function writeTo<T extends object>(
+  { asked }: Dest,
+  write: (overwrite: boolean) => Promise<ExportAnswer<T>>,
 ): Promise<T> {
-  try {
-    return await write(asked);
-  } catch (err) {
-    if (!String(err).endsWith(PASS_OVERWRITE)) throw err;
+  for (let overwrite = asked; ; overwrite = true) {
+    const answer = await write(overwrite);
+    if (!('taken' in answer)) return answer;
+    const replace = await dialog().confirm({
+      title: 'Replace Export',
+      message: `${answer.taken} already exists. Replacing it deletes what it holds now.`,
+      okLabel: 'Replace',
+    });
+    if (!replace) throw new Kept();
   }
-  const replace = await dialog().confirm({
-    title: 'Replace Export',
-    message: `${dest} already exists. Replacing it deletes what it holds now.`,
-    okLabel: 'Replace',
-  });
-  if (!replace) throw new Kept();
-  return await write(true);
 }
 
 export function useExport(deps: {

@@ -145,7 +145,7 @@ const GROUPS: &[Group] = &[
             action(
                 "undo",
                 RequestKind::FileUndoTrash,
-                "puts the file of a delete's `token` back and returns its absolute path as `result`. It is refused when a file is already there, and while the user's editor has unsaved text of it.",
+                "puts the file of a delete's `token` back and returns its path as `result`. It is refused when a file is already there, and while the user's editor has unsaved text of it.",
             ),
         ],
         annotations: REPLACES,
@@ -181,7 +181,7 @@ const GROUPS: &[Group] = &[
             action(
                 "output",
                 RequestKind::OutputInfo,
-                "reads the last compile without running one: its `diagnostics` (100 at most), `pdfPath` and the pdf's `stamp`, and with `logTail` the end of the log. `last` is how it ended, and is absent when this session has not compiled the document.",
+                "reads the last compile without running one: its `diagnostics` (100 at most) and the pdf's `stamp`, which holds its `path`, and with `logTail` the end of the log. `last` is how it ended, and is absent when this session has not compiled the document.",
             ),
         ],
         annotations: Annotations {
@@ -288,7 +288,7 @@ const GROUPS: &[Group] = &[
             action(
                 "inverse",
                 RequestKind::SyncInverse,
-                "the source file `relPath` and `line` behind the point `x`, `y` of a page, or null.",
+                "the source file `rel` and `line` behind the point `x`, `y` of a page, or null.",
             ),
         ],
         annotations: READS,
@@ -306,7 +306,7 @@ const GROUPS: &[Group] = &[
             action(
                 "create",
                 RequestKind::TemplateCreate,
-                "makes the folder `parent`/`name` from a template and returns its `root` and `main`; grant the root next. A folder that is not empty is refused.",
+                "makes the folder `parent`/`name` from a template and returns its `path` and `main`; grant the path next. A folder that is not empty is refused.",
             ),
             action(
                 "add_interactive_package",
@@ -598,6 +598,11 @@ fn run(client: &Attached, group: &Group, mut args: JsonObject) -> Result<Value, 
     let request: Request = serde_json::from_value(json!({"op": action.op, "params": args}))
         .map_err(|e| format!("{e}; call {} as {}", group.tool, action.signature()))?;
     let response = client.call(request)?;
+    if let Some(taken) = response.taken() {
+        return Err(format!(
+            "{taken} already exists: choose another destination, or pass `overwrite`: true to replace it"
+        ));
+    }
     let mut response =
         serde_json::to_value(response).map_err(|e| format!("the result is not JSON: {e}"))?;
     // MCP's structured content is an object.

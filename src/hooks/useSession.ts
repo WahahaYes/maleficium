@@ -46,9 +46,9 @@ function hear(e: SessionEvent) {
 export function readSession(): Promise<void> {
   return request('sessionInfo', {}).then(
     ({ projects, rev, updated }) => {
-      for (const { rootId: root, main, compiles } of projects) {
-        heardMain(root, main);
-        take({ event: 'compilesRead', root, rev, compiles });
+      for (const { rootId, main, compiles } of projects) {
+        heardMain(rootId, main);
+        take({ event: 'compilesRead', rootId, rev, compiles });
       }
       if (updated) takeUpdated();
     },
@@ -62,10 +62,10 @@ function listen() {
   const tail = { since: null, kinds: null, minLevel: null, rootId: null, max: LOG_HELD };
   subscribe(hear).then(
     () => {
-      const root = workspace.get().project?.rootId;
-      if (!listening && root) {
+      const rootId = workspace.get().project?.rootId;
+      if (!listening && rootId) {
         // Any file of the open project may have changed unheard.
-        hear({ event: 'filesChanged', root, changes: [], origin: 'external' });
+        hear({ event: 'filesChanged', rootId, changes: [] });
       }
       listening = true;
       request('logTail', tail).then(takeLog, (e: unknown) =>
@@ -111,13 +111,13 @@ export function hearsSession() {
   return listening;
 }
 
-/** An answer of the session said which main file `root` has. */
-export function heardMain(root: string, main: MainResolution) {
-  take({ event: 'mainChanged', root, main });
+/** An answer of the session said which main file `rootId` has. */
+export function heardMain(rootId: string, main: MainResolution) {
+  take({ event: 'mainChanged', rootId, main });
 }
 
-/** What this window has heard of the project `root`. */
-export const heardOf = (root: string) => state.get(root);
+/** What this window has heard of the project `rootId`. */
+export const heardOf = (rootId: string) => state.get(rootId);
 
 /** Resolves once this window was told of `job`. */
 export function jobTold(job: string): Promise<void> {
@@ -132,12 +132,12 @@ export function jobTold(job: string): Promise<void> {
   });
 }
 
-/** This window compiled `file` of `root` by hand, or with null its main file. */
-export function compiledByHand(root: string, file: string | null) {
-  take({ event: 'compiledByHand', root, file });
+/** This window compiled `file` of `rootId` by hand, or with null its main file. */
+export function compiledByHand(rootId: string, file: string | null) {
+  take({ event: 'compiledByHand', rootId, file });
 }
 
-/** The changed files of `root` were looked at. */
-export function changesSeen(root: string) {
-  take({ event: 'changesSeen', root });
+/** The changed files of `rootId` were looked at. */
+export function changesSeen(rootId: string) {
+  take({ event: 'changesSeen', rootId });
 }

@@ -3,6 +3,7 @@ import type { MissingDependency } from './generated/structure';
 import type {
   BundleProfile,
   CompileOutcome,
+  ExportAnswer,
   ExportOutcome,
   Exported,
   JobOutcome,
@@ -92,14 +93,15 @@ export async function outputPdfBytes(rootId: string, mainRel: string): Promise<U
 
 /**
  * Copy the compiled pdf to `dest` (absolute, outside the project). This and
- * the other exports are refused where something is, unless `overwrite`.
+ * the other exports write nothing where something is, and answer its path as
+ * `taken`, unless `overwrite`.
  */
 export async function exportPdf(
   rootId: string,
   mainRel: string,
   dest: string,
   overwrite: boolean,
-): Promise<Exported> {
+): Promise<ExportAnswer<Exported>> {
   return await request('exportPdf', { rootId, mainRel, dest, overwrite });
 }
 
@@ -108,7 +110,7 @@ export async function exportZip(
   rootId: string,
   dest: string,
   overwrite: boolean,
-): Promise<Exported> {
+): Promise<ExportAnswer<Exported>> {
   return await request('exportZip', { rootId, dest, overwrite });
 }
 
@@ -122,7 +124,7 @@ export async function exportBundle(
   dest: string,
   profile: BundleProfile,
   overwrite: boolean,
-): Promise<JobStarted> {
+): Promise<ExportAnswer<JobStarted>> {
   return await request('exportBundle', { rootId, mainRel, dest, profile, overwrite });
 }
 

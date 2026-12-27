@@ -29,6 +29,7 @@ use crate::session::{Bus, JobKind, SessionEvent};
 use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Paper};
 use mfw_project::engine::{self, Ending, failure_text};
+use mfw_project::export::Refusal;
 use mfw_project::outputs::{self, MainOutputs, OutputStamp};
 use mfw_project::proc::CancelToken;
 use mfw_project::structure::{self, Diagnostics};
@@ -449,7 +450,7 @@ impl Registry {
         };
         self.rev += 1;
         bus.publish(&SessionEvent::Job {
-            root: tracked.job.root,
+            root_id: tracked.job.root,
             rev: self.rev,
             job: tracked.info(),
         });
@@ -475,7 +476,7 @@ impl Registry {
         };
         tracked.lines.push(line.text.clone());
         bus.publish(&SessionEvent::JobLine {
-            root: tracked.job.root,
+            root_id: tracked.job.root,
             job: id.to_owned(),
             text: line.text.clone(),
         });
@@ -892,7 +893,7 @@ pub(crate) fn start_export(
     main_rel: &Utf8UnixPath,
     export: Export,
     actor: Actor,
-) -> Result<JobStarted, String> {
+) -> Result<JobStarted, Refusal> {
     let p = &cx.project(root_id)?;
     let new = Job {
         id: cx.jobs().next_id(),
@@ -1213,8 +1214,6 @@ fn last_compile(cx: &Service, o: &MainOutputs) -> Option<LastCompile> {
 pub struct OutputInfo {
     /// `None` when no compile has left a pdf.
     pub stamp: Option<OutputStamp>,
-    /// The pdf's absolute path, when there is one.
-    pub pdf_path: Option<String>,
     pub diagnostics: Diagnostics,
     /// How this session's last compile ended, from whichever project.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1237,13 +1236,8 @@ pub(crate) fn output_info(
     let p = &cx.project(root_id)?;
     let o = outputs::outputs_of(p, main_rel)?;
     let stamp = outputs::output_stamp(&o)?;
-    let pdf = o.outdir.join(&o.pdf_name);
     let last = last_compile(cx, &o);
     Ok(OutputInfo {
-        pdf_path: stamp
-            .is_some()
-            .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
-            .transpose()?,
         stamp,
         diagnostics: diagnostics(cx, p, main_rel)?,
         last,
@@ -1257,7 +1251,7 @@ pub(crate) fn output_info(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{ExportPdfParams, Request, Response};
+    use crate::api::{ExportAnswer, ExportPdfParams, Request, Response};
     use crate::{Attached, ClientKind, ServiceConfig};
     use mfw_papers::bundle::{BundleDest, BundleProfile};
 
@@ -1566,14 +1560,16 @@ mod tests {
         );
         let none = output_info(cx, id, main, Some(5)).unwrap();
         assert!(!none.diagnostics.compiled && none.last.is_none());
-        assert_eq!((none.stamp, none.pdf_path, none.log), (None, None, None));
+        assert_eq!((none.stamp, none.log), (None, None));
         let compiled = compile(cx, id).compiled();
         let info = output_info(cx, id, main, Some(2)).unwrap();
         assert!(info.diagnostics.compiled);
         assert_eq!(info.last.unwrap().status, JobStatus::Success);
-        assert_eq!(info.stamp.unwrap().bytes, 6);
+        let stamp = info.stamp.unwrap();
+        assert_eq!(stamp.bytes, 6);
+        let pdf = compiled.pdf_path.unwrap();
+        assert_eq!(PathBuf::from(stamp.path), PathBuf::from(pdf));
         assert_eq!(info.log.as_deref(), Some("b\nc"));
-        assert_eq!(info.pdf_path, compiled.pdf_path);
         assert!(output_info(cx, id, Utf8UnixPath::new("../escape.tex"), None).is_err());
     }
 
@@ -1955,9 +1951,9 @@ mod tests {
                 assert_eq!(compile_status(cx, &third.job), JobStatus::Success);
                 assert_eq!(compile_status(cx, &second.job), JobStatus::Success);
                 let ended = events.try_iter().filter_map(|event| match event {
-                    SessionEvent::Job { job, root, .. } => {
+                    SessionEvent::Job { job, root_id, .. } => {
                         let ended = matches!(job.state, JobState::Ended { .. });
-                        ended.then_some((job.id, root, job.main))
+                        ended.then_some((job.id, root_id, job.main))
                     }
                     _ => None,
                 });
@@ -2083,7 +2079,7 @@ mod tests {
                 overwrite: true,
             });
             match cx.attach(ClientKind::Window, "window").call(pdf)? {
-                Response::ExportPdf(pdf) => Ok(pdf),
+                Response::ExportPdf(ExportAnswer::Done(pdf)) => Ok(pdf),
                 other => panic!("{other:?}"),
             }
         };

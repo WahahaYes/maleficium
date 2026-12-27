@@ -42,11 +42,11 @@ export type SessionState = ReadonlyMap<string, SessionProject>;
 /** What the window itself adds to the session's events. */
 type OwnEvent =
   /** It looked at a project's changed files. */
-  | { event: 'changesSeen'; root: string }
+  | { event: 'changesSeen'; rootId: string }
   /** `sessionInfo` listed a project's compiles as they were at `rev`. */
-  | { event: 'compilesRead'; root: string; rev: number; compiles: readonly JobInfo[] }
+  | { event: 'compilesRead'; rootId: string; rev: number; compiles: readonly JobInfo[] }
   /** It compiled `file` by hand, or with null the main file. */
-  | { event: 'compiledByHand'; root: string; file: string | null };
+  | { event: 'compiledByHand'; rootId: string; file: string | null };
 
 const HEARD_NOTHING: SessionProject = {
   main: null,
@@ -85,12 +85,13 @@ export function reduceSession(
   at: number,
 ): SessionState {
   if (e.event === 'updated' || e.event === 'log') return s;
-  const project = s.get(e.root) ?? HEARD_NOTHING;
-  const becomes = (now: Partial<SessionProject>) => new Map(s).set(e.root, { ...project, ...now });
+  const project = s.get(e.rootId) ?? HEARD_NOTHING;
+  const becomes = (now: Partial<SessionProject>) =>
+    new Map(s).set(e.rootId, { ...project, ...now });
   switch (e.event) {
     case 'projectClosed': {
       const rest = new Map(s);
-      rest.delete(e.root);
+      rest.delete(e.rootId);
       return rest;
     }
     case 'mainChanged':

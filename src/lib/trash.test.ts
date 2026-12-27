@@ -60,7 +60,7 @@ describe('undoTrash', () => {
   });
 
   it('restores through the service and drops the entry', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ op: 'fileUndoTrash', result: '/root/main.tex' });
+    vi.mocked(invoke).mockResolvedValueOnce({ op: 'fileUndoTrash', result: 'main.tex' });
 
     const history = new FileHistory();
     history.record({ originalPath: '/root/main.tex', token: 'x' });

@@ -66,7 +66,7 @@ describe('job adapter', () => {
     const end = (id: string, message: string) =>
       channel!.onmessage({
         event: 'job',
-        root: '1a2b3c4d',
+        rootId: '1a2b3c4d',
         rev: 1,
         job: {
           id,
@@ -89,7 +89,7 @@ describe('job adapter', () => {
       return { op, result: { job: 'job-1' } };
     });
     const started = vi.fn();
-    const start = () => exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder', true);
+    const start = () => exportPreview('1a2b3c4d', 'main.tex');
     const r = await exportJob(start, started);
     expect(started).toHaveBeenCalledWith('job-1');
     expect(r).toMatchObject({ kind: 'export', message: 'mine' });

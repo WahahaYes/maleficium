@@ -10,7 +10,7 @@ import { relUnder } from './paths';
 export type ForwardResult = { ok: boolean; page: number | null; error: string | null };
 export type InverseResult = {
   ok: boolean;
-  relPath: string | null;
+  rel: string | null;
   line: number | null;
   error: string | null;
 };
@@ -51,9 +51,9 @@ export async function inverse_sync(
       x,
       y,
     });
-    return { ok: true, relPath: hit.relPath, line: hit.line, error: null };
+    return { ok: true, rel: hit.rel, line: hit.line, error: null };
   } catch (e) {
-    return { ok: false, relPath: null, line: null, error: String(e) };
+    return { ok: false, rel: null, line: null, error: String(e) };
   }
 }
 

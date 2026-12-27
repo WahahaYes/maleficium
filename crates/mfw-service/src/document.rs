@@ -112,8 +112,6 @@ pub struct WidgetRef {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentStructure {
-    pub source: String,
-    pub revision: String,
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub sections: Vec<Section>,
@@ -125,7 +123,7 @@ pub struct DocumentStructure {
     pub truncated: usize,
 }
 
-/// The six lists before the envelope (source, revision, main) is added.
+/// The six lists before the envelope (`main`) is added.
 #[derive(Debug, Default)]
 pub struct Parts {
     pub sections: Vec<Section>,
@@ -368,10 +366,10 @@ pub fn parse(html: &str) -> Parts {
 }
 
 /// The six categories of a main file's conversion. Converts the main file
-/// from its saved files (`source` is always `disk`), then parses the
-/// result; a conversion that produced no HTML is an error, never an empty
-/// document. Needs no compile: widgets are the conversion's placeholders,
-/// named by the last compile's sidecar when it records the same ones.
+/// from its saved files, then parses the result; a conversion that produced no
+/// HTML is an error, never an empty document. Needs no compile: widgets are the
+/// conversion's placeholders, named by the last compile's sidecar when it
+/// records the same ones.
 pub fn document_structure(
     cx: &Service,
     root_id: RootId,
@@ -411,8 +409,6 @@ pub fn document_structure(
         + cap(&mut p.figures)
         + cap(&mut p.widgets);
     Ok(DocumentStructure {
-        source: "disk".to_string(),
-        revision: mfw_structure::revision([("document", rel.as_str()), ("article", html.as_str())]),
         main: Utf8UnixPathBuf::from(rel),
         sections: p.sections,
         theorems: p.theorems,
@@ -563,18 +559,11 @@ mod tests {
     fn the_call_converts_then_parses() {
         let (cx, id) = project("ok", converts());
         let d = document_structure(&cx, id, Utf8UnixPath::new("main.tex"), Actor::User).unwrap();
-        assert_eq!(d.source, "disk");
         assert_eq!(d.main, "main.tex");
         assert_eq!(d.sections.len(), 2);
         assert_eq!(d.figures.len(), 4);
         assert_eq!(d.widgets.len(), 4);
         assert_eq!(d.truncated, 0);
-        assert_eq!(
-            d.revision,
-            document_structure(&cx, id, Utf8UnixPath::new("main.tex"), Actor::User)
-                .unwrap()
-                .revision
-        );
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"main\":\"main.tex\""), "{json}");
 

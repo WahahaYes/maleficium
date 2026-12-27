@@ -37,7 +37,7 @@ beforeEach(() => {
 
 it.each<[string, boolean, SessionEvent[]]>([
   ['before the window opened', true, []],
-  ['while it is open', false, [{ event: 'updated', path: '/usr/bin/maleficium' }]],
+  ['while it is open', false, [{ event: 'updated' }]],
 ])('the banner shows once Maleficium was updated %s', async (_, updated, events) => {
   session.updated = false;
   const { default: UpdateBanner } = await import('../components/UpdateBanner');
@@ -64,7 +64,7 @@ it('a subscribe that fails is tried again, and what went unheard is looked at', 
   await vi.advanceTimersByTimeAsync(10_000);
   expect(hearsSession()).toBe(true);
   const stamp = { path: '/out/main.pdf', mtimeMs: 1, bytes: 1 };
-  session.tell?.({ event: 'outputChanged', root: 'p1', main: 'main.tex', stamp });
+  session.tell?.({ event: 'outputChanged', rootId: 'p1', main: 'main.tex', stamp });
   const heard = useSession((s) => s.get('p1'));
   expect(heard?.missed).toBe(true);
   expect(heard?.outputs.get('main.tex')).toEqual(stamp);

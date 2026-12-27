@@ -21,13 +21,13 @@ pub struct ForwardHit {
     pub page: Option<u32>,
 }
 
-/// Inverse result: the source line for a pdf position. `rel_path` is `None`
+/// Inverse result: the source line for a pdf position. `rel` is `None`
 /// when the hit lies outside the root; `line` is `None` on no match.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InverseHit {
     #[ts(as = "Option<String>")]
-    pub rel_path: Option<Utf8UnixPathBuf>,
+    pub rel: Option<Utf8UnixPathBuf>,
     pub line: Option<u32>,
 }
 
@@ -121,7 +121,7 @@ fn rel_in_root(root: &Path, main_dir: &Path, input: &str) -> Option<String> {
 
 fn parse_inverse(text: &str, root: &Path, main_dir: &Path) -> InverseHit {
     InverseHit {
-        rel_path: (field(text, "Input").and_then(|i| rel_in_root(root, main_dir, i)))
+        rel: (field(text, "Input").and_then(|i| rel_in_root(root, main_dir, i)))
             .map(Utf8UnixPathBuf::from),
         line: field(text, "Line").and_then(|v| v.parse::<u32>().ok()),
     }
@@ -243,24 +243,24 @@ mod tests {
         assert_eq!(
             parse_inverse(&text, root, root),
             InverseHit {
-                rel_path: Some("ch/a.tex".into()),
+                rel: Some("ch/a.tex".into()),
                 line: Some(7)
             }
         );
-        let rel = parse_inverse("Input:./ch/a.tex\nLine:2", root, root);
-        assert_eq!(rel.rel_path.as_deref(), Some(Utf8UnixPath::new("ch/a.tex")));
+        let hit = parse_inverse("Input:./ch/a.tex\nLine:2", root, root);
+        assert_eq!(hit.rel.as_deref(), Some(Utf8UnixPath::new("ch/a.tex")));
         let outside = parse_inverse("Input:/etc/hostname\nLine:1", root, root);
         assert_eq!(
             outside,
             InverseHit {
-                rel_path: None,
+                rel: None,
                 line: Some(1)
             }
         );
         assert_eq!(
             parse_inverse("", root, root),
             InverseHit {
-                rel_path: None,
+                rel: None,
                 line: None
             }
         );

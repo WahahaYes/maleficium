@@ -120,24 +120,6 @@ impl Document {
         doc
     }
 
-    /// `(rel, text)` of every reachable file the index holds text for.
-    pub fn texts<'a>(
-        &'a self,
-        index: &'a ProjectIndex,
-    ) -> impl Iterator<Item = (&'a str, &'a str)> {
-        self.files.iter().filter_map(|rel| {
-            index
-                .get(rel)
-                .and_then(|f| f.text)
-                .map(|t| (rel.as_str(), t))
-        })
-    }
-
-    /// Content revision over the reachable texts, then `extra` in order.
-    pub fn revision(&self, index: &ProjectIndex, extra: &[(&str, &str)]) -> String {
-        crate::revision(self.texts(index).chain(extra.iter().copied()))
-    }
-
     /// True when a reachable file's text came from a buffer.
     pub fn from_buffer(&self, index: &ProjectIndex) -> bool {
         self.files.iter().any(|r| {
@@ -188,7 +170,6 @@ mod tests {
             ]
         );
         assert!(d.edges.iter().any(|e| e.external && e.target == "../../x"));
-        assert_eq!(d.texts(&i).count(), 4);
         assert!(!d.from_buffer(&i));
         i.set_overlay("p/ch/b.1.tex", Some("edited".into()));
         assert!(d.from_buffer(&i));

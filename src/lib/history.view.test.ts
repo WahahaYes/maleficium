@@ -14,8 +14,6 @@ import type { RetentionInfo } from './generated/api';
 const info = (over: Partial<RetentionInfo> = {}): RetentionInfo => ({
   maxRevisionsPerFile: 50,
   maxHistoryBytesPerProject: 256 * 1024 * 1024,
-  minRevisionsKeptPerFile: 5,
-  snapshotMaxFileBytes: 2 * 1024 * 1024,
   revisions: 3,
   bytes: 4096,
   ...over,

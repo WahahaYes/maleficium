@@ -334,7 +334,7 @@ def shared_session(name, app, env=None):
             expect(leader == window.pid and os.path.samefile(info["dataDir"], data), info)
             root = compile_page(agent, paper)
             while not any(
-                what == ("compile", "finished") and e["actor"] == "agent" and e["root"] == root for what, e in log(agent)
+                what == ("compile", "finished") and e["actor"] == "agent" and e["rootId"] == root for what, e in log(agent)
             ):
                 time.sleep(0.5)
 

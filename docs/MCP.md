@@ -113,7 +113,7 @@ Each tool carries MCP's hints, which a client may use to decide when to ask you.
 For CI and headless use, `maleficium export` compiles a project and writes a paper bundle in one command, without opening a window or needing a display.
 
 ```sh
-maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
+maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--overwrite] [--deny-warnings]
 ```
 
 | Argument | Required | Description |
@@ -122,6 +122,7 @@ maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [-
 | `--main <rel>` | yes | Main TeX file, relative to the project root |
 | `--out <dest>` | yes | Where to write: a folder, or with `--single-file` a file whose name ends in `.html`. Outside the project |
 | `--single-file` | no | Write one self-contained HTML file instead of a folder bundle |
+| `--overwrite` | no | Replace the file or the earlier export at `<dest>`. Without it, an export onto one is refused |
 | `--deny-warnings` | no | Exit with code 3 if any export warnings are produced |
 
 **Exit codes:**

@@ -53,7 +53,7 @@ preview: string,
  */
 previewCol: number, };
 
-export type FileHits = { rel: string, source: Source, revision: string, hits: Array<Hit>, };
+export type FileHits = { rel: string, source: Source, hits: Array<Hit>, };
 
 export type SearchResult = { files: Array<FileHits>, 
 /**

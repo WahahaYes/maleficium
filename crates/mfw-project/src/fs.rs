@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use crate::history::{RecordOutcome, RevisionSkipReason, Store};
+use crate::history::{RevisionSkipReason, Store};
 use crate::live::Live;
 use crate::mainfile::MainFile;
 use crate::watch::{Changing, OwnWrites};
@@ -172,7 +172,7 @@ pub fn rel_to(base: &Path, path: &Path) -> Result<Utf8UnixPathBuf, String> {
 
 /// An OS path as text. Refuses one that is not
 /// UTF-8.
-pub fn path_text(path: &Path) -> Result<&str, String> {
+pub(crate) fn path_text(path: &Path) -> Result<&str, String> {
     path.to_str()
         .ok_or_else(|| format!("{} is not a UTF-8 path", path.display()))
 }
@@ -554,7 +554,7 @@ pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, S
     check_free(&dest, &rel)?;
     move_file(&src, &dest, "restore")?;
     own.mark_settled(&dest);
-    Ok(dest.to_string_lossy().to_string())
+    Ok(rel_to(&p.root, &dest)?.into_string())
 }
 
 /// List one directory level, sorted dirs-first. Hidden/build names skipped.
@@ -631,19 +631,33 @@ pub fn read_bytes(p: &Project, rel: &Utf8UnixPath) -> Result<Vec<u8>, String> {
     std::fs::read(&abs).map_err(|e| format!("read failed: {}", e))
 }
 
+/// A file was saved. What it holds is for the log: a client gets null.
+#[derive(Debug, Clone, PartialEq, Eq, TS)]
+#[ts(as = "()")]
+pub struct Saved {
+    /// Why its text is not in history, as the end of a sentence about the
+    /// file.
+    pub lost: Option<String>,
+}
+
+impl Serialize for Saved {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_unit()
+    }
+}
+
 /// Save a buffer in one call: keep the content it replaces in history, write,
 /// and snapshot a revision. Refused when the disk holds something other than
 /// `base`, what the buffer last synced, or the new bytes; with no `base` it
 /// only creates, and a new file gets no revision. A missing file writes fresh.
-/// A file that is there but cannot be read is left alone. Returns the revision
-/// outcome.
+/// A file that is there but cannot be read is left alone.
 pub fn save(
     p: &Project,
     own: &OwnWrites,
     rel: &Utf8UnixPath,
     bytes: &[u8],
     base: Option<&[u8]>,
-) -> Result<RecordOutcome, String> {
+) -> Result<Saved, String> {
     let current = read_there(&resolve_write(p, rel.as_str())?)
         .map_err(|e| format!("cannot read what the save would replace: {e}"))?;
     let replaced = current.as_deref().filter(|cur| *cur != bytes);
@@ -658,9 +672,12 @@ pub fn save(
     let kept = replaced.is_some_and(|cur| store.keep(rel.as_str(), cur).is_ok());
     write_over(p, own, rel.as_str(), current.as_deref(), bytes, kept)?;
     if current.is_none() && base.is_none() {
-        return Ok(crate::history::skipped(RevisionSkipReason::NewFile));
+        return Ok(Saved { lost: None });
     }
-    Ok(store.record(rel.as_str(), bytes))
+    let kept = store.keep(rel.as_str(), bytes);
+    Ok(Saved {
+        lost: kept.err().and_then(RevisionSkipReason::lost),
+    })
 }
 
 /// Whether `to` is `from` in another letter case, the only entry of the folder
@@ -708,16 +725,6 @@ pub fn rename_path(
     Ok(())
 }
 
-/// Create a project directory in a folder that exists; one already there is fine.
-pub fn make_dir(p: &Project, own: &OwnWrites, rel: &Utf8UnixPath) -> Result<(), String> {
-    let abs = resolve_write(p, rel.as_str())?;
-    // A new folder changes no file.
-    let mut own = own.changing(p, &[])?;
-    std::fs::create_dir_all(&abs).map_err(|e| format!("mkdir failed: {}", e))?;
-    own.mark_settled(&abs);
-    Ok(())
-}
-
 /// Stat of a project file. One that is missing, unreadable or outside the
 /// project reads as absent (`None`), as the frontend seam's contract has it.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -726,7 +733,6 @@ pub struct FileStat {
     pub size: u64,
     /// When it was last written, in epoch milliseconds.
     pub mtime_ms: u64,
-    pub is_file: bool,
     pub is_dir: bool,
 }
 
@@ -752,7 +758,6 @@ pub fn stat_path(p: &Project, rel: &Utf8UnixPath) -> Result<Option<FileStat>, St
         Ok(m) => Ok(m.map(|m| FileStat {
             size: m.len(),
             mtime_ms: mtime_ms(&m),
-            is_file: m.is_file(),
             is_dir: m.is_dir(),
         })),
         Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
@@ -863,7 +868,7 @@ mod tests {
             assert!(undo_trash(p, own, bad).is_err(), "{bad}");
         }
         let back = undo_trash(p, own, &token).unwrap();
-        assert_eq!(PathBuf::from(back), dir.join(rel));
+        assert_eq!(back, rel);
         assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
         assert!(undo_trash(p, own, &token).is_err(), "restored once");
         // Another spelling of the path is the same file, which comes back under
@@ -875,7 +880,7 @@ mod tests {
         for spelled in spelled.into_iter().map(path) {
             let token = trash_file(p, own, spelled, Some(spelled)).unwrap();
             let back = undo_trash(p, own, &token).unwrap();
-            assert_eq!(PathBuf::from(back), dir.join(rel));
+            assert_eq!(back, rel);
             assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
         }
         // A file made there since the delete is not replaced, and the deleted
@@ -952,9 +957,8 @@ mod tests {
         let dirs = Arc::new(Dirs::under(&link.join("missing/../data")));
         let p = &Project { dirs, ..p };
         std::fs::write(dir.join("a.tex"), "hello").unwrap();
-        let abs = dir.join("a.tex").to_string_lossy().to_string();
         let trashed = trash_file(p, own, path("a.tex"), Some(path("a.tex"))).unwrap();
-        assert_eq!(undo_trash(p, own, &trashed).unwrap(), abs);
+        assert_eq!(undo_trash(p, own, &trashed).unwrap(), "a.tex");
     }
 
     #[test]
@@ -1040,14 +1044,14 @@ mod tests {
     }
 
     #[test]
-    fn save_rename_mkdir_stat_round_trip() {
+    fn save_rename_stat_round_trip() {
         let own = &OwnWrites::default();
         let (p, dir) = &project("fs-mutate", &[]);
-        make_dir(p, own, path("sub")).unwrap();
+        std::fs::create_dir(dir.join("sub")).unwrap();
         save(p, own, path("sub/a.tex"), b"hello", None).unwrap();
         assert_eq!(read_bytes(p, path("sub/a.tex")).unwrap(), b"hello");
         let st = stat_path(p, path("sub/a.tex")).unwrap().unwrap();
-        assert_eq!((st.size, st.is_file, st.is_dir), (5, true, false));
+        assert_eq!((st.size, st.is_dir), (5, false));
         rename_path(p, own, path("sub/a.tex"), path("sub/b.tex")).unwrap();
         assert!(!dir.join("sub/a.tex").exists());
         assert_eq!(read_bytes(p, path("sub/b.tex")).unwrap(), b"hello");
@@ -1061,7 +1065,7 @@ mod tests {
         // Folders come first, then by name whatever the letter case, and what a
         // compile leaves is not listed.
         for folder in ["sub/z", "sub/out"] {
-            make_dir(p, own, path(folder)).unwrap();
+            std::fs::create_dir(dir.join(folder)).unwrap();
         }
         for file in ["sub/a.tex", "sub/c.aux"] {
             save(p, own, path(file), b"", None).unwrap();
@@ -1103,7 +1107,6 @@ mod tests {
                 rename_path(p, own, path("ok.tex"), path(bad)).is_err(),
                 "{bad}"
             );
-            assert!(make_dir(p, own, path(bad)).is_err(), "{bad}");
             assert!(stat_path(p, path(bad)).unwrap().is_none(), "{bad}");
             assert!(save(p, own, path(bad), b"x", None).is_err(), "{bad}");
         }
@@ -1116,8 +1119,8 @@ mod tests {
         let own = &OwnWrites::default();
         let (p, dir) = &project("fs-save-conflict", &[]);
         // A missing file writes fresh, and the write snapshots a revision.
-        let first = save(p, own, path("a.tex"), b"mine", Some(b"synced")).unwrap();
-        assert!(first.stored, "{first:?}");
+        save(p, own, path("a.tex"), b"mine", Some(b"synced")).unwrap();
+        assert_eq!(crate::history::list(p, path("a.tex")).len(), 1);
         // Saving over the text the buffer last synced, or over its own
         // text, succeeds; an unseen outside edit is refused.
         assert!(save(p, own, path("a.tex"), b"mine2", Some(b"mine")).is_ok());
@@ -1144,18 +1147,14 @@ mod tests {
         }
         // Over a text history cannot keep, the new one is recorded if it can be.
         let large = "b".repeat(crate::history::SNAPSHOT_MAX_FILE_BYTES as usize + 1);
-        for (rel, held, reason) in [
-            ("big.tex", large.as_str(), None),
-            ("fig.png", "PNG", Some(RevisionSkipReason::NotText)),
-        ] {
+        for (rel, held, revisions) in [("big.tex", large.as_str(), 1), ("fig.png", "PNG", 0)] {
             std::fs::write(dir.join(rel), held).unwrap();
-            let done = save(p, own, path(rel), b"small", Some(held.as_bytes())).unwrap();
-            assert_eq!((done.stored, done.reason), (reason.is_none(), reason));
+            save(p, own, path(rel), b"small", Some(held.as_bytes())).unwrap();
+            assert_eq!(crate::history::list(p, path(rel)).len(), revisions);
             assert_eq!(std::fs::read(dir.join(rel)).unwrap(), b"small");
         }
         // No base and no file: a new file, which has no revision yet.
-        let new = save(p, own, path("new.tex"), b"", None).unwrap();
-        assert_eq!(new.reason, Some(RevisionSkipReason::NewFile));
+        save(p, own, path("new.tex"), b"", None).unwrap();
         assert!(crate::history::list(p, path("new.tex")).is_empty());
         // A file that takes writes but not reads cannot be compared, so it is
         // left alone. (Unix modes; root reads it anyway.)
@@ -1213,9 +1212,9 @@ mod tests {
         assert_eq!(outside.unwrap(), b"outside");
         // Saving what is on disk over a file with no history keeps it once.
         std::fs::write(dir.join("b.tex"), "x").unwrap();
-        assert!(save(p, own, path("b.tex"), b"x", None).unwrap().stored);
-        let again = save(p, own, path("b.tex"), b"x", None).unwrap();
-        assert_eq!(again.reason, Some(RevisionSkipReason::Unchanged));
+        for _ in 0..2 {
+            save(p, own, path("b.tex"), b"x", None).unwrap();
+        }
         assert_eq!(crate::history::list(p, path("b.tex")).len(), 1);
     }
 
@@ -1225,7 +1224,7 @@ mod tests {
         assert!(stat_path(p, path("missing.tex")).unwrap().is_none());
         for root in ["", "."] {
             let st = stat_path(p, path(root)).unwrap().unwrap();
-            assert!((st.is_dir, st.is_file) == (true, false), "{st:?}");
+            assert!(st.is_dir, "{st:?}");
         }
     }
 
@@ -1250,10 +1249,8 @@ mod tests {
         assert!(trash_file(p, own, secret, Some(secret)).is_err());
         assert!(save(p, own, path("linkdir/a.tex"), b"x", None).is_err());
         assert!(save(p, own, path("linkdir/secret.tex"), b"x", None).is_err());
-        assert!(make_dir(p, own, path("linkdir/sub")).is_err());
         // A link to nothing is refused before its target is made.
         assert!(save(p, own, path("dangling.tex"), b"x", None).is_err());
-        assert!(make_dir(p, own, path("dangling.tex")).is_err());
         assert!(!outside.join("new.tex").exists());
         // A delete is not restored through a folder that became a link out.
         for rel in ["sub/secret.tex", "sub/deep/b.tex"] {

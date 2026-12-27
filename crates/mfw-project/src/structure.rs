@@ -3,9 +3,8 @@
 //! labels and references, citations, pre-compile checks across it, and what
 //! its last compile reported.
 //!
-//! Every result is root-relative and carries `source` ("disk" for saved
-//! files, "buffer" when an unsaved editor buffer was read) plus a `revision`
-//! over the text it read.
+//! Every result is root-relative. One read from the index carries `source`:
+//! "disk" for saved files, "buffer" when an unsaved editor buffer was read.
 
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
@@ -44,7 +43,6 @@ fn source_of(doc: &Document, index: &ProjectIndex) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct OutlineDoc {
     pub source: String,
-    pub revision: String,
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub entries: Vec<ms::OutlineEntry>,
@@ -63,7 +61,6 @@ pub struct GraphFile {
 #[serde(rename_all = "camelCase")]
 pub struct FileGraph {
     pub source: String,
-    pub revision: String,
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub files: Vec<GraphFile>,
@@ -96,7 +93,6 @@ pub struct KeyUse {
 #[serde(rename_all = "camelCase")]
 pub struct LabelsRefs {
     pub source: String,
-    pub revision: String,
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub labels: Vec<LabelDef>,
@@ -121,7 +117,6 @@ pub struct BibFile {
 #[serde(rename_all = "camelCase")]
 pub struct Citations {
     pub source: String,
-    pub revision: String,
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub bib_files: Vec<BibFile>,
@@ -132,8 +127,6 @@ pub struct Citations {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostics {
-    pub source: String,
-    pub revision: String,
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub diagnostics: Vec<ms::Diagnostic>,
@@ -141,8 +134,8 @@ pub struct Diagnostics {
     /// The dependency the last compile lacked, and why.
     pub missing: Option<ms::MissingDependency>,
     /// False when no compile has run yet for this main file: `diagnostics`
-    /// is empty, `truncated` is 0, `missing` is None and `revision` is empty.
-    /// Run `start` then `poll` before reading diagnostics.
+    /// is empty, `truncated` is 0 and `missing` is None. Run `start` then
+    /// `poll` before reading diagnostics.
     pub compiled: bool,
 }
 
@@ -175,11 +168,10 @@ pub fn cap<T>(v: &mut Vec<T>) -> usize {
     over
 }
 
-fn outline_doc(rel: &Utf8UnixPath, text: &str, source: Source, revision: String) -> OutlineDoc {
+fn outline_doc(rel: &Utf8UnixPath, text: &str, source: Source) -> OutlineDoc {
     let o = ms::outline(text);
     OutlineDoc {
         source: source_word(source),
-        revision,
         rel: rel.to_owned(),
         entries: o.entries,
         truncated: o.truncated,
@@ -188,8 +180,7 @@ fn outline_doc(rel: &Utf8UnixPath, text: &str, source: Source, revision: String)
 
 /// Outline of `text`, a file's text as the caller holds it.
 pub fn outline_text(rel: &Utf8UnixPath, text: &str) -> OutlineDoc {
-    let revision = ms::revision([(rel.as_str(), text)]);
-    outline_doc(rel, text, Source::Buffer, revision)
+    outline_doc(rel, text, Source::Buffer)
 }
 
 /// Outline of one file of the project, as indexed.
@@ -197,7 +188,7 @@ pub fn outline_of(p: &Project, rel: &Utf8UnixPath) -> Result<OutlineDoc, String>
     let rel = fs::rel_to(&p.root, &fs::resolve_in(p, rel.as_str())?)?;
     live::with(p, |l| {
         let (text, f) = live::indexed_text(l, &rel)?;
-        Ok(outline_doc(&rel, text, f.source, f.revision.to_string()))
+        Ok(outline_doc(&rel, text, f.source))
     })
 }
 
@@ -219,7 +210,6 @@ pub fn file_graph(p: &Project, main_rel: &Utf8UnixPath) -> Result<FileGraph, Str
         let truncated = cap(&mut files) + cap(&mut edges);
         FileGraph {
             source: source_of(&doc, ix),
-            revision: doc.revision(ix, &[]),
             main: Utf8UnixPathBuf::from(doc.main.as_str()),
             files,
             edges,
@@ -270,7 +260,6 @@ pub fn labels_refs(p: &Project, main_rel: &Utf8UnixPath) -> Result<LabelsRefs, S
         let truncated = cap(&mut labels) + cap(&mut refs);
         LabelsRefs {
             source: source_of(&doc, ix),
-            revision: doc.revision(ix, &[]),
             main: Utf8UnixPathBuf::from(doc.main.as_str()),
             labels,
             refs,
@@ -296,7 +285,6 @@ pub fn citations(p: &Project, main_rel: &Utf8UnixPath) -> Result<Citations, Stri
             }
         }
         let mut keys: HashSet<&str> = HashSet::new();
-        let mut bib_texts: Vec<(&str, &str)> = Vec::new();
         let bib_files: Vec<BibFile> = targets
             .into_iter()
             .map(|target| {
@@ -308,7 +296,6 @@ pub fn citations(p: &Project, main_rel: &Utf8UnixPath) -> Result<Citations, Stri
                 let n = f.map(|f| f.bib.len()).unwrap_or(0);
                 if let Some(f) = f {
                     keys.extend(f.bib.iter().map(|k| k.key.as_str()));
-                    bib_texts.push((f.rel, f.text.unwrap_or("")));
                 }
                 BibFile {
                     target,
@@ -331,7 +318,6 @@ pub fn citations(p: &Project, main_rel: &Utf8UnixPath) -> Result<Citations, Stri
         let truncated = cap(&mut cites);
         Citations {
             source: source_of(&doc, ix),
-            revision: doc.revision(ix, &bib_texts),
             main: Utf8UnixPathBuf::from(doc.main.as_str()),
             bib_files,
             cites,
@@ -420,8 +406,6 @@ pub fn diagnostics(
     let main = fs::rel_to(&p.root, &o.dir.join(&o.main_file))?;
     if !outputs::log_file(&o.outdir, &o.main_file).is_file() {
         return Ok(Diagnostics {
-            source: "disk".into(),
-            revision: String::new(),
             main,
             diagnostics: Vec::new(),
             truncated: 0,
@@ -436,8 +420,6 @@ pub fn diagnostics(
     let mut diagnostics = ms::diagnostics(&log, &root, &dir, &is_file);
     diagnostics.extend(tex_log_warnings(p, main_rel, &transcript)?);
     Ok(Diagnostics {
-        source: "disk".into(),
-        revision: ms::revision([("log", log.as_str()), ("tex", transcript.as_str())]),
         main,
         diagnostics,
         truncated: 0,
@@ -634,15 +616,6 @@ mod tests {
     }
 
     #[test]
-    fn revision_tracks_content() {
-        let (p, root) = &sample("st-rev");
-        let a = labels_refs(p, paper_main()).unwrap().revision;
-        assert_eq!(a, labels_refs(p, paper_main()).unwrap().revision);
-        std::fs::write(root.join("paper/chapters/b.tex"), "changed\n").unwrap();
-        assert_ne!(a, labels_refs(p, paper_main()).unwrap().revision);
-    }
-
-    #[test]
     fn buffers_laid_over_the_index_are_read_and_named() {
         let (p, _) = &sample("st-overlay");
         assert_eq!(labels_refs(p, paper_main()).unwrap().source, "disk");
@@ -757,7 +730,5 @@ mod tests {
         assert_eq!(d.truncated, 0);
         assert_eq!(d.missing, None);
         assert_eq!(d.main, "paper/main.tex");
-        assert_eq!(d.source, "disk");
-        assert!(d.revision.is_empty());
     }
 }

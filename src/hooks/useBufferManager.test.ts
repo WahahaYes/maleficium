@@ -60,7 +60,7 @@ beforeEach(() => {
     duringSave(req.params.rel);
     disk.set(req.params.rel, req.params.text);
     bases.set(req.params.rel, req.params.base);
-    return { op: req.op, result: { status: 'unchanged' } };
+    return { op: req.op, result: null };
   });
   bindProjectRoot('p1', '/p');
 });
@@ -132,7 +132,7 @@ it('two saves of one file take turns, and the second writes the newest text', as
     await new Promise<void>((go) => waiting.push(go));
     if (disk.get('t.tex') !== base) throw 'changed on disk';
     disk.set('t.tex', text);
-    return { op: 'fileSave', result: { status: 'unchanged' } };
+    return { op: 'fileSave', result: null };
   });
   workspace.openBuffer('/p/t.tex', 'old');
   workspace.edit('one');

@@ -79,7 +79,7 @@ export default function TemplateGallery({
     try {
       const c = await instantiateTemplate(picked.id, location, folder.trim() || picked.id);
       onClose();
-      await openRoot(c.root, c.main);
+      await openRoot(c.path, c.main);
     } catch (e) {
       workspace.setStatus(`could not create from ${picked.name}: ` + errorText(e));
     } finally {

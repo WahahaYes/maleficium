@@ -22,9 +22,10 @@ mod reader;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
 use mfw_project::engine::EngineCfg;
+use mfw_project::export::{self, Refusal};
 use mfw_project::proc::{self, CancelToken};
 use mfw_project::tex::Install;
-use mfw_project::{Project, export, guard, outputs};
+use mfw_project::{Project, guard, outputs};
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -75,7 +76,7 @@ pub enum Export {
 
 impl Export {
     /// Where the export writes (checked).
-    pub fn dest(&self, p: &Project) -> Result<PathBuf, String> {
+    pub fn dest(&self, p: &Project) -> Result<PathBuf, Refusal> {
         match self {
             Export::Bundle(dest) => check_destination(p.root(), dest),
             Export::Preview { .. } => Ok(scratch_dir(p, PREVIEWS).join("index.html")),
@@ -707,16 +708,17 @@ fn is_earlier_bundle(dir: &Path) -> bool {
 }
 
 /// What an export may do at `dest` before anything is written.
-fn check_destination(root: &Path, dest: &BundleDest) -> Result<PathBuf, String> {
+fn check_destination(root: &Path, dest: &BundleDest) -> Result<PathBuf, Refusal> {
     let ext = match dest.profile {
         BundleProfile::SingleFile => Some(".html"),
         BundleProfile::Folder => None,
     };
     let out = export::destination(root, &dest.path, ext)?;
     if guard::within(root, &out)? {
-        return Err(
-            "export destination contains the project: choose a folder outside it".to_string(),
-        );
+        return Err(String::from(
+            "export destination contains the project: choose a folder outside it",
+        )
+        .into());
     }
     check_replaceable(&out, dest)?;
     Ok(out)
@@ -724,7 +726,7 @@ fn check_destination(root: &Path, dest: &BundleDest) -> Result<PathBuf, String> 
 
 /// Whether an export may take the place of what is at `out` now, if anything
 /// is; `Err` says why not. An empty folder holds nothing to overwrite.
-fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
+fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), Refusal> {
     match std::fs::symlink_metadata(out) {
         Err(_) => {}
         Ok(m) => match dest.profile {
@@ -734,7 +736,8 @@ fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
                         "export destination is a folder: {}. The single-file profile writes one html file: pass a file path, such as {}",
                         out.display(),
                         out.join("paper.html").display()
-                    ));
+                    )
+                    .into());
                 }
                 export::check_overwrite(out, dest.overwrite)?;
             }
@@ -744,7 +747,8 @@ fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
                         "export destination is a file: {}. The {} profile writes a folder: pass a path that does not exist yet (it is created) or an earlier bundle to replace",
                         out.display(),
                         dest.profile.name()
-                    ));
+                    )
+                    .into());
                 }
                 let empty = std::fs::read_dir(out)
                     .map_err(|e| format!("cannot list {}: {e}", out.display()))?
@@ -757,7 +761,8 @@ fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
                     return Err(format!(
                         "export destination is not empty, and its index.html is not the page of a folder export by Maleficium: {}. Pass a path that does not exist yet (it is created). If the folder is an export of an older version, delete it first",
                         out.display()
-                    ));
+                    )
+                    .into());
                 }
                 export::check_overwrite(out, dest.overwrite)?;
             }

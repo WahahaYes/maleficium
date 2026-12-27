@@ -1,6 +1,7 @@
 use mfw_service::{Actor, ServiceConfig};
 
 use super::*;
+use std::path::PathBuf;
 
 /// The operations no tool offers, and why.
 const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
@@ -16,10 +17,6 @@ const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
         "agents rename with their own tools",
     ),
     (
-        RequestKind::FileMkdir,
-        "agents make folders with their own tools",
-    ),
-    (
         RequestKind::OutputPdfBytes,
         "`paper` `output` gives the pdf's path",
     ),
@@ -30,7 +27,6 @@ const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
     (RequestKind::Macros, "for the editor's completion"),
     (RequestKind::FuzzyRank, "for the window's own lists"),
     (RequestKind::HistoryList, "the user's safety net"),
-    (RequestKind::HistoryGet, "the user's safety net"),
     (RequestKind::HistoryRestore, "the user's safety net"),
     (RequestKind::ArticleBuild, "for the window's Article tab"),
     (
@@ -226,6 +222,13 @@ fn a_call_answers_with_an_object_or_says_how_to_call() {
     assert!(e.contains("one of start, poll, cancel, output"), "{e}");
     let e = refused("paper", json!({"action": 3}));
     assert_eq!(e, "action is a string, not 3");
+    let dest = mfw_project::test_scratch::dir("mcp-taken.zip");
+    std::fs::write(&dest, "held").unwrap();
+    let e = refused(
+        "export_write",
+        json!({"action": "zip", "rootId": id, "dest": dest}),
+    );
+    assert!(e.contains("pass `overwrite`: true to replace it"), "{e}");
 }
 
 /// Every action succeeds once over one project, on the fake engine.
@@ -283,11 +286,13 @@ fn every_action_answers() {
     let done = ask("paper", "poll", json!({"job": job, "waitMs": 60_000}));
     assert_eq!(done["outcome"]["status"], "success");
     let output = ask("paper", "output", json!({}));
-    assert_eq!(output["pdfPath"], done["outcome"]["pdfPath"]);
+    let path = |text: &Value| PathBuf::from(text.as_str().unwrap());
+    let pdf = path(&done["outcome"]["pdfPath"]);
+    assert_eq!(path(&output["stamp"]["path"]), pdf);
     let page = ask("sync", "forward", json!({"texRel": "main.tex", "line": 1}));
     assert_eq!(page["page"], 3);
     let source = ask("sync", "inverse", json!({"page": 1, "x": 1, "y": 1}));
-    assert_eq!(source, json!({"relPath": "main.tex", "line": 1}));
+    assert_eq!(source, json!({"rel": "main.tex", "line": 1}));
 
     let outline = ask("structure", "outline", json!({"rel": "main.tex"}));
     assert_eq!(outline["entries"].as_array().unwrap().len(), 1, "{outline}");
@@ -312,7 +317,7 @@ fn every_action_answers() {
         json!({"rel": "main.tex", "confirm": "main.tex"}),
     );
     let back = ask("file_mutate", "undo", json!({"token": gone["token"]}));
-    assert!(back["result"].as_str().unwrap().ends_with("main.tex"));
+    assert_eq!(back["result"], "main.tex");
 
     ask("scaffold", "list", json!({}));
     let made = json!({"template": "welcome", "parent": out});

@@ -46,7 +46,7 @@ ms = (time.time() - t0) * 1000
 files = [f["rel"] for f in r.get("files", [])]
 check("literal search returns ranked rows, main document first", r["ok"] and files and files[0] == "main.tex", r)
 print(f"   search: {r.get('hits')} hits in {len(files)} files, {r.get('searched')} searched, {ms:.0f} ms")
-check("every file carries source and revision", all(f["source"] == "disk" and len(f["revision"]) == 16 for f in r["files"]), r)
+check("every file carries its source", all(f["source"] == "disk" for f in r["files"]), r)
 hit = r["files"][0]["hits"][0]
 line = open(os.path.join(ROOT, "main.tex"), encoding="utf-8").read().split("\n")[hit["line"] - 1]
 check("hit line and column point at the match", line[hit["col"]:hit["col"] + hit["len"]].lower() == "figure", (hit, line))

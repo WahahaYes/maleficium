@@ -36,7 +36,7 @@ export function filterLog(
 ): LogEntry[] {
   return entries.filter(
     (e) =>
-      (f.allProjects || e.root === (root ?? undefined)) &&
+      (f.allProjects || e.rootId === (root ?? undefined)) &&
       (f.kind === 'all' || e.kind.type === f.kind) &&
       (!f.agentOnly || e.actor === 'agent') &&
       (!f.troubleOnly || e.level !== 'info' || !!finishOf(e)?.problems.length),
@@ -48,7 +48,7 @@ export function filterLog(
  * the app carries: that one offers to add it.
  */
 export function offersPackage(entries: readonly LogEntry[], root: string | null): number | null {
-  const last = [...entries].reverse().find((e) => e.root === root && finishOf(e));
+  const last = [...entries].reverse().find((e) => e.rootId === root && finishOf(e));
   const missing = last && finishOf(last)?.missing;
   return missing && canAddPackage(missing.reason, missing.file) ? last.seq : null;
 }

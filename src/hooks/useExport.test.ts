@@ -12,7 +12,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { useExport } from './useExport';
 import { bindProjectRoot, setProviders, type FsProvider } from '../lib/fs-provider';
-import { PASS_OVERWRITE, type Request, type SessionEvent } from '../lib/generated/api';
+import type { Request, SessionEvent } from '../lib/generated/api';
 import { workspace } from '../lib/workspace';
 
 /** What is on the disk the service writes to. */
@@ -37,19 +37,18 @@ function service(channel: { current?: Channel<SessionEvent> }) {
     if (op === 'fileSave') {
       if (locked) throw 'write failed';
       written.push(params.rel);
-      return { op, result: { status: 'unchanged' } };
+      return { op, result: null };
     }
     if (op === 'sessionInfo') return { op, result: {} };
     if (op !== 'exportPdf' && op !== 'exportZip' && op !== 'exportBundle') throw new Error(op);
     const { dest, overwrite } = params;
-    // Tauri rejects with the service's error as a plain string.
-    if (taken.has(dest) && !overwrite) throw `${dest} already exists: ${PASS_OVERWRITE}`;
+    if (taken.has(dest) && !overwrite) return { op, result: { taken: dest } };
     written.push(dest);
     if (op !== 'exportBundle') return { op, result: { path: dest, bytes: 1, files: [], warning } };
     const exported = { path: dest, profile: params.profile, bytes: 1, widgets: 0, warnings: [] };
     channel.current?.onmessage({
       event: 'job',
-      root: 'p1',
+      rootId: 'p1',
       rev: 1,
       job: {
         id: 'j1',

@@ -135,7 +135,7 @@ fn a_failed_write_keeps_the_old_text() {
     ];
     cap(libc::RLIM_INFINITY);
     for (path, e) in [&pdf, &zip].into_iter().zip(failed) {
-        assert!(e.unwrap_err().contains("cannot write"));
+        assert!(String::from(e.unwrap_err()).contains("cannot write"));
         assert_eq!(std::fs::read(path).unwrap(), b"earlier");
     }
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
