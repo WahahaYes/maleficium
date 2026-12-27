@@ -642,7 +642,8 @@ fn playground(c: &mut Vec<String>, cx: &Service, root: &Path, dir: &Path) {
 }
 
 /// The Article tab's page of a paper with packages of its own, a plain and an
-/// expl3 one, and then of that paper with a macro nothing defines.
+/// expl3 one, and then of that paper with a macro that nothing defines and a
+/// package that does not exist.
 fn own_packages(c: &mut Vec<String>, cx: &Service, root: &Path) {
     const PLAIN: &str = r"\ProvidesPackage{plain}
 \newcommand\hello[1]{\textbf{Hello #1}}";
@@ -679,10 +680,12 @@ fn own_packages(c: &mut Vec<String>, cx: &Service, root: &Path) {
     check! {c, "own packages: the article has the text of both", has(&page, &["Hello world", "Greetings", "The end."]) && !has(&page, &[ERROR]), page}
     write(
         "main.tex",
-        &MAIN.replace("The end.", r"\undefinedmacro{here} The end."),
+        &MAIN
+            .replace("{plain,expl}", "{plain,expl,notapackage}")
+            .replace("The end.", r"\undefinedmacro{here} The end."),
     );
     let page = article();
-    check! {c, "an undefined macro shows in an article that is whole", has(&page, &["Hello world", ERROR, "\\undefinedmacro", "The end."]), page}
+    check! {c, "an article with an undefined macro and a missing package is whole", has(&page, &["Hello world", ERROR, "\\undefinedmacro", "The end."]), page}
 }
 
 /// Every built-in template and the welcome tour, as the app makes a project of
@@ -691,9 +694,9 @@ fn every_template(c: &mut Vec<String>, cx: &Service, parent: &Path) {
     let listed = mfw_project::templates::list().templates;
     for template in listed.iter().map(|t| t.id.as_str()).chain(["welcome"]) {
         let made = create_project(cx.dirs(), template, Some(&parent.to_string_lossy()), None);
-        let made = made.unwrap();
-        let id = cx.open(&made.path).unwrap().id();
-        let (r, text) = compile(cx, id, made.main.as_str());
-        check! {c, format!("the template {template} compiles"), r.failure.is_none() && r.pdf_path.is_some(), text}
+        let opened = made.and_then(|made| Ok((cx.open(&made.path)?.id(), made.main)));
+        let ran = opened.map(|(id, main)| compile(cx, id, main.as_str()));
+        let good = |r: &CompileOutcome| r.failure.is_none() && r.pdf_path.is_some();
+        check! {c, format!("the template {template} compiles"), ran.as_ref().is_ok_and(|(r, _)| good(r)), ran.map(|(_, text)| text)}
     }
 }
