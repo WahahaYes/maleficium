@@ -100,6 +100,7 @@
 ### Fixes
 
 - **An undefined environment with a long non-Latin name no longer breaks the Article tab and the export.** The warning about it cut the name inside a character.
+- **Hover and Go to Definition work on the first entry of a `.bib` file saved with a byte-order mark.** They failed with an error.
 - **A long theorem or reference in a non-Latin script keeps its 500 characters in `document_structure`.** It was cut at 500 bytes, about 170 characters of Chinese.
 - **A `\rule` shows in the Article tab and the exported page.** It left a gap. It has the text's color.
 - **Math in a template's text color shows in dark mode.** The equation of the article template was near-black on the dark page. Math in another color keeps it.
