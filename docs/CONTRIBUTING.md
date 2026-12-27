@@ -20,8 +20,6 @@ A debug build keeps its data and cache apart from an installed app's: one folder
 
 Recommended: `prek install` (prek shims the `pre-commit` command) runs the formatters, linters, type checks and a gitleaks secret scan on each commit, and checks each commit message. False positives go in `.gitleaks.toml`.
 
-Editor skills are vendored in the hub's `.claude/skills/`; where one disagrees with `shared/` or the necro rules, those win.
-
 ## Before you commit
 
 Run these from the repo root:
