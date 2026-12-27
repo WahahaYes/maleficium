@@ -1,4 +1,4 @@
-import { baseName, dirName, safeName } from './paths';
+import { baseName, dirName, folded, safeName } from './paths';
 import { fileIn, inFolder, partsOf, relOf, type ProjectFile } from './projectFile';
 import { TEXT_EXTENSIONS } from './generated/structure';
 import { errorText } from './errorText';
@@ -105,10 +105,8 @@ export async function listDir1Level(dir: ProjectFile): Promise<TreeEntry[]> {
 
 /** The files of `rels` (root-relative) whose own name contains `query`, in any letter case. */
 export function matchNames(rels: readonly string[], query: string): string[] {
-  // A disk may spell an accent in another form than the keyboard.
-  const fold = (s: string) => s.normalize().toLowerCase();
-  const q = fold(query.trim());
-  return rels.filter((rel) => fold(baseName(rel)).includes(q));
+  const q = folded(query.trim());
+  return rels.filter((rel) => folded(baseName(rel)).includes(q));
 }
 
 /** Letter case aside, as the service lists a folder. */

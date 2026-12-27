@@ -6,6 +6,7 @@
 // over the disk change before the user chooses.
 
 import type { BufferState } from './buffers';
+import { folded } from './paths';
 import { partsOf, type ProjectFile } from './projectFile';
 import { request } from './service.tauri';
 
@@ -27,13 +28,18 @@ export function decideExternal(
   return 'conflict';
 }
 
-/** The paths of `open` that `changed` names, or that lie in a folder it names. */
+/**
+ * The paths of `open` that `changed` names, or that lie in a folder it names, in
+ * any letter case: a rename outside the app may have changed only that. One
+ * too many is only looked at.
+ */
 export function touched(
   open: Iterable<ProjectFile>,
   changed: readonly ProjectFile[],
 ): ProjectFile[] {
   // With a separator at its end, a path lies under itself too.
-  return [...open].filter((p) => changed.some((c) => `${p}/`.startsWith(`${c}/`)));
+  const names = changed.map((c) => folded(`${c}/`));
+  return [...open].filter((p) => names.some((c) => folded(`${p}/`).startsWith(c)));
 }
 
 const held = new Set<ProjectFile>();

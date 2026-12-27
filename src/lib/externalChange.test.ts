@@ -66,6 +66,7 @@ it('names the files whose stat changed since the last look', async () => {
 it.each([
   [['ch', 'ch.old'], ['ch/a.tex', 'chapter.tex'], ['ch/a.tex']],
   [['a.tex'], ['a.tex', 'a.tex.bak'], ['a.tex']],
+  [['Ch'], ['ch/a.tex', 'ch2/a.tex'], ['ch/a.tex']],
 ])('a change of %s touches the open files it names or holds', (changed, open, want) => {
   // The same names in another project are other files.
   const others = open.map((rel) => fileIn('q1', rel));

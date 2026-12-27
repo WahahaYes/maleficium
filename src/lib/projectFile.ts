@@ -1,7 +1,8 @@
 // projectFile.ts — the one name of a file: the project it is in, and its path there.
 //
-// Files compare as text. Every name the window holds comes from the service,
-// which spells it as the disk does, or was just made by the user.
+// Files compare as text. A name comes from the service, which spells it as the
+// disk does, or was just made by the user. A rename outside the app may leave an
+// open file with its earlier letter case (see `touched`).
 
 declare const named: unique symbol;
 
