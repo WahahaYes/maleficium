@@ -114,7 +114,7 @@ pub(crate) fn export_cli<'a>(
             eprintln!("{line}");
         }
         if let JobOutcome::Compile(o) = &compiled
-            && (log.is_empty() || o.missing.is_some())
+            && (log.is_empty() || o.error_line.is_none())
         {
             eprintln!("{}", o.message);
         }
