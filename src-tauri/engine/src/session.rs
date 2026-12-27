@@ -43,9 +43,9 @@ fn resource_dir(exe: &Path) -> Option<PathBuf> {
 }
 
 /// The directory of latexml format dumps: `--dumps`, else `resources/dumps` in
-/// the app's resource directory. A directory without `latex.*.dump.txt` is refused: latexml
-/// would run without the LaTeX format, lose expl3, and report packages as
-/// missing instead of failing.
+/// the app's resource directory. A directory without `latex.*.dump.txt` is
+/// refused: latexml would run without the LaTeX format, lose expl3, and report
+/// packages as missing instead of failing.
 pub fn dump_dir(arg: Option<PathBuf>) -> Result<PathBuf, String> {
     let chosen = arg.or_else(|| {
         let exe = std::env::current_exe().ok()?;

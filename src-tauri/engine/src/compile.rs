@@ -90,8 +90,6 @@ fn execute(args: Vec<OsString>, status: &mut dyn StatusBackend) -> Result<()> {
     let mut sess = session(&o, &formats, status)?;
     let mut result = sess.run(status);
     if had_format && result.as_ref().is_err_and(|e| never_started(&o, &sess, e)) {
-        // Windows deletes no file that is open.
-        drop(sess);
         delete_format(&format)?;
         tt_note!(status, "TeX did not start; making the LaTeX format again");
         sess = session(&o, &formats, status)?;
@@ -128,7 +126,7 @@ fn latex_format(formats: &Path, tex: &Path) -> Result<PathBuf> {
 
 /// Whether an engine failed before TeX read the document. TeX prints the
 /// document's name first, once it has the format and has opened the document,
-/// so with a document that opens, no output means the format.
+/// so with a document that opens, no output almost always means the format.
 fn never_started(o: &Options, sess: &ProcessingSession, e: &Error) -> bool {
     e.downcast_ref::<EngineError>().is_some()
         && sess.get_stdout_content().is_empty()
