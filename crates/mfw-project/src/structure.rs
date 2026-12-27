@@ -418,6 +418,14 @@ pub fn diagnostics(
     let (root, dir) = (p.root.to_string_lossy(), o.dir.to_string_lossy());
     let is_file = |rel: &Utf8UnixPath| p.root.join(rel.as_str()).is_file();
     let mut diagnostics = ms::diagnostics(&log, &root, &dir, &is_file);
+    // The engine prints a file as the document spells it.
+    let mut own = HashMap::new();
+    for rel in diagnostics.iter_mut().filter_map(|d| d.path.as_mut()) {
+        let name = own
+            .entry(rel.clone())
+            .or_insert_with_key(|rel| fs::own_rel(p, rel));
+        rel.clone_from(name);
+    }
     diagnostics.extend(tex_log_warnings(p, main_rel, &transcript)?);
     Ok(Diagnostics {
         main,
@@ -716,6 +724,12 @@ mod tests {
         let named = d.diagnostics[5].path.as_deref();
         assert_eq!(named, Some(path("paper/chapters/b.tex")));
         assert!(d.compiled);
+        // Where the disk ignores case, a file still has its one name.
+        if root.join("PAPER").exists() {
+            let d = diagnosed(p, &["error: Chapters/B:1: v\n"]);
+            let named = d.diagnostics[0].path.as_deref();
+            assert_eq!(named, Some(path("paper/chapters/b.tex")));
+        }
     }
 
     #[test]

@@ -141,6 +141,14 @@ fn resolve_own_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
     Ok(own.filter(|own| own.parent() == folder).unwrap_or(entry))
 }
 
+/// `rel` with the names its folders and its file have on disk, and as it is when
+/// it leads nowhere in the project.
+pub(crate) fn own_rel(p: &Project, rel: &Utf8UnixPath) -> Utf8UnixPathBuf {
+    resolve_own_entry(p, rel.as_str())
+        .and_then(|abs| rel_to(&p.root, &abs))
+        .unwrap_or_else(|_| rel.to_owned())
+}
+
 /// Whether a file, a folder or a link, broken ones included, is at `abs`.
 pub(crate) fn occupied(abs: &Path) -> bool {
     std::fs::symlink_metadata(abs).is_ok()
