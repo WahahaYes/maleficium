@@ -31,9 +31,6 @@ inputs:
   with-python:
     description: Set up CPython 3.12
     default: 'false'
-  python-packages:
-    description: Extra pip packages to install, space-separated
-    default: ''
   with-npm:
     description: Set up Node and install npm dependencies (see actions/npm)
     default: 'true'
@@ -147,10 +144,6 @@ runs:
       if: inputs.with-python == 'true'
       with:
         python-version: '3.12'
-    - name: Python packages
-      if: inputs.with-python == 'true' && inputs.python-packages != ''
-      shell: bash
-      run: python -m pip install ${{ inputs.python-packages }}
     - name: Rust toolchain (rust-toolchain.toml)
       if: inputs.with-rust == 'true'
       uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
