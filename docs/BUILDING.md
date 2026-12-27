@@ -68,7 +68,7 @@ Every build output has a tier, a fresh size, and a command that removes it:
 
 `npm run clean` removes the intermediates; `npm run clean-cache` also removes the caches (`--all` removes `target/` and `node_modules` outright; `--dry-run` sizes first). Neither touches the pinned inputs above.
 
-`maleficium-engine convert` needs no TeX installation: it finds every file latexml asks for in the folder of TeX files. `e2e/convert-run.sh` proves this with the host TeX hidden and the network off.
+`maleficium-engine convert` needs no TeX installation: it finds every file latexml asks for in the folder of TeX files.
 
 On Linux, `package.sh` repacks the AppImage without the `libwayland-*` libraries the bundler copies in. They clash with a newer host Mesa and leave the window blank.
 
@@ -86,9 +86,8 @@ python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) runs on pull requests and on pushes to `main`. It skips the jobs a change cannot affect, based on the paths it touches.
 
 - Every run: `lint` (every prek hook), `rust` (fmt, clippy, `make test-rust`, clippy for Windows), `native` (`make test-native`'s steps on Windows and macOS) and `web` (vitest). None but `lint` needs WebKit or the engine; `make test-rust` and `make test-native` run the same tests locally. `make test-rust` starts with `make crate-graph`: `scripts/crate-graph.sh` holds a row per crate with what it may depend on, and a new crate needs one.
-- `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint`, the app legs, e2e and the papers job fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS and runs e2e and the papers job.
+- `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint`, the app legs and the papers job fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS and runs the papers job.
 - Each release target builds on its own OS: `package.sh`, then `package-smoke.py`; the Linux leg also clippies the app crate and runs its tests (`cargo test -p maleficium`), which `make test-rust` leaves out. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch.
-- An e2e job runs `scripts/ci-e2e.sh` on Linux: the export command, end to end.
 - The papers job runs `make test-papers` when `embed-runtime/`, mfw-papers, mfw-service, the CLI, the fixtures, the examples or the papers' drivers change.
 - A final `ci` job passes only if every job the change needed passed.
 
