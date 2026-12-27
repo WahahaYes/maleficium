@@ -1,43 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { canAddPackage, compileLogText, describeMissing } from './compile';
+import { canAddPackage, compileLogText } from './compile';
 import type { CompileOutcome } from './generated/api';
-import type { MissingReason } from './generated/structure';
 
-const REASONS: MissingReason[] = [
-  'not-in-bundle',
-  'system-font',
-  'external-tool',
-  'shell-escape-required',
-];
-
-describe('describeMissing', () => {
-  it('names the file for every file-bearing reason', () => {
-    for (const reason of REASONS) {
-      const text = describeMissing({ file: 'booktabs.sty', reason });
-      expect(text, reason).toContain('booktabs.sty');
-    }
-  });
-
-  it('steers biber users to the bundled bibtex backend', () => {
-    expect(describeMissing({ file: 'biber', reason: 'external-tool' })).toContain('backend=bibtex');
-    expect(describeMissing({ file: 'pygmentize', reason: 'external-tool' })).not.toContain(
-      'bibtex',
-    );
-  });
-});
-
-describe('describeMissing', () => {
-  it('tells the author to put a package the bundle lacks in the project folder', () => {
-    expect(describeMissing({ file: 'maleficium-interactive.sty', reason: 'not-in-bundle' })).toBe(
-      'maleficium-interactive.sty is not in the TeX bundle: add it to your project folder next to your main file.',
-    );
-  });
-
+describe('canAddPackage', () => {
   it('offers to add only the package the app carries, when the bundle lacks it', () => {
     expect(canAddPackage('not-in-bundle', 'maleficium-interactive.sty')).toBe(true);
     expect(canAddPackage('not-in-bundle', 'myclass.cls')).toBe(false);
     expect(canAddPackage('system-font', 'maleficium-interactive.sty')).toBe(false);
-    expect(canAddPackage('not-in-bundle', null)).toBe(false);
   });
 });
 
@@ -52,30 +21,11 @@ describe('compileLogText', () => {
     pdfPath: null,
     ...over,
   });
-  const SENTENCE =
-    'maleficium-interactive.sty is not in the TeX bundle: add it to your project folder next to your main file.';
 
-  it('says a missing package once when the log already carries the sentence', () => {
-    const r = run({
-      message: SENTENCE,
-      missing: { file: 'maleficium-interactive.sty', reason: 'not-in-bundle' },
-    });
-    expect(compileLogText(r, 'main.tex')).toBe(SENTENCE);
-  });
-
-  it('leads a failed log that lacks the sentence with it', () => {
-    const r = run({
-      message: 'bundled tectonic failed: boom',
-      missing: { file: 'booktabs.sty', reason: 'not-in-bundle' },
-    });
-    expect(compileLogText(r, 'main.tex')).toBe(
-      `${describeMissing({ file: 'booktabs.sty', reason: 'not-in-bundle' })}\nbundled tectonic failed: boom`,
-    );
-  });
-
-  it('shows the log alone when nothing is missing', () => {
-    const r = run({ message: 'bundled tectonic failed: boom' });
-    expect(compileLogText(r, 'main.tex')).toBe('bundled tectonic failed: boom');
+  it('shows the message of a failed run as it is, whatever it lacked', () => {
+    const message = 'biber is not installed: install it.';
+    const r = run({ message, missing: { file: 'biber', reason: 'external-tool' } });
+    expect(compileLogText(r, 'main.tex')).toBe(message);
   });
 
   it('names the main file of a clean run, and says when the engine did not start', () => {

@@ -111,6 +111,13 @@ fn export_ends_with_the_code_of_its_outcome() {
                 json!({}),
             ],
         ),
+        (
+            "biber",
+            [
+                json!({"compile": [{"err": "note: Running external tool biber ..."}, {"err": "error: No such file or directory (os error 2)"}, {"exit": 1}]}),
+                json!({}),
+            ],
+        ),
         ("stuck", [json!({}), json!({})]),
     ] {
         let page = dir.join(project).join("widgets/demo");
@@ -161,6 +168,11 @@ fn export_ends_with_the_code_of_its_outcome() {
             "placeholder-poster: widget demo",
         ),
         ("broken --main main.tex --out new", 1, "! no such macro\n"),
+        (
+            "biber --main main.tex --out new",
+            1,
+            "error: No such file or directory (os error 2)\nbiber is not installed: ",
+        ),
         (
             "stuck --main main.tex --out new",
             1,
@@ -218,10 +230,17 @@ fn export_ends_with_the_code_of_its_outcome() {
         assert!(!err.contains("note: hidden"), "{err}");
         assert!(err.matches("export failed").count() <= 1, "{err}");
     }
-    let log = logged(&data("broken"));
-    let last = log.last().expect("an entry");
-    assert_eq!(last["message"], "main.tex failed: ! no such macro");
-    assert_eq!(last["actor"], "user");
+    for (project, why) in [
+        ("broken", "! no such macro"),
+        ("biber", "biber is not installed: "),
+    ] {
+        let log = logged(&data(project));
+        let last = log.last().expect("an entry");
+        let message = last["message"].as_str().expect("a message");
+        let said = message.strip_prefix("main.tex failed: ").expect(message);
+        assert!(said.starts_with(why), "{message}");
+        assert_eq!(last["actor"], "user");
+    }
     assert!(dir.join("out/index.html").is_file());
     assert!(dir.join("out.html").is_file());
 }

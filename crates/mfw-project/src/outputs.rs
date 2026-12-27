@@ -2,7 +2,7 @@
 //! path. They live in the app's cache, never in the project.
 
 use crate::proc::CancelToken;
-use crate::{Project, RootId};
+use crate::{Project, RootId, dirs};
 use typed_path::Utf8UnixPath;
 
 use std::io::Read;
@@ -238,18 +238,9 @@ fn lock_path(out: &MainOutputs) -> PathBuf {
     out.outdir.with_extension(format!("{}.lock", out.main_file))
 }
 
-/// The file of an outputs flock, made when it is not there.
+/// The file of an outputs flock.
 fn lock_file(path: &Path) -> Result<std::fs::File, String> {
-    path.parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(path)
-        })
-        .map_err(|e| lock_failed(path, &e))
+    dirs::lock_file(path).map_err(|e| lock_failed(path, &e))
 }
 
 fn lock_failed(path: &Path, e: &std::io::Error) -> String {

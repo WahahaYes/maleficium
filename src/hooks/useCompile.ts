@@ -64,7 +64,7 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   const starting = starts.some((s) => s.rootId === rootId);
   const remark = useWorkspace((s) => s.remark);
   const line = statusLine({ starting, job, jobAt, said, saidAt });
-  const status = remark ? { ...line, message: `${line.message}; ${remark}` } : line;
+  const status = remark ? { ...line, message: `${line.message} (${remark})` } : line;
 
   const [precheckPopup, setPrecheckPopupState] = useState(() =>
     loadSwitch(DEVICE_PREF_KEYS.precheckPopup),

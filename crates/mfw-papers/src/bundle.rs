@@ -26,6 +26,7 @@ use mfw_project::export::{self, Refusal};
 use mfw_project::proc::{self, CancelToken};
 use mfw_project::tex::Install;
 use mfw_project::{Project, guard, outputs};
+use mfw_structure::SHELL_ESCAPE_PACKAGES;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -478,20 +479,8 @@ impl Drop for Scratch {
 /// At most this many log errors are quoted in the report.
 const QUOTED_ERRORS: usize = 5;
 
-/// Packages that only work with shell escape: the converter never enables
-/// it, so a conversion that names one reports it as such. Mirrors the
-/// compile's list (`crates/mfw-structure/src/checks.rs` `SHELL_ESCAPE_PACKAGES`).
-const SHELL_ESCAPE_PACKAGES: &[&str] = &[
-    "minted",
-    "pythontex",
-    "svg",
-    "gnuplottex",
-    "auto-pst-pdf",
-    "bashful",
-    "shellesc",
-];
-
-/// Whether a missing bundle file is one of those shell-escape packages.
+/// The package that needs shell escape, if a missing bundle file is one. The
+/// converter never enables it.
 fn shell_escape_package(file: &str) -> Option<&str> {
     let base = file.rsplit('/').next().unwrap_or(file);
     let stem = base

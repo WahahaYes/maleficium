@@ -25,14 +25,38 @@ pub enum MissingReason {
     ShellEscapeRequired,
 }
 
-/// The dependency a run lacked: a file, font, tool or package name where
-/// the engine names one.
+/// The dependency a run lacked: a file, font, tool or package, by the name the
+/// engine gives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct MissingDependency {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub file: Option<String>,
+    pub file: String,
     pub reason: MissingReason,
+}
+
+impl MissingDependency {
+    /// What the run lacked and what to do about it, for the user and for
+    /// agents alike.
+    pub fn text(&self) -> String {
+        let file = &self.file;
+        match self.reason {
+            MissingReason::NotInBundle => missing_package_text(file),
+            MissingReason::SystemFont => format!(
+                "the font \"{file}\" is not installed on this computer: install it and compile again."
+            ),
+            MissingReason::ExternalTool if file == "biber" => String::from(
+                "biber is not installed: this document's biblatex uses the biber backend. \
+                 Install biber, or load biblatex with \\usepackage[backend=bibtex]{biblatex}, \
+                 which needs no other program.",
+            ),
+            MissingReason::ExternalTool => format!(
+                "{file} is not installed: the engine runs it to finish this document. \
+                 Install {file} and compile again."
+            ),
+            MissingReason::ShellEscapeRequired => {
+                format!("{file} needs shell escape, which compiles never enable.")
+            }
+        }
+    }
 }
 
 /// Where a running compile is.
@@ -195,12 +219,12 @@ pub fn missing_dependency<S: AsRef<str>>(
         return None;
     }
     let lines = console_lines(lines);
-    let found = |file: Option<String>, reason| Some(MissingDependency { file, reason });
+    let found = |file, reason| Some(MissingDependency { file, reason });
     if let Some(font) = first(&lines, &patterns::FONT_MISSING) {
-        return found(Some(font), MissingReason::SystemFont);
+        return found(font, MissingReason::SystemFont);
     }
     if let Some(pkg) = first(&lines, &patterns::SHELL_ESCAPE) {
-        return found(Some(pkg), MissingReason::ShellEscapeRequired);
+        return found(pkg, MissingReason::ShellEscapeRequired);
     }
     if lines.iter().any(|l| l.trim() == TOOL_NOT_FOUND)
         && let Some(tool) = lines.iter().rev().find_map(|l| {
@@ -209,15 +233,15 @@ pub fn missing_dependency<S: AsRef<str>>(
                 .map(|m| m[1].to_string())
         })
     {
-        return found(Some(tool), MissingReason::ExternalTool);
+        return found(tool, MissingReason::ExternalTool);
     }
     first(&lines, &patterns::FILE_NOT_FOUND)
         .or_else(|| missing_font(&lines))
         .filter(|file| support_file(file) && !in_bundle(file))
-        .and_then(|file| found(Some(file), MissingReason::NotInBundle))
+        .and_then(|file| found(file, MissingReason::NotInBundle))
 }
 
-/// The one sentence for a package or class the pinned bundle does not carry:
+/// The one sentence for a package or other support file the pinned bundle does not carry:
 /// the project folder is the only place it can come from.
 pub fn missing_package_text(file: &str) -> String {
     format!(
@@ -235,13 +259,13 @@ mod tests {
         BUNDLE.contains(&f)
     }
 
-    fn verdict(console: &str, success: bool) -> Option<(Option<String>, MissingReason)> {
+    fn verdict(console: &str, success: bool) -> Option<(String, MissingReason)> {
         let lines: Vec<&str> = console.lines().collect();
         missing_dependency(&lines, success, &in_bundle).map(|m| (m.file, m.reason))
     }
 
-    fn file(f: &str, r: MissingReason) -> Option<(Option<String>, MissingReason)> {
-        Some((Some(f.to_string()), r))
+    fn file(f: &str, r: MissingReason) -> Option<(String, MissingReason)> {
+        Some((f.to_string(), r))
     }
 
     const TRANSCRIPT: &str = "error: something bad happened inside XeTeX; its output follows:
@@ -418,6 +442,40 @@ error: No such file or directory (os error 2)";
             verdict(c, false),
             file("biber", MissingReason::ExternalTool)
         );
+    }
+
+    #[test]
+    fn a_missing_dependency_says_what_to_do_about_it() {
+        for (file, reason, says) in [
+            (
+                "myclass.cls",
+                MissingReason::NotInBundle,
+                "myclass.cls is not in the TeX bundle: add it to your project folder next to your main file.",
+            ),
+            (
+                "No Such Font",
+                MissingReason::SystemFont,
+                "the font \"No Such Font\" is not installed on this computer: install it and compile again.",
+            ),
+            (
+                "biber",
+                MissingReason::ExternalTool,
+                "biber is not installed: this document's biblatex uses the biber backend. Install biber, or load biblatex with \\usepackage[backend=bibtex]{biblatex}, which needs no other program.",
+            ),
+            (
+                "xindy",
+                MissingReason::ExternalTool,
+                "xindy is not installed: the engine runs it to finish this document. Install xindy and compile again.",
+            ),
+            (
+                "minted",
+                MissingReason::ShellEscapeRequired,
+                "minted needs shell escape, which compiles never enable.",
+            ),
+        ] {
+            let file = file.to_string();
+            assert_eq!(MissingDependency { file, reason }.text(), says);
+        }
     }
 
     #[test]
