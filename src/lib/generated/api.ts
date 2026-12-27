@@ -76,11 +76,7 @@ export type OutputInfo = {
 /**
  * `None` when no compile has left a pdf.
  */
-stamp: OutputStamp | null, 
-/**
- * The pdf's absolute path, when there is one.
- */
-pdfPath: string | null, diagnostics: Diagnostics, 
+stamp: OutputStamp | null, diagnostics: Diagnostics, 
 /**
  * How this session's last compile ended, from whichever project.
  */

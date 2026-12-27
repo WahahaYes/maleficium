@@ -1,6 +1,7 @@
 use mfw_service::{Actor, ServiceConfig};
 
 use super::*;
+use std::path::PathBuf;
 
 /// The operations no tool offers, and why.
 const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
@@ -278,7 +279,9 @@ fn every_action_answers() {
     let done = ask("paper", "poll", json!({"job": job, "waitMs": 60_000}));
     assert_eq!(done["outcome"]["status"], "success");
     let output = ask("paper", "output", json!({}));
-    assert_eq!(output["pdfPath"], done["outcome"]["pdfPath"]);
+    let path = |text: &Value| PathBuf::from(text.as_str().unwrap());
+    let pdf = path(&done["outcome"]["pdfPath"]);
+    assert_eq!(path(&output["stamp"]["path"]), pdf);
     let page = ask("sync", "forward", json!({"texRel": "main.tex", "line": 1}));
     assert_eq!(page["page"], 3);
     let source = ask("sync", "inverse", json!({"page": 1, "x": 1, "y": 1}));
@@ -307,7 +310,7 @@ fn every_action_answers() {
         json!({"rel": "main.tex", "confirm": "main.tex"}),
     );
     let back = ask("file_mutate", "undo", json!({"token": gone["token"]}));
-    assert!(back["result"].as_str().unwrap().ends_with("main.tex"));
+    assert_eq!(back["result"], "main.tex");
 
     ask("scaffold", "list", json!({}));
     let made = json!({"template": "welcome", "parent": out});

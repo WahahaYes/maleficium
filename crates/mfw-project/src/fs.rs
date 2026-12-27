@@ -172,7 +172,7 @@ pub fn rel_to(base: &Path, path: &Path) -> Result<Utf8UnixPathBuf, String> {
 
 /// An OS path as text. Refuses one that is not
 /// UTF-8.
-pub fn path_text(path: &Path) -> Result<&str, String> {
+pub(crate) fn path_text(path: &Path) -> Result<&str, String> {
     path.to_str()
         .ok_or_else(|| format!("{} is not a UTF-8 path", path.display()))
 }
@@ -554,7 +554,7 @@ pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, S
     check_free(&dest, &rel)?;
     move_file(&src, &dest, "restore")?;
     own.mark_settled(&dest);
-    Ok(dest.to_string_lossy().to_string())
+    Ok(rel_to(&p.root, &dest)?.into_string())
 }
 
 /// List one directory level, sorted dirs-first. Hidden/build names skipped.
@@ -868,7 +868,7 @@ mod tests {
             assert!(undo_trash(p, own, bad).is_err(), "{bad}");
         }
         let back = undo_trash(p, own, &token).unwrap();
-        assert_eq!(PathBuf::from(back), dir.join(rel));
+        assert_eq!(back, rel);
         assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
         assert!(undo_trash(p, own, &token).is_err(), "restored once");
         // Another spelling of the path is the same file, which comes back under
@@ -880,7 +880,7 @@ mod tests {
         for spelled in spelled.into_iter().map(path) {
             let token = trash_file(p, own, spelled, Some(spelled)).unwrap();
             let back = undo_trash(p, own, &token).unwrap();
-            assert_eq!(PathBuf::from(back), dir.join(rel));
+            assert_eq!(back, rel);
             assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
         }
         // A file made there since the delete is not replaced, and the deleted
@@ -957,9 +957,8 @@ mod tests {
         let dirs = Arc::new(Dirs::under(&link.join("missing/../data")));
         let p = &Project { dirs, ..p };
         std::fs::write(dir.join("a.tex"), "hello").unwrap();
-        let abs = dir.join("a.tex").to_string_lossy().to_string();
         let trashed = trash_file(p, own, path("a.tex"), Some(path("a.tex"))).unwrap();
-        assert_eq!(undo_trash(p, own, &trashed).unwrap(), abs);
+        assert_eq!(undo_trash(p, own, &trashed).unwrap(), "a.tex");
     }
 
     #[test]

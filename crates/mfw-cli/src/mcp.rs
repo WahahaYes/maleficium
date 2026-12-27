@@ -145,7 +145,7 @@ const GROUPS: &[Group] = &[
             action(
                 "undo",
                 RequestKind::FileUndoTrash,
-                "puts the file of a delete's `token` back and returns its absolute path as `result`. It is refused when a file is already there, and while the user's editor has unsaved text of it.",
+                "puts the file of a delete's `token` back and returns its path as `result`. It is refused when a file is already there, and while the user's editor has unsaved text of it.",
             ),
         ],
         annotations: REPLACES,
@@ -181,7 +181,7 @@ const GROUPS: &[Group] = &[
             action(
                 "output",
                 RequestKind::OutputInfo,
-                "reads the last compile without running one: its `diagnostics` (100 at most), `pdfPath` and the pdf's `stamp`, and with `logTail` the end of the log. `last` is how it ended, and is absent when this session has not compiled the document.",
+                "reads the last compile without running one: its `diagnostics` (100 at most) and the pdf's `stamp`, which holds its `path`, and with `logTail` the end of the log. `last` is how it ended, and is absent when this session has not compiled the document.",
             ),
         ],
         annotations: Annotations {

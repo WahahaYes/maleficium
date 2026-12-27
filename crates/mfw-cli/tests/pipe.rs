@@ -299,7 +299,7 @@ fn a_private_session_compiles_beside_the_app() {
     let runs = scratch("pipe-beside-project").join("fake-engine.count-compile");
     assert_eq!(std::fs::read_to_string(runs).unwrap(), "2");
     let output = json!({"action": "output", "rootId": root, "mainRel": "main.tex"});
-    let pdf = private.call(8, "paper", output).unwrap()["pdfPath"].clone();
+    let pdf = private.call(8, "paper", output).unwrap()["stamp"]["path"].clone();
     let pdf = std::fs::read_to_string(Path::new(pdf.as_str().unwrap())).unwrap();
     assert!(pdf == whole, "{} bytes", pdf.len());
 }

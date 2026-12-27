@@ -1213,8 +1213,6 @@ fn last_compile(cx: &Service, o: &MainOutputs) -> Option<LastCompile> {
 pub struct OutputInfo {
     /// `None` when no compile has left a pdf.
     pub stamp: Option<OutputStamp>,
-    /// The pdf's absolute path, when there is one.
-    pub pdf_path: Option<String>,
     pub diagnostics: Diagnostics,
     /// How this session's last compile ended, from whichever project.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1237,13 +1235,8 @@ pub(crate) fn output_info(
     let p = &cx.project(root_id)?;
     let o = outputs::outputs_of(p, main_rel)?;
     let stamp = outputs::output_stamp(&o)?;
-    let pdf = o.outdir.join(&o.pdf_name);
     let last = last_compile(cx, &o);
     Ok(OutputInfo {
-        pdf_path: stamp
-            .is_some()
-            .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
-            .transpose()?,
         stamp,
         diagnostics: diagnostics(cx, p, main_rel)?,
         last,
@@ -1566,14 +1559,16 @@ mod tests {
         );
         let none = output_info(cx, id, main, Some(5)).unwrap();
         assert!(!none.diagnostics.compiled && none.last.is_none());
-        assert_eq!((none.stamp, none.pdf_path, none.log), (None, None, None));
+        assert_eq!((none.stamp, none.log), (None, None));
         let compiled = compile(cx, id).compiled();
         let info = output_info(cx, id, main, Some(2)).unwrap();
         assert!(info.diagnostics.compiled);
         assert_eq!(info.last.unwrap().status, JobStatus::Success);
-        assert_eq!(info.stamp.unwrap().bytes, 6);
+        let stamp = info.stamp.unwrap();
+        assert_eq!(stamp.bytes, 6);
+        let pdf = compiled.pdf_path.unwrap();
+        assert_eq!(PathBuf::from(stamp.path), PathBuf::from(pdf));
         assert_eq!(info.log.as_deref(), Some("b\nc"));
-        assert_eq!(info.pdf_path, compiled.pdf_path);
         assert!(output_info(cx, id, Utf8UnixPath::new("../escape.tex"), None).is_err());
     }
 
