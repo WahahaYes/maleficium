@@ -54,7 +54,7 @@ impl RevisionSkipReason {
     }
 }
 
-/// One stored revision as it crosses the seam: opaque id, no hash, no path.
+/// One stored revision as clients get it: opaque id, no hash, no path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Revision {
     pub rev: String,

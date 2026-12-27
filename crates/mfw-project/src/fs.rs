@@ -771,7 +771,7 @@ pub fn rename_path(
 }
 
 /// Stat of a project file. One that is missing, unreadable or outside the
-/// project reads as absent (`None`), as the frontend seam's contract has it.
+/// project reads as absent (`None`).
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileStat {
