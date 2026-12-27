@@ -22,7 +22,7 @@
 # CI_ENGINE_LOGS=<dir> keeps each noisy build step's output as <step>.log
 # (default: a temp dir, removed on exit); it still streams to the console
 # through tee, so a failure needs no re-run to be seen. Each step's status is
-# captured past the tee, as in scripts/ci-e2e.sh.
+# captured past the tee.
 # POSIX sh.
 set -eu
 unset CDPATH
