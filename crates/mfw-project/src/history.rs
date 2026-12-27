@@ -1,5 +1,5 @@
 //! App-local revision history: content-addressed blobs plus a per-project
-//! index, keyed by `(project, relPath)`. Snapshots are taken on save and
+//! index, keyed by `(project, rel)`. Snapshots are taken on save and
 //! before any write that replaces a file's content (restore, replace), so
 //! the list is always the way back. Nothing is written to the project dir.
 //!
