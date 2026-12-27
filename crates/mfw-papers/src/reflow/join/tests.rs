@@ -185,6 +185,10 @@ fn unreadable_placeholders_are_malformed_not_skipped() {
             "<p><span class=\"m-widget\">alt text</span></p>",
             "not empty",
         ),
+        (
+            "<p><span class=\"m-widget\">定理定理</span></p>",
+            "not empty",
+        ),
         ("<p><span class=\"m-widget\" /></p>", "self-closed"),
         ("<p><span class=\"m-widget\"", "not empty"),
     ] {

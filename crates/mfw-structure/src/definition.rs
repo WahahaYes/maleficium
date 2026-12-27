@@ -144,10 +144,7 @@ fn bib_summary(text: &str, line: u32) -> String {
         .map(str::len)
         .sum::<usize>();
     let rest = &text[start.min(text.len())..];
-    let end = rest[1.min(rest.len())..]
-        .find("\n@")
-        .map(|i| i + 1)
-        .unwrap_or(rest.len());
+    let end = rest.find("\n@").unwrap_or(rest.len());
     let entry = &rest[..end];
     let (mut author, mut title, mut year) = (None, None, None);
     for c in patterns::BIB_SUMMARY_FIELD.captures_iter(entry) {
@@ -307,7 +304,7 @@ mod tests {
         put(
             &mut i,
             "p/refs.bib",
-            "@book{knuth,\n  author = {Donald E. Knuth},\n  title = {The {\\TeX}book},\n  year = 1984\n}\n@misc{other,\n title={X}}\n",
+            "\u{feff}@book{knuth,\n  author = {Donald E. Knuth},\n  title = {The {\\TeX}book},\n  year = 1984\n}\n@misc{other,\n title={X}}\n",
         );
         let main = Some("p/main.tex");
         let l = lookup(

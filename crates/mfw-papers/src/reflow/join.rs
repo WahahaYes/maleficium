@@ -289,7 +289,10 @@ fn placeholder_end(html: &str, tag: &Tag, at: usize) -> Result<usize, JoinError>
     let rest = &html[tag.end..];
     let trimmed = rest.trim_start();
     let skipped = rest.len() - trimmed.len();
-    if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("</span>") {
+    if trimmed
+        .get(..7)
+        .is_some_and(|t| t.eq_ignore_ascii_case("</span>"))
+    {
         Ok(tag.end + skipped + 7)
     } else {
         Err(bad("placeholder is not empty"))

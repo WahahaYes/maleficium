@@ -1,5 +1,5 @@
 # Node from .nvmrc, the npm cache, and npm ci. Saves the cache only when the
-# caller passes save; other runs restore it (see the engine action).
+# caller passes save; other runs restore it.
 name: npm
 description: Set up Node and install npm dependencies with a cache
 inputs:

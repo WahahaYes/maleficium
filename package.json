@@ -14,10 +14,8 @@
     "url": "https://github.com/WahahaYes/maleficium/issues"
   },
   "scripts": {
-    "predev": "sh scripts/reclaim.sh",
     "predev:desktop": "sh scripts/reclaim.sh && sh scripts/check-freshness.sh --strict",
-    "dev": "sh scripts/dev.sh web",
-    "dev:desktop": "sh scripts/dev.sh desktop",
+    "dev:desktop": "sh scripts/dev.sh",
     "dev:serve": "vite",
     "prebuild": "sh scripts/check-freshness.sh --all",
     "build": "tsc && vite build",

@@ -241,6 +241,8 @@ fn macro_names_come_from_the_first_macro_or_the_raw_text() {
     assert_eq!(macro_name("\\ff{code} and more"), "\\ff");
     assert_eq!(macro_name("{ffcode}"), "{ffcode}");
     assert_eq!(macro_name("  "), "(unreadable TeX)");
+    let long = format!("{{{}}}", "定理".repeat(20));
+    assert_eq!(macro_name(&long), format!("{{{}定", "定理".repeat(15)));
 }
 
 #[test]
