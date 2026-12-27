@@ -17,9 +17,9 @@ import { renderToString } from 'react-dom/server';
 import { useFileOps, type UseFileOpsDeps } from './useFileOps';
 import { useRevisionHistory } from './useRevisionHistory';
 import { bindProjectRoot, setProviders, type DirEntry, type FsProvider } from '../lib/fs-provider';
-import { FileHistory } from '../lib/file-history';
 import { setHistoryStore, type HistoryStore } from '../lib/history';
 import { holdWrites, onSaveRefused } from '../lib/externalChange';
+import type { Request } from '../lib/generated/api';
 import { inTurn } from '../lib/saveOpen';
 import { workspace, type WorkspaceState } from '../lib/workspace';
 
@@ -73,22 +73,23 @@ function harness(over: Partial<UseFileOpsDeps> = {}) {
   for (const path of [...workspace.get().buffers.keys()]) workspace.drop(path);
   workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
   workspace.openBuffer('/p/main.tex', 'main');
-  const state = { selected: [] as string[], reloads: 0 };
-  const trash = new FileHistory();
+  const state = { selected: [] as string[], checked: [] as string[], reloads: 0 };
   const deps = (): UseFileOpsDeps => ({
     mainDoc: { rootId: 'p1', rootPath: '/p', mainRel: 'main.tex' },
-    trash,
     reloadTree: async () => {
       state.reloads++;
     },
     handleSelect: async (p) => {
       state.selected.push(p);
     },
+    checkExternal: async (paths) => {
+      state.checked.push(...paths);
+    },
     ...over,
   });
   // useFileOps holds no React state, so its handlers are driven directly.
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  return { state, trash, ops: () => useFileOps(deps()) };
+  return { state, ops: () => useFileOps(deps()) };
 }
 
 const said = () => workspace.get().status;
@@ -104,54 +105,78 @@ beforeEach(() => {
 });
 
 describe('useFileOps delete → undo', () => {
-  it('deletes through the service, then restores it', async () => {
-    vi.mocked(invoke)
-      .mockResolvedValueOnce({ op: 'fileTrash', result: { token: 'fig.tex__fig.tex__7' } })
-      .mockResolvedValueOnce({ op: 'fileUndoTrash', result: '/p/fig.tex' });
-    const { state, trash, ops } = harness();
-    workspace.openBuffer('/p/fig.tex', 'fig body');
-    workspace.activate('/p/fig.tex', 'preview');
-
-    await ops().handleDelete('/p/fig.tex');
-    expect(said()).toBe('deleted /p/fig.tex (Edit → Undo Delete restores it)');
-
-    expect(invoke).toHaveBeenLastCalledWith('call', {
-      req: {
-        op: 'fileTrash',
-        params: { rootId: 'p1', rel: 'fig.tex', confirm: 'fig.tex' },
-      },
+  it('deletes through the service, then restores the last deleted first', async () => {
+    let trash: string[] = [];
+    let listing = Promise.resolve();
+    vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+      const { op, params } = (args as { req: Request }).req;
+      if (op === 'trashList') {
+        await listing;
+        return { op, result: trash.map((rel) => ({ token: `token of ${rel}`, rel })) };
+      }
+      if (op === 'fileTrash') {
+        expect(params).toEqual({ rootId: 'p1', rel: params.rel, confirm: params.rel });
+        trash = [params.rel, ...trash];
+        return { op, result: { token: `token of ${params.rel}` } };
+      }
+      expect(op).toBe('fileUndoTrash');
+      const rel = trash.find((r) => 'token' in params && params.token === `token of ${r}`);
+      if (!rel) throw 'no longer in the trash';
+      trash = trash.filter((r) => r !== rel);
+      return { op, result: rel };
     });
-    const [entry] = trash.list();
-    expect(entry).toMatchObject({
-      originalPath: '/p/fig.tex',
-      token: 'fig.tex__fig.tex__7',
-    });
-    expect(workspace.get().buffers.has('/p/fig.tex')).toBe(false);
+    const { state, ops } = harness();
+    workspace.openBuffer('/p/ch/fig.tex', 'fig body');
+    workspace.activate('/p/ch/fig.tex', 'preview');
+
+    await ops().handleDelete('/p/a.tex');
+    await ops().handleDelete('/p/ch/fig.tex');
+    expect(said()).toBe('deleted /p/ch/fig.tex (Edit → Undo Delete restores it)');
+    expect(workspace.get().buffers.has('/p/ch/fig.tex')).toBe(false);
     expect(workspace.get().active).toMatchObject({ path: '/p/main.tex', kind: 'text' });
 
     await ops().handleUndo();
+    expect(said()).toBe('restored /p/ch/fig.tex');
+    expect(trash).toEqual(['a.tex']);
+    // It may be open with another text.
+    expect(state.checked).toEqual(['/p/ch/fig.tex']);
 
-    expect(invoke).toHaveBeenLastCalledWith('call', {
-      req: {
-        op: 'fileUndoTrash',
-        params: { rootId: 'p1', token: 'fig.tex__fig.tex__7' },
-      },
-    });
-    expect(trash.size).toBe(0);
-    expect(state.reloads).toBe(2);
-    expect(said()).toBe('restored /p/fig.tex');
+    // Two at once restore two files, and one more finds nothing.
+    await ops().handleDelete('/p/ch/fig.tex');
+    await Promise.all([ops().handleUndo(), ops().handleUndo()]);
+    expect(trash).toEqual([]);
+    expect(said()).toBe('restored /p/a.tex');
+    await ops().handleUndo();
+    expect(said()).toBe('undo failed: nothing to undo');
+    expect(state.reloads).toBe(7);
+
+    // Once another project is open, neither this undo nor one that waits asks for the old one.
+    await ops().handleDelete('/p/a.tex');
+    vi.mocked(invoke).mockClear();
+    let answer!: () => void;
+    listing = new Promise((done) => (answer = done));
+    const undos = [ops().handleUndo(), ops().handleUndo()];
+    workspace.setProject({ root: '/q', rootId: 'q1', watched: true });
+    answer();
+    await Promise.all(undos);
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(trash).toEqual(['a.tex']);
   });
 
   it('reports a failed delete and leaves the file and buffer alone', async () => {
     vi.mocked(invoke).mockRejectedValueOnce('forbidden path (outside project): gone.tex');
-    const { trash, ops } = harness();
+    const { ops } = harness();
     workspace.openBuffer('/p/gone.tex', '');
 
     await ops().handleDelete('/p/gone.tex');
 
-    expect(trash.size).toBe(0);
     expect(workspace.get().buffers.has('/p/gone.tex')).toBe(true);
     expect(said()).toBe('delete failed: forbidden path (outside project): gone.tex');
+
+    vi.mocked(invoke).mockClear();
+    await ops().handleDelete('/other/a.tex');
+    expect(invoke).not.toHaveBeenCalled();
+    expect(said()).toBe('delete failed: not in project: /other/a.tex');
   });
 
   it('saves what is typed until the file goes to the trash', async () => {
@@ -179,7 +204,7 @@ describe('useFileOps delete → undo', () => {
 
   it('keeps a file whose unsaved text cannot be saved', async () => {
     vi.mocked(invoke).mockReset().mockRejectedValueOnce('read-only');
-    const { trash, ops } = harness();
+    const { ops } = harness();
     bindProjectRoot('p1', '/p');
     workspace.openBuffer('/p/fig.tex', 'fig body');
     workspace.edit('typed');
@@ -187,16 +212,8 @@ describe('useFileOps delete → undo', () => {
     await ops().handleDelete('/p/fig.tex');
 
     expect(invoke).toHaveBeenCalledOnce();
-    expect(trash.size).toBe(0);
     expect(workspace.get().buffers.get('/p/fig.tex')).toMatchObject({ value: 'typed' });
     expect(said()).toBe('delete failed: save failed: /p/fig.tex (read-only)');
-  });
-
-  it('reports undo with an empty trash as a failure', async () => {
-    const { state, ops } = harness();
-    await ops().handleUndo();
-    expect(said()).toBe('undo failed: nothing to undo');
-    expect(state.reloads).toBe(1);
   });
 });
 

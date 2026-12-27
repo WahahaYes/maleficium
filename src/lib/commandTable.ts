@@ -258,8 +258,8 @@ export const COMMANDS = [
     id: 'edit.undo-delete',
     section: 'edit',
     group: 'undo',
-    label: 'Undo Delete',
-    enabled: (ctx) => ctx.canUndoDelete,
+    label: (ctx) => (ctx.undoDelete ? `Undo Delete of ${ctx.undoDelete}` : 'Undo Delete'),
+    enabled: (ctx) => ctx.undoDelete !== null,
     run: (g) => g.files.handleUndo(),
   },
   {

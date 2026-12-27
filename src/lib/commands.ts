@@ -53,7 +53,8 @@ export interface MenuContext {
   outlineLines: { line: number; title: string }[];
   /** Currently multi-picked outline lines. */
   outlinePicks: number[];
-  canUndoDelete: boolean;
+  /** The project-relative file that Undo Delete restores, or null. */
+  undoDelete: string | null;
   /** The last project replace can still be undone. */
   canUndoReplace: boolean;
   /** Revisions are listable for the active file (project file, store reachable). */

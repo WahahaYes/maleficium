@@ -118,6 +118,7 @@ params! {
         /// `rel` again: without it the call is refused.
         confirm: Option<Rel>,
     },
+    TrashListParams { root_id: RootId },
     FileUndoTrashParams {
         root_id: RootId,
         /// What the delete returned.
@@ -505,6 +506,7 @@ operations! {
         FileSave via file_save(FileSaveParams, client) -> fs::Saved,
         FileRename via file_rename(FileRenameParams, client) -> (),
         FileTrash via file_trash(FileTrashParams, client) -> Trashed,
+        TrashList via trash_list(TrashListParams) -> Vec<fs::TrashEntry>,
         FileUndoTrash via file_undo_trash(FileUndoTrashParams, client) -> String,
         CompileStart via compile_start(CompileStartParams, actor) -> JobStarted,
         JobPoll via job_poll(JobPollParams) -> JobRecord,
@@ -949,6 +951,10 @@ fn file_trash(cx: &Service, p: FileTrashParams, client: u64) -> Result<Trashed, 
     Ok(Trashed { token })
 }
 
+fn trash_list(cx: &Service, p: TrashListParams) -> Result<Vec<fs::TrashEntry>, String> {
+    fs::list_trash(&cx.project(p.root_id)?)
+}
+
 fn file_undo_trash(cx: &Service, p: FileUndoTrashParams, client: u64) -> Result<String, String> {
     fs::undo_trash(&cx.project(p.root_id)?, &cx.owns().by(client), &p.token)
 }
@@ -977,6 +983,7 @@ pub fn typescript() -> String {
         fs::Saved::decl(&cfg),
         Trashed::decl(&cfg),
         UnsavedText::decl(&cfg),
+        fs::TrashEntry::decl(&cfg),
         FileRevisions::decl(&cfg),
         history::Revision::decl(&cfg),
         history::RetentionInfo::decl(&cfg),
@@ -1108,7 +1115,7 @@ mod tests {
             JobPoll LabelsRefs LogTail Macros MainSet Outline OutputInfo \
             OutputPdfBytes OutputsClean PackageAddInteractive ProjectClose ProjectOpen ReplaceApply \
             ReplacePreview ReplaceUndo SearchFiles SearchText SessionInfo SyncForward \
-            SyncInverse TemplateCreate TemplateList TexRemovable TexRemove ViewReport";
+            SyncInverse TemplateCreate TemplateList TexRemovable TexRemove TrashList ViewReport";
         assert_eq!(have, want.split_whitespace().collect::<Vec<_>>());
     }
 

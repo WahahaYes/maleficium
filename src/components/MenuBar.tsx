@@ -30,7 +30,7 @@ function RowContent({ c, submenu = false }: { c: MenuCommand; submenu?: boolean 
           <Box sx={{ width: 20 }} />
         )
       ) : null}
-      <ListItemText>{c.label}</ListItemText>
+      <ListItemText slotProps={{ primary: { noWrap: true } }}>{c.label}</ListItemText>
       {submenu ? (
         <ChevronRightIcon fontSize="small" color="action" />
       ) : c.accelerator ? (

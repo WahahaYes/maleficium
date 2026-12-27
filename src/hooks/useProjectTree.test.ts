@@ -30,7 +30,6 @@ import { useFileSelection } from './useFileSelection';
 import { useProjectTree } from './useProjectTree';
 import { useSynctex } from './useSynctex';
 import { setAppStore } from '../lib/app-store';
-import { FileHistory } from '../lib/file-history';
 import type { TreeEntry } from '../lib/files';
 import { setProviders, type DialogProvider } from '../lib/fs-provider';
 import { desktopFs } from '../lib/fs-provider.tauri';
@@ -45,6 +44,7 @@ let held: { call: string; go: Promise<void> } | null;
 /** The calls the service refuses. */
 let refused: string[];
 let tree: TreeEntry[];
+let deleted: string[];
 
 beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', () => 0);
@@ -52,6 +52,7 @@ beforeEach(() => {
   held = null;
   refused = [];
   tree = [];
+  deleted = [];
   const kept = new Map<string, string>();
   setAppStore({
     get: (key) => kept.get(key) ?? null,
@@ -84,6 +85,8 @@ beforeEach(() => {
         return { op, result: main };
       case 'fileList':
         return { op, result: [{ name: `${id}.tex`, entryType: 'file' }] };
+      case 'trashList':
+        return { op, result: [{ token: 't', rel: `${id}-deleted.tex` }] };
       case 'fileStat':
         return { op, result: { size: 1, mtimeMs: 1, isDir: false } };
       case 'fileRead':
@@ -133,7 +136,7 @@ function windowHooks(synced: Promise<void> = Promise.resolve()) {
     const project = useProjectTree({
       setTree: (entries) => (tree = entries),
       checkExternal: async () => {},
-      trash: new FileHistory(),
+      setDeleted: (entries) => (deleted = entries.map((entry) => entry.rel)),
       handleSelect: select,
       warmCompile,
       closeAll: handleCloseAll,
@@ -151,7 +154,7 @@ function windowHooks(synced: Promise<void> = Promise.resolve()) {
 /** Only from a usable cache, and the service has none: nothing compiles. */
 const cached = { compile: false };
 
-it.each(['projectOpen', 'mainSet', 'fileList', 'fileStat', 'fileRead'])(
+it.each(['projectOpen', 'mainSet', 'fileList', 'trashList', 'fileStat', 'fileRead'])(
   'the project opened last is the one that shows, though the %s of another answers after it',
   async (op) => {
     const { openRoot } = windowHooks();
@@ -166,6 +169,7 @@ it.each(['projectOpen', 'mainSet', 'fileList', 'fileStat', 'fileRead'])(
     expect(shown).toMatchObject({ project: { root: '/last' }, active: null });
     expect(shown.buffers.size).toBe(0);
     expect(tree.map((entry) => entry.path)).toEqual(['/last/last.tex']);
+    expect(deleted).toEqual(['last-deleted.tex']);
     // Whatever names a closed project opens it again.
     await asked('projectClose slow');
     expect(calls.filter((call) => call.endsWith(' slow')).pop()).toBe('projectClose slow');

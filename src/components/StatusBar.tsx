@@ -52,7 +52,7 @@ function Elapsed({ since }: { since: number }) {
 export default function StatusBar({
   mainFile,
   mainFileTitle,
-  historyCount,
+  deletedCount,
   revisionCount,
   revisionTitle,
   onOpenHistory,
@@ -62,8 +62,8 @@ export default function StatusBar({
 }: {
   mainFile: string | null;
   mainFileTitle: string | null;
-  /** Undoable file-op depth. */
-  historyCount: number;
+  /** Deleted files that can be restored. */
+  deletedCount: number;
   /** Revisions kept for the active file. */
   revisionCount: number;
   revisionTitle: string;
@@ -76,7 +76,7 @@ export default function StatusBar({
   const { phase, since, message, title } = status;
   const color = PHASE_COLOR[phase];
   const warningsTitle = `${warnings} pre-compile warning${warnings === 1 ? '' : 's'} — click to review`;
-  const trashTitle = `${historyCount} deleted file${historyCount === 1 ? '' : 's'} restorable (Edit → Undo Delete)`;
+  const trashTitle = `${deletedCount} deleted file${deletedCount === 1 ? '' : 's'} restorable (Edit → Undo Delete)`;
   return (
     <Box
       sx={{
@@ -146,7 +146,7 @@ export default function StatusBar({
           </Typography>
         </Tooltip>
       ) : null}
-      {historyCount > 0 ? (
+      {deletedCount > 0 ? (
         <Typography
           variant="caption"
           noWrap
@@ -155,7 +155,7 @@ export default function StatusBar({
           <LabeledIcon label={trashTitle}>
             <RestoreFromTrashIcon fontSize="inherit" />
           </LabeledIcon>
-          {historyCount}
+          {deletedCount}
         </Typography>
       ) : null}
       {revisionCount > 0 ? (

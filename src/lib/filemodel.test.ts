@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { FileHistory } from './file-history';
 import { matchNames, treeOf } from './files';
 import {
   updateBuffer,
@@ -11,15 +10,6 @@ import {
   reloadBuffer,
   type BufferState,
 } from './buffers';
-
-describe('FileHistory 50-entry cap', () => {
-  it('evicts oldest past 50', () => {
-    const h = new FileHistory();
-    for (let i = 0; i < 55; i++) h.record({ originalPath: `/a${i}`, token: `t${i}` });
-    expect(h.size).toBe(50);
-    expect(h.list()[0].originalPath).toBe('/a5');
-  });
-});
 
 describe('the filtered tree', () => {
   it('a filter finds a name in any folder and keeps the folders around it, which come first', () => {

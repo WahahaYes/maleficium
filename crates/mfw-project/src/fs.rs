@@ -302,30 +302,32 @@ fn trash_name(rel: &str, stamp: u64) -> String {
     format!("{base}__{}__{stamp}", comps.join("__"))
 }
 
-/// The project-relative path a trash entry's name holds, read by the name
-/// rules of the running OS (`windows`).
-fn split_trash_name(name: &str, windows: bool) -> Option<String> {
+/// The project-relative path and the stamp a trash entry's name holds, read by
+/// the name rules of the running OS (`windows`).
+fn split_trash_name(name: &str, windows: bool) -> Option<(String, u64)> {
     let parts: Vec<&str> = name.split("__").collect();
     let [base, comps @ .., stamp] = parts.as_slice() else {
         return None;
     };
-    if stamp.is_empty() || !stamp.bytes().all(|b| b.is_ascii_digit()) || comps.last() != Some(base)
-    {
+    if !stamp.bytes().all(|b| b.is_ascii_digit()) || comps.last() != Some(base) {
         return None;
     }
+    let stamp = stamp.parse().ok()?;
     let comps: Vec<String> = comps
         .iter()
         .map(|c| unescape_component(c))
         .collect::<Option<_>>()?;
-    let bad =
-        |c: &String| c.is_empty() || c.contains(['/', '\0']) || check_spelling(c, windows).is_err();
-    let named = comps.last().is_some_and(|c| c != "." && c != "..");
-    (named && !comps.iter().any(bad)).then(|| comps.join("/"))
+    let bad = |c: &String| {
+        matches!(&**c, "" | "." | "..")
+            || c.contains(['/', '\0'])
+            || check_spelling(c, windows).is_err()
+    };
+    (!comps.iter().any(bad)).then(|| (comps.join("/"), stamp))
 }
 
 /// The project file a [`trash_file`] token names.
 pub fn trashed_rel(token: &str) -> Option<Utf8UnixPathBuf> {
-    split_trash_name(token, cfg!(windows)).map(Into::into)
+    split_trash_name(token, cfg!(windows)).map(|(rel, _)| rel.into())
 }
 
 /// Move a project file to the app-local trash home, a link as the link itself.
@@ -513,33 +515,68 @@ fn put_back(
     Ok(true)
 }
 
-/// Create the missing folders of `rel` under `root`, one at a time, so none
-/// is made past a link that leaves the project. `own` remembers them.
-fn create_dirs_inside(root: &Path, own: &mut Changing, rel: &Path) -> Result<(), String> {
-    let mut dir = root.to_path_buf();
-    for part in rel.components() {
-        dir.push(part);
-        match guard::canonicalize(&dir) {
-            Ok(canon) if canon.starts_with(root) => {}
-            Ok(_) => {
-                return Err(format!(
-                    "forbidden path (outside project): {}",
-                    rel.display()
-                ));
-            }
-            Err(_) => {
-                std::fs::create_dir(&dir).map_err(|e| format!("restore failed: {e}"))?;
-                own.mark_settled(&dir);
-            }
-        }
+/// Where the project file `rel` goes back to, and the folders it lacks there,
+/// the deepest first. Refused while something is at that place, and when its
+/// folder leads out of the project or is a file by now.
+fn restore_place(p: &Project, rel: &str) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    let abs = p.root.join(rel);
+    let there = abs
+        .ancestors()
+        .skip(1)
+        .find(|folder| occupied(folder))
+        .unwrap_or(&p.root);
+    let folder = inside(&p.root, there)?;
+    if !folder.is_dir() {
+        return Err(format!("not a directory: {}", there.display()));
     }
-    Ok(())
+    let rest = abs.strip_prefix(there).map_err(|e| e.to_string())?;
+    let place = folder.join(rest);
+    check_free(&place, rel)?;
+    let missing = place
+        .ancestors()
+        .skip(1)
+        .take_while(|above| *above != folder)
+        .map(Path::to_path_buf)
+        .collect();
+    Ok((place, missing))
+}
+
+/// A deleted file that [`undo_trash`] can restore.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct TrashEntry {
+    /// What [`undo_trash`] takes to restore it.
+    pub token: String,
+    /// Its project-relative path.
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
+}
+
+/// The project's deleted files that can be restored, the last deleted first.
+/// Left out are those whose place is taken, those whose folder leads out of the
+/// project or is a file by now, and anything else in the trash.
+pub fn list_trash(p: &Project) -> Result<Vec<TrashEntry>, String> {
+    let names = match std::fs::read_dir(trash_home(p)) {
+        Ok(names) => names,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("trash unreadable: {e}")),
+    };
+    let mut found: Vec<(u64, TrashEntry)> = names
+        .filter_map(|name| {
+            let token = name.ok()?.file_name().into_string().ok()?;
+            let (rel, stamp) = split_trash_name(&token, cfg!(windows))?;
+            restore_place(p, &rel).ok()?;
+            let rel = rel.into();
+            Some((stamp, TrashEntry { token, rel }))
+        })
+        .collect();
+    found.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.token.cmp(&y.token)));
+    Ok(found.into_iter().map(|(_, entry)| entry).collect())
 }
 
 /// Restore the file a [`trash_file`] token names to its original path, which
 /// is returned. Refused while something else is there.
 pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, String> {
-    let rel = split_trash_name(token, cfg!(windows))
+    let (rel, _) = split_trash_name(token, cfg!(windows))
         .filter(|_| Path::new(token).file_name().is_some_and(|n| n == token))
         .ok_or_else(|| format!("not a trash token: {token}"))?;
     let src = trash_home(p).join(token);
@@ -547,11 +584,11 @@ pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, S
         return Err(format!("no longer in the trash: {rel}"));
     }
     let mut own = own.changing(p, &[&guard::resolved(&p.root.join(&rel))])?;
-    if let Some(parent) = Path::new(&rel).parent() {
-        create_dirs_inside(&p.root, &mut own, parent)?;
+    let (dest, missing) = restore_place(p, &rel)?;
+    for folder in missing.iter().rev() {
+        std::fs::create_dir(folder).map_err(|e| format!("restore failed: {e}"))?;
+        own.mark_settled(folder);
     }
-    let dest = resolve_entry(p, &rel)?;
-    check_free(&dest, &rel)?;
     move_file(&src, &dest, "restore")?;
     own.mark_settled(&dest);
     Ok(rel_to(&p.root, &dest)?.into_string())
@@ -885,8 +922,15 @@ mod tests {
         }
         // A file made there since the delete is not replaced, and the deleted
         // one stays in the trash until its place is free.
+        let listed = || -> Vec<String> {
+            let entries = list_trash(p).unwrap().into_iter();
+            entries.map(|entry| entry.token).collect()
+        };
+        assert!(listed().is_empty());
         let token = trash_file(p, own, path(rel), Some(path(rel))).unwrap();
+        assert_eq!(listed(), [&*token]);
         std::fs::write(dir.join(rel), "newer").unwrap();
+        assert!(listed().is_empty(), "its place is taken");
         let err = undo_trash(p, own, &token).unwrap_err();
         assert!(err.contains("already exists"), "{err}");
         assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "newer");
@@ -900,6 +944,22 @@ mod tests {
                 trash_file(p, own, path(rel), Some(path(rel))).unwrap()
             })
             .collect();
+        // Strange names in the trash are not listed. The others are, the last
+        // delete first by the number in the name, also once the folder is gone.
+        let home = trash_home(p);
+        for strange in ["notes.txt", ".DS_Store", "a.tex__a.tex__x"] {
+            std::fs::write(home.join(strange), "").unwrap();
+        }
+        std::fs::remove_dir(dir.join("a__b")).unwrap();
+        let old = trash_name(rel, 9);
+        std::fs::write(home.join(&old), "").unwrap();
+        let newest_first = tokens.iter().rev().chain([&old]);
+        assert_eq!(listed(), newest_first.cloned().collect::<Vec<_>>());
+        // A file where its folder was holds a delete back.
+        std::fs::write(dir.join("a__b"), "").unwrap();
+        assert!(listed().is_empty());
+        assert!(undo_trash(p, own, &old).is_err());
+        std::fs::remove_file(dir.join("a__b")).unwrap();
         for (n, token) in tokens.iter().enumerate() {
             undo_trash(p, own, token).unwrap();
             let back = std::fs::read_to_string(dir.join(rel)).unwrap();
@@ -926,8 +986,10 @@ mod tests {
             // Root moves it anyway.
             if refused.is_err() {
                 assert!(dir.join("kept.tex").exists());
-                let trash = trash_home(p);
-                assert_eq!(std::fs::read_dir(trash).unwrap().count(), 0);
+                let mut left = std::fs::read_dir(&home).unwrap();
+                assert!(
+                    !left.any(|e| e.unwrap().file_name().to_string_lossy().starts_with("kept"))
+                );
             }
         }
     }
@@ -1004,8 +1066,8 @@ mod tests {
         ] {
             let name = trash_name(rel, 1234);
             assert_eq!(
-                split_trash_name(&name, true).as_deref(),
-                Some(rel),
+                split_trash_name(&name, true),
+                Some((rel.to_string(), 1234)),
                 "{name}"
             );
         }
@@ -1015,7 +1077,7 @@ mod tests {
         // The escaped literal below pins the format undo reads.
         assert_eq!(
             split_trash_name("my%5F%5Fnotes.tex__a%5F%5Fb__my%5F%5Fnotes.tex__1234", true),
-            Some("a__b/my__notes.tex".to_string())
+            Some(("a__b/my__notes.tex".to_string(), 1234))
         );
     }
 
@@ -1031,6 +1093,8 @@ mod tests {
             "a.tex__1",
             "b.tex__a____b.tex__1",
             "..__a__..__1",
+            "a.tex__..__a.tex__1",
+            "a.tex__a.tex__99999999999999999999",
         ] {
             assert!(split_trash_name(bad, false).is_none(), "{bad}");
             assert!(split_trash_name(bad, true).is_none(), "{bad}");
@@ -1038,7 +1102,7 @@ mod tests {
         // A `\\` and a `:` are part of a name, but on Windows lead elsewhere.
         for name in ["..\\a.tex", "C:a.tex"] {
             let token = trash_name(name, 1);
-            assert_eq!(split_trash_name(&token, false).as_deref(), Some(name));
+            assert_eq!(split_trash_name(&token, false), Some((name.into(), 1)));
             assert!(split_trash_name(&token, true).is_none(), "{name}");
         }
     }
@@ -1258,6 +1322,7 @@ mod tests {
             std::fs::remove_dir_all(dir.join("sub")).unwrap();
             std::os::unix::fs::symlink(&outside, dir.join("sub")).unwrap();
             assert!(undo_trash(p, own, &token).is_err(), "{rel}");
+            assert!(list_trash(p).unwrap().is_empty(), "{rel}");
             assert!(!outside.join("deep").exists());
             std::fs::remove_file(dir.join("sub")).unwrap();
             // It is still in the trash, and comes back once the link is gone.
@@ -1288,6 +1353,7 @@ mod tests {
             assert_eq!(std::fs::read_link(dir.join("moved")).unwrap(), to);
             let token = trash_file(p, own, path("moved"), Some(path("moved"))).unwrap();
             assert!(!dir.join("moved").is_symlink(), "{rel}");
+            assert_eq!(list_trash(p).unwrap()[0].token, token);
             undo_trash(p, own, &token).unwrap();
             rename_path(p, own, path("moved"), path(rel)).unwrap();
             assert_eq!(std::fs::read_link(dir.join(rel)).unwrap(), to);
