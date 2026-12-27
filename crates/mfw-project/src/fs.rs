@@ -552,7 +552,8 @@ pub struct TrashEntry {
 }
 
 /// The project's deleted files that can be restored, the last deleted first.
-/// One whose place is taken is left out, and so is anything else in the trash.
+/// Left out are those whose place is taken, those whose folder leads out of the
+/// project or is a file by now, and anything else in the trash.
 pub fn list_trash(p: &Project) -> Result<Vec<TrashEntry>, String> {
     let names = match std::fs::read_dir(trash_home(p)) {
         Ok(names) => names,
