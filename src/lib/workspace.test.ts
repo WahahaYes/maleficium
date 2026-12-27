@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_BUFFERS } from './buffers';
-import { activeBuffer, activeText, createWorkspace, relInProject } from './workspace';
+import { activeBuffer, activeText, createWorkspace } from './workspace';
+import { fileIn } from './projectFile';
 
-const A = '/p/a.tex';
-const B = '/p/b.tex';
+const A = fileIn('p1', 'a.tex');
+const B = fileIn('p1', 'b.tex');
 
 describe('workspace', () => {
   it('starts with no document open, and edits go nowhere', () => {
@@ -24,8 +25,8 @@ describe('workspace', () => {
     expect(ws.get().buffers.size).toBe(0);
     expect(activeBuffer(ws.get())).toBeUndefined();
     // A preview has no buffer: closing it leaves none open too.
-    ws.activate('/p/fig.png', 'preview');
-    ws.drop('/p/fig.png');
+    ws.activate(fileIn('p1', 'fig.png'), 'preview');
+    ws.drop(fileIn('p1', 'fig.png'));
     expect(ws.get().active).toBeNull();
   });
 
@@ -43,8 +44,8 @@ describe('workspace', () => {
     const ws = createWorkspace();
     ws.openBuffer(A, 'a');
     ws.openBuffer(B, 'b');
-    ws.openBuffer('/p/c.tex', 'c');
-    ws.drop('/p/c.tex');
+    ws.openBuffer(fileIn('p1', 'c.tex'), 'c');
+    ws.drop(fileIn('p1', 'c.tex'));
     expect(ws.get().active?.path).toBe(B);
     // Closing a file that is not showing leaves the view alone.
     ws.drop(A);
@@ -54,20 +55,20 @@ describe('workspace', () => {
 
   it('the buffer cap never evicts the file being opened or an unsaved one', () => {
     const ws = createWorkspace();
-    ws.openBuffer('/p/dirty.tex', 'd');
+    ws.openBuffer(fileIn('p1', 'dirty.tex'), 'd');
     ws.edit('unsaved');
-    for (let i = 0; i < MAX_BUFFERS + 3; i++) ws.openBuffer(`/p/${i}.tex`, String(i));
+    for (let i = 0; i < MAX_BUFFERS + 3; i++) ws.openBuffer(fileIn('p1', `${i}.tex`), String(i));
     const open = [...ws.get().buffers.keys()];
     expect(open.length).toBe(MAX_BUFFERS);
-    expect(open).toContain('/p/dirty.tex');
-    expect(open).toContain(`/p/${MAX_BUFFERS + 2}.tex`);
-    expect(ws.get().active?.path).toBe(`/p/${MAX_BUFFERS + 2}.tex`);
+    expect(open).toContain(fileIn('p1', 'dirty.tex'));
+    expect(open).toContain(fileIn('p1', `${MAX_BUFFERS + 2}.tex`));
+    expect(ws.get().active?.path).toBe(fileIn('p1', `${MAX_BUFFERS + 2}.tex`));
   });
 
   it('an edit applies to the showing text only', () => {
     const ws = createWorkspace();
     ws.openBuffer(A, 'a');
-    ws.activate('/p/big.tex', 'large');
+    ws.activate(fileIn('p1', 'big.tex'), 'large');
     const before = ws.get();
     ws.edit('ignored');
     expect(ws.get()).toBe(before);
@@ -102,15 +103,15 @@ describe('workspace', () => {
     ws.openBuffer(A, 'a');
     ws.edit('a2');
     ws.openBuffer(B, 'b');
-    ws.rename(B, '/p/c.tex');
-    expect(ws.get().active).toEqual({ path: '/p/c.tex', kind: 'text' });
-    ws.rename(A, '/p/d.tex');
-    expect(ws.get().active?.path).toBe('/p/c.tex');
-    expect(ws.get().buffers.get('/p/d.tex')).toMatchObject({ value: 'a2', dirty: true });
+    ws.rename(B, fileIn('p1', 'c.tex'));
+    expect(ws.get().active).toEqual({ path: fileIn('p1', 'c.tex'), kind: 'text' });
+    ws.rename(A, fileIn('p1', 'd.tex'));
+    expect(ws.get().active?.path).toBe(fileIn('p1', 'c.tex'));
+    expect(ws.get().buffers.get(fileIn('p1', 'd.tex'))).toMatchObject({ value: 'a2', dirty: true });
     // A previewed file has no buffer; its view still follows the rename.
-    ws.activate('/p/fig.png', 'preview');
-    ws.rename('/p/fig.png', '/p/plot.png');
-    expect(ws.get().active).toEqual({ path: '/p/plot.png', kind: 'preview' });
+    ws.activate(fileIn('p1', 'fig.png'), 'preview');
+    ws.rename(fileIn('p1', 'fig.png'), fileIn('p1', 'plot.png'));
+    expect(ws.get().active).toEqual({ path: fileIn('p1', 'plot.png'), kind: 'preview' });
   });
 
   it('disk content replaces a buffer on reload and is only noted on acknowledge', () => {
@@ -123,13 +124,5 @@ describe('workspace', () => {
     expect(ws.get().buffers.get(A)).toMatchObject({ value: 'theirs', dirty: false });
     ws.setText(A, 'replaced');
     expect(ws.get().buffers.get(A)).toMatchObject({ value: 'replaced', dirty: true });
-  });
-
-  it('names a file relative to the open project', () => {
-    const ws = createWorkspace();
-    expect(relInProject(ws.get(), A)).toBeNull();
-    ws.setProject({ root: '/p', rootId: 'r1', watched: true });
-    expect(relInProject(ws.get(), A)).toBe('a.tex');
-    expect(relInProject(ws.get(), '/elsewhere/x.tex')).toBeNull();
   });
 });

@@ -1,13 +1,13 @@
-import { fs, projectPath } from './fs-provider';
-import { baseName, dirName, joinPath, safeName } from './paths';
+import { baseName, dirName, safeName } from './paths';
+import { fileIn, inFolder, partsOf, relOf, type ProjectFile } from './projectFile';
 import { TEXT_EXTENSIONS } from './generated/structure';
 import { errorText } from './errorText';
 import { saveRefused, writesHeld } from './externalChange';
-import { request } from './service.tauri';
+import { blob, request } from './service.tauri';
 
 export type TreeEntry = {
   name: string;
-  path: string;
+  path: ProjectFile;
   type: 'dir' | 'file';
   /** What a folder of a filtered tree shows; another folder is listed when it opens. */
   children?: TreeEntry[];
@@ -68,37 +68,38 @@ export function isPreviewable(path: string): boolean {
 }
 
 /** Read a file as bytes for object-URL previews (images/video/pdf). */
-export async function loadPreviewBytes(path: string): Promise<Uint8Array> {
-  return await fs().readBytes(path);
+export async function loadPreviewBytes(file: ProjectFile): Promise<Uint8Array> {
+  return await blob('fileReadBytes', partsOf(file));
 }
 
 /** Bytes above which the editor shows an honest placeholder instead of full text. */
 export const LARGE_FILE_BYTES = 500_000;
 
-/** Create an empty file (parents must exist); returns the absolute path. */
-export async function createFile(dir: string, name: string): Promise<string> {
+/** Create an empty file in the folder `dir`, and return it. */
+export async function createFile(dir: ProjectFile, name: string): Promise<ProjectFile> {
   const clean = safeName(name) || 'untitled.tex';
-  const full = joinPath(dir, clean);
-  await fs().writeBytes(full, new Uint8Array());
-  return full;
+  const file = inFolder(dir, clean);
+  await request('fileSave', { ...partsOf(file), text: '', base: null });
+  return file;
 }
 
-/** Rename within the same tree; returns the new absolute path. */
-export async function renamePath(oldPath: string, newName: string): Promise<string> {
+/** Give a file another name in its folder, and return it under that name. */
+export async function renamePath(file: ProjectFile, newName: string): Promise<ProjectFile> {
   const clean = safeName(newName);
   if (!clean) throw new Error('empty name');
-  const full = joinPath(dirName(oldPath), clean);
-  await fs().rename(oldPath, full);
-  return full;
+  const { rootId, rel } = partsOf(file);
+  const renamed = inFolder(fileIn(rootId, dirName(rel)), clean);
+  await request('fileRename', { rootId, oldRel: rel, newRel: relOf(renamed) });
+  return renamed;
 }
 
 /** One folder's entries as the service lists them. Throws when unreadable. */
-export async function listDir1Level(dir: string): Promise<TreeEntry[]> {
-  const entries = await fs().listDir(dir);
-  return entries.map(({ name, isDirectory }) => ({
+export async function listDir1Level(dir: ProjectFile): Promise<TreeEntry[]> {
+  const entries = await request('fileList', partsOf(dir));
+  return entries.map(({ name, entryType }) => ({
     name,
-    path: joinPath(dir, name),
-    type: isDirectory ? 'dir' : 'file',
+    path: inFolder(dir, name),
+    type: entryType === 'dir' ? 'dir' : 'file',
   }));
 }
 
@@ -121,13 +122,13 @@ function byName(a: TreeEntry, b: TreeEntry): number {
  * The tree of the folder `dir` with only the files `rels` (relative to it) and the folders that hold
  * them, folders first.
  */
-export function treeOf(dir: string, rels: readonly string[]): TreeEntry[] {
+export function treeOf(dir: ProjectFile, rels: readonly string[]): TreeEntry[] {
   const files: TreeEntry[] = [];
   const folders = new Map<string, string[]>();
   for (const rel of rels) {
     const cut = rel.indexOf('/');
     if (cut < 0) {
-      files.push({ name: rel, path: joinPath(dir, rel), type: 'file' });
+      files.push({ name: rel, path: inFolder(dir, rel), type: 'file' });
       continue;
     }
     const name = rel.slice(0, cut);
@@ -136,14 +137,14 @@ export function treeOf(dir: string, rels: readonly string[]): TreeEntry[] {
     folders.set(name, inside);
   }
   const dirs = [...folders].map(([name, inside]): TreeEntry => {
-    const path = joinPath(dir, name);
+    const path = inFolder(dir, name);
     return { name, path, type: 'dir', children: treeOf(path, inside) };
   });
   return [...dirs.sort(byName), ...files.sort(byName)];
 }
 
-export async function loadTex(path: string): Promise<string> {
-  return await fs().readText(path);
+export async function loadTex(file: ProjectFile): Promise<string> {
+  return await request('fileRead', partsOf(file));
 }
 
 /**
@@ -151,7 +152,7 @@ export async function loadTex(path: string): Promise<string> {
  * a conflict of the file is open. When the request is refused, the file is
  * looked at again, so its conflict reaches the user.
  */
-export async function sendText<T>(path: string, send: () => Promise<T>): Promise<T> {
+export async function sendText<T>(path: ProjectFile, send: () => Promise<T>): Promise<T> {
   if (writesHeld(path)) throw new Error('changed on disk: reload or keep your edits first');
   return send().catch((e: unknown) => {
     saveRefused(path);
@@ -163,15 +164,18 @@ export async function sendText<T>(path: string, send: () => Promise<T>): Promise
  * Save a buffer through the service: conflict check + write +
  * history revision in one call. `expected` is what the buffer last synced
  * from disk; refused when the disk holds something else the caller has not
- * seen, and without it the save only creates a file. Paths outside any open
- * project are refused.
+ * seen, and without it the save only creates a file.
  */
-export async function saveTex(path: string, content: string, expected?: string): Promise<void> {
-  const params = { ...projectPath(path), text: content, base: expected ?? null };
+export async function saveTex(
+  path: ProjectFile,
+  content: string,
+  expected?: string,
+): Promise<void> {
+  const params = { ...partsOf(path), text: content, base: expected ?? null };
   await sendText(path, () => request('fileSave', params));
 }
 
 /** The status line of a save that failed. */
-export function saveFailure(path: string, e: unknown): string {
-  return `save failed: ${path} (${errorText(e, 120)})`;
+export function saveFailure(path: ProjectFile, e: unknown): string {
+  return `save failed: ${relOf(path)} (${errorText(e, 120)})`;
 }

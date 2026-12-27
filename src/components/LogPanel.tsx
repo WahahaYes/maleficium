@@ -20,7 +20,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useSession, useSessionLog } from '../hooks/useSession';
 import type { LogEntry } from '../lib/generated/api';
 import { filterLog, finishOf, offersPackage, type LogFilter } from '../lib/logView';
-import { joinPath } from '../lib/paths';
+import { fileIn, type ProjectFile } from '../lib/projectFile';
 import { typeScale } from '../lib/theme';
 import { PaneSplitter } from './Pane';
 
@@ -39,12 +39,11 @@ const TOGGLES = [
 const DRAWN = 100;
 
 interface Places {
-  /** The open project, and its folder. */
+  /** The open project. */
   root: string | null;
-  rootPath: string | null;
-  onJump: (rootPath: string, rel: string, line: number) => void;
+  onJump: (file: ProjectFile, line: number) => void;
   /** Adds the missing interactive package beside the compiled main file. */
-  onAddPackage: (target: string) => void;
+  onAddPackage: (target: ProjectFile) => void;
 }
 
 /** What the engine printed for a compile, as far as the window still has it. */
@@ -71,7 +70,6 @@ const Row = memo(function Row({
   offers,
   onToggle,
   root,
-  rootPath,
   onJump,
   onAddPackage,
 }: Places & {
@@ -97,10 +95,10 @@ const Row = memo(function Row({
   return (
     <div>
       {text}
-      {offers && rootPath !== null && main !== undefined ? (
+      {offers && root !== null && main !== undefined ? (
         <Button
           size="small"
-          onClick={() => onAddPackage(joinPath(rootPath, main))}
+          onClick={() => onAddPackage(fileIn(root, main))}
           data-testid="log-add-package"
           sx={{ ml: 1, py: 0 }}
         >
@@ -110,12 +108,12 @@ const Row = memo(function Row({
       {finish.problems.map((p, i) => {
         const rel = entry.rootId === root && !p.external ? p.path : undefined;
         const said = `${p.path ? `${p.path}:${p.line}: ` : ''}${p.message}`;
-        return rel !== undefined && rootPath !== null ? (
+        return rel !== undefined && root !== null ? (
           <ButtonBase
             key={i}
             className={`problem ${p.severity}`}
             title={`Go to ${rel}:${p.line}`}
-            onClick={() => onJump(rootPath, rel, p.line)}
+            onClick={() => onJump(fileIn(root, rel), p.line)}
           >
             {said}
           </ButtonBase>

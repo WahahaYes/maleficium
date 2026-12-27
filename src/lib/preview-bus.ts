@@ -1,21 +1,14 @@
 // preview-bus.ts — which pdf the preview shows, and the app's requests to it
 // (zoom).
 
+import { mainOf, type ProjectFile } from './projectFile';
 import type { SessionProject } from './session';
 import type { ZoomAction } from './zoom';
 
-/** The main file whose output is shown, inside a granted session root. */
-export interface PreviewSource {
-  rootId: string;
-  /** Desktop only: the root's absolute path, for mapping relative hits. */
-  rootPath: string;
-  mainRel: string;
-}
-
 /** The pdf on show. */
 export interface PreviewDoc {
-  source: PreviewSource;
-  pdfUrl: string;
+  /** The main file it was compiled from. */
+  source: ProjectFile;
   /** Which writing of the pdf it is: a new one opens again. */
   stamp: string;
 }
@@ -23,11 +16,11 @@ export interface PreviewDoc {
 /** The pdf of `source`, by what the session said of its project's `outputs`. */
 export function previewOf(
   outputs: SessionProject['outputs'] | undefined,
-  source: PreviewSource | null,
+  source: ProjectFile | null,
 ): PreviewDoc | null {
-  const output = source && outputs?.get(source.mainRel);
+  const output = source && outputs?.get(mainOf(source).mainRel);
   if (!output) return null;
-  return { source, pdfUrl: output.path, stamp: `${output.mtimeMs}-${output.bytes}` };
+  return { source, stamp: `${output.mtimeMs}-${output.bytes}` };
 }
 
 type ZoomCb = (a: ZoomAction) => void;

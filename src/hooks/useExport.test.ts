@@ -17,7 +17,7 @@ vi.mock('../lib/dialogs.tauri', () => ({
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { useExport } from './useExport';
 import { confirm, pickDirectory, pickSaveFile } from '../lib/dialogs.tauri';
-import { bindProjectRoot } from '../lib/fs-provider';
+import { fileIn } from '../lib/projectFile';
 import type { Request, SessionEvent } from '../lib/generated/api';
 import { workspace } from '../lib/workspace';
 
@@ -85,8 +85,8 @@ function exporter(picked: string, replace: boolean) {
   const held: { hook?: ReturnType<typeof useExport> } = {};
   const Host = () => {
     held.hook = useExport({
-      pdf: { rootId: 'p1', rootPath: '/p', mainRel: 'main.tex' },
-      project: { rootId: 'p1', path: '/p' },
+      pdf: fileIn('p1', 'main.tex'),
+      project: { rootId: 'p1', root: '/p', watched: true },
     });
     return null;
   };
@@ -132,14 +132,13 @@ it('asks once before it replaces what the save dialog did not ask about, and say
 });
 
 it('saves every open file before the zip, and exports none when one cannot be saved', async () => {
-  bindProjectRoot('p1', '/p');
-  workspace.openBuffer('/p/ch.tex', 'old');
-  workspace.setText('/p/ch.tex', 'replaced');
-  workspace.openBuffer('/p/main.tex', 'showing');
+  workspace.openBuffer(fileIn('p1', 'ch.tex'), 'old');
+  workspace.setText(fileIn('p1', 'ch.tex'), 'replaced');
+  workspace.openBuffer(fileIn('p1', 'main.tex'), 'showing');
   locked = true;
   await exporter('/out/p.zip', false).exportZipAs();
   expect(written).toEqual([]);
-  expect(said()).toBe('export zip failed: save failed: /p/ch.tex (write failed)');
+  expect(said()).toBe('export zip failed: save failed: ch.tex (write failed)');
   locked = false;
   await exporter('/out/p.zip', false).exportZipAs();
   expect(written).toEqual(['ch.tex', '/out/p.zip']);

@@ -6,13 +6,10 @@ import App from './App';
 import { createAppTheme } from './lib/theme';
 import { loadAppearance, saveAppearance } from './lib/appearance';
 import type { AppearancePrefs } from './lib/appearance';
-import { setProviders } from './lib/fs-provider';
-import { desktopFs } from './lib/fs-provider.tauri';
 import { saveBeforeClose } from './lib/quit.tauri';
 import { saveAll } from './hooks/useBufferManager';
 import './App.css';
 
-setProviders({ fs: desktopFs });
 saveBeforeClose(saveAll);
 
 export function Root() {

@@ -3,6 +3,7 @@
 
 import { vi } from 'vitest';
 import type { ActionGroups } from './actionGroups';
+import { fileIn } from './projectFile';
 
 export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
   const viewport = {
@@ -13,7 +14,7 @@ export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
   };
   const g = {
     app: { quit: vi.fn() },
-    active: { path: '/p/a.tex', inProject: true, root: '/p', ...over },
+    active: { path: fileIn('p', 'a.tex'), root: fileIn('p', ''), ...over },
     shell: {
       setPreset: vi.fn(),
       toggleTree: vi.fn(),

@@ -3,10 +3,11 @@ import { expect, it, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => ({ op: 'viewReport' })) }));
 
 import { invoke } from '@tauri-apps/api/core';
+import { fileIn } from '../lib/projectFile';
 import { reportPreview } from './useViewReport';
 
 it('tells how the preview took a pdf once, however often it opens it', () => {
-  const source = { rootId: 'r1', rootPath: '/p', mainRel: 'main.tex' };
+  const source = fileIn('r1', 'main.tex');
   const broken = new Error('Invalid PDF structure');
   reportPreview(source, '1');
   reportPreview(source, '1');

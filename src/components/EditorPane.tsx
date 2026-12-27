@@ -7,19 +7,17 @@ import Typography from '@mui/material/Typography';
 import BinaryPreview from './BinaryPreview';
 import BufferTabs from './BufferTabs';
 import EditorViewport from './EditorViewport';
+import { relOf, type ProjectFile } from '../lib/projectFile';
 
 // The editor column: file caption + main-file chip, buffer tabs, the editor
 // (or a placeholder for a large or binary file). With no document open it
 // shows the given one-line hint, if any, instead.
 export default function EditorPane({
-  fileLabel,
   dirty,
-  mainLabel,
   mainTip,
   mainFile,
   mainCandidates,
   onPickMain,
-  labelOf,
   tabs,
   largeFile,
   previewFile,
@@ -28,19 +26,16 @@ export default function EditorPane({
   noDocumentHint,
 }: {
   /** The document showing; null when none is open. */
-  fileName: string | null;
-  fileLabel: string;
+  fileName: ProjectFile | null;
   dirty: boolean;
-  mainLabel: string;
   mainTip: string;
-  mainFile: string | null;
-  mainCandidates: string[];
-  onPickMain: (path: string) => void;
-  labelOf: (path: string) => string;
+  mainFile: ProjectFile | null;
+  mainCandidates: ProjectFile[];
+  onPickMain: (path: ProjectFile) => void;
   tabs: Omit<ComponentProps<typeof BufferTabs>, 'active'>;
-  largeFile: string | null;
-  previewFile: string | null;
-  viewport: ComponentProps<typeof EditorViewport>;
+  largeFile: ProjectFile | null;
+  previewFile: ProjectFile | null;
+  viewport: Omit<ComponentProps<typeof EditorViewport>, 'filePath'>;
   /** The empty pane's line with no document open; null leaves it blank. */
   noDocumentHint: string | null;
 }) {
@@ -56,15 +51,15 @@ export default function EditorPane({
             variant="caption"
             noWrap
             sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
-            title={fileName}
+            title={relOf(fileName)}
           >
-            {fileLabel}
+            {relOf(fileName)}
             {dirty ? ' ●' : ''}
           </Typography>
         ) : null}
         <Chip
           size="small"
-          label={`main: ${mainLabel}`}
+          label={`main: ${mainFile ? relOf(mainFile) : '(none)'}`}
           title={mainTip}
           onClick={mainCandidates.length > 1 ? (e) => setAnchor(e.currentTarget) : undefined}
           sx={{ height: 18, maxWidth: 220 }}
@@ -86,7 +81,7 @@ export default function EditorPane({
                 }}
               >
                 <Typography variant="body2" noWrap>
-                  {labelOf(c)}
+                  {relOf(c)}
                 </Typography>
               </MenuItem>
             ))}
@@ -102,7 +97,7 @@ export default function EditorPane({
         ) : null
       ) : largeFile ? (
         <Typography variant="body2" sx={{ mt: 1 }}>
-          Large file — not loaded into the editor ({largeFile}). Open externally to edit.
+          Large file — not loaded into the editor ({relOf(largeFile)}). Open externally to edit.
         </Typography>
       ) : previewFile ? (
         <Box
@@ -118,7 +113,7 @@ export default function EditorPane({
         </Box>
       ) : (
         <Box sx={{ flex: 1, overflow: 'auto' }}>
-          <EditorViewport {...viewport} />
+          <EditorViewport {...viewport} filePath={fileName} />
         </Box>
       )}
     </Box>

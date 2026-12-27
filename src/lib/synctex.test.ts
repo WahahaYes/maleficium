@@ -3,23 +3,24 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { invoke } from '@tauri-apps/api/core';
+import { fileIn } from './projectFile';
 import {
   forward_sync,
   inverse_sync,
-  relTo,
   syncAvailable,
   shouldTurnPage,
   isCrossFileHit,
 } from './synctex';
 
+const main = fileIn('r1', 'main.tex');
+
 describe('syncAvailable', () => {
   it('needs a pdf', () => {
     expect(syncAvailable(null, false)).toBe(false);
-    expect(syncAvailable('', false)).toBe(false);
-    expect(syncAvailable('/out/main.pdf', false)).toBe(true);
+    expect(syncAvailable(main, false)).toBe(true);
   });
   it('is off while compiling', () => {
-    expect(syncAvailable('/out/main.pdf', true)).toBe(false);
+    expect(syncAvailable(main, true)).toBe(false);
   });
 });
 
@@ -33,27 +34,18 @@ describe('shouldTurnPage', () => {
 
 describe('isCrossFileHit', () => {
   it('detects a hit in another file', () => {
-    expect(isCrossFileHit('/proj/ch/b.tex', '/proj/main.tex')).toBe(true);
+    expect(isCrossFileHit(fileIn('r1', 'ch/b.tex'), main)).toBe(true);
   });
-  it('treats null, empty, or the open file as same-file', () => {
-    expect(isCrossFileHit(null, '/proj/main.tex')).toBe(false);
-    expect(isCrossFileHit('', '/proj/main.tex')).toBe(false);
-    expect(isCrossFileHit('/proj/main.tex', '/proj/main.tex')).toBe(false);
-  });
-});
-
-describe('relTo', () => {
-  it('strips the root, refusing paths outside it', () => {
-    expect(relTo('/proj', '/proj/ch/a.tex')).toBe('ch/a.tex');
-    expect(relTo('/proj', '/project2/a.tex')).toBeNull();
-    expect(relTo('/proj', '/proj')).toBeNull();
+  it('treats null or the open file as same-file', () => {
+    expect(isCrossFileHit(null, main)).toBe(false);
+    expect(isCrossFileHit(main, main)).toBe(false);
   });
 });
 
 describe('synctex IPC', () => {
   it('forward speaks root id and relative paths', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'syncForward', result: { page: 4 } });
-    expect(await forward_sync('r1', 'main.tex', 'ch/a.tex', 12)).toEqual({
+    expect(await forward_sync(main, fileIn('r1', 'ch/a.tex'), 12)).toEqual({
       ok: true,
       page: 4,
       error: null,
@@ -76,14 +68,14 @@ describe('synctex IPC', () => {
       op: 'syncInverse',
       result: { rel: 'ch/a.tex', line: 7 },
     });
-    expect(await inverse_sync('r1', 'main.tex', 2, 10, 20)).toEqual({
+    expect(await inverse_sync(main, 2, 10, 20)).toEqual({
       ok: true,
       rel: 'ch/a.tex',
       line: 7,
       error: null,
     });
     vi.mocked(invoke).mockRejectedValueOnce('no compiled output for main.tex');
-    expect(await inverse_sync('r1', 'main.tex', 1)).toMatchObject({
+    expect(await inverse_sync(main, 1)).toMatchObject({
       ok: false,
       error: 'no compiled output for main.tex',
     });

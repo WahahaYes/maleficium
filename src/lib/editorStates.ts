@@ -2,18 +2,19 @@
 // its undo history and its caret.
 
 import { EditorState, StateEffect, type Extension } from '@codemirror/state';
+import type { ProjectFile } from './projectFile';
 import { workspace, type Workspace } from './workspace';
 
 /** The kept states of the files open in `files`; closing a file drops its state. */
 export function createEditorStates(files: Pick<Workspace, 'get' | 'subscribe'>) {
-  const kept = new Map<string, { value: string; state: EditorState }>();
-  const isOpen = (path: string) => files.get().buffers.has(path);
+  const kept = new Map<ProjectFile, { value: string; state: EditorState }>();
+  const isOpen = (path: ProjectFile) => files.get().buffers.has(path);
   files.subscribe(() => {
     for (const path of kept.keys()) if (!isOpen(path)) kept.delete(path);
   });
   return {
     /** Keep the state of a file that stops showing; `value` is its text. */
-    keep: (path: string, value: string, state: EditorState) => {
+    keep: (path: ProjectFile, value: string, state: EditorState) => {
       if (isOpen(path)) kept.set(path, { value, state });
     },
     /**
@@ -22,7 +23,7 @@ export function createEditorStates(files: Pick<Workspace, 'get' | 'subscribe'>) 
      * `effects`.
      */
     show: (
-      path: string,
+      path: ProjectFile,
       value: string,
       extensions: Extension,
       effects: StateEffect<unknown>[] = [],

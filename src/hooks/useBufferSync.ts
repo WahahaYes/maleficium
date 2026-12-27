@@ -1,6 +1,6 @@
 // useBufferSync.ts — keep the project index in line with unsaved buffers.
 //
-// Each dirty buffer inside the project is laid over its file in the index
+// Each dirty buffer of the project is laid over its file in the index
 // (debounced while typing); a buffer that is saved, reverted or closed lifts
 // its overlay. A new project starts from none: opening it drops this window's.
 // The returned function does it at once and resolves when the index has them,
@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { errorText } from '../lib/errorText';
 import { overlayDelta } from '../lib/project-index';
+import { partsOf, type ProjectFile } from '../lib/projectFile';
 import type { BufferState } from '../lib/buffers';
 import { request } from '../lib/service.tauri';
 import { workspace } from '../lib/workspace';
@@ -17,8 +18,7 @@ const OVERLAY_DEBOUNCE_MS = 300;
 
 export function useBufferSync(
   projectId: string | null,
-  buffers: ReadonlyMap<string, BufferState>,
-  relInProject: (abs: string) => string | null,
+  buffers: ReadonlyMap<ProjectFile, BufferState>,
 ) {
   const sent = useRef(new Map<string, string>());
   useEffect(() => {
@@ -35,8 +35,8 @@ export function useBufferSync(
       if (afresh) sent.current = new Map();
       const dirty = new Map<string, string>();
       for (const [path, b] of workspace.get().buffers) {
-        const rel = relInProject(path);
-        if (rel && b.dirty) dirty.set(rel, b.value);
+        const { rootId, rel } = partsOf(path);
+        if (rootId === projectId && b.dirty) dirty.set(rel, b.value);
       }
       const delta = overlayDelta(sent.current, dirty);
       for (const [rel, text] of delta) {
@@ -51,7 +51,7 @@ export function useBufferSync(
       pending.current = pending.current.then(() => Promise.all(delta.map(send)));
       await pending.current;
     },
-    [projectId, relInProject],
+    [projectId],
   );
 
   useEffect(() => {

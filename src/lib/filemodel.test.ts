@@ -10,6 +10,10 @@ import {
   reloadBuffer,
   type BufferState,
 } from './buffers';
+import { fileIn, type ProjectFile } from './projectFile';
+
+/** The file `rel` of the project p1. */
+const p = (rel: string) => fileIn('p1', rel);
 
 describe('the filtered tree', () => {
   it('a filter finds a name in any folder and keeps the folders around it, which come first', () => {
@@ -20,29 +24,29 @@ describe('the filtered tree', () => {
       'main.tex',
       're\u0301sume\u0301.tex',
     ];
-    expect(treeOf('C:\\p', matchNames(files, ' intro'))).toEqual([
+    expect(treeOf(p(''), matchNames(files, ' intro'))).toEqual([
       {
         name: 'a',
-        path: 'C:\\p\\a',
+        path: p('a'),
         type: 'dir',
         children: [
           {
             name: 'deep',
-            path: 'C:\\p\\a\\deep',
+            path: p('a/deep'),
             type: 'dir',
-            children: [{ name: 'Intro.tex', path: 'C:\\p\\a\\deep\\Intro.tex', type: 'file' }],
+            children: [{ name: 'Intro.tex', path: p('a/deep/Intro.tex'), type: 'file' }],
           },
         ],
       },
       {
         name: 'b',
-        path: 'C:\\p\\b',
+        path: p('b'),
         type: 'dir',
-        children: [{ name: 'intro.tex', path: 'C:\\p\\b\\intro.tex', type: 'file' }],
+        children: [{ name: 'intro.tex', path: p('b/intro.tex'), type: 'file' }],
       },
     ]);
     expect(matchNames(files, 'r\u00e9s')).toEqual(['re\u0301sume\u0301.tex']);
-    const names = treeOf('/p', ['b.tex', 'A.tex', 'z/c.tex', 'Y/d.tex']).map((e) => e.name);
+    const names = treeOf(p(''), ['b.tex', 'A.tex', 'z/c.tex', 'Y/d.tex']).map((e) => e.name);
     expect(names).toEqual(['Y', 'z', 'A.tex', 'b.tex']);
   });
 });
@@ -52,23 +56,25 @@ describe('buffers dirty tracking', () => {
     // The editor re-emits its text when the doc is set externally (file
     // switch, reload). That echo must not dirty the buffer, or autosave
     // rewrites a file the user never touched.
-    const m = new Map([['/a.tex', { value: 'loaded', dirty: false, disk: 'loaded', version: 0 }]]);
-    const echoed = updateBuffer(m, '/a.tex', 'loaded');
-    expect(echoed.get('/a.tex')?.dirty).toBe(false);
-    expect(echoed.get('/a.tex')?.version).toBe(0);
+    const m = new Map([
+      [p('a.tex'), { value: 'loaded', dirty: false, disk: 'loaded', version: 0 }],
+    ]);
+    const echoed = updateBuffer(m, p('a.tex'), 'loaded');
+    expect(echoed.get(p('a.tex'))?.dirty).toBe(false);
+    expect(echoed.get(p('a.tex'))?.version).toBe(0);
     expect(echoed).toBe(m);
     // A real change still dirties.
-    const edited = updateBuffer(m, '/a.tex', 'loaded!');
-    expect(edited.get('/a.tex')?.dirty).toBe(true);
-    expect(edited.get('/a.tex')?.version).toBe(1);
+    const edited = updateBuffer(m, p('a.tex'), 'loaded!');
+    expect(edited.get(p('a.tex'))?.dirty).toBe(true);
+    expect(edited.get(p('a.tex'))?.version).toBe(1);
     expect(edited).not.toBe(m);
   });
   it('dirty survives unrelated updates until saved', () => {
-    const edited = updateBuffer(reloadBuffer(new Map(), '/a.tex', 'a'), '/a.tex', 'a2');
-    edited.set('/b.tex', { value: 'b', dirty: false, disk: 'b', version: 0 });
-    expect(edited.get('/a.tex')?.dirty).toBe(true);
-    const saved = markSaved(edited, '/a.tex', 'a2');
-    expect(saved.get('/a.tex')?.dirty).toBe(false);
+    const edited = updateBuffer(reloadBuffer(new Map(), p('a.tex'), 'a'), p('a.tex'), 'a2');
+    edited.set(p('b.tex'), { value: 'b', dirty: false, disk: 'b', version: 0 });
+    expect(edited.get(p('a.tex'))?.dirty).toBe(true);
+    const saved = markSaved(edited, p('a.tex'), 'a2');
+    expect(saved.get(p('a.tex'))?.dirty).toBe(false);
   });
   it('a save changes disk only when the text differs from it', () => {
     const buf = { value: 'a', dirty: true, disk: 'a', version: 2 };
@@ -81,14 +87,14 @@ describe('buffers dirty tracking', () => {
 
 describe('buffer cap', () => {
   it('eviction drops oldest clean first, never dirty', () => {
-    const m = new Map<string, BufferState>();
+    const m = new Map<ProjectFile, BufferState>();
     for (let i = 0; i < 11; i++) {
-      m.set(`/f${i}.tex`, { dirty: i === 10, value: `v${i}`, disk: `v${i}`, version: 0 });
+      m.set(p(`f${i}.tex`), { dirty: i === 10, value: `v${i}`, disk: `v${i}`, version: 0 });
     }
-    const kept = enforceBufferCap(m, '/f10.tex');
+    const kept = enforceBufferCap(m, p('f10.tex'));
     expect(kept.size).toBe(10);
-    expect(kept.get('/f10.tex')?.dirty).toBe(true);
-    expect(kept.has('/f0.tex')).toBe(false);
+    expect(kept.get(p('f10.tex'))?.dirty).toBe(true);
+    expect(kept.has(p('f0.tex'))).toBe(false);
   });
 });
 
@@ -96,21 +102,21 @@ describe('buffer file-op transforms', () => {
   const b = { value: 'x', dirty: true, disk: '', version: 2 };
 
   it('renameBuffer re-keys and keeps the state object', () => {
-    const next = renameBuffer(new Map([['/a', b]]), '/a', '/b');
-    expect(next.get('/b')).toBe(b);
-    expect(next.has('/a')).toBe(false);
+    const next = renameBuffer(new Map([[p('a'), b]]), p('a'), p('b'));
+    expect(next.get(p('b'))).toBe(b);
+    expect(next.has(p('a'))).toBe(false);
   });
 
   it('renameBuffer and dropBuffer return the same map when nothing matches', () => {
-    const m = new Map([['/a', b]]);
-    expect(renameBuffer(m, '/z', '/y')).toBe(m);
-    expect(dropBuffer(m, '/z')).toBe(m);
-    expect(dropBuffer(m, '/a').has('/a')).toBe(false);
+    const m = new Map([[p('a'), b]]);
+    expect(renameBuffer(m, p('z'), p('y'))).toBe(m);
+    expect(dropBuffer(m, p('z'))).toBe(m);
+    expect(dropBuffer(m, p('a')).has(p('a'))).toBe(false);
   });
 
   it('reloadBuffer replaces with clean content and bumps the version', () => {
-    const next = reloadBuffer(new Map([['/a', b]]), '/a', 'disk');
-    expect(next.get('/a')).toEqual({ value: 'disk', dirty: false, disk: 'disk', version: 3 });
-    expect(reloadBuffer(new Map(), '/n', 'd').get('/n')?.version).toBe(1);
+    const next = reloadBuffer(new Map([[p('a'), b]]), p('a'), 'disk');
+    expect(next.get(p('a'))).toEqual({ value: 'disk', dirty: false, disk: 'disk', version: 3 });
+    expect(reloadBuffer(new Map(), p('n'), 'd').get(p('n'))?.version).toBe(1);
   });
 });

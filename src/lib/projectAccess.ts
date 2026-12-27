@@ -1,4 +1,3 @@
-import { bindProjectRoot } from './fs-provider';
 import type { MainResolution, Watch } from './generated/api';
 import { request } from './service.tauri';
 
@@ -6,8 +5,7 @@ import { request } from './service.tauri';
  * Open a project.
  *
  * Asks the backend to validate `root` (absolute, resolvable, a directory)
- * and register it as a session root, then binds it for the desktop file
- * seam so project paths resolve to the service.
+ * and register it as a session root.
  * Every open is matched by one `closeProjectRoot`.
  *
  * Failure contract: `{ok:false}` with a message, never a throw.
@@ -24,7 +22,6 @@ export type OpenResult = {
 export async function openProjectRoot(root: string): Promise<OpenResult> {
   try {
     const p = await request('projectOpen', { path: root });
-    bindProjectRoot(p.rootId, p.path);
     return { ok: true, ...p, error: null };
   } catch (e) {
     return { ok: false, path: null, rootId: null, main: null, watch: null, error: String(e) };

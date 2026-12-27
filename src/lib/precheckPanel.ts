@@ -5,12 +5,12 @@
 // The status-bar chip opens it regardless.
 
 import type { Finding } from './generated/structure';
+import type { ProjectFile } from './projectFile';
 
-/** A compile's pre-compile findings; `path`s are relative to `rootPath`. */
+/** A compile's pre-compile findings; `path`s are in the project of `target`. */
 export interface PrecheckFindings {
   /** The main file it compiles. */
-  target: string;
-  rootPath: string;
+  target: ProjectFile;
   findings: Finding[];
 }
 

@@ -13,13 +13,13 @@ import {
   gestures,
   shortcutRows,
 } from './keymap';
+import { fileIn } from './projectFile';
 import { pruneRecentProjects } from './recentProjects';
 import { workspace } from './workspace';
 
 const ctx: MenuContext = {
   hasProject: true,
   hasDocument: true,
-  isProjectFile: true,
   dirty: false,
   compiling: false,
   autoCompile: true,
@@ -34,7 +34,6 @@ const ctx: MenuContext = {
   outlinePicks: [],
   undoDelete: null,
   canUndoReplace: false,
-  historyAvailable: true,
   reloadPending: true,
   theme: 'dark',
   density: 'comfortable',
@@ -123,11 +122,11 @@ describe('command table', () => {
       ['file.recent', ({ g }) => g.project.openRoot, ['/b/thesis'], 'thesis'],
       ['file.recent-clear', ({ g }) => g.project.setRecentProjects, [[]]],
       ['file.quick-open', ({ g }) => g.dialogs.palette, ['']],
-      ['file.new-file', ({ g }) => g.files.handleCreate, ['/p', 'untitled.tex']],
+      ['file.new-file', ({ g }) => g.files.handleCreate, [fileIn('p', ''), 'untitled.tex']],
       ['file.new-from-template', ({ g }) => g.dialogs.template, [true]],
       ['file.save', ({ g }) => g.files.save, []],
-      ['file.close-file', ({ g }) => g.files.closeBuffer, ['/p/a.tex']],
-      ['file.set-main', ({ g }) => g.files.setMain, ['/p/a.tex']],
+      ['file.close-file', ({ g }) => g.files.closeBuffer, [fileIn('p', 'a.tex')]],
+      ['file.set-main', ({ g }) => g.files.setMain, [fileIn('p', 'a.tex')]],
       ['file.reload', ({ g }) => g.files.resolveExternal, ['reload']],
       ['file.keep-mine', ({ g }) => g.files.resolveExternal, ['keep']],
       ['file.export-pdf', ({ g }) => g.exporter.exportPdfAs, []],
@@ -143,7 +142,7 @@ describe('command table', () => {
       ['search.undo-replace', ({ g }) => g.project.undoReplace, []],
       ['history.show', ({ g }) => g.files.openHistory, []],
       ['edit.rename', ({ g }) => g.dialogs.show, ['rename']],
-      ['edit.delete', ({ g }) => g.files.handleDelete, ['/p/a.tex']],
+      ['edit.delete', ({ g }) => g.files.handleDelete, [fileIn('p', 'a.tex')]],
       ['selection.select-all', ({ viewport }) => viewport.selectAll, []],
       ['selection.expand', ({ viewport }) => viewport.expandSelection, []],
       ['selection.shrink', ({ viewport }) => viewport.shrinkSelection, []],
@@ -169,7 +168,7 @@ describe('command table', () => {
       ['view.density-compact', ({ g }) => g.appearance.setDensity, ['compact']],
       ['appearance.settings', ({ g }) => g.dialogs.show, ['settings']],
       ['tools.compile', ({ g }) => g.compile.compile, []],
-      ['tools.compile-file', ({ g }) => g.compile.handleCompileFile, ['/p/a.tex']],
+      ['tools.compile-file', ({ g }) => g.compile.handleCompileFile, [fileIn('p', 'a.tex')]],
       ['tools.cancel', ({ g }) => g.compile.cancel, []],
       ['tools.auto-compile', ({ g }) => g.compile.setAutoCompile, [false]],
       ['tools.precheck-warnings', ({ g }) => g.compile.openPrecheck, []],
@@ -197,15 +196,15 @@ describe('command table', () => {
   });
 
   it('blocks New File without a project', () => {
-    const { g } = run('file.new-file', fakeGroups({ root: null, inProject: false }));
+    const { g } = run('file.new-file', fakeGroups({ root: null }));
     expect(g.files.handleCreate).not.toHaveBeenCalled();
     expect(workspace.get().status).toBe('New File needs an open project');
   });
 
-  it('blocks Rename outside the project', () => {
-    const { g } = run('edit.rename', fakeGroups({ root: null, inProject: false }));
+  it('blocks Rename without a file', () => {
+    const { g } = run('edit.rename', fakeGroups({ path: null }));
     expect(g.dialogs.show).not.toHaveBeenCalled();
-    expect(workspace.get().status).toBe('Rename needs a project file (open one first)');
+    expect(workspace.get().status).toBe('Rename needs an open file');
   });
 
   it('Selection commands no-op before the editor mounts', () => {

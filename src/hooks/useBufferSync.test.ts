@@ -7,7 +7,8 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 import { invoke } from '@tauri-apps/api/core';
 import { useBufferSync } from './useBufferSync';
 import type { BufferSyncParams } from '../lib/generated/api';
-import { relInProject, workspace } from '../lib/workspace';
+import { fileIn } from '../lib/projectFile';
+import { workspace } from '../lib/workspace';
 
 it('gives the index the unsaved text of the open project before it resolves', async () => {
   const laid = new Map<string, string | null>();
@@ -19,26 +20,27 @@ it('gives the index the unsaved text of the open project before it resolves', as
     return { op: 'bufferSync', result: null };
   });
   workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
-  workspace.openBuffer('/p/main.tex', 'old');
+  const main = fileIn('p1', 'main.tex');
+  workspace.openBuffer(main, 'old');
   let sync: ReturnType<typeof useBufferSync> = async () => {};
   const Host = () => {
-    sync = useBufferSync('p1', workspace.get().buffers, (p) => relInProject(workspace.get(), p));
+    sync = useBufferSync('p1', workspace.get().buffers);
     return null;
   };
   renderToString(createElement(Host));
 
   await sync();
   expect(laid.size).toBe(0);
-  workspace.setText('/p/main.tex', 'older');
+  workspace.setText(main, 'older');
   void sync();
-  workspace.setText('/p/main.tex', 'new');
+  workspace.setText(main, 'new');
   await sync();
   expect(laid.get('main.tex')).toBe('new');
-  workspace.reload('/p/main.tex', 'saved');
+  workspace.reload(main, 'saved');
   await sync();
   expect(laid.get('main.tex')).toBeNull();
 
-  workspace.setText('/p/main.tex', 'late');
+  workspace.setText(main, 'late');
   await sync();
   laid.clear();
   await sync();
@@ -46,10 +48,10 @@ it('gives the index the unsaved text of the open project before it resolves', as
   await sync(true);
   expect(laid.get('main.tex')).toBe('late');
   // A switch waits for the text on its way, and no more goes to the old project.
-  workspace.setText('/p/main.tex', 'older');
+  workspace.setText(main, 'older');
   void sync();
   workspace.setProject({ root: '/q', rootId: 'q1', watched: true });
-  workspace.setText('/p/main.tex', 'after');
+  workspace.setText(main, 'after');
   await sync();
   expect(laid.get('main.tex')).toBe('older');
 });

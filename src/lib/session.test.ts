@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import type { JobInfo, JobState, OutputStamp, SessionEvent } from './generated/api';
 import { decideExternal } from './externalChange';
 import { previewOf } from './preview-bus';
+import { fileIn } from './projectFile';
 import { LINES_KEPT, reduceSession, type SessionState } from './session';
 
 const rootId = 'r1';
@@ -158,10 +159,10 @@ it.each<[string, SessionEvent, 'stays' | 'reloads' | 'empties']>([
   ['a pdf of another main file', output('other.tex', second), 'stays'],
   ['a pdf of another project', output('main.tex', second, 'r2'), 'stays'],
 ])('the preview hears of %s', (_, event, then) => {
-  const source = { rootId, rootPath: '/p', mainRel: 'main.tex' };
+  const source = fileIn(rootId, 'main.tex');
   const before = after(output('main.tex', first));
   const shown = previewOf(before.get(rootId)?.outputs, source);
-  expect(shown).toMatchObject({ source, pdfUrl: '/out/main.pdf' });
+  expect(shown).toMatchObject({ source });
   const now = previewOf(reduceSession(before, event, 9).get(rootId)?.outputs, source);
   if (then === 'reloads') expect(now!.stamp).not.toBe(shown!.stamp);
   else expect(now).toEqual(then === 'stays' ? shown : null);

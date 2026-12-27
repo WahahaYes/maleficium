@@ -28,33 +28,38 @@ import DescriptionIcon from '@mui/icons-material/Description';
 import FolderIcon from '@mui/icons-material/Folder';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import { matchNames, TreeEntry, treeOf } from '../lib/files';
+import type { ProjectFile } from '../lib/projectFile';
 import { FieldDialog } from './SimpleDialogs';
 
 export interface FileTreeProps {
   tree: TreeEntry[];
-  selected: string | null;
-  onSelect: (path: string) => void;
-  onDoubleClick?: (path: string) => void;
-  onDelete?: (path: string) => void;
-  onSetMain?: (path: string) => void;
-  onCompileFile?: (path: string) => void;
-  onCreate?: (dirPath: string, name: string) => void;
-  onRename?: (path: string, newName: string) => void;
-  onExpandDir?: (dirPath: string, asked: boolean) => Promise<TreeEntry[]>;
+  selected: ProjectFile | null;
+  onSelect: (path: ProjectFile) => void;
+  onDoubleClick?: (path: ProjectFile) => void;
+  onDelete?: (path: ProjectFile) => void;
+  onSetMain?: (path: ProjectFile) => void;
+  onCompileFile?: (path: ProjectFile) => void;
+  onCreate?: (dirPath: ProjectFile, name: string) => void;
+  onRename?: (path: ProjectFile, newName: string) => void;
+  onExpandDir?: (dirPath: ProjectFile, asked: boolean) => Promise<TreeEntry[]>;
   /** The files the project index knows, root-relative, for the filter. */
   listFiles: () => Promise<string[]>;
   /** The paths of the open folders. */
-  openDirs: ReadonlySet<string>;
-  onOpenDirs: (paths: ReadonlySet<string>) => void;
-  /** Project root dir (enables root-level New when tree is empty/filtered). */
-  rootDir?: string | null;
-  mainFile?: string | null;
+  openDirs: ReadonlySet<ProjectFile>;
+  onOpenDirs: (paths: ReadonlySet<ProjectFile>) => void;
+  /** The project's own folder (enables root-level New when tree is empty/filtered). */
+  rootDir?: ProjectFile | null;
+  mainFile?: ProjectFile | null;
 }
 
 const ROW_PAGE = 200;
 
 /** `paths` with `path` in it, or without it. */
-function toggled(paths: ReadonlySet<string>, path: string, on: boolean): ReadonlySet<string> {
+function toggled(
+  paths: ReadonlySet<ProjectFile>,
+  path: ProjectFile,
+  on: boolean,
+): ReadonlySet<ProjectFile> {
   const next = new Set(paths);
   if (on) next.add(path);
   else next.delete(path);
@@ -79,18 +84,18 @@ function FileNode({
 }: {
   node: TreeEntry;
   depth: number;
-  selected: string | null;
-  onSelect: (path: string) => void;
-  onDoubleClick?: (path: string) => void;
-  onDelete?: (path: string) => void;
-  onSetMain?: (path: string) => void;
-  onCompileFile?: (path: string) => void;
-  onCreate?: (dirPath: string, name: string) => void;
-  onRename?: (path: string, newName: string) => void;
-  onExpandDir?: (dirPath: string, asked: boolean) => Promise<TreeEntry[]>;
+  selected: ProjectFile | null;
+  onSelect: (path: ProjectFile) => void;
+  onDoubleClick?: (path: ProjectFile) => void;
+  onDelete?: (path: ProjectFile) => void;
+  onSetMain?: (path: ProjectFile) => void;
+  onCompileFile?: (path: ProjectFile) => void;
+  onCreate?: (dirPath: ProjectFile, name: string) => void;
+  onRename?: (path: ProjectFile, newName: string) => void;
+  onExpandDir?: (dirPath: ProjectFile, asked: boolean) => Promise<TreeEntry[]>;
   isOpen: (dir: TreeEntry) => boolean;
   setOpen: (dir: TreeEntry, open: boolean) => void;
-  mainFile?: string | null;
+  mainFile?: ProjectFile | null;
 }) {
   const open = isOpen(node);
   const [listed, setListed] = useState<TreeEntry[] | null>(null);
@@ -349,7 +354,7 @@ export default function FileTree({
   );
 
   // A filtered tree opens every folder; those closed in it are closed there alone.
-  const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
+  const [shut, setShut] = useState<ReadonlySet<ProjectFile>>(new Set());
   const isOpen = (dir: TreeEntry) => (dir.children ? !shut.has(dir.path) : openDirs.has(dir.path));
   const setOpen = (dir: TreeEntry, open: boolean) => {
     if (dir.children) setShut(toggled(shut, dir.path, !open));
@@ -358,7 +363,7 @@ export default function FileTree({
 
   // The files the arrow keys go through: those of the project folder itself,
   // or all that a filtered tree shows.
-  const filePaths = (entries: TreeEntry[]): string[] =>
+  const filePaths = (entries: TreeEntry[]): ProjectFile[] =>
     entries.flatMap((n) => {
       if (n.type === 'file') return [n.path];
       return n.children && isOpen(n) ? filePaths(n.children) : [];

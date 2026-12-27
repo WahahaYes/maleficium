@@ -5,7 +5,6 @@ import { buildMenus, type MenuContext } from './commands';
 const baseCtx: MenuContext = {
   hasProject: true,
   hasDocument: true,
-  isProjectFile: true,
   dirty: false,
   compiling: false,
   autoCompile: true,
@@ -20,7 +19,6 @@ const baseCtx: MenuContext = {
   outlinePicks: [3],
   undoDelete: 'ch/a.tex',
   canUndoReplace: false,
-  historyAvailable: true,
   reloadPending: false,
   theme: 'dark',
   density: 'comfortable',
@@ -159,7 +157,7 @@ describe('command registry', () => {
     expect(hist.label).toBe('File History…');
   });
 
-  it('history row is gated on availability and carries its chord', () => {
+  it('history row is gated on an open file and carries its chord', () => {
     const find = (ctx: MenuContext) =>
       menus(ctx)
         .flatMap((s) => s.commands)
@@ -167,7 +165,7 @@ describe('command registry', () => {
     expect(find(baseCtx).enabled).toBe(true);
     expect(typeof find(baseCtx).run).toBe('function');
     // Nothing to list without a project file or a reachable store.
-    expect(find({ ...baseCtx, historyAvailable: false }).enabled).toBe(false);
+    expect(find({ ...baseCtx, hasDocument: false }).enabled).toBe(false);
     expect(find(baseCtx).accelerator).toBe('Ctrl+H');
   });
   it('recent projects submenu lists recents, disabled when empty', () => {

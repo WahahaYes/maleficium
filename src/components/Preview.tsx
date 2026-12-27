@@ -31,15 +31,15 @@ import { clampPage } from '../lib/previewNav';
 import { usePdfDocument } from '../hooks/usePdfDocument';
 import type { DocLike, TextLayerCtor } from '../hooks/usePdfDocument';
 import { useBitmapWindow } from '../hooks/useBitmapWindow';
-import { onZoomRequest, type PreviewSource } from '../lib/preview-bus';
+import { onZoomRequest } from '../lib/preview-bus';
+import type { ProjectFile } from '../lib/projectFile';
 import { useSyncLock } from '../hooks/useSyncLock';
 
 export interface PreviewProps {
-  pdfUrl: string | null;
-  /** The compiled main file whose pdf this is; null when `pdfUrl` is a file of the project. */
-  source: PreviewSource | null;
-  /** Which writing of the pdf it is: another one opens it again. */
-  stamp: string;
+  /** The main file whose pdf this is, or a pdf of the project itself; null shows none. */
+  source: ProjectFile | null;
+  /** Which writing of a main file's pdf it is: another one opens it again. Null for a pdf of the project. */
+  stamp: string | null;
   pageNumber?: number;
   onPage?: (p: number) => void;
   onSync?: () => void;
@@ -54,7 +54,6 @@ export interface PreviewProps {
 const UNPROBED: Size = { width: 595, height: 842 };
 
 export default function Preview({
-  pdfUrl,
   source,
   stamp,
   pageNumber = 1,
@@ -85,7 +84,7 @@ export default function Preview({
   // copy, read back synchronously while it runs; bumpDims publishes it here.
   const [dims, setDims] = useState<ReadonlyMap<number, { w: number; h: number }>>(() => new Map());
   const page = clampPage(pageNumber, numPages);
-  // Open pdf.js document ONCE per pdfUrl+stamp: renders serve from the
+  // Open pdf.js document ONCE per source+stamp: renders serve from the
   // cached handle instead of re-opening the whole document per page.
   const docRef = useRef<{ key: string; pdf: DocLike } | null>(null);
   const visibleRef = useRef(1);
@@ -115,7 +114,7 @@ export default function Preview({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [pdfUrl]);
+  }, [source]);
   const pageSize = (n: number): Size => {
     const d = dims.get(n);
     return d ? { width: d.w, height: d.h } : UNPROBED;
@@ -165,7 +164,6 @@ export default function Preview({
   });
 
   const { error } = usePdfDocument({
-    pdfUrl,
     source,
     stamp,
     scrollRef,
@@ -268,7 +266,7 @@ export default function Preview({
   const allPages: number[] = [];
   for (let n = 1; n <= numPages; n++) allPages.push(n);
 
-  if (!pdfUrl)
+  if (!source)
     return (
       <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Typography variant="body1" color="text.secondary" align="center">

@@ -6,6 +6,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { openArticle } from '../lib/article.tauri';
 import type { ArticleAnchor } from '../lib/generated/api';
+import { mainOf, type ProjectFile } from '../lib/projectFile';
 import { needsTexFiles } from '../lib/texFiles';
 import { workspace } from '../lib/workspace';
 
@@ -32,7 +33,8 @@ export function useArticle(projectId: string | null) {
   const latest = useRef(0);
   /** The end of each project's last build: two at once would share their files. */
   const builds = useRef(new Map<string, Promise<void>>());
-  const load = useCallback(async (rootId: string, mainRel: string, atStamp: string | null) => {
+  const load = useCallback(async (main: ProjectFile, atStamp: string | null) => {
+    const { rootId } = mainOf(main);
     setStamp(atStamp);
     setLoading(true);
     setError(null);
@@ -47,7 +49,7 @@ export function useArticle(projectId: string | null) {
       }
       await builds.current.get(rootId);
       if (left()) return;
-      const build = openArticle({ rootId, mainRel });
+      const build = openArticle(mainOf(main));
       const ended = () => {};
       builds.current.set(rootId, build.then(ended, ended));
       const view = await build;
