@@ -12,13 +12,14 @@ use crate::window::Main;
 /// Run one operation.
 #[tauri::command(async)]
 pub async fn call(main: State<'_, Main>, req: Request) -> Result<Response, String> {
-    main.client()?.call(req)
+    main.run(|client| client.call(req)).await
 }
 
 /// Run one raw-bytes operation: its bytes come back raw, not as JSON.
 #[tauri::command(async)]
 pub async fn blob(main: State<'_, Main>, req: BlobRequest) -> Result<tauri::ipc::Response, String> {
-    main.client()?.blob(req).map(tauri::ipc::Response::new)
+    let bytes = main.run(|client| client.blob(req)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// Send every later session event down `channel`, until it closes or the
