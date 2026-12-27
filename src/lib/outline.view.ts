@@ -1,5 +1,5 @@
 // outline.view.ts — view-side narrowing of outline rows (search + kind
-// segments). Pure; parsing lives behind the structure seam.
+// segments). Pure; the service parses.
 
 import type { OutlineEntry } from './generated/structure';
 

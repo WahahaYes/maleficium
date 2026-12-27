@@ -1,9 +1,10 @@
 import { useCallback, useState, type RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
 import { hoverText } from '../lib/definition.view';
-import type { Hit } from '../lib/generated/index';
+import type { Hit, ProjectMacro } from '../lib/generated/index';
 import { joinPath } from '../lib/paths';
-import { projectIndex, type EditorPlace, type ProjectMacro } from '../lib/project-index';
+import type { EditorPlace } from '../lib/project-index';
+import { request } from '../lib/service.tauri';
 import { relInProject, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -55,7 +56,7 @@ export function useNavigation({
       const active = workspace.get().active?.path;
       const rel = active ? relInProject(workspace.get(), active) : null;
       if (!projectId || rel === null) return null;
-      return projectIndex().definitionAt(projectId, rel, place, mainRel);
+      return request('definitionAt', { rootId: projectId, rel, ...place, mainRel });
     },
     [projectId, mainRel],
   );
@@ -87,7 +88,7 @@ export function useNavigation({
         () => null,
       ),
     go: (place) => void goToDefinitionAt(place),
-    macros: () => (projectId ? projectIndex().macros(projectId) : Promise.resolve([])),
+    macros: () => (projectId ? request('macros', { rootId: projectId }) : Promise.resolve([])),
   };
   /** F12 / the menu: go to the definition under the caret. */
   const goToDefinition = () => {
@@ -97,11 +98,13 @@ export function useNavigation({
 
   const findFiles = useCallback(
     (query: string) =>
-      projectId ? projectIndex().findFiles(projectId, query) : Promise.resolve([]),
+      projectId
+        ? request('searchFiles', { rootId: projectId, name: query, max: null })
+        : Promise.resolve([]),
     [projectId],
   );
   const rankNames = useCallback(
-    (query: string, items: string[]) => projectIndex().rank(query, items),
+    (query: string, items: string[]) => request('fuzzyRank', { query, items, max: null }),
     [],
   );
   const openFileRel = useCallback(

@@ -1,8 +1,8 @@
 // useTexFiles.ts — asks once to download the TeX files, and removes them.
 
 import { useEffect, useState } from 'react';
+import { confirm, refuse } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
-import { dialog } from '../lib/fs-provider';
 import type { TexInstall } from '../lib/generated/api';
 import { request } from '../lib/service.tauri';
 import { amount, texInstall } from '../lib/texFiles';
@@ -31,7 +31,7 @@ export function useTexFiles({
   async function remove() {
     try {
       const { folder, bytes } = await request('texRemovable', {});
-      const removes = await dialog().confirm({
+      const removes = await confirm({
         title: 'Remove TeX Files',
         message: `This deletes Maleficium's TeX files, ${amount(bytes)} in ${folder}. The next compile has to download them again.`,
         okLabel: 'Remove',
@@ -48,7 +48,7 @@ export function useTexFiles({
     } catch (e) {
       workspace.setStatus('the TeX files were not removed');
       // A running compile's progress would take the status line at once.
-      await dialog().refuse({ title: 'TeX Files Not Removed', message: errorText(e, 500) });
+      await refuse({ title: 'TeX Files Not Removed', message: errorText(e, 500) });
     }
   }
 

@@ -22,9 +22,8 @@ import { message } from '@tauri-apps/plugin-dialog';
 import { saveAll, useBufferManager } from './useBufferManager';
 import { useFileOps } from './useFileOps';
 import { useProjectReplace } from './useProjectReplace';
-import { bindProjectRoot, setProviders, type DialogProvider } from '../lib/fs-provider';
+import { bindProjectRoot, setProviders } from '../lib/fs-provider';
 import { desktopFs } from '../lib/fs-provider.tauri';
-import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
 import { quit, restart, SAVES_MS, saveBeforeClose } from '../lib/quit.tauri';
 import { saveOpen } from '../lib/saveOpen';
 import { workspace, type WorkspaceState } from '../lib/workspace';
@@ -243,7 +242,7 @@ it('closing the window, quitting and restarting save every file and close none, 
 
 it('quitting waits for a running replace, rename and delete', async () => {
   saveBeforeClose(saveAll);
-  setProviders({ fs: desktopFs, dialog: {} as DialogProvider });
+  setProviders({ fs: desktopFs });
   workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
   for (const path of left()) workspace.drop(path);
   /** Runs `change`, quits while the service has not answered it, then has it answer. */
@@ -273,12 +272,6 @@ it('quitting waits for a running replace, rename and delete', async () => {
   };
 
   let replace: ReturnType<typeof useProjectReplace>['runApply'];
-  setProjectIndex({
-    replaceApply: (rootId, token, keepOpen) =>
-      invoke('call', { req: { op: 'replaceApply', params: { rootId, token, keepOpen } } }).then(
-        (r) => (r as { result: unknown }).result,
-      ),
-  } as ProjectIndexProvider);
   const checked = vi.fn(async () => {});
   const Host = () => {
     const deps = { mainFile: null, syncOverlays: async () => {}, checkExternal: checked };

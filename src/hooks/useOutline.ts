@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { OutlineEntry } from '../lib/generated/structure';
-import { structure } from '../lib/structure';
+import { request } from '../lib/service.tauri';
 import { relInProject, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -21,8 +21,7 @@ export function useOutline(tex: string, fileName: string | null) {
         setEntries([]);
         return;
       }
-      structure()
-        .outline(projectId, rel, tex)
+      request('outline', { rootId: projectId, rel, text: tex })
         .then(({ entries }) => {
           if (!stale) setEntries(entries);
         })

@@ -35,41 +35,16 @@ export interface FsProvider {
   stat(path: string): Promise<FileStat | null>;
 }
 
-export interface DialogFilter {
-  name: string;
-  extensions: string[];
-}
-
-export interface DialogProvider {
-  openDirectory(opts?: { title?: string; defaultPath?: string }): Promise<string | null>;
-  saveFile(opts?: {
-    title?: string;
-    defaultPath?: string;
-    filters?: DialogFilter[];
-  }): Promise<string | null>;
-  /** Ask with a button named `okLabel` and Cancel: whether the user chose the first. */
-  confirm(opts: { title: string; message: string; okLabel: string }): Promise<boolean>;
-  /** Say why something the user asked for was not done. */
-  refuse(opts: { title: string; message: string }): Promise<void>;
-}
-
 let fsImpl: FsProvider | null = null;
-let dialogImpl: DialogProvider | null = null;
 
-/** Register the platform implementations. Called once at boot. */
-export function setProviders(next: { fs: FsProvider; dialog: DialogProvider }) {
+/** Register the platform implementation. Called once at boot. */
+export function setProviders(next: { fs: FsProvider }) {
   fsImpl = next.fs;
-  dialogImpl = next.dialog;
 }
 
 export function fs(): FsProvider {
   if (!fsImpl) throw new Error('fs provider not configured');
   return fsImpl;
-}
-
-export function dialog(): DialogProvider {
-  if (!dialogImpl) throw new Error('dialog provider not configured');
-  return dialogImpl;
 }
 
 // Bound project roots: canonical root path → grant root id. Bound at grant

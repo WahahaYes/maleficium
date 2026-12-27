@@ -10,12 +10,7 @@ vi.mock('./useWorkspace', () => ({
 import { invoke } from '@tauri-apps/api/core';
 import { useExternalChanges } from './useExternalChanges';
 import { writesHeld } from '../lib/externalChange';
-import {
-  bindProjectRoot,
-  setProviders,
-  type DialogProvider,
-  type FsProvider,
-} from '../lib/fs-provider';
+import { bindProjectRoot, setProviders, type FsProvider } from '../lib/fs-provider';
 import { saveOpen } from '../lib/saveOpen';
 import { openPaths, workspace, type WorkspaceState } from '../lib/workspace';
 
@@ -26,7 +21,7 @@ it('reloads a changed file and says while the showing one is gone, not when it c
     readText: async (path) => disk.get(path) ?? Promise.reject(new Error('cannot read')),
     stat: async () => (there ? { size: 1, isDirectory: false } : null),
   };
-  setProviders({ fs: fs as FsProvider, dialog: {} as DialogProvider });
+  setProviders({ fs: fs as FsProvider });
   let check: ReturnType<typeof useExternalChanges>['checkExternal'] = async () => {};
   const Host = () => {
     check = useExternalChanges().checkExternal;

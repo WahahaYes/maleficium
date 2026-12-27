@@ -104,7 +104,7 @@ describe('pdf worker load failure', () => {
     const data = new Uint8Array([37]);
     const readBytes = vi.fn(async () => data);
     const { setProviders } = await import('./fs-provider');
-    setProviders({ fs: { readBytes } as never, dialog: {} as never });
+    setProviders({ fs: { readBytes } as never });
     mockGetDocument.mockReturnValue({ promise: Promise.resolve({ numPages: 1 }) });
     const doc = await pdfjs.openPdfSource('/p/fig.pdf', null);
     expect(doc.numPages).toBe(1);

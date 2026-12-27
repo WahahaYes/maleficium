@@ -30,7 +30,7 @@ import { useFileSelection } from './useFileSelection';
 import { useProjectTree } from './useProjectTree';
 import { useSynctex } from './useSynctex';
 import type { TreeEntry } from '../lib/files';
-import { setProviders, type DialogProvider } from '../lib/fs-provider';
+import { setProviders } from '../lib/fs-provider';
 import { desktopFs } from '../lib/fs-provider.tauri';
 import type { Request } from '../lib/generated/api';
 import { touchRecentProject } from '../lib/recentProjects';
@@ -57,7 +57,7 @@ beforeEach(() => {
     getItem: (key: string) => kept.get(key) ?? null,
     setItem: (key: string, value: string) => void kept.set(key, value),
   });
-  setProviders({ fs: desktopFs, dialog: {} as DialogProvider });
+  setProviders({ fs: desktopFs });
   for (const path of workspace.get().buffers.keys()) workspace.drop(path);
   workspace.setProject(null);
   vi.mocked(invoke).mockImplementation(async (command, args) => {

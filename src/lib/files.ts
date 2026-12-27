@@ -1,4 +1,4 @@
-import { dialog, fs, projectPath } from './fs-provider';
+import { fs, projectPath } from './fs-provider';
 import { baseName, dirName, joinPath, safeName } from './paths';
 import { TEXT_EXTENSIONS } from './generated/structure';
 import { errorText } from './errorText';
@@ -74,11 +74,6 @@ export async function loadPreviewBytes(path: string): Promise<Uint8Array> {
 
 /** Bytes above which the editor shows an honest placeholder instead of full text. */
 export const LARGE_FILE_BYTES = 500_000;
-
-export async function openProject(): Promise<string | null> {
-  const path = await dialog().openDirectory();
-  return path ?? null;
-}
 
 /** Create an empty file (parents must exist); returns the absolute path. */
 export async function createFile(dir: string, name: string): Promise<string> {

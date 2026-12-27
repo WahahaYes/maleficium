@@ -1,20 +1,23 @@
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+
+import { invoke } from '@tauri-apps/api/core';
 import { useBufferSync } from './useBufferSync';
-import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
+import type { BufferSyncParams } from '../lib/generated/api';
 import { relInProject, workspace } from '../lib/workspace';
 
 it('gives the index the unsaved text of the open project before it resolves', async () => {
   const laid = new Map<string, string | null>();
-  const index: Partial<ProjectIndexProvider> = {
-    bufferSync: async (_root, rel, text) => {
-      // The older text takes longer than the newer one.
-      await new Promise((done) => setTimeout(done, text === 'older' ? 20 : 1));
-      laid.set(rel, text);
-    },
-  };
-  setProjectIndex(index as ProjectIndexProvider);
+  vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+    const { rel, text } = (args as { req: { params: BufferSyncParams } }).req.params;
+    // The older text takes longer than the newer one.
+    await new Promise((done) => setTimeout(done, text === 'older' ? 20 : 1));
+    laid.set(rel, text);
+    return { op: 'bufferSync', result: null };
+  });
   workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
   workspace.openBuffer('/p/main.tex', 'old');
   let sync: ReturnType<typeof useBufferSync> = async () => {};

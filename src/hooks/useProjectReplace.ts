@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
 import { errorText } from '../lib/errorText';
 import { loadTex } from '../lib/files';
-import type { BufferEdit } from '../lib/generated/index';
+import type { BufferEdit, Query } from '../lib/generated/index';
 import { joinPath } from '../lib/paths';
-import { projectIndex, type Query } from '../lib/project-index';
 import { changeFiles, inTurn } from '../lib/saveOpen';
+import { request } from '../lib/service.tauri';
 import { relInProject as relInWorkspace, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -51,8 +51,8 @@ export function useProjectReplace({
     async (q: Query) => {
       if (!projectId) throw new Error('no project open');
       await syncOverlays();
-      const main = mainFile ? relInProject(mainFile) : null;
-      return projectIndex().search(projectId, q, main);
+      const mainRel = mainFile ? relInProject(mainFile) : null;
+      return request('searchText', { rootId: projectId, query: q, mainRel, max: 1000 });
     },
     [projectId, mainFile, syncOverlays],
   );
@@ -66,8 +66,8 @@ export function useProjectReplace({
     async (q: Query, replacement: string) => {
       if (!projectId) throw new Error('no project open');
       await syncOverlays();
-      const main = mainFile ? relInProject(mainFile) : null;
-      return projectIndex().replacePreview(projectId, q, replacement, main);
+      const mainRel = mainFile ? relInProject(mainFile) : null;
+      return request('replacePreview', { rootId: projectId, query: q, replacement, mainRel });
     },
     [projectId, mainFile, syncOverlays],
   );
@@ -77,7 +77,11 @@ export function useProjectReplace({
     async (token: string) => {
       if (!projectId || !root) throw new Error('no project open');
       const res = await changeFiles(async () => {
-        const applied = await projectIndex().replaceApply(projectId, token, openRels());
+        const applied = await request('replaceApply', {
+          rootId: projectId,
+          token,
+          keepOpen: openRels(),
+        });
         // The edits are paths in the project the replace ran in.
         await takeEdits(root, applied.edits);
         return applied;
@@ -97,7 +101,11 @@ export function useProjectReplace({
     let skipped: string[];
     try {
       const res = await changeFiles(async () => {
-        const undone = await projectIndex().replaceUndo(projectId, batch, openRels());
+        const undone = await request('replaceUndo', {
+          rootId: projectId,
+          batch,
+          keepOpen: openRels(),
+        });
         await takeEdits(root, undone.edits);
         return undone;
       });

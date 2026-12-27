@@ -12,9 +12,8 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { homeDirectory, pickDirectory } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
-import { dialog } from '../lib/fs-provider';
-import { homeDirectory } from '../lib/fs-provider.tauri';
 import { joinPath } from '../lib/paths';
 import {
   galleryGroups,
@@ -66,7 +65,7 @@ export default function TemplateGallery({
   }, [open]);
 
   async function browse() {
-    const dir = await dialog().openDirectory({
+    const dir = await pickDirectory({
       title: 'Create the project in…',
       defaultPath: location || undefined,
     });

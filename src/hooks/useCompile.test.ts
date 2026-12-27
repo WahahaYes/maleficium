@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     onmessage: (e: unknown) => void = () => {};
   },
 }));
+vi.mock('../lib/dialogs.tauri', () => ({ confirm: vi.fn(), refuse: vi.fn() }));
 
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { useArticleSync } from './useArticleSync';
@@ -21,12 +22,8 @@ import { heardMain, readSession } from './useSession';
 import { useViewReport } from './useViewReport';
 import { useWorkspace } from './useWorkspace';
 import { shouldLoadArticle } from '../lib/article';
-import {
-  bindProjectRoot,
-  setProviders,
-  type DialogProvider,
-  type FsProvider,
-} from '../lib/fs-provider';
+import { confirm, refuse } from '../lib/dialogs.tauri';
+import { bindProjectRoot } from '../lib/fs-provider';
 import type {
   Actor,
   CompileOutcome,
@@ -36,7 +33,6 @@ import type {
   SessionEvent,
 } from '../lib/generated/api';
 import type { Finding } from '../lib/generated/structure';
-import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
 import { relInProject, workspace } from '../lib/workspace';
 
 let channel: Channel<SessionEvent>;
@@ -197,6 +193,10 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
       else end(`${root}/${job.main}`, 'cancelled');
       return { op, result: null };
     }
+    case 'bufferSync':
+      await indexed();
+      laid.set(params.rel, params.text);
+      return { op, result: null };
     case 'fileSave':
       return { op, result: null };
   }
@@ -274,13 +274,6 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('window', { HTMLIFrameElement: class {} });
   vi.stubGlobal('requestAnimationFrame', () => 0);
-  const index: Partial<ProjectIndexProvider> = {
-    bufferSync: async (_root, rel, text) => {
-      await indexed();
-      laid.set(rel, text);
-    },
-  };
-  setProjectIndex(index as ProjectIndexProvider);
   bindProjectRoot('a', '/a');
   main = 'main.tex';
   tex = true;
@@ -631,15 +624,10 @@ it("the warnings pop up once for the window's own compile, and are there for any
 
 it('without the TeX files nothing compiles until the user asks for it', async () => {
   let answer = false;
-  const confirm = vi.fn<DialogProvider['confirm']>(async () => answer);
-  const refuse = vi.fn<DialogProvider['refuse']>(async () => {});
-  setProviders({
-    fs: {} as FsProvider,
-    dialog: { confirm, refuse } as Partial<DialogProvider> as DialogProvider,
-  });
+  vi.mocked(confirm).mockImplementation(async () => answer);
   await step(() => void hooks.texFiles.remove());
   expect([tex, hooks.texFiles.question]).toEqual([true, null]);
-  expect(confirm.mock.calls[0][0].message).toContain('3.0 GB in /tex');
+  expect(vi.mocked(confirm).mock.calls[0][0].message).toContain('3.0 GB in /tex');
   answer = true;
   await step(() => void hooks.texFiles.remove());
   expect([tex, hooks.texFiles.question?.downloadBytes]).toEqual([false, 1_506_521_641]);
@@ -664,7 +652,7 @@ it('without the TeX files nothing compiles until the user asks for it', async ()
   await step(() => hooks.texFiles.download());
   expect([open(), hooks.texFiles.question]).toEqual([['a/main.tex running'], null]);
   await step(() => void hooks.texFiles.remove());
-  expect(refuse.mock.calls[0][0].message).toBe('A compile is using the TeX files.');
+  expect(vi.mocked(refuse).mock.calls[0][0].message).toBe('A compile is using the TeX files.');
   await step(() => workspace.setStatus('saved'));
   await step(() => hooks.compileAfterSave('/a/main.tex'), 2000);
   expect([open(), line()]).toEqual([['a/main.tex running'], 'compiling: saved']);

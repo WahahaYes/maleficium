@@ -2,7 +2,6 @@
 // a place the user picks outside the project.
 
 import { useState } from 'react';
-import { dialog } from '../lib/fs-provider';
 import {
   cancelJob,
   exportBundle,
@@ -11,6 +10,7 @@ import {
   exportPreview,
   exportZip,
 } from '../lib/compile';
+import { confirm, pickDirectory, pickSaveFile } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
 import type {
   BundleProfile,
@@ -47,7 +47,7 @@ async function pickFile(
   type: string,
   ext: string,
 ): Promise<Dest | null> {
-  const picked = await dialog().saveFile({
+  const picked = await pickSaveFile({
     title,
     defaultPath: `${stem}.${ext}`,
     filters: [{ name: type, extensions: [ext] }],
@@ -59,7 +59,7 @@ async function pickFile(
 
 /** Pick the folder that `name` goes in, or null. */
 async function pickFolder(title: string, name: string): Promise<Dest | null> {
-  const parent = await dialog().openDirectory({ title });
+  const parent = await pickDirectory({ title });
   return parent ? { dest: joinPath(parent, name), asked: false } : null;
 }
 
@@ -78,7 +78,7 @@ async function writeTo<T extends object>(
   for (let overwrite = asked; ; overwrite = true) {
     const answer = await write(overwrite);
     if (!('taken' in answer)) return answer;
-    const replace = await dialog().confirm({
+    const replace = await confirm({
       title: 'Replace Export',
       message: `${answer.taken} already exists. Replacing it deletes what it holds now.`,
       okLabel: 'Replace',

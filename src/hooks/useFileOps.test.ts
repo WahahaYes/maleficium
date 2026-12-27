@@ -17,9 +17,8 @@ import { renderToString } from 'react-dom/server';
 import { useFileOps, type UseFileOpsDeps } from './useFileOps';
 import { useRevisionHistory } from './useRevisionHistory';
 import { bindProjectRoot, setProviders, type DirEntry, type FsProvider } from '../lib/fs-provider';
-import { setHistoryStore, type HistoryStore } from '../lib/history';
 import { holdWrites, onSaveRefused } from '../lib/externalChange';
-import type { Request } from '../lib/generated/api';
+import type { BlobRequest, Request } from '../lib/generated/api';
 import { inTurn } from '../lib/saveOpen';
 import { workspace, type WorkspaceState } from '../lib/workspace';
 
@@ -61,13 +60,6 @@ function memoryFs(files: Map<string, string>): FsProvider {
   };
 }
 
-const noDialog = {
-  openDirectory: async () => null,
-  saveFile: async () => null,
-  confirm: async () => false,
-  refuse: async () => {},
-};
-
 /** An open project with main.tex showing, over the app workspace. */
 function harness(over: Partial<UseFileOpsDeps> = {}) {
   for (const path of [...workspace.get().buffers.keys()]) workspace.drop(path);
@@ -101,7 +93,7 @@ beforeEach(() => {
     ['/p/main.tex', 'main'],
     ['/p/fig.tex', 'fig body'],
   ]);
-  setProviders({ fs: memoryFs(files), dialog: noDialog });
+  setProviders({ fs: memoryFs(files) });
 });
 
 describe('useFileOps delete → undo', () => {
@@ -218,25 +210,21 @@ describe('useFileOps delete → undo', () => {
 });
 
 describe('restoring a revision', () => {
-  type Restore = HistoryStore['restoreRevision'];
-  const oldBody = async () => new TextEncoder().encode('old body');
-  /** Restores revision 3 of the open file through `store`; the unsaved text of each request. */
-  async function restoring(store: Restore, typed?: string) {
+  const oldBody = async () => new TextEncoder().encode('old body').buffer;
+  /** Restores revision 3 of the open file, which `answer` gives; the unsaved text of each request. */
+  async function restoring(answer: () => Promise<ArrayBuffer>, typed?: string) {
     harness();
     workspace.openBuffer('/p/fig.tex', 'fig body');
     if (typed !== undefined) workspace.edit(typed);
-    const restoreRevision = vi.fn(store);
-    setHistoryStore({
-      list: async () => ({
-        revisions: [],
-        retention: {
-          maxRevisionsPerFile: 1,
-          maxHistoryBytesPerProject: 1,
-          revisions: 0,
-          bytes: 0,
-        },
-      }),
-      restoreRevision,
+    const sent: unknown[] = [];
+    vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
+      const { op, params } = (args as { req: Request | BlobRequest }).req;
+      if (op === 'historyList') return { op, result: { revisions: [], retention: {} } };
+      if (op !== 'historyRestore') throw new Error(op);
+      const { unsaved, ...revision } = params;
+      expect(revision).toEqual({ rootId: 'p1', rel: 'fig.tex', rev: '3' });
+      sent.push(unsaved);
+      return answer();
     });
     let hook!: ReturnType<typeof useRevisionHistory>;
     const Probe = () => {
@@ -250,7 +238,7 @@ describe('restoring a revision', () => {
       if (typed !== undefined) workspace.edit(typed + ', waiting');
     });
     await Promise.all([turn, hook.restoreRevision('3')]);
-    return restoreRevision.mock.calls.map(([, , , unsaved]) => unsaved);
+    return sent;
   }
   const fig = () => workspace.get().buffers.get('/p/fig.tex');
 
@@ -265,11 +253,11 @@ describe('restoring a revision', () => {
   });
 
   it('keeps what is typed while the request runs, and says so', async () => {
-    const store = () => {
+    const answer = () => {
       workspace.edit('typed, sent');
       return oldBody();
     };
-    expect(await restoring(store, 'typed')).toHaveLength(1);
+    expect(await restoring(answer, 'typed')).toHaveLength(1);
     expect(fig()).toMatchObject({ value: 'typed, sent', dirty: true, disk: 'old body' });
     expect(said()).toBe('restored fig.tex on disk; the editor keeps what you typed since');
   });

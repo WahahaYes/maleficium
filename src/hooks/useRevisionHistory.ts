@@ -6,7 +6,6 @@
 // the list is always the way back.
 
 import { useCallback, useEffect, useState } from 'react';
-import { historyStore } from '../lib/history';
 import {
   buildRevisionRows,
   historyAvailability,
@@ -18,6 +17,7 @@ import {
 import { sendText } from '../lib/files';
 import { relUnder } from '../lib/paths';
 import { changeFiles, inTurn } from '../lib/saveOpen';
+import { blob, request } from '../lib/service.tauri';
 import { relInProject as relInWorkspace, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -36,7 +36,6 @@ export function useRevisionHistory() {
   const [historySummary, setHistorySummary] = useState<string | null>(null);
   const [historyNotice, setHistoryNotice] = useState<string | null>(null);
   const [restoringRev, setRestoringRev] = useState<string | null>(null);
-  const history = historyStore();
   /** Count the kept revisions of `path` again, as after a save of it. */
   const refreshRevisionCount = useCallback(
     async (path: string): Promise<void> => {
@@ -45,22 +44,22 @@ export function useRevisionHistory() {
         setRevisionCount(0);
         return;
       }
-      setRevisionCount((await history.list(projectId, rel)).revisions.length);
+      setRevisionCount((await request('historyList', { rootId: projectId, rel })).revisions.length);
     },
-    [history, projectId],
+    [projectId],
   );
   // The counter follows the active file; a file outside the project reads 0.
   const activeRel = root && fileName ? relUnder(root, fileName) : null;
   useEffect(() => {
     if (!projectId || !activeRel) return;
     let live = true;
-    void history.list(projectId, activeRel).then(({ revisions }) => {
+    void request('historyList', { rootId: projectId, rel: activeRel }).then(({ revisions }) => {
       if (live) setRevisionCount(revisions.length);
     });
     return () => {
       live = false;
     };
-  }, [history, projectId, activeRel]);
+  }, [projectId, activeRel]);
 
   const openHistory = useCallback(async () => {
     const rel = fileName ? relInProject(fileName) : null;
@@ -77,13 +76,13 @@ export function useRevisionHistory() {
       setHistoryNotice(null);
       return;
     }
-    const { revisions, retention } = await history.list(projectId, rel);
+    const { revisions, retention } = await request('historyList', { rootId: projectId, rel });
     const rows = buildRevisionRows(revisions, Date.now());
     setHistoryRows(rows);
     setHistorySummary(retentionSummary(retention));
     setHistoryNotice(truncationNotice(rows.length, retention));
     setRevisionCount(revisions.length);
-  }, [fileName, history, projectId, root]);
+  }, [fileName, projectId, root]);
 
   // Restore writes the revision back to disk; the store keeps the replaced
   // state, with what was typed last, as a revision of its own, so the list is
@@ -98,7 +97,7 @@ export function useRevisionHistory() {
         const restore = async () => {
           const sent = buffer();
           const unsaved = sent?.dirty ? { text: sent.value, base: sent.disk } : null;
-          const send = () => history.restoreRevision(projectId, rel, rev, unsaved);
+          const send = () => blob('historyRestore', { rootId: projectId, rel, rev, unsaved });
           const bytes = await (unsaved ? sendText(fileName, send) : send());
           const text = new TextDecoder().decode(bytes);
           if (buffer()?.value === sent?.value) {
@@ -118,7 +117,7 @@ export function useRevisionHistory() {
       }
       await openHistory();
     },
-    [fileName, history, openHistory, projectId],
+    [fileName, openHistory, projectId],
   );
 
   return {

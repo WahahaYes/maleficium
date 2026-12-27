@@ -8,10 +8,16 @@ vi.mock('@tauri-apps/api/core', () => ({
     onmessage: (e: unknown) => void = () => {};
   },
 }));
+vi.mock('../lib/dialogs.tauri', () => ({
+  confirm: vi.fn(),
+  pickDirectory: vi.fn(),
+  pickSaveFile: vi.fn(),
+}));
 
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { useExport } from './useExport';
-import { bindProjectRoot, setProviders, type FsProvider } from '../lib/fs-provider';
+import { confirm, pickDirectory, pickSaveFile } from '../lib/dialogs.tauri';
+import { bindProjectRoot } from '../lib/fs-provider';
 import type { Request, SessionEvent } from '../lib/generated/api';
 import { workspace } from '../lib/workspace';
 
@@ -70,17 +76,11 @@ function service(channel: { current?: Channel<SessionEvent> }) {
 
 /** The hook's handlers, with dialogs that give `picked` and answer `replace`. */
 function exporter(picked: string, replace: boolean) {
-  setProviders({
-    fs: {} as FsProvider,
-    dialog: {
-      openDirectory: async () => picked,
-      saveFile: async () => picked,
-      confirm: async ({ message }) => {
-        asked.push(message);
-        return replace;
-      },
-      refuse: async () => {},
-    },
+  vi.mocked(pickDirectory).mockResolvedValue(picked);
+  vi.mocked(pickSaveFile).mockResolvedValue(picked);
+  vi.mocked(confirm).mockImplementation(async ({ message }) => {
+    asked.push(message);
+    return replace;
   });
   const held: { hook?: ReturnType<typeof useExport> } = {};
   const Host = () => {

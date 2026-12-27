@@ -8,8 +8,9 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { errorText } from '../lib/errorText';
-import { overlayDelta, projectIndex } from '../lib/project-index';
+import { overlayDelta } from '../lib/project-index';
 import type { BufferState } from '../lib/buffers';
+import { request } from '../lib/service.tauri';
 import { workspace } from '../lib/workspace';
 
 const OVERLAY_DEBOUNCE_MS = 300;
@@ -43,11 +44,9 @@ export function useBufferSync(
         else sent.current.set(rel, text);
       }
       const send = ([rel, text]: (typeof delta)[number]) =>
-        projectIndex()
-          .bufferSync(projectId, rel, text)
-          .catch((e: unknown) =>
-            workspace.setStatus('project index not updated: ' + errorText(e, 120)),
-          );
+        request('bufferSync', { rootId: projectId, rel, text }).catch((e: unknown) =>
+          workspace.setStatus('project index not updated: ' + errorText(e, 120)),
+        );
       // One after the other, so an older text never lands last.
       pending.current = pending.current.then(() => Promise.all(delta.map(send)));
       await pending.current;

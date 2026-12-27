@@ -6,9 +6,9 @@
 // what others changed.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { pickDirectory } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
-import { listDir1Level, openProject, type TreeEntry } from '../lib/files';
-import { projectIndex } from '../lib/project-index';
+import { listDir1Level, type TreeEntry } from '../lib/files';
 import { closeProjectRoot, openProjectRoot, projectWatch } from '../lib/projectAccess';
 import {
   getRecentProjects,
@@ -103,7 +103,11 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       // The index keeps the old name of a file renamed or deleted here until
       // its unsaved text is lifted.
       await syncOverlays();
-      const files = await projectIndex().findFiles(projectId, '', Number.MAX_SAFE_INTEGER);
+      const files = await request('searchFiles', {
+        rootId: projectId,
+        name: '',
+        max: Number.MAX_SAFE_INTEGER,
+      });
       return files.map((f) => f.rel);
     } catch (e) {
       workspace.setStatus('could not list the project files: ' + errorText(e, 120));
@@ -217,7 +221,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   }
 
   async function open() {
-    const r = await openProject();
+    const r = await pickDirectory();
     if (r) {
       await openRoot(r);
     } else {
