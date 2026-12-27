@@ -133,20 +133,17 @@ impl Compiled {
     /// The first line of the engine's stderr that is an error. The others may
     /// quote the document.
     pub fn error_line(&self) -> &str {
-        let is_error = |l: &&str| {
-            ["error: ", "! ", "the engine "]
-                .iter()
-                .any(|e| l.starts_with(e))
-        };
         self.stderr()
-            .find(is_error)
+            .find(|l| is_error(l))
             .unwrap_or("the engine named no error")
     }
 
-    /// What a failed engine said: the first 500 bytes of its stderr, or, with
-    /// nothing there, that it named no error.
+    /// What a failed engine said: 500 bytes of its stderr, from the first error
+    /// if it names one, or, with nothing there, that it named no error.
     pub fn failure_text(&self) -> String {
-        let mut text = self.stderr().collect::<Vec<_>>().join("\n");
+        let lines: Vec<_> = self.stderr().collect();
+        let from = lines.iter().position(|l| is_error(l)).unwrap_or(0);
+        let mut text = lines[from..].join("\n");
         if text.is_empty() {
             return self.error_line().to_owned();
         }
@@ -157,6 +154,13 @@ impl Compiled {
         text.truncate(end);
         text
     }
+}
+
+/// Whether a line of the engine's stderr is an error.
+fn is_error(line: &str) -> bool {
+    ["error: ", "! ", "the engine "]
+        .iter()
+        .any(|e| line.starts_with(e))
 }
 
 /// Compiles from the TeX files in the engine's folder, which are there

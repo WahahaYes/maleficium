@@ -132,7 +132,7 @@
 - **A failed add of the interactive package leaves no file.** On a full disk it left part of the file, and the next try said that the file already exists.
 - **A failed PDF or zip export leaves the earlier file.** An export over an earlier one emptied it first, so a full disk lost both.
 - **Coming back from an image leaves the caret where it was.** The editor went to the last jump again, or selected the last search hit again, so the next key replaced that text.
-- **A compile that misses something says so once, and says what to do.** A missing package, font or program, or a package that needs shell escape, is named in one text for the status bar, the log, agents and `export`. Without `biber`, the window said it twice in different words. Any other failure shows the engine's own error, with nothing put before it.
+- **A compile that misses something says so once.** A missing package, font or program, or a package that needs shell escape, is named in one text for the status bar, the log, agents and `export`. Without `biber`, the window said it twice in different words. Any other failure shows the engine's own error, also when many warnings came before it.
 - **The status bar says "success" only of a compile.** It put the last compile's result and green dot before any message, such as a failed save.
 - **A save waits for the one before it.** Saving, compiling, switching files or closing while an autosave of the same file was running could report that the file had changed on disk, when the app itself had just written it.
 - **Undo stays in its file.** Ctrl+Z after a switch to another file put the first file's text into it, and autosave wrote it. Each open file has its own undo history, which is there when you switch back.

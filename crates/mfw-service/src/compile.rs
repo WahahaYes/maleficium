@@ -1641,8 +1641,8 @@ mod tests {
         let id = scripted(
             cx,
             "failed",
-            concat!(
-                r#"{"compile": [{"err": "error: main.tex:1: Undefined control sequence"}, {"exit": 1}]}"#,
+            &concat!(
+                r#"{"compile": [{"err": "WARNINGS"}, {"err": "error: main.tex:1: Undefined control sequence"}, {"exit": 1}]}"#,
                 "\n",
                 r#"{"compile": [{"exit": 3}]}"#,
                 "\n",
@@ -1651,7 +1651,8 @@ mod tests {
                 r#"{"compile": [{"out": "l.1 quoted"}, {"exit": 1}]}"#,
                 "\n",
                 r#"{"compile": [{"err": "note: Running external tool xindy ..."}, {"err": "error: No such file or directory (os error 2)"}, {"exit": 1}]}"#,
-            ),
+            )
+            .replace("WARNINGS", &"warning: a font path ".repeat(30)),
         );
         let undefined = "error: main.tex:1: Undefined control sequence";
         let silent = "the engine exited with code 3 and printed nothing";
