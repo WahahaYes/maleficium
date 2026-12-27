@@ -65,7 +65,7 @@ function listen() {
       const rootId = workspace.get().project?.rootId;
       if (!listening && rootId) {
         // Any file of the open project may have changed unheard.
-        hear({ event: 'filesChanged', rootId, changes: [], origin: 'external' });
+        hear({ event: 'filesChanged', rootId, changes: [] });
       }
       listening = true;
       request('logTail', tail).then(takeLog, (e: unknown) =>

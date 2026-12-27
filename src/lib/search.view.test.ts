@@ -25,7 +25,7 @@ describe('search view', () => {
 
   it('summarizes counts, the cap, and unsearchable files honestly', () => {
     expect(searchSummary(result())).toBe('No results');
-    const file = { rel: 'a.tex', source: 'disk' as const, revision: 'r', hits: [] };
+    const file = { rel: 'a.tex', source: 'disk' as const, hits: [] };
     expect(searchSummary(result({ hits: 1, files: [file] }))).toBe('1 result in 1 file');
     expect(
       searchSummary(result({ hits: 1000, truncated: 20, unsearched: 2, files: [file, file] })),

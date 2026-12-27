@@ -1,6 +1,6 @@
 //! Project search over the live index: text search and the file finder,
 //! of an open project. Every result is root-relative and names the
-//! source and revision of each file it read.
+//! source of each file it read.
 
 use crate::Project;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};

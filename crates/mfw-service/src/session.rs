@@ -213,11 +213,11 @@ fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<Watch
     let Some((p, watching)) = cx.projects().get(&root).map(open) else {
         return;
     };
-    cx.bus().publish(&SessionEvent::FilesChanged {
+    let changed = SessionEvent::FilesChanged {
         root_id: root,
         changes: changes.clone(),
-        origin: by.map_or(Origin::External, Origin::Client),
-    });
+    };
+    cx.bus().publish_but(by, &changed);
     main_file(cx, &p);
     if by.is_some() {
         return;
@@ -443,8 +443,7 @@ impl Updates {
     pub(crate) fn check(&self) -> Option<PathBuf> {
         let changed = self.identity.changed()?;
         if self.found.set(changed.clone()).is_ok() {
-            let path = changed.to_string_lossy().into_owned();
-            self.log.bus.publish(&SessionEvent::Updated { path });
+            self.log.bus.publish(&SessionEvent::Updated);
             let what = SessionWhat::Updated;
             self.log.add(LogEntry::session(None, what).warn());
         }
@@ -477,7 +476,6 @@ pub enum SessionEvent {
     FilesChanged {
         root_id: RootId,
         changes: Vec<WatchEvent>,
-        origin: Origin,
     },
     /// A compile of `main` ended, or its outputs were cleaned: the pdf it has
     /// now, which a failed compile leaves as it was. `None` without one.
@@ -487,9 +485,9 @@ pub enum SessionEvent {
         main: Utf8UnixPathBuf,
         stamp: Option<OutputStamp>,
     },
-    /// The file at `path`, Maleficium or its engine, was replaced: nothing
-    /// runs until a restart. Comes once.
-    Updated { path: String },
+    /// Maleficium or its engine was replaced: nothing runs until a restart.
+    /// Comes once.
+    Updated,
     /// A job asked for in `root_id` moved on, to where `job` says. `rev` counts
     /// these events ([`JobInfo`]).
     Job {
@@ -506,16 +504,6 @@ pub enum SessionEvent {
     /// The log has a new entry. Two at once may come in either order: `seq`
     /// has it.
     Log(LogEntry),
-}
-
-/// Who changed files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum Origin {
-    /// Anything outside the session.
-    External,
-    /// The client of this id.
-    Client(u64),
 }
 
 /// What a job does.
@@ -538,13 +526,11 @@ impl Bus {
     }
 
     pub(crate) fn publish(&self, event: &SessionEvent) {
-        let writer = match event {
-            SessionEvent::FilesChanged {
-                origin: Origin::Client(id),
-                ..
-            } => Some(*id),
-            _ => None,
-        };
+        self.publish_but(None, event);
+    }
+
+    /// Tell every client but `writer`, who did what `event` tells.
+    fn publish_but(&self, writer: Option<u64>, event: &SessionEvent) {
         self.senders()
             .retain(|id, s| writer == Some(*id) || s.send(event.clone()).is_ok());
     }
@@ -674,21 +660,16 @@ mod tests {
         open(&a, dir);
         assert_eq!(open(&b, dir).watch, Watch::Watching);
 
-        // What a client hears up to the change of `rel`: who changed which file.
+        // The files a client hears of, up to the change of `rel`.
         let changes = |heard: &Receiver<SessionEvent>, rel: &str| {
             let mut all = Vec::new();
-            while !all.iter().any(|(_, r)| r == rel) {
+            while !all.iter().any(|r| r == rel) {
                 let event = heard.recv_timeout(Duration::from_secs(20));
-                if let SessionEvent::FilesChanged {
-                    root_id,
-                    changes,
-                    origin,
-                } = event.unwrap()
-                {
+                if let SessionEvent::FilesChanged { root_id, changes } = event.unwrap() {
                     assert_eq!(root_id, id);
                     // macOS also reports a file made just before the watch began.
                     let changes = changes.into_iter().filter(|c| c.rel != "main.tex");
-                    all.extend(changes.map(|c| (origin, c.rel.to_string())));
+                    all.extend(changes.map(|c| c.rel.to_string()));
                 }
             }
             all.dedup();
@@ -696,26 +677,25 @@ mod tests {
         };
         let save = json!({"rootId": id, "rel": "saved.tex", "text": "a's", "base": null});
         call(&a, "fileSave", save);
-        let saved = (Origin::Client(a.id()), "saved.tex".to_owned());
-        assert_eq!(changes(&to_b, "saved.tex"), std::slice::from_ref(&saved));
+        assert_eq!(changes(&to_b, "saved.tex"), ["saved.tex"]);
         std::fs::write(dir.join("outside.tex"), "x").unwrap();
-        let outside = [(Origin::External, "outside.tex".to_owned())];
+        let outside = ["outside.tex"];
         assert_eq!(changes(&to_a, "outside.tex"), outside, "not a's own save");
         let mut heard = changes(&to_b, "outside.tex");
         // The system may tell of the save again.
-        heard.retain(|change| *change != saved);
+        heard.retain(|rel| rel != "saved.tex");
         assert_eq!(heard, outside);
         // So are a's replace, its undo and a restore, each heard before the next.
         let b_hears = |what: &str| {
             let after = format!("after-{what}.tex");
             std::fs::write(dir.join(&after), "x").unwrap();
             let mut heard = changes(&to_b, &after);
-            if !heard.iter().any(|(_, rel)| rel == "saved.tex") {
+            if !heard.iter().any(|rel| rel == "saved.tex") {
                 heard.extend(changes(&to_b, "saved.tex"));
             }
-            heard.retain(|(_, rel)| rel == "saved.tex");
+            heard.retain(|rel| rel == "saved.tex");
             heard.dedup();
-            assert_eq!(heard, std::slice::from_ref(&saved), "{what}");
+            assert_eq!(heard, ["saved.tex"], "{what}");
         };
         let plan = json!({"rootId": id, "query": {"pattern": "a's"}, "replacement": "replaced"});
         let Response::ReplacePreview(plan) = call(&a, "replacePreview", plan) else {
@@ -776,11 +756,7 @@ mod tests {
         assert!(matches!(watch(), Watch::Unavailable { .. }));
         assert_eq!(open(&b, dir).watch, Watch::Watching);
         std::fs::write(dir.join("again.tex"), "x").unwrap();
-        let heard = changes(&to_a, "again.tex");
-        assert!(
-            heard.iter().all(|(by, _)| *by == Origin::External),
-            "{heard:?}"
-        );
+        changes(&to_a, "again.tex");
 
         let holders = || -> Option<Vec<u64>> {
             let mut projects = info(cx).projects;
@@ -1525,16 +1501,11 @@ mod tests {
             let why = refused.unwrap_err();
             assert!(why.contains("was updated"), "{why}");
         }
-        assert_eq!(cx.stale(), Some(engine.clone()));
+        assert_eq!(cx.stale(), Some(engine));
         assert!(info(cx).updated);
-        let heard: Vec<_> = events
-            .try_iter()
-            .filter_map(|event| match event {
-                SessionEvent::Updated { path } => Some(PathBuf::from(path)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(heard, [engine]);
+        let told = events.try_iter();
+        let told = told.filter(|event| matches!(event, SessionEvent::Updated));
+        assert_eq!(told.count(), 1);
         assert!(!cx.gives_way(), "the window offers a restart");
         drop(window);
         assert!(cx.gives_way());

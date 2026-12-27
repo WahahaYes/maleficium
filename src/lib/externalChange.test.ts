@@ -23,7 +23,7 @@ beforeEach(() => {
   bindProjectRoot('proj1', '/p');
   vi.mocked(invoke).mockResolvedValue({
     op: 'fileSave',
-    result: { stored: true, rev: 'r1', deduped: false, reason: null },
+    result: null,
   });
 });
 
@@ -48,7 +48,7 @@ describe('decideExternal', () => {
 it('names the files whose stat changed since the last look', async () => {
   const stat = (mtimeMs: number) => ({
     op: 'fileStat',
-    result: { size: 1, mtimeMs, isFile: true, isDir: false },
+    result: { size: 1, mtimeMs, isDir: false },
   });
   const stamps = new Map<string, string>();
   const look = () => restamped(['/p/a.tex', '/elsewhere/b.tex'], stamps);

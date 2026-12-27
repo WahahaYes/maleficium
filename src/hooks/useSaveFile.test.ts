@@ -17,7 +17,7 @@ it('asks for a compile after a save that changed the file, and says when one fai
   let locked = false;
   vi.mocked(invoke).mockImplementation(async () => {
     if (locked) throw 'read-only';
-    return { op: 'fileSave', result: { stored: false, reason: 'unchanged' } };
+    return { op: 'fileSave', result: null };
   });
   bindProjectRoot('p1', '/p');
   workspace.openBuffer('/p/b.tex', 'b');

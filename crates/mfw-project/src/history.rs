@@ -34,15 +34,11 @@ const FORMAT: u32 = 2;
 
 const UNAVAILABLE: &str = "the revision is not in history";
 
-/// Why a save produced no revision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum RevisionSkipReason {
+/// Why history does not hold a file's content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RevisionSkipReason {
     NotText,
     TooLarge,
-    Unchanged,
-    /// The save made the file: there was nothing to keep.
-    NewFile,
     Unavailable,
     /// The project's history index exists but cannot be read; it is left
     /// untouched rather than replaced.
@@ -52,9 +48,9 @@ pub enum RevisionSkipReason {
 impl RevisionSkipReason {
     /// Why history could not keep what it should have, as the end of a
     /// sentence about the file; none when there was nothing for it to keep.
-    pub fn lost(self) -> Option<String> {
+    pub(crate) fn lost(self) -> Option<String> {
         match self {
-            Self::NotText | Self::Unchanged | Self::NewFile => None,
+            Self::NotText => None,
             Self::TooLarge | Self::Unavailable | Self::IndexUnreadable => Some(in_words(self)),
         }
     }
@@ -67,10 +63,6 @@ pub struct Revision {
     /// Milliseconds since the Unix epoch.
     pub at: u64,
     pub bytes: u64,
-    /// The replace batch this revision was taken for.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub batch: Option<String>,
 }
 
 /// History caps and what one project currently holds.
@@ -79,28 +71,10 @@ pub struct Revision {
 pub struct RetentionInfo {
     pub max_revisions_per_file: u32,
     pub max_history_bytes_per_project: u64,
-    pub min_revisions_kept_per_file: u32,
-    pub snapshot_max_file_bytes: u64,
     /// Revisions currently held across the project.
     pub revisions: u32,
     /// Summed distinct blob bytes currently held.
     pub bytes: u64,
-}
-
-/// What recording one revision did: stored (possibly reusing a blob), or
-/// why nothing was stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-pub struct RecordOutcome {
-    pub stored: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub rev: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub deduped: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub reason: Option<RevisionSkipReason>,
 }
 
 /// One file of a replace batch and the revision holding its prior content.
@@ -138,8 +112,6 @@ struct Entry {
     hash: String,
     at: u64,
     bytes: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    batch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -256,8 +228,6 @@ fn in_words(reason: RevisionSkipReason) -> String {
         RevisionSkipReason::TooLarge => {
             format!("it is over {} MB", SNAPSHOT_MAX_FILE_BYTES / (1024 * 1024))
         }
-        RevisionSkipReason::Unchanged => "it has not changed".to_string(),
-        RevisionSkipReason::NewFile => "it is a new file".to_string(),
         RevisionSkipReason::Unavailable => "the history cannot be written".to_string(),
         RevisionSkipReason::IndexUnreadable => "the history cannot be read".to_string(),
     }
@@ -277,15 +247,6 @@ fn not_kept(reason: RevisionSkipReason) -> String {
         "the file there cannot be kept in history: {}",
         in_words(reason)
     )
-}
-
-pub(crate) fn skipped(reason: RevisionSkipReason) -> RecordOutcome {
-    RecordOutcome {
-        stored: false,
-        rev: None,
-        deduped: None,
-        reason: Some(reason),
-    }
 }
 
 /// One project's history home.
@@ -344,23 +305,16 @@ impl Store {
         }
     }
 
-    /// Add one revision to `index` (blob written if new). `None` when the
-    /// content equals the file's latest revision.
-    fn add(
-        &self,
-        index: &mut Index,
-        rel: &str,
-        bytes: &[u8],
-        batch: Option<&str>,
-    ) -> Result<Option<(String, bool)>, String> {
+    /// Add one revision to `index` (blob written if new) and return its id.
+    /// `None` when the content equals the file's latest revision.
+    fn add(&self, index: &mut Index, rel: &str, bytes: &[u8]) -> Result<Option<String>, String> {
         let hash = hash_bytes(bytes);
         let list = index.files.entry(rel.to_string()).or_default();
         if list.last().is_some_and(|e| e.hash == hash) {
             return Ok(None);
         }
         let blob = self.blob_path(&hash);
-        let deduped = blob.exists();
-        if !deduped {
+        if !blob.exists() {
             let dir = blob.parent().ok_or("blob path has no parent")?;
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             write_whole(&blob, bytes)?;
@@ -372,9 +326,8 @@ impl Store {
             hash,
             at: crate::now_ms(),
             bytes: bytes.len() as u64,
-            batch: batch.map(str::to_string),
         });
-        Ok(Some((rev, deduped)))
+        Ok(Some(rev))
     }
 
     /// Evict, persist, and drop blobs the eviction orphaned.
@@ -386,39 +339,19 @@ impl Store {
         Ok(())
     }
 
-    /// Snapshot one file's content.
-    pub fn record(&self, rel: &str, bytes: &[u8]) -> RecordOutcome {
-        if let Some(r) = ineligible(rel, bytes.len() as u64) {
-            return skipped(r);
+    /// Makes sure history holds `bytes`, what the file `rel` has, as its latest
+    /// revision, or says why it cannot.
+    pub(crate) fn keep(&self, rel: &str, bytes: &[u8]) -> Result<(), RevisionSkipReason> {
+        if let Some(reason) = ineligible(rel, bytes.len() as u64) {
+            return Err(reason);
         }
-        let Ok(_lock) = self.lock() else {
-            return skipped(RevisionSkipReason::Unavailable);
-        };
-        let Ok(mut index) = self.read_index() else {
-            return skipped(RevisionSkipReason::IndexUnreadable);
-        };
-        match self.add(&mut index, rel, bytes, None) {
-            Ok(None) => skipped(RevisionSkipReason::Unchanged),
-            Ok(Some((rev, deduped))) => match self.commit(index) {
-                Ok(()) => RecordOutcome {
-                    stored: true,
-                    rev: Some(rev),
-                    deduped: Some(deduped),
-                    reason: None,
-                },
-                Err(_) => skipped(RevisionSkipReason::Unavailable),
-            },
-            Err(_) => skipped(RevisionSkipReason::Unavailable),
-        }
-    }
-
-    /// Makes sure history holds `current`, the content a write is about to
-    /// replace, or says why it cannot.
-    pub(crate) fn keep(&self, rel: &str, current: &[u8]) -> Result<(), RevisionSkipReason> {
-        match self.record(rel, current).reason {
-            None | Some(RevisionSkipReason::Unchanged) => Ok(()),
-            Some(reason) => Err(reason),
-        }
+        let _lock = self.lock().map_err(|_| RevisionSkipReason::Unavailable)?;
+        let mut index = self
+            .read_index()
+            .map_err(|_| RevisionSkipReason::IndexUnreadable)?;
+        let added = self.add(&mut index, rel, bytes);
+        let kept = added.and_then(|rev| rev.map_or(Ok(()), |_| self.commit(index)));
+        kept.map_err(|_| RevisionSkipReason::Unavailable)
     }
 
     /// Makes sure history holds each file's `current`, as [`Store::keep`] does,
@@ -431,7 +364,7 @@ impl Store {
         let mut index = self.read_index()?;
         let mut new = false;
         for (rel, current) in files {
-            new |= self.add(&mut index, rel, current, None)?.is_some();
+            new |= self.add(&mut index, rel, current)?.is_some();
         }
         if new { self.commit(index) } else { Ok(()) }
     }
@@ -447,8 +380,8 @@ impl Store {
         let id = format!("b{}", index.seq + 1);
         let mut members = Vec::new();
         for (rel, bytes) in files {
-            let rev = match self.add(&mut index, rel, bytes, Some(&id))? {
-                Some((rev, _)) => rev,
+            let rev = match self.add(&mut index, rel, bytes)? {
+                Some(rev) => rev,
                 None => index.files[rel]
                     .last()
                     .map(|e| e.rev.clone())
@@ -485,7 +418,6 @@ impl Store {
                         rev: e.rev.clone(),
                         at: e.at,
                         bytes: e.bytes,
-                        batch: e.batch.clone(),
                     })
                     .collect()
             })
@@ -515,9 +447,6 @@ impl Store {
             // necro-allow rust/lossy-cast: the constant 50, declared above
             max_revisions_per_file: MAX_REVISIONS_PER_FILE as u32,
             max_history_bytes_per_project: MAX_HISTORY_BYTES_PER_PROJECT,
-            // necro-allow rust/lossy-cast: the constant 5, declared above
-            min_revisions_kept_per_file: MIN_REVISIONS_KEPT_PER_FILE as u32,
-            snapshot_max_file_bytes: SNAPSHOT_MAX_FILE_BYTES,
             revisions,
             bytes,
         }
@@ -646,15 +575,14 @@ mod tests {
             hash: hash.to_string(),
             at,
             bytes,
-            batch: None,
         }
     }
 
     #[test]
     fn stores_and_lists_newest_first() {
         let (s, _) = tmp_store("list");
-        assert!(s.record("main.tex", b"one").stored);
-        assert!(s.record("main.tex", b"two").stored);
+        s.keep("main.tex", b"one").unwrap();
+        s.keep("main.tex", b"two").unwrap();
         let revs: Vec<String> = s.list("main.tex").into_iter().map(|r| r.rev).collect();
         assert_eq!(revs, ["2", "1"]);
         assert_eq!(s.get("main.tex", "1").unwrap(), b"one");
@@ -663,31 +591,25 @@ mod tests {
     #[test]
     fn skips_unchanged_and_reuses_blobs() {
         let (s, _) = tmp_store("dedupe");
-        s.record("a.tex", b"x");
-        assert_eq!(
-            s.record("a.tex", b"x").reason,
-            Some(RevisionSkipReason::Unchanged)
-        );
-        s.record("a.tex", b"y");
-        let back = s.record("a.tex", b"x");
-        assert_eq!(back.deduped, Some(true));
-        let other = s.record("b.tex", b"x");
-        assert_eq!(other.deduped, Some(true));
+        for (rel, text, revisions) in [
+            ("a.tex", b"x", 1),
+            ("a.tex", b"x", 1),
+            ("a.tex", b"y", 2),
+            ("a.tex", b"x", 3),
+            ("b.tex", b"x", 4),
+        ] {
+            s.keep(rel, text).unwrap();
+            assert_eq!(s.retention().revisions, revisions);
+        }
         assert_eq!(s.retention().bytes, 2);
     }
 
     #[test]
     fn refuses_ineligible_and_writes_nothing() {
         let (s, dir) = tmp_store("ineligible");
-        assert_eq!(
-            s.record("fig.png", b"x").reason,
-            Some(RevisionSkipReason::NotText)
-        );
+        assert_eq!(s.keep("fig.png", b"x"), Err(RevisionSkipReason::NotText));
         let big = vec![b'a'; SNAPSHOT_MAX_FILE_BYTES as usize + 1];
-        assert_eq!(
-            s.record("big.tex", &big).reason,
-            Some(RevisionSkipReason::TooLarge)
-        );
+        assert_eq!(s.keep("big.tex", &big), Err(RevisionSkipReason::TooLarge));
         assert!(!dir.exists());
     }
 
@@ -695,18 +617,18 @@ mod tests {
     fn keeps_exact_bytes_that_are_not_utf8() {
         let (s, _) = tmp_store("bytes");
         let raw = [0xff, 0xfe, b'a', 0x00];
-        s.record("x.tex", &raw);
+        s.keep("x.tex", &raw).unwrap();
         assert_eq!(s.get("x.tex", "1").unwrap(), raw);
     }
 
     #[test]
     fn refuses_to_replace_a_damaged_index() {
         let (s, _) = tmp_store("damaged");
-        s.record("a.tex", b"x");
+        s.keep("a.tex", b"x").unwrap();
         std::fs::write(s.index_path(), r#"{"v":2,"seq":"#).unwrap();
         assert_eq!(
-            s.record("a.tex", b"y").reason,
-            Some(RevisionSkipReason::IndexUnreadable)
+            s.keep("a.tex", b"y"),
+            Err(RevisionSkipReason::IndexUnreadable)
         );
         assert_eq!(
             std::fs::read_to_string(s.index_path()).unwrap(),
@@ -720,7 +642,7 @@ mod tests {
         std::fs::create_dir_all(&s.dir).unwrap();
         std::fs::write(s.index_path(), r#"{"v":1,"seq":3,"files":{}}"#).unwrap();
         assert!(s.list("a.tex").is_empty());
-        assert!(s.record("a.tex", b"x").stored);
+        s.keep("a.tex", b"x").unwrap();
     }
 
     #[test]
@@ -769,7 +691,7 @@ mod tests {
     fn eviction_deletes_orphaned_blobs() {
         let (s, _) = tmp_store("sweep");
         for n in 0..MAX_REVISIONS_PER_FILE + 1 {
-            s.record("a.tex", format!("v{}", n).as_bytes());
+            s.keep("a.tex", format!("v{}", n).as_bytes()).unwrap();
         }
         let first = s.blob_path(&hash_bytes(b"v0"));
         assert!(!first.exists());
@@ -783,7 +705,7 @@ mod tests {
         let s = Store::of(p);
         let abs = dir.join("main.tex");
         let restore = |rev: &str| restore(p, own, Utf8UnixPath::new("main.tex"), rev);
-        s.record("main.tex", b"old");
+        s.keep("main.tex", b"old").unwrap();
         std::fs::write(&abs, b"new unsaved-to-history").unwrap();
         assert_eq!(restore("1").unwrap(), b"old");
         assert_eq!(std::fs::read(&abs).unwrap(), b"old");
@@ -804,7 +726,7 @@ mod tests {
     #[test]
     fn batch_records_prior_content() {
         let (s, _) = tmp_store("batch");
-        s.record("a.tex", b"a0");
+        s.keep("a.tex", b"a0").unwrap();
         let files = vec![
             ("a.tex".to_string(), b"a0".to_vec()),
             ("b.tex".to_string(), b"b0".to_vec()),
@@ -816,7 +738,7 @@ mod tests {
             members[0].rev, "1",
             "unchanged content reuses the latest revision"
         );
-        assert_eq!(s.list("b.tex")[0].batch.as_deref(), Some(id.as_str()));
+        assert_eq!(members[1].rev, s.list("b.tex")[0].rev);
     }
 
     #[test]
@@ -848,7 +770,7 @@ mod tests {
     #[test]
     fn writes_only_under_the_history_home() {
         let (s, dir) = tmp_store("footprint");
-        s.record("a.tex", b"x");
+        s.keep("a.tex", b"x").unwrap();
         let names: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())

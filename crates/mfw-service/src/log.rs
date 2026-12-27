@@ -781,7 +781,7 @@ pub(crate) fn answered(
         Response::CompileStart(_) | Response::ExportBundle(_) | Response::ExportPreview(_) => {
             return None;
         }
-        Response::FileSave(kept) => match kept.reason.and_then(|r| r.lost()) {
+        Response::FileSave(saved) => match &saved.lost {
             Some(why) => done(kind)
                 .say(&format!(", but not in its history: {why}"))
                 .warn(),

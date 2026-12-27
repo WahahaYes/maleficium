@@ -37,7 +37,7 @@ function service(channel: { current?: Channel<SessionEvent> }) {
     if (op === 'fileSave') {
       if (locked) throw 'write failed';
       written.push(params.rel);
-      return { op, result: { status: 'unchanged' } };
+      return { op, result: null };
     }
     if (op === 'sessionInfo') return { op, result: {} };
     if (op !== 'exportPdf' && op !== 'exportZip' && op !== 'exportBundle') throw new Error(op);

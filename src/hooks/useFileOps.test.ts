@@ -163,7 +163,7 @@ describe('useFileOps delete → undo', () => {
         // The delete waits for this turn.
         void inTurn('/p/fig.tex', async () => workspace.edit('typed, waiting'));
       }
-      return { op, result: op === 'fileTrash' ? { token: 't' } : { status: 'unchanged' } };
+      return { op, result: op === 'fileTrash' ? { token: 't' } : null };
     });
     const { ops } = harness();
     bindProjectRoot('p1', '/p');
@@ -214,8 +214,6 @@ describe('restoring a revision', () => {
         retention: {
           maxRevisionsPerFile: 1,
           maxHistoryBytesPerProject: 1,
-          minRevisionsKeptPerFile: 1,
-          snapshotMaxFileBytes: 1,
           revisions: 0,
           bytes: 0,
         },
@@ -243,7 +241,7 @@ describe('restoring a revision', () => {
     });
     const hook = typing(() => {
       order.push('save');
-      return { op: 'fileSave', result: { status: 'recorded' } };
+      return { op: 'fileSave', result: null };
     });
     await hook.restoreRevision('3');
     expect(order).toEqual(['save', 'restore']);

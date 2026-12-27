@@ -56,7 +56,6 @@ pub struct FileHits {
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub source: Source,
-    pub revision: String,
     pub hits: Vec<Hit>,
 }
 
@@ -237,7 +236,6 @@ pub fn search(
         out.files.push(FileHits {
             rel: Utf8UnixPathBuf::from(rel),
             source: f.source,
-            revision: f.revision.to_string(),
             hits,
         });
     }

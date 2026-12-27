@@ -198,7 +198,7 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
       return { op, result: null };
     }
     case 'fileSave':
-      return { op, result: { status: 'unchanged' } };
+      return { op, result: null };
   }
   return { op, result: [] };
 });

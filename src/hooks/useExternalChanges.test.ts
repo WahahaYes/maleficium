@@ -70,7 +70,7 @@ it('reloads a changed file and says while the showing one is gone, not when it c
     const { rel, text } = (args as { req: { params: { rel: string; text: string } } }).req.params;
     disk.set(`/p/${rel}`, text);
     await new Promise<void>((resolve) => (answer = resolve));
-    return { op: 'fileSave', result: { status: 'unchanged' } };
+    return { op: 'fileSave', result: null };
   });
   workspace.activate('/p/ch/b.tex');
   workspace.edit('mine');

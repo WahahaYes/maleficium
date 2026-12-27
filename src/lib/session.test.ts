@@ -11,7 +11,6 @@ const changed = (rel: string, change: 'create' | 'modify' | 'delete'): SessionEv
   event: 'filesChanged',
   rootId,
   changes: [{ rel, change }],
-  origin: 'external',
 });
 const output = (main: string, stamp: OutputStamp | null, of = rootId): SessionEvent => ({
   event: 'outputChanged',
@@ -41,7 +40,7 @@ it('keeps each changed file until the window has looked', () => {
   expect([...after(...heard).get(rootId)!.changed]).toEqual(['a.tex', 'b.tex']);
   expect(after(...heard, { event: 'changesSeen', rootId }).get(rootId)!.changed.size).toBe(0);
   // One that names no file means any may have changed.
-  const missed: SessionEvent = { event: 'filesChanged', rootId, changes: [], origin: 'external' };
+  const missed: SessionEvent = { event: 'filesChanged', rootId, changes: [] };
   expect(after(missed, ...heard).get(rootId)!.missed).toBe(true);
   expect(after(missed, { event: 'changesSeen', rootId }).get(rootId)!.missed).toBe(false);
 });

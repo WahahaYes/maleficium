@@ -12,7 +12,7 @@ use crate::{Actor, Attached, Service};
 use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export};
 use mfw_project::export::{Exported, PASS_OVERWRITE};
 use mfw_project::fs::{FileStat, Rel};
-use mfw_project::history::{FileRevisions, RecordOutcome, ReplaceUndone};
+use mfw_project::history::{FileRevisions, ReplaceUndone};
 use mfw_project::mainfile::{MainResolution, MainSource};
 use mfw_project::outputs::OutputStamp;
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
@@ -479,7 +479,7 @@ operations! {
         FileRead via file_read(FileReadParams) -> String,
         FileList via file_list(FileListParams) -> Vec<fs::FileEntry>,
         FileStat via file_stat(FileStatParams) -> Option<FileStat>,
-        FileSave via file_save(FileSaveParams, client) -> RecordOutcome,
+        FileSave via file_save(FileSaveParams, client) -> fs::Saved,
         FileRename via file_rename(FileRenameParams, client) -> (),
         FileTrash via file_trash(FileTrashParams, client) -> Trashed,
         FileUndoTrash via file_undo_trash(FileUndoTrashParams, client) -> String,
@@ -834,7 +834,7 @@ fn file_read_bytes(cx: &Service, p: FileReadBytesParams) -> Result<Vec<u8>, Stri
     fs::read_bytes(&cx.project(p.root_id)?, &p.rel)
 }
 
-fn file_save(cx: &Service, p: FileSaveParams, client: u64) -> Result<RecordOutcome, String> {
+fn file_save(cx: &Service, p: FileSaveParams, client: u64) -> Result<fs::Saved, String> {
     fs::save(
         &cx.project(p.root_id)?,
         &cx.owns().by(client),
@@ -892,12 +892,11 @@ pub fn typescript() -> String {
         crate::compile::LastCompile::decl(&cfg),
         fs::FileEntry::decl(&cfg),
         FileStat::decl(&cfg),
+        fs::Saved::decl(&cfg),
         Trashed::decl(&cfg),
         FileRevisions::decl(&cfg),
         history::Revision::decl(&cfg),
         history::RetentionInfo::decl(&cfg),
-        history::RevisionSkipReason::decl(&cfg),
-        RecordOutcome::decl(&cfg),
         history::BatchFile::decl(&cfg),
         ReplaceUndone::decl(&cfg),
         history::ReplaceSkipped::decl(&cfg),
@@ -936,7 +935,6 @@ pub fn typescript() -> String {
         crate::compile::JobOutcome::decl(&cfg),
         JobRecord::decl(&cfg),
         SessionEvent::decl(&cfg),
-        crate::session::Origin::decl(&cfg),
         crate::session::JobKind::decl(&cfg),
         crate::compile::JobInfo::decl(&cfg),
         crate::compile::JobState::decl(&cfg),

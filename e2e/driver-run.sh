@@ -135,7 +135,7 @@ check("inverse hit is root-relative", bool(iv.get("rel")) and not iv["rel"].star
 st = drv.call("structure", "file_graph", mainRel="main.tex")
 st_files = {f["rel"]: f["exists"] for f in (st.get("files") or [])}
 check("file graph walks inputs", st["ok"] and st_files.get("chapters/method.tex") is True and st_files.get("chapters/background.tex") is True, st)
-check("structure is disk-sourced + revisioned", st.get("source") == "disk" and len(st.get("revision") or "") == 16, st)
+check("structure is disk-sourced", st.get("source") == "disk", st)
 check("structure paths are root-relative", ROOT not in json.dumps(st), st)
 ol = drv.call("structure", "outline", rel="main.tex")
 check("outline lists sections", ol["ok"] and any(e["kind"] == "section" and e["title"] == "Introduction" for e in ol.get("entries") or []), ol)

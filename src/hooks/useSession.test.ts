@@ -37,7 +37,7 @@ beforeEach(() => {
 
 it.each<[string, boolean, SessionEvent[]]>([
   ['before the window opened', true, []],
-  ['while it is open', false, [{ event: 'updated', path: '/usr/bin/maleficium' }]],
+  ['while it is open', false, [{ event: 'updated' }]],
 ])('the banner shows once Maleficium was updated %s', async (_, updated, events) => {
   session.updated = false;
   const { default: UpdateBanner } = await import('../components/UpdateBanner');

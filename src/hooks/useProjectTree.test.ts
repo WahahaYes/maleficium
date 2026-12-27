@@ -85,7 +85,7 @@ beforeEach(() => {
       case 'fileList':
         return { op, result: [{ name: `${id}.tex`, entryType: 'file' }] };
       case 'fileStat':
-        return { op, result: { size: 1, mtimeMs: 1, isFile: true, isDir: false } };
+        return { op, result: { size: 1, mtimeMs: 1, isDir: false } };
       case 'fileRead':
         return { op, result: id };
       case 'outputInfo':
