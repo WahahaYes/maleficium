@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { JobInfo, JobState, OutputStamp, SessionEvent } from './generated/api';
-import { decideExternal } from './externalChange';
 import { previewOf } from './preview-bus';
+import { fileIn } from './projectFile';
 import { LINES_KEPT, reduceSession, type SessionState } from './session';
 
 const rootId = 'r1';
@@ -17,18 +17,6 @@ const output = (main: string, stamp: OutputStamp | null, of = rootId): SessionEv
   rootId: of,
   main,
   stamp,
-});
-
-it.each([
-  ['reloads a clean buffer', { value: 'a', dirty: false, disk: 'a' }, 'reload'],
-  ['raises the conflict of a dirty one', { value: 'mine', dirty: true, disk: 'a' }, 'conflict'],
-])('a changed file %s', (_, buffer, action) => {
-  const state = after(changed('main.tex', 'modify'));
-  const buffers = new Map([['main.tex', buffer]]);
-  const decided = [...state.get(rootId)!.changed.keys()].map((rel) =>
-    decideExternal(buffers.get(rel)!, 'theirs'),
-  );
-  expect(decided).toEqual([action]);
 });
 
 it('keeps each changed file until the window has looked', () => {
@@ -158,10 +146,10 @@ it.each<[string, SessionEvent, 'stays' | 'reloads' | 'empties']>([
   ['a pdf of another main file', output('other.tex', second), 'stays'],
   ['a pdf of another project', output('main.tex', second, 'r2'), 'stays'],
 ])('the preview hears of %s', (_, event, then) => {
-  const source = { rootId, rootPath: '/p', mainRel: 'main.tex' };
+  const source = fileIn(rootId, 'main.tex');
   const before = after(output('main.tex', first));
   const shown = previewOf(before.get(rootId)?.outputs, source);
-  expect(shown).toMatchObject({ source, pdfUrl: '/out/main.pdf' });
+  expect(shown).toMatchObject({ source });
   const now = previewOf(reduceSession(before, event, 9).get(rootId)?.outputs, source);
   if (then === 'reloads') expect(now!.stamp).not.toBe(shown!.stamp);
   else expect(now).toEqual(then === 'stays' ? shown : null);

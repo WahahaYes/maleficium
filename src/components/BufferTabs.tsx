@@ -10,6 +10,7 @@ import MenuItem from '@mui/material/MenuItem';
 import CloseIcon from '@mui/icons-material/Close';
 import { useState } from 'react';
 import { baseName } from '../lib/paths';
+import { relOf, type ProjectFile } from '../lib/projectFile';
 
 export default function BufferTabs({
   buffers,
@@ -19,16 +20,15 @@ export default function BufferTabs({
   onCloseOthers,
   onCloseAll,
 }: {
-  buffers: Map<string, { dirty: boolean }>;
-  active: string;
-  onSelect: (path: string) => void;
-  onClose: (path: string) => void;
-  onCloseOthers?: (keep: string) => void;
+  buffers: Map<ProjectFile, { dirty: boolean }>;
+  active: ProjectFile;
+  onSelect: (path: ProjectFile) => void;
+  onClose: (path: ProjectFile) => void;
+  onCloseOthers?: (keep: ProjectFile) => void;
   onCloseAll?: () => void;
 }) {
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   if (buffers.size === 0) return null;
-  const base = (p: string) => baseName(p) || p;
   // Stable order: insertion order of the Map (open order).
   return (
     <Box
@@ -51,8 +51,8 @@ export default function BufferTabs({
             key={p}
             role="tab"
             aria-selected={p === active}
-            label={`${base(p)}${dirty ? ' ●' : ''}`}
-            title={p}
+            label={`${baseName(p)}${dirty ? ' ●' : ''}`}
+            title={relOf(p)}
             size="small"
             color={p === active ? 'primary' : 'default'}
             variant={p === active ? 'filled' : 'outlined'}

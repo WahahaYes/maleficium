@@ -2,10 +2,11 @@
 
 import { changesDisk } from './buffers';
 import { saveFailure, saveTex } from './files';
+import type { ProjectFile } from './projectFile';
 import { workspace } from './workspace';
 
 /** What was last asked for of each file, while it runs or waits. */
-const last = new Map<string, Promise<unknown>>();
+const last = new Map<ProjectFile, Promise<unknown>>();
 
 /**
  * Run `work` on the file `path` once what was asked for before has ended,
@@ -13,7 +14,7 @@ const last = new Map<string, Promise<unknown>>();
  * turns: otherwise a save under way would look like a change from outside.
  * `work` must not wait for another turn on the same file.
  */
-export function inTurn<T>(path: string, work: () => Promise<T>): Promise<T> {
+export function inTurn<T>(path: ProjectFile, work: () => Promise<T>): Promise<T> {
   const before = last.get(path);
   const turn = (before ? before.then(work, work) : work()).finally(() => {
     if (last.get(path) === turn) last.delete(path);
@@ -49,7 +50,7 @@ export async function changesEnded(): Promise<boolean> {
  * Save an open document: the text it holds when its turn comes. Returns whether
  * that differs from what was on disk.
  */
-export function saveOpen(path: string): Promise<boolean> {
+export function saveOpen(path: ProjectFile): Promise<boolean> {
   return inTurn(path, async () => {
     const buf = workspace.get().buffers.get(path);
     // Closed or renamed while this waited.
@@ -65,7 +66,7 @@ export function saveOpen(path: string): Promise<boolean> {
  * text of the file is left: what was typed is saved first, also while this
  * waited. Rejects without running it when that cannot be saved.
  */
-export async function onceSaved<T>(path: string, work: () => Promise<T>): Promise<T> {
+export async function onceSaved<T>(path: ProjectFile, work: () => Promise<T>): Promise<T> {
   const unsaved = () => workspace.get().buffers.get(path)?.dirty;
   for (;;) {
     try {

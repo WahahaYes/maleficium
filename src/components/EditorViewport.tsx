@@ -12,6 +12,7 @@ import { EditorView, basicSetup } from 'codemirror';
 import { hoverTooltip, keymap } from '@codemirror/view';
 import { Compartment, EditorSelection, Prec, type Extension, type Text } from '@codemirror/state';
 import { getSearchQuery, search, setSearchQuery } from '@codemirror/search';
+import type { ProjectFile } from '../lib/projectFile';
 import type { BufferState } from '../lib/buffers';
 import { editorStates } from '../lib/editorStates';
 import { externalSync, hasUserEdit } from '../lib/editorSync';
@@ -95,7 +96,7 @@ function EditorViewport({
   select,
   viewportRef,
   onDoubleClick,
-  filePath = '',
+  filePath,
   buffer,
   prefs,
   definition,
@@ -103,9 +104,9 @@ function EditorViewport({
   /** Drives select-all/expand/shrink/goto on the live view. */
   viewportRef?: React.MutableRefObject<EditorViewportHandle | null>;
   /** Double-click file + line for forward SyncTeX. */
-  onDoubleClick?: (file: string, line: number) => void;
-  /** Absolute path of the file in the viewport (captured at click time). */
-  filePath?: string;
+  onDoubleClick?: (file: ProjectFile, line: number) => void;
+  /** The file in the viewport (captured at click time). */
+  filePath: ProjectFile;
   /** That file's buffer; a rename moves it to the new path. */
   buffer?: BufferState;
   /** Live appearance prefs driving editor font and size. */

@@ -2,7 +2,6 @@
 // a place the user picks outside the project.
 
 import { useState } from 'react';
-import { dialog } from '../lib/fs-provider';
 import {
   cancelJob,
   exportBundle,
@@ -11,6 +10,7 @@ import {
   exportPreview,
   exportZip,
 } from '../lib/compile';
+import { confirm, pickDirectory, pickSaveFile } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
 import type {
   BundleProfile,
@@ -19,11 +19,11 @@ import type {
   ExportOutcome,
   JobStarted,
 } from '../lib/generated/api';
-import type { PreviewSource } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
 import { baseName, joinPath, withExtension } from '../lib/paths';
+import { relOf, type ProjectFile } from '../lib/projectFile';
 import { needsTexFiles } from '../lib/texFiles';
-import { workspace } from '../lib/workspace';
+import { workspace, type Project } from '../lib/workspace';
 import { saveAll } from './useBufferManager';
 import { cancelRun, canCancel, startRun, type ExportRun } from '../lib/exportProgress';
 
@@ -47,7 +47,7 @@ async function pickFile(
   type: string,
   ext: string,
 ): Promise<Dest | null> {
-  const picked = await dialog().saveFile({
+  const picked = await pickSaveFile({
     title,
     defaultPath: `${stem}.${ext}`,
     filters: [{ name: type, extensions: [ext] }],
@@ -59,7 +59,7 @@ async function pickFile(
 
 /** Pick the folder that `name` goes in, or null. */
 async function pickFolder(title: string, name: string): Promise<Dest | null> {
-  const parent = await dialog().openDirectory({ title });
+  const parent = await pickDirectory({ title });
   return parent ? { dest: joinPath(parent, name), asked: false } : null;
 }
 
@@ -78,7 +78,7 @@ async function writeTo<T extends object>(
   for (let overwrite = asked; ; overwrite = true) {
     const answer = await write(overwrite);
     if (!('taken' in answer)) return answer;
-    const replace = await dialog().confirm({
+    const replace = await confirm({
       title: 'Replace Export',
       message: `${answer.taken} already exists. Replacing it deletes what it holds now.`,
       okLabel: 'Replace',
@@ -88,8 +88,9 @@ async function writeTo<T extends object>(
 }
 
 export function useExport(deps: {
-  pdf: PreviewSource | null;
-  project: { rootId: string; path: string } | null;
+  /** The main file whose pdf shows. */
+  pdf: ProjectFile | null;
+  project: Project | null;
 }) {
   const [bundleReport, setBundleReport] = useState<BundleReport | null>(null);
   const [run, setRun] = useState<ExportRun | null>(null);
@@ -141,9 +142,9 @@ export function useExport(deps: {
       await report('pdf', Promise.reject(new Error('no compiled pdf to export: compile first')));
       return;
     }
-    const to = await pickFile('Export PDF', stem(src.mainRel), 'PDF', 'pdf');
+    const to = await pickFile('Export PDF', stem(src), 'PDF', 'pdf');
     if (!to) return;
-    const write = (overwrite: boolean) => exportPdf(src.rootId, src.mainRel, to.dest, overwrite);
+    const write = (overwrite: boolean) => exportPdf(src, to.dest, overwrite);
     await report('pdf', writeTo(to, write));
   }
 
@@ -153,7 +154,7 @@ export function useExport(deps: {
       await report('zip', Promise.reject(new Error('open a project to export it')));
       return;
     }
-    const to = await pickFile('Export Project as Zip', stem(p.path), 'Zip archive', 'zip');
+    const to = await pickFile('Export Project as Zip', stem(p.root), 'Zip archive', 'zip');
     if (!to) return;
     // The zip holds what is on disk.
     const [unsaved] = await saveAll();
@@ -189,14 +190,13 @@ export function useExport(deps: {
       failed(label, 'no compiled pdf to export: compile first');
       return;
     }
-    const name = stem(src.mainRel);
+    const name = stem(src);
     const to =
       profile === 'single-file'
         ? await pickFile('Export Paper Bundle as One File', name, 'HTML', 'html')
         : await pickFolder('Export Paper Bundle: choose a parent folder', `${name}-bundle`);
     if (!to) return;
-    const write = (overwrite: boolean) =>
-      exportBundle(src.rootId, src.mainRel, to.dest, profile, overwrite);
+    const write = (overwrite: boolean) => exportBundle(src, to.dest, profile, overwrite);
     const o = await runJob(`${profile} bundle`, () => writeTo(to, write));
     if (!o) return;
     const r = written(label, o);
@@ -217,12 +217,12 @@ export function useExport(deps: {
       failed('preview', 'no compiled pdf to preview: compile first');
       return;
     }
-    const o = await runJob('browser preview', () => exportPreview(src.rootId, src.mainRel));
+    const o = await runJob('browser preview', () => exportPreview(src));
     if (!o) return;
     const r = written('preview', o);
     if (!r) return;
     if (r.warnings.length > 0) setBundleReport(makeReport(profile, r));
-    workspace.setStatus(`opened a preview of ${src.mainRel} in the browser (${r.path})`);
+    workspace.setStatus(`opened a preview of ${relOf(src)} in the browser (${r.path})`);
   }
 
   return {

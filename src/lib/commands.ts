@@ -34,8 +34,6 @@ export interface MenuContext {
   hasProject: boolean;
   /** A document is open (text, preview or large-file placeholder). */
   hasDocument: boolean;
-  /** Active file lives inside the project (enables Set-main/Rename/Delete). */
-  isProjectFile: boolean;
   dirty: boolean;
   compiling: boolean;
   /** Compile on save is on. */
@@ -57,8 +55,6 @@ export interface MenuContext {
   undoDelete: string | null;
   /** The last project replace can still be undone. */
   canUndoReplace: boolean;
-  /** Revisions are listable for the active file (project file, store reachable). */
-  historyAvailable: boolean;
   reloadPending: boolean;
   theme: 'dark' | 'light';
   density: Density;

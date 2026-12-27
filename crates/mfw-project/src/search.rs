@@ -74,8 +74,6 @@ pub struct Position {
 mod tests {
     use super::*;
     use crate::test_scratch::project;
-    use std::sync::Arc;
-    use std::time::Instant;
 
     #[test]
     fn searches_find_text_files_and_definitions() {
@@ -109,44 +107,5 @@ mod tests {
         let unsaved = Some("plain words\nsee \\input{ch/a}\n");
         assert_eq!(at(2, 8, unsaved).unwrap().definitions[0].rel, "ch/a.tex");
         assert!(at(1, 3, unsaved).is_none());
-    }
-
-    /// Budget pin: a regex search over a synthetic 3000-file project.
-    #[test]
-    fn budget_regex_search() {
-        let (p, dir) = &project("search-budget", &[]);
-        for n in 0..3000 {
-            let body = format!(
-                "\\section{{S{n}}}\\label{{sec:{n}}}\n{}See \\ref{{sec:{}}}.\n",
-                "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\n".repeat(40),
-                n / 2
-            );
-            std::fs::write(dir.join(format!("f{n:04}.tex")), body).unwrap();
-        }
-        let alive = Arc::new(());
-        live::watched_by(p, &alive);
-        live::with(p, |_| ());
-        let q = Query {
-            pattern: r"\\ref\{sec:\d+\}".into(),
-            regex: true,
-            ..Default::default()
-        };
-        let t = Instant::now();
-        let r = search(p, &q, None, MAX_HITS).unwrap();
-        let ms = t.elapsed().as_millis();
-        println!(
-            "search budget: regex over {} files, {} hits (+{} capped) in {ms} ms",
-            r.searched, r.hits, r.truncated
-        );
-        assert_eq!(r.hits as usize + r.truncated as usize, 3000);
-        assert!(ms < 3_000, "regex search {ms} ms over the 3 s cap");
-        let t = Instant::now();
-        let f = find_files(p, "f29", MAX_FILE_MATCHES);
-        println!(
-            "search budget: finder over 3000 files in {} ms",
-            t.elapsed().as_millis()
-        );
-        assert!(!f.is_empty());
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

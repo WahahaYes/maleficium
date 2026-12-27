@@ -6,9 +6,9 @@
 // what others changed.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { pickDirectory } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
-import { listDir1Level, openProject, type TreeEntry } from '../lib/files';
-import { projectIndex } from '../lib/project-index';
+import { listDir1Level, type TreeEntry } from '../lib/files';
 import { closeProjectRoot, openProjectRoot, projectWatch } from '../lib/projectAccess';
 import {
   getRecentProjects,
@@ -17,7 +17,7 @@ import {
   touchRecentProject,
 } from '../lib/recentProjects';
 import { welcomeProject } from '../lib/templates';
-import { joinPath } from '../lib/paths';
+import { fileIn, type ProjectFile } from '../lib/projectFile';
 import { touched } from '../lib/externalChange';
 import type { TrashEntry, Watch } from '../lib/generated/api';
 import { request } from '../lib/service.tauri';
@@ -36,11 +36,11 @@ import { useWorkspace } from './useWorkspace';
 export interface UseProjectTreeDeps {
   setTree: (v: TreeEntry[]) => void;
   /** Check open files that changed on disk. */
-  checkExternal: (paths: readonly string[]) => Promise<void>;
+  checkExternal: (paths: readonly ProjectFile[]) => Promise<void>;
   /** The deleted files that Undo Delete can restore, the last deleted first. */
   setDeleted: (v: TrashEntry[]) => void;
-  handleSelect: (path: string) => Promise<void>;
-  warmCompile: (mainRel: string, cold?: boolean) => Promise<void>;
+  handleSelect: (path: ProjectFile) => Promise<void>;
+  warmCompile: (main: ProjectFile, cold?: boolean) => Promise<void>;
   /** Close every open file, saving its unsaved text; why one could not be saved and stays open, or null. */
   closeAll: () => Promise<string | null>;
   /** Give the index the unsaved text; `afresh` when it has none of this window's. */
@@ -63,38 +63,35 @@ function isWatched(watch: Watch | null): boolean {
 export function useProjectTree(deps: UseProjectTreeDeps) {
   const { setTree, setDeleted, checkExternal, handleSelect, warmCompile, closeAll, syncOverlays } =
     deps;
-  const root = useWorkspace((s) => s.project?.root ?? null);
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
-  /** Show the files of `r`, and what was deleted from it; false when they cannot be listed, or `r` is no longer open. */
-  const reloadTree = useCallback(
-    async (r: string): Promise<boolean> => {
-      const { project } = workspace.get();
-      const left = () => r !== workspace.get().project?.root;
-      if (!project || left()) return false;
-      void request('trashList', { rootId: project.rootId }).then(
-        (deleted) => {
-          if (!left()) setDeleted(deleted);
-        },
-        (e: unknown) => {
-          if (!left()) workspace.setStatus('could not list deleted files: ' + errorText(e, 120));
-        },
-      );
-      let t: TreeEntry[];
-      try {
-        t = await listDir1Level(r);
-      } catch (e) {
-        if (left()) return false;
-        setTree([]);
-        workspace.setStatus(`could not list ${r}: ${errorText(e, 120)}`);
-        return false;
-      }
+  /** Show the open project's files, and what was deleted from it; false when they cannot be listed, or it is no longer open. */
+  const reloadTree = useCallback(async (): Promise<boolean> => {
+    const { project } = workspace.get();
+    if (!project) return false;
+    const { root, rootId } = project;
+    const left = () => rootId !== workspace.get().project?.rootId;
+    void request('trashList', { rootId }).then(
+      (deleted) => {
+        if (!left()) setDeleted(deleted);
+      },
+      (e: unknown) => {
+        if (!left()) workspace.setStatus('could not list deleted files: ' + errorText(e, 120));
+      },
+    );
+    let t: TreeEntry[];
+    try {
+      t = await listDir1Level(fileIn(rootId, ''));
+    } catch (e) {
       if (left()) return false;
-      setTree(t);
-      return true;
-    },
-    [setTree, setDeleted],
-  );
+      setTree([]);
+      workspace.setStatus(`could not list ${root}: ${errorText(e, 120)}`);
+      return false;
+    }
+    if (left()) return false;
+    setTree(t);
+    return true;
+  }, [setTree, setDeleted]);
 
   /** The files the index knows of the open project, root-relative. */
   const listFiles = useCallback(async (): Promise<string[]> => {
@@ -103,7 +100,11 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       // The index keeps the old name of a file renamed or deleted here until
       // its unsaved text is lifted.
       await syncOverlays();
-      const files = await projectIndex().findFiles(projectId, '', Number.MAX_SAFE_INTEGER);
+      const files = await request('searchFiles', {
+        rootId: projectId,
+        name: '',
+        max: Number.MAX_SAFE_INTEGER,
+      });
       return files.map((f) => f.rel);
     } catch (e) {
       workspace.setStatus('could not list the project files: ' + errorText(e, 120));
@@ -117,11 +118,11 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   const changed = useSession((s) => (projectId ? s.get(projectId)?.changed : undefined));
   const missed = useSession((s) => (projectId ? s.get(projectId)?.missed : undefined));
   useEffect(() => {
-    if (!root || !projectId || !(changed?.size || missed)) return;
+    if (!projectId || !(changed?.size || missed)) return;
     changesSeen(projectId);
-    const paths = [...(changed ?? [])].map((rel) => joinPath(root, rel));
+    const paths = [...(changed ?? [])].map((rel) => fileIn(projectId, rel));
     const open = openPaths(workspace.get());
-    void reloadTree(root);
+    void reloadTree();
     void checkExternal(missed ? open : touched(open, paths));
     if (missed) {
       const { project } = workspace.get();
@@ -132,7 +133,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         if (watched !== project.watched) workspace.setProject({ ...project, watched });
       });
     }
-  }, [root, projectId, changed, missed, reloadTree, checkExternal]);
+  }, [projectId, changed, missed, reloadTree, checkExternal]);
 
   // Recents for File > Open Recent as state. Restored entries re-validate
   // via stat.
@@ -185,24 +186,25 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // one that landed later would open it again.
     if (previous) void syncOverlays().then(() => closeProjectRoot(previous.rootId));
     setRecentProjects(touchRecentProject(canon));
+    // The files of the project that was left are not there to act on.
+    setTree([]);
     setDeleted([]);
     // A freshly created project names its main file.
-    const opened = { rootId: grant.rootId, root: canon };
-    const unrecorded = main ? await setMainFile(opened, main) : null;
+    const unrecorded = main ? await setMainFile(fileIn(grant.rootId, main)) : null;
     if (late(turn)) return;
     /** Once the open has said the rest, which would take it away. */
     const sayUnrecorded = () => {
       if (unrecorded && !late(turn)) workspace.setRemark(unrecorded);
     };
     // A folder that cannot be listed has said so, and has no file to open.
-    if (!(await reloadTree(canon))) {
+    if (!(await reloadTree())) {
       sayUnrecorded();
       return;
     }
     const mainRel = heardOf(grant.rootId)?.main?.rel;
-    const m = mainRel && joinPath(canon, mainRel);
+    const m = mainRel ? fileIn(grant.rootId, mainRel) : null;
     workspace.setStatus(
-      m ? `opened ${canon} (main: ${m})` : `opened ${canon} (no main file found)`,
+      m ? `opened ${canon} (main: ${mainRel})` : `opened ${canon} (no main file found)`,
     );
     // Open the main file on project select. No main → no document open:
     // the editor shows its empty pane.
@@ -212,12 +214,12 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // the article are current. `compile: false` (the first-launch tour)
     // builds only from a usable cache, never starting a cold build. Open
     // never fails because the compile did.
-    const built = mainRel ? warmCompile(mainRel, compile) : Promise.resolve();
+    const built = m ? warmCompile(m, compile) : Promise.resolve();
     void built.then(sayUnrecorded);
   }
 
   async function open() {
-    const r = await openProject();
+    const r = await pickDirectory();
     if (r) {
       await openRoot(r);
     } else {

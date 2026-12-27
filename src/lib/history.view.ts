@@ -12,21 +12,6 @@ export const HISTORY_EMPTY = 'No revisions yet — revisions are kept as you sav
 
 export type HistoryAvailability = 'ready' | 'unavailable';
 
-/**
- * Revisions are listable only for a file inside an open project with a
- * reachable store. Everything else degrades to one quiet message.
- */
-export function historyAvailability(input: {
-  hasProject: boolean;
-  relPath: string | null;
-  storeReady: boolean;
-}): HistoryAvailability {
-  if (!input.hasProject) return 'unavailable';
-  if (!input.relPath) return 'unavailable';
-  if (!input.storeReady) return 'unavailable';
-  return 'ready';
-}
-
 /** One revision as the list renders it. */
 export interface RevisionRow {
   rev: string;

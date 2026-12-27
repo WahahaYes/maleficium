@@ -5,14 +5,13 @@
 // session. The window's own are the starts not yet answered, compile on save,
 // and which pre-compile findings it has popped up.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelJob, outputsFresh } from '../lib/compile';
 import { statusLine } from '../lib/compileStatus';
-import { DEVICE_PREF_KEYS, loadSwitch, saveSwitch } from '../lib/app-store';
 import { errorText } from '../lib/errorText';
 import { findingsKey, shouldPop, type PrecheckFindings } from '../lib/precheckPanel';
-import type { PreviewSource } from '../lib/preview-bus';
-import { joinPath, relUnder } from '../lib/paths';
+import { loadSwitch, saveSwitch } from '../lib/prefs';
+import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { saveOpen } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
 import { needsTexFiles } from '../lib/texFiles';
@@ -32,30 +31,26 @@ const NO_TEX_FILE = 'compile blocked: open a .tex file first';
 const left = (rootId: string) => rootId !== workspace.get().project?.rootId;
 
 export interface UseCompileDeps {
-  /** The main file in its project. */
-  mainDoc: PreviewSource | null;
+  mainFile: ProjectFile | null;
   /** Gives the index the unsaved buffers as they are now. */
   syncOverlays: () => Promise<void>;
   /** Tells the session which file shows, by which it picks the main file. */
   reportView: () => Promise<void>;
 }
 
-export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps) {
+export function useCompile({ mainFile, syncOverlays, reportView }: UseCompileDeps) {
   const rootId = useWorkspace((s) => s.project?.rootId ?? '');
-  const rootPath = useWorkspace((s) => s.project?.root ?? '');
   const said = useWorkspace((s) => s.status);
   const saidAt = useWorkspace((s) => s.statusAt);
 
   const byHand = useSession((s) => s.get(rootId)?.byHand);
   /** The document on view. */
-  const view = useMemo(
-    () => (byHand ? { rootId, rootPath, mainRel: byHand } : mainDoc),
-    [byHand, rootId, rootPath, mainDoc],
-  );
-  const job = useSession((s) => compileOf(s.get(rootId), view?.mainRel)?.job);
-  const jobAt = useSession((s) => compileOf(s.get(rootId), view?.mainRel)?.at ?? 0);
+  const view = byHand ? fileIn(rootId, byHand) : mainFile;
+  const viewRel = view ? relOf(view) : undefined;
+  const job = useSession((s) => compileOf(s.get(rootId), viewRel)?.job);
+  const jobAt = useSession((s) => compileOf(s.get(rootId), viewRel)?.at ?? 0);
   const mainCompiling = useSession((s) => {
-    const compile = compileOf(s.get(rootId), mainDoc?.mainRel);
+    const compile = compileOf(s.get(rootId), mainFile ? relOf(mainFile) : undefined);
     return compile !== undefined && isOpen(compile.job);
   });
 
@@ -66,16 +61,14 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   const line = statusLine({ starting, job, jobAt, said, saidAt });
   const status = remark ? { ...line, message: `${line.message} (${remark})` } : line;
 
-  const [precheckPopup, setPrecheckPopupState] = useState(() =>
-    loadSwitch(DEVICE_PREF_KEYS.precheckPopup),
-  );
+  const [precheckPopup, setPrecheckPopupState] = useState(() => loadSwitch('precheckPopup'));
   /** Finding-set key last popped per target. */
-  const popped = useRef(new Map<string, string>());
+  const popped = useRef(new Map<ProjectFile, string>());
   /** The document whose findings the panel shows, while it is the one on view. */
-  const [panelOf, setPanelOf] = useState<string | null>(null);
+  const [panelOf, setPanelOf] = useState<ProjectFile | null>(null);
   const precheck: PrecheckFindings | null =
     job && job.prechecks.length > 0
-      ? { target: joinPath(rootPath, job.main), rootPath, findings: job.prechecks }
+      ? { target: fileIn(rootId, job.main), findings: job.prechecks }
       : null;
 
   /**
@@ -84,18 +77,16 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
    * asked for it: then it downloads the TeX files when they are missing, and
    * what the checks find pops up. `saved` says that the disk has every text.
    */
-  async function start(file: string | null, { asked = false, saved = false } = {}): Promise<void> {
+  async function start(
+    file: ProjectFile | null,
+    { asked = false, saved = false } = {},
+  ): Promise<void> {
     const { project, buffers } = workspace.get();
     if (!project) {
       workspace.setStatus(NO_TEX_FILE);
       return;
     }
-    const { rootId, root } = project;
-    const rel = file && relUnder(root, file);
-    if (file && !rel) {
-      workspace.setStatus('compile blocked: the file is outside the project: ' + file);
-      return;
-    }
+    const { rootId, rel } = file ? partsOf(file) : { rootId: project.rootId, rel: null };
     const own = { rootId, stop: new AbortController() };
     const stopped = own.stop.signal;
     setStarts((all) => [...all, own]);
@@ -128,7 +119,7 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
       // The job it joined has other findings now, and that event may come later.
       if (joined) await readSession();
       const compile = heardOf(rootId)?.compiles.find((c) => c.job.id === job);
-      if (compile && !left(rootId)) popUp(joinPath(root, mainRel), compile.job.prechecks);
+      if (compile && !left(rootId)) popUp(fileIn(rootId, mainRel), compile.job.prechecks);
     } catch (e) {
       if (!left(rootId)) workspace.setStatus('compile failed: ' + errorText(e));
     } finally {
@@ -137,7 +128,7 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   }
 
   /** Open the panel on `findings`, unless it popped up with them for `target` before. */
-  function popUp(target: string, findings: PrecheckFindings['findings']) {
+  function popUp(target: ProjectFile, findings: PrecheckFindings['findings']) {
     const key = findingsKey(findings);
     const lastShown = popped.current.get(target);
     if (!shouldPop({ enabled: precheckPopup, key, lastShown })) return;
@@ -149,23 +140,21 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   const cancel = async () => {
     for (const s of starts) if (s.rootId === rootId) s.stop.abort();
     const open = (heardOf(rootId)?.compiles ?? []).filter(
-      (c) => c.job.main === view?.mainRel && isOpen(c.job),
+      (c) => c.job.main === viewRel && isOpen(c.job),
     );
     await Promise.all(open.map((c) => cancelJob(c.job.id)));
   };
 
-  const [autoCompile, setAutoCompileState] = useState(() =>
-    loadSwitch(DEVICE_PREF_KEYS.autoCompile),
-  );
+  const [autoCompile, setAutoCompileState] = useState(() => loadSwitch('autoCompile'));
   const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const savesSettled = useLatest((path: string) => {
+  const savesSettled = useLatest((path: ProjectFile) => {
     // Without a main file every save would say so. A file closed since, as by a
     // switch of projects, compiles nothing.
-    if (autoCompile && mainDoc && workspace.get().buffers.has(path)) void start(null);
+    if (autoCompile && mainFile && workspace.get().buffers.has(path)) void start(null);
   });
   /** A save put new text in `path`: compile once saves settle, behind a compile that runs. */
   const compileAfterSave = useCallback(
-    (path: string) => {
+    (path: ProjectFile) => {
       clearTimeout(settling.current);
       settling.current = setTimeout(() => savesSettled.current(path), SAVES_SETTLE_MS);
     },
@@ -174,12 +163,12 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   useEffect(() => () => clearTimeout(settling.current), []);
   const setAutoCompile = (on: boolean) => {
     setAutoCompileState(on);
-    saveSwitch(DEVICE_PREF_KEYS.autoCompile, on);
+    saveSwitch('autoCompile', on);
   };
 
   const setPrecheckPopup = (on: boolean) => {
     setPrecheckPopupState(on);
-    saveSwitch(DEVICE_PREF_KEYS.precheckPopup, on);
+    saveSwitch('precheckPopup', on);
   };
 
   /**
@@ -187,11 +176,10 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
    * skips (a cold build waits for the user's Ctrl+R) unless `cold` is set: a
    * project just created or opened by name.
    */
-  async function warmCompile(mainRel: string, cold = false) {
-    const rootId = workspace.get().project?.rootId;
-    if (!rootId) return;
+  async function warmCompile(main: ProjectFile, cold = false) {
+    const { rootId } = partsOf(main);
     compiledByHand(rootId, null);
-    const usable = cold || (await outputsFresh(rootId, mainRel));
+    const usable = cold || (await outputsFresh(main));
     if (left(rootId)) return;
     if (!usable) {
       workspace.setStatus('preview will build on first Compile (no cached output)');
@@ -205,7 +193,7 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
     status,
     mainCompiling,
     compile: () => start(null, { asked: true }),
-    handleCompileFile: async (path: string) => {
+    handleCompileFile: async (path: ProjectFile) => {
       if (path.endsWith('.tex')) await start(path, { asked: true });
       else workspace.setStatus(NO_TEX_FILE);
     },

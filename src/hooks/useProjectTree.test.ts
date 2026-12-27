@@ -29,12 +29,11 @@ import { useCompile } from './useCompile';
 import { useFileSelection } from './useFileSelection';
 import { useProjectTree } from './useProjectTree';
 import { useSynctex } from './useSynctex';
-import { setAppStore } from '../lib/app-store';
 import type { TreeEntry } from '../lib/files';
-import { setProviders, type DialogProvider } from '../lib/fs-provider';
-import { desktopFs } from '../lib/fs-provider.tauri';
 import type { Request } from '../lib/generated/api';
+import { fileIn } from '../lib/projectFile';
 import { touchRecentProject } from '../lib/recentProjects';
+import { saveOpen } from '../lib/saveOpen';
 import { workspace, type WorkspaceState } from '../lib/workspace';
 
 /** What the service was asked for, each as `operation project`. */
@@ -45,6 +44,8 @@ let held: { call: string; go: Promise<void> } | null;
 let refused: string[];
 let tree: TreeEntry[];
 let deleted: string[];
+/** What was saved, by file. */
+let saved: Record<string, string>;
 
 beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', () => 0);
@@ -53,13 +54,12 @@ beforeEach(() => {
   refused = [];
   tree = [];
   deleted = [];
+  saved = {};
   const kept = new Map<string, string>();
-  setAppStore({
-    get: (key) => kept.get(key) ?? null,
-    set: (key, value) => void kept.set(key, value),
-    remove: (key) => void kept.delete(key),
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
   });
-  setProviders({ fs: desktopFs, dialog: {} as DialogProvider });
   for (const path of workspace.get().buffers.keys()) workspace.drop(path);
   workspace.setProject(null);
   vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -67,7 +67,7 @@ beforeEach(() => {
     const { op, params } = (args as { req: Request }).req;
     let id = '';
     if ('rootId' in params) id = params.rootId ?? '';
-    else if ('path' in params) id = params.path.slice(1);
+    else if ('path' in params) id = params.path.slice(params.path.lastIndexOf('/') + 1);
     else if ('template' in params) id = params.template ?? '';
     const main = {
       rel: id === 'last' ? null : `${id}.tex`,
@@ -80,7 +80,13 @@ beforeEach(() => {
     if (refused.includes(`${op} ${id}`)) throw 'disk full';
     switch (op) {
       case 'projectOpen':
-        return { op, result: { rootId: id, path: `/${id}`, main, watch: { state: 'watching' } } };
+        return {
+          op,
+          result: { rootId: id, path: params.path, main, watch: { state: 'watching' } },
+        };
+      case 'fileSave':
+        saved[fileIn(id, params.rel)] = params.text;
+        return { op, result: null };
       case 'mainSet':
         return { op, result: main };
       case 'fileList':
@@ -120,13 +126,12 @@ function windowHooks(synced: Promise<void> = Promise.resolve()) {
   const Host = () => {
     const select = useFileSelection({ refreshRevisionCount: async () => {} });
     const { compile, warmCompile } = useCompile({
-      mainDoc: null,
+      mainFile: null,
       syncOverlays: () => synced,
       reportView: async () => {},
     });
     const { handleInverseSync } = useSynctex({
-      pdfUrl: '/out/a.pdf',
-      source: { rootId: 'a', rootPath: '/a', mainRel: 'a.tex' },
+      source: fileIn('a', 'a.tex'),
       compiling: false,
       select,
       viewportRef: { current: null },
@@ -168,7 +173,7 @@ it.each(['projectOpen', 'mainSet', 'fileList', 'trashList', 'fileStat', 'fileRea
     expect(workspace.get()).toEqual(shown);
     expect(shown).toMatchObject({ project: { root: '/last' }, active: null });
     expect(shown.buffers.size).toBe(0);
-    expect(tree.map((entry) => entry.path)).toEqual(['/last/last.tex']);
+    expect(tree.map((entry) => entry.path)).toEqual([fileIn('last', 'last.tex')]);
     expect(deleted).toEqual(['last-deleted.tex']);
     // Whatever names a closed project opens it again.
     await asked('projectClose slow');
@@ -218,14 +223,24 @@ it.each([
   expect(calls.filter((call) => call === 'projectOpen a')).toHaveLength(opens);
 });
 
-it('a figure leaves the view with its project', async () => {
+it('a project inside one opened before saves its files as its own', async () => {
+  const { openRoot } = windowHooks();
+  await openRoot('/repo', cached);
+  await openRoot('/repo/paper', cached);
+  workspace.edit('typed');
+  await saveOpen(workspace.get().active!.path);
+  expect(saved).toEqual({ [fileIn('paper', 'paper.tex')]: 'typed' });
+});
+
+it('a figure and the files listed leave the view with their project', async () => {
   const { openRoot } = windowHooks();
   await openRoot('/a', cached);
-  workspace.activate('/a/fig.png', 'preview');
+  workspace.activate(fileIn('a', 'fig.png'), 'preview');
   hold('fileList b');
   void openRoot('/b', cached);
   await asked('fileList b');
   expect(workspace.get()).toMatchObject({ project: { root: '/b' }, active: null });
+  expect(tree).toEqual([]);
 });
 
 it('a compile asked for just before a switch does not open the old project again', async () => {
@@ -248,7 +263,7 @@ it('a click in the PDF opens no file once another project is open', async () => 
   await openRoot('/b', cached);
   go();
   await clicked;
-  expect(workspace.get().active?.path).toBe('/b/b.tex');
+  expect(workspace.get().active?.path).toBe(fileIn('b', 'b.tex'));
 });
 
 it.each([

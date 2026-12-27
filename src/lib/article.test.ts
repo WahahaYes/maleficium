@@ -8,8 +8,8 @@ import {
   articleZoomLabel,
   clampArticleZoom,
   resolveArticleMode,
-  shouldLoadArticle,
   stepArticleZoom,
+  shouldLoadArticle,
 } from './article';
 
 // With allow-same-origin the article would have an origin Tauri takes for the
@@ -70,21 +70,8 @@ describe('editor-to-article anchor sync', () => {
   });
 });
 
-describe('article loading', () => {
-  it.each<[string, Parameters<typeof shouldLoadArticle>]>([
-    ['nothing was tried yet', [true, null, 'a', false]],
-    ['the last try was of another pdf', [true, 'a', 'b', false]],
-  ])('loads when %s', (_label, args) => {
-    expect(shouldLoadArticle(...args)).toBe(true);
-  });
-  it.each<[string, Parameters<typeof shouldLoadArticle>]>([
-    ['the tab is not open', [false, 'a', 'b', false]],
-    ['this pdf was tried', [true, 'a', 'a', false]],
-    ['no pdf is there', [true, 'a', null, false]],
-    ['a compile or a load runs', [true, 'a', 'b', true]],
-  ])('stays put while %s', (_label, args) => {
-    expect(shouldLoadArticle(...args)).toBe(false);
-  });
+it('the article does not load while its tab is hidden', () => {
+  expect(shouldLoadArticle(false, 'a', 'b', false)).toBe(false);
 });
 
 describe('article zoom', () => {

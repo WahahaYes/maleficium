@@ -3,12 +3,12 @@ import Box from '@mui/material/Box';
 import CompileButton from './components/CompileButton';
 import LogPanel from './components/LogPanel';
 import MenuBar from './components/MenuBar';
-import { relUnder } from './lib/paths';
 import { type EditorViewportHandle } from './components/EditorViewport';
 import EditorPane from './components/EditorPane';
 import PreviewPane from './components/PreviewPane';
 import SideColumn from './components/SideColumn';
 import WorkArea from './components/WorkArea';
+import { fileIn, relOf, type ProjectFile } from './lib/projectFile';
 import { mainFileTip } from './lib/mainFileTip';
 import { paletteCommands } from './lib/palette';
 import type { AppearancePrefs } from './lib/appearance';
@@ -17,17 +17,10 @@ import UpdateBanner from './components/UpdateBanner';
 import { useExternalChanges } from './hooks/useExternalChanges';
 import { useAddInteractivePackage } from './hooks/useAddInteractivePackage';
 import { listDir1Level, TreeEntry } from './lib/files';
-import {
-  activeBuffer,
-  activeText,
-  relInProject as relInWorkspace,
-  workspace,
-  type WorkspaceState,
-} from './lib/workspace';
+import { activeBuffer, activeText, workspace, type WorkspaceState } from './lib/workspace';
 import { useWorkspace } from './hooks/useWorkspace';
 import { requestZoom } from './lib/preview-bus';
 import { errorText } from './lib/errorText';
-import { historyAvailability } from './lib/history.view';
 import { useExport } from './hooks/useExport';
 import { buildMenus, runCommand, type MenuContext } from './lib/commands';
 import { quit } from './lib/quit.tauri';
@@ -57,15 +50,12 @@ import { useViewReport } from './hooks/useViewReport';
 
 const wholeWorkspace = (s: WorkspaceState) => s;
 
-/** Project-relative path of a file inside the open project, else null. */
-const relInProject = (abs: string | null) => (abs ? relInWorkspace(workspace.get(), abs) : null);
-
 /** One tree level. An unreadable folder lists empty, and says so when a click `asked` for it. */
-async function expandDir(dir: string, asked: boolean): Promise<TreeEntry[]> {
+async function expandDir(dir: ProjectFile, asked: boolean): Promise<TreeEntry[]> {
   try {
     return await listDir1Level(dir);
   } catch (e) {
-    if (asked) workspace.setStatus(`could not list ${dir}: ${errorText(e, 120)}`);
+    if (asked) workspace.setStatus(`could not list ${relOf(dir)}: ${errorText(e, 120)}`);
     return [];
   }
 }
@@ -96,9 +86,10 @@ export default function App({
   const tex = activeText(ws);
   const root = ws.project?.root ?? null;
   const projectId = ws.project?.rootId ?? null;
+  const rootDir = projectId === null ? null : fileIn(projectId, '');
   const [tree, setTree] = useState<TreeEntry[]>([]);
   // The tree's open folders, held here so they stay open while the project search replaces it.
-  const [openDirs, setOpenDirs] = useState<ReadonlySet<string>>(new Set());
+  const [openDirs, setOpenDirs] = useState<ReadonlySet<ProjectFile>>(new Set());
   const [deleted, setDeleted] = useState<TrashEntry[]>([]);
 
   // Viewport bridge assigned via viewportRef prop. Without it
@@ -107,26 +98,20 @@ export default function App({
   const { handleCloseBuffer, handleCloseOthers, handleCloseAll } = useBufferManager();
   const { conflicts, checkExternal, resolveExternal } = useExternalChanges();
 
-  // Revision history: app-local, keyed by the backend-minted project id.
+  // Revision history: app-local.
   const history = useRevisionHistory();
 
-  const syncOverlays = useBufferSync(projectId, buffers, relInProject);
-  const reportView = useViewReport(projectId, relInProject(fileName), !ws.active?.fellBack);
+  const syncOverlays = useBufferSync(projectId, buffers);
+  const reportView = useViewReport(fileName, !ws.active?.fellBack);
 
-  const { mainFile, mainDoc, mainSource, mainCandidates, chooseMain } = useMainFile();
+  const { mainFile, mainSource, mainCandidates, chooseMain } = useMainFile();
   const handleSelect = useFileSelection({
     refreshRevisionCount: history.refreshRevisionCount,
   });
   // Tree-driven main association (double-click / context menu on a .tex row).
-  const selectAndSetMain = async (path: string) => {
+  const selectAndSetMain = async (path: ProjectFile) => {
     await handleSelect(path);
     await chooseMain(path);
-  };
-
-  // Repo-relative for display (absolute kept in tooltips); plain language.
-  const relOf = (abs: string | null): string | null => {
-    if (!abs) return null;
-    return (root ? relUnder(root, abs) : null) ?? abs;
   };
 
   const { logCollapsed } = shell;
@@ -147,19 +132,19 @@ export default function App({
     closePrecheck,
     precheckPopup,
     setPrecheckPopup,
-  } = useCompile({ mainDoc, syncOverlays, reportView });
+  } = useCompile({ mainFile, syncOverlays, reportView });
   const save = useSaveFile({
     refreshRevisionCount: history.refreshRevisionCount,
     compileAfterSave,
   });
   const compiling = status.phase === 'compiling' || status.phase === 'installing';
   const texFiles = useTexFiles({
-    canCompile: mainDoc !== null,
+    canCompile: mainFile !== null,
     compiling: mainCompiling,
     compile,
   });
   const previewDoc = usePreviewDoc(view);
-  const pdfUrl = previewDoc?.pdfUrl ?? null;
+  const source = previewDoc?.source ?? null;
   const { reloadTree, listFiles, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
       setTree,
@@ -173,7 +158,7 @@ export default function App({
   const addPackage = useAddInteractivePackage({ compile, reloadTree });
 
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
-    mainDoc,
+    mainFile,
     reloadTree,
     handleSelect,
     checkExternal,
@@ -183,7 +168,7 @@ export default function App({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchFocus, setSearchFocus] = useState(0);
   const nav = useNavigation({
-    mainRel: mainFile ? relInProject(mainFile) : null,
+    mainFile,
     select: handleSelect,
     viewportRef,
   });
@@ -202,8 +187,7 @@ export default function App({
     forwardSyncLine,
     handleInverseSync,
   } = useSynctex({
-    pdfUrl,
-    source: previewDoc?.source ?? null,
+    source,
     compiling,
     select: handleSelect,
     viewportRef,
@@ -211,23 +195,19 @@ export default function App({
   const outline = useOutline(tex, fileName);
 
   // ---- Command registry binding ----
-  // Menus, icon buttons, and chords invoke these actions. Rename uses the
-  // same project-file predicate the registry gates on.
-  const isProjectFile = (p: string | null) =>
-    root != null && p != null && relUnder(root, p) !== null;
+  // Menus, icon buttons, and chords invoke these actions.
   const exporter = useExport({
-    pdf: previewDoc?.source ?? null,
-    project: root && projectId ? { rootId: projectId, path: root } : null,
+    pdf: source,
+    project: ws.project,
   });
   const menuCtx: MenuContext = {
     hasProject: root != null,
     hasDocument: fileName != null,
-    isProjectFile: isProjectFile(fileName),
     dirty: fileName != null && !!buffers.get(fileName)?.dirty,
     compiling,
     autoCompile,
     precheckCount: precheck?.findings.length ?? 0,
-    pdfOpen: pdfUrl != null,
+    pdfOpen: source !== null,
     // The editor is mounted exactly while a text document shows.
     editorReady: ws.active?.kind === 'text',
     view: shell.view,
@@ -239,12 +219,6 @@ export default function App({
     outlinePicks: outline.picks,
     undoDelete: deleted[0]?.rel ?? null,
     canUndoReplace: lastReplace != null,
-    historyAvailable:
-      historyAvailability({
-        hasProject: root != null,
-        relPath: relInProject(fileName),
-        storeReady: projectId != null,
-      }) === 'ready',
     reloadPending: conflicts.length > 0,
     theme: themeMode,
     density,
@@ -252,7 +226,7 @@ export default function App({
   };
   const actionGroups: ActionGroups = {
     app: { quit },
-    active: { path: fileName, inProject: isProjectFile(fileName), root },
+    active: { path: fileName, root: rootDir },
     shell,
     appearance: { setTheme: onThemeMode, setDensity: onDensityMode },
     project: {
@@ -316,7 +290,7 @@ export default function App({
   useGlobalKeymap({ menuAction: runMenuCommand, select: (path) => void handleSelect(path) });
 
   const articleSync = useArticleSync({
-    mainDoc,
+    mainFile,
     projectId,
     currentLine,
     sections: outline.sections,
@@ -329,8 +303,8 @@ export default function App({
         sections={menuSections}
         status={
           <CompileButton
-            mainRel={mainDoc?.mainRel ?? null}
-            compiling={compiling ? (view?.mainRel ?? 'the compile') : null}
+            mainRel={mainFile && relOf(mainFile)}
+            compiling={compiling ? (view ? relOf(view) : 'the compile') : null}
             onCompile={() => runMenuCommand('tools.compile')}
             onCancel={() => runMenuCommand('tools.cancel')}
           />
@@ -373,7 +347,7 @@ export default function App({
               listFiles,
               openDirs,
               onOpenDirs: setOpenDirs,
-              rootDir: root,
+              rootDir,
               mainFile,
             }}
             outlineVisible={shell.outlineVisible}
@@ -389,15 +363,12 @@ export default function App({
         editor={
           <EditorPane
             fileName={fileName}
-            fileLabel={relOf(fileName) ?? ''}
             dirty={menuCtx.dirty}
             noDocumentHint={noDocumentHint}
-            mainLabel={relOf(mainFile) ?? '(none)'}
             mainTip={mainFileTip(mainFile, mainSource)}
             mainFile={mainFile}
             mainCandidates={mainCandidates}
             onPickMain={(c) => void chooseMain(c)}
-            labelOf={(c) => relOf(c) ?? c}
             tabs={{
               buffers,
               onSelect: (p) => {
@@ -424,7 +395,6 @@ export default function App({
               select: nav.reveal && nav.reveal.path === fileName ? nav.reveal : undefined,
               viewportRef,
               onDoubleClick: forwardSyncLine,
-              filePath: fileName ?? undefined,
               buffer: activeBuffer(ws),
               prefs,
               definition: nav.definition,
@@ -434,9 +404,8 @@ export default function App({
         preview={
           <PreviewPane
             projectId={projectId}
-            pdfUrl={pdfUrl}
-            source={previewDoc?.source ?? null}
-            stamp={previewDoc?.stamp ?? ''}
+            source={source}
+            stamp={previewDoc?.stamp ?? null}
             pageNumber={pageNumber}
             onPage={setPageNumber}
             onSync={handleForwardSync}
@@ -460,7 +429,6 @@ export default function App({
       />
       <LogPanel
         root={projectId}
-        rootPath={root}
         height={shell.layout.logHeight}
         onDrag={shell.dragLog}
         onKeyResize={shell.nudgeLog}
@@ -470,12 +438,11 @@ export default function App({
         onAddPackage={addPackage}
       />
       <StatusBar
-        mainFile={relOf(mainFile)}
-        mainFileTitle={mainFile}
+        mainFile={mainFile && relOf(mainFile)}
         deletedCount={deleted.length}
         revisionCount={history.revisionCount}
         revisionTitle={`${history.revisionCount} revision${history.revisionCount === 1 ? '' : 's'} of ${
-          relInProject(fileName) ?? fileName ?? ''
+          fileName ? relOf(fileName) : ''
         } — click to open History`}
         onOpenHistory={() => void history.openHistory()}
         status={status}
@@ -486,7 +453,6 @@ export default function App({
         dialogs={dialogs}
         file={{
           path: fileName,
-          rel: relInProject(fileName),
           caretLine: () => viewportRef.current?.caretLine() ?? 1,
           rename: (name) => {
             if (fileName) void handleRename(fileName, name);
@@ -505,7 +471,7 @@ export default function App({
         texFiles={texFiles}
         templates={{ openRoot: (r, main) => openRoot(r, { main }) }}
         conflicts={{
-          labels: conflicts.map((c) => relInProject(c) ?? c),
+          files: conflicts,
           resolve: (c) => void resolveExternal(c),
         }}
         precheck={{

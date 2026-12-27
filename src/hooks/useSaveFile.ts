@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import { saveFailure } from '../lib/files';
+import { relOf, type ProjectFile } from '../lib/projectFile';
 import { saveOpen } from '../lib/saveOpen';
 import { activeText, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
@@ -10,9 +11,9 @@ export function useSaveFile({
   refreshRevisionCount,
   compileAfterSave,
 }: {
-  refreshRevisionCount: (path: string) => Promise<void>;
+  refreshRevisionCount: (path: ProjectFile) => Promise<void>;
   /** Told of each save that changed the file: one that wrote what was on disk has nothing to build. */
-  compileAfterSave: (path: string) => void;
+  compileAfterSave: (path: ProjectFile) => void;
 }) {
   const fileName = useWorkspace((s) => s.active?.path ?? null);
   const buffers = useWorkspace((s) => s.buffers);
@@ -33,7 +34,7 @@ export function useSaveFile({
       // Renamed, deleted or closed while it waited for its turn.
       if (!workspace.get().buffers.has(fileName)) return;
       await refreshRevisionCount(fileName);
-      workspace.setStatus('saved ' + fileName);
+      workspace.setStatus('saved ' + relOf(fileName));
       if (changed) compileAfterSave(fileName);
     } catch (e) {
       // Refused (held for a conflict, or the file changed on disk) or failed:

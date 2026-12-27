@@ -8,6 +8,9 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { exportBundle, exportJob, exportPreview } from './compile';
 import type { SessionEvent } from './generated/api';
+import { fileIn } from './projectFile';
+
+const main = fileIn('1a2b3c4d', 'main.tex');
 
 describe('paper bundle export adapter', () => {
   it('starts a job with the profile and cap', async () => {
@@ -19,7 +22,7 @@ describe('paper bundle export adapter', () => {
       unsaved: [],
     };
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportBundle', result: started });
-    const r = await exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder', true);
+    const r = await exportBundle(main, '/out/p', 'folder', true);
     expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'exportBundle',
@@ -36,7 +39,7 @@ describe('paper bundle export adapter', () => {
     // Red control: the service, not the adapter, refuses a destination inside
     // the project, so a refusal comes back as a rejected call.
     vi.mocked(invoke).mockRejectedValueOnce('export destination is inside the project');
-    await expect(exportBundle('1a2b3c4d', 'main.tex', '/r/x', 'single-file', true)).rejects.toMatch(
+    await expect(exportBundle(main, '/r/x', 'single-file', true)).rejects.toMatch(
       /inside the project/,
     );
   });
@@ -52,7 +55,7 @@ describe('preview in browser', () => {
       unsaved: [],
     };
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportPreview', result: started });
-    expect(await exportPreview('1a2b3c4d', 'main.tex')).toEqual(started);
+    expect(await exportPreview(main)).toEqual(started);
     expect(invoke).toHaveBeenLastCalledWith('call', {
       req: { op: 'exportPreview', params: { rootId: '1a2b3c4d', mainRel: 'main.tex', open: true } },
     });
@@ -89,7 +92,7 @@ describe('job adapter', () => {
       return { op, result: { job: 'job-1' } };
     });
     const started = vi.fn();
-    const start = () => exportPreview('1a2b3c4d', 'main.tex');
+    const start = () => exportPreview(main);
     const r = await exportJob(start, started);
     expect(started).toHaveBeenCalledWith('job-1');
     expect(r).toMatchObject({ kind: 'export', message: 'mine' });

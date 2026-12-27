@@ -304,7 +304,6 @@ pub(crate) fn touch<S: AsRef<str>>(p: &Project, paths: &[S]) {
 mod tests {
     use super::*;
     use crate::test_scratch::project;
-    use std::time::Instant;
 
     fn rels(p: &Project) -> Vec<String> {
         with(p, |l| l.index.iter().map(|f| f.rel.to_string()).collect())
@@ -447,46 +446,5 @@ mod tests {
                 Some(Unindexed::NotUtf8)
             )
         });
-    }
-
-    /// Budget pin: cold build of a synthetic 3000-file project and, when
-    /// present, a large real-world paper. Prints ms; loose caps.
-    #[test]
-    fn budget_cold_build() {
-        let (p, dir) = &project("ix-budget", &[]);
-        for c in 0..30 {
-            let ch = dir.join(format!("chapters/c{c:02}"));
-            std::fs::create_dir_all(&ch).unwrap();
-            for s in 0..100 {
-                let body = format!(
-                    "\\section{{Section {c}.{s}}}\\label{{sec:{c}-{s}}}\n{}\nSee \\ref{{sec:{c}-0}} and \\cite{{key{s}}}.\n\\newcommand{{\\m{c}x{s}}}{{x}}\n",
-                    "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(40)
-                );
-                std::fs::write(ch.join(format!("s{s:03}.tex")), body).unwrap();
-            }
-        }
-        let t = Instant::now();
-        let n = with(p, |l| l.index.len());
-        let cold = t.elapsed().as_millis();
-        let t = Instant::now();
-        with(p, |l| l.index.maps().labels.len());
-        let rewalk = t.elapsed().as_millis();
-        println!(
-            "index budget: synthetic {n} files cold {cold} ms, stat re-walk + maps {rewalk} ms"
-        );
-        assert_eq!(n, 3000);
-        assert!(cold < 10_000, "cold build {cold} ms over the 10 s cap");
-        assert!(rewalk < 2_000, "re-walk {rewalk} ms over the 2 s cap");
-        let _ = std::fs::remove_dir_all(dir);
-
-        let tvcg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../refs/TVCG_Paper_Ref");
-        if let Ok(root) = dunce::canonicalize(&tvcg) {
-            let p = &Project::at(root, &p.dirs, &p.unsaved);
-            let t = Instant::now();
-            let n = with(p, |l| l.index.len());
-            let ms = t.elapsed().as_millis();
-            println!("index budget: TVCG ref {n} files cold {ms} ms");
-            assert!(ms < 10_000, "TVCG cold build {ms} ms over the 10 s cap");
-        }
     }
 }

@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { mainFileTip } from './mainFileTip';
+import { fileIn } from './projectFile';
+
+const file = fileIn('p1', 'a.tex');
 
 describe('mainFileTip', () => {
   it('names the source of the pick', () => {
     expect(mainFileTip(null, 'scan')).toBe('No main file detected');
-    expect(mainFileTip('/p/a.tex', 'config')).toBe('Main file (your choice): /p/a.tex');
-    expect(mainFileTip('/p/a.tex', 'magic')).toContain('%!TEX root');
-    expect(mainFileTip('/p/a.tex', 'scan')).toContain('auto-detected');
-    expect(mainFileTip('/p/a.tex', 'single')).toContain('only .tex file');
-    expect(mainFileTip('/p/a.tex', 'none')).toBe('Main file: /p/a.tex');
+    expect(mainFileTip(file, 'config')).toBe('Main file (your choice): a.tex');
+    expect(mainFileTip(file, 'magic')).toContain('%!TEX root');
+    expect(mainFileTip(file, 'scan')).toContain('auto-detected');
+    expect(mainFileTip(file, 'single')).toContain('only .tex file');
+    expect(mainFileTip(file, 'none')).toBe('Main file: a.tex');
   });
 });

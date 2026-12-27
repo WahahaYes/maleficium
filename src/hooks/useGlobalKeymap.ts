@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
 import { chordCommand, containHeldKey, inModal } from '../lib/keymap';
+import type { ProjectFile } from '../lib/projectFile';
 import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
 
 export interface KeymapActions {
   menuAction: (id: string) => void;
-  select: (path: string) => void;
+  select: (path: ProjectFile) => void;
 }
 
 // The window-level keymap. It subscribes once and calls the latest actions,

@@ -11,8 +11,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { errorText } from '../lib/errorText';
 import { decideExternal, holdWrites, onSaveRefused, restamped } from '../lib/externalChange';
 import { loadTex } from '../lib/files';
-import { fs } from '../lib/fs-provider';
+import { partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { inTurn } from '../lib/saveOpen';
+import { request } from '../lib/service.tauri';
 import { openPaths, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -20,14 +21,12 @@ const STAT_POLL_MS = 2000;
 
 export function useExternalChanges() {
   const buffers = useWorkspace((s) => s.buffers);
-  const [conflicts, setConflicts] = useState<string[]>([]);
+  const [conflicts, setConflicts] = useState<ProjectFile[]>([]);
 
-  const checkOne = useCallback(async (path: string) => {
+  const checkOne = useCallback(async (path: ProjectFile) => {
     if (!openPaths(workspace.get()).includes(path)) return;
-    const stat = await fs()
-      .stat(path)
-      .catch(() => undefined);
-    const gone = 'deleted on disk: ' + path;
+    const stat = await request('fileStat', partsOf(path)).catch(() => undefined);
+    const gone = 'deleted on disk: ' + relOf(path);
     if (stat === null && workspace.get().active?.path === path) workspace.setStatus(gone);
     if (stat) workspace.unsay(gone);
     if (stat === null || !workspace.get().buffers.has(path)) return;
@@ -52,7 +51,7 @@ export function useExternalChanges() {
   }, []);
 
   const check = useCallback(
-    async (paths: readonly string[]) => {
+    async (paths: readonly ProjectFile[]) => {
       await Promise.all(paths.map((path) => inTurn(path, () => checkOne(path))));
     },
     [checkOne],
@@ -63,7 +62,7 @@ export function useExternalChanges() {
   const unwatched = useWorkspace((s) => s.project?.watched === false);
   useEffect(() => {
     if (!unwatched) return;
-    const stamps = new Map<string, string>();
+    const stamps = new Map<ProjectFile, string>();
     let busy = false;
     const timer = setInterval(() => {
       if (busy) return;
@@ -105,10 +104,12 @@ export function useExternalChanges() {
         setConflicts((c) => c.filter((p) => p !== path));
         if (choice === 'reload') {
           workspace.reload(path, onDisk);
-          workspace.setStatus('reloaded ' + path);
+          workspace.setStatus('reloaded ' + relOf(path));
         } else {
           workspace.acknowledgeDisk(path, onDisk);
-          workspace.setStatus(`kept your edits to ${path}; saving will replace the disk version`);
+          workspace.setStatus(
+            `kept your edits to ${relOf(path)}; saving will replace the disk version`,
+          );
         }
       });
     },

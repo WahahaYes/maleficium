@@ -6,11 +6,12 @@
 // closes none.
 
 import { saveFailure } from '../lib/files';
+import type { ProjectFile } from '../lib/projectFile';
 import { changesEnded, saveOpen } from '../lib/saveOpen';
 import { workspace } from '../lib/workspace';
 
 /** Save `path` when it has unsaved edits; how the save failed, or null. */
-async function persist(path: string): Promise<string | null> {
+async function persist(path: ProjectFile): Promise<string | null> {
   if (!workspace.get().buffers.get(path)?.dirty) return null;
   try {
     await saveOpen(path);
@@ -25,7 +26,7 @@ async function persist(path: string): Promise<string | null> {
 
 /** Save every file until none has unsaved text, and return why each that could not be saved could not. */
 export async function saveAll(): Promise<string[]> {
-  const failures = new Map<string, string>();
+  const failures = new Map<ProjectFile, string>();
   for (;;) {
     const open = [...workspace.get().buffers];
     const next = open.find(([path, buf]) => buf.dirty && !failures.has(path));
@@ -40,7 +41,7 @@ export async function saveAll(): Promise<string[]> {
 
 export function useBufferManager() {
   /** Close a file, or say and return why it could not be saved (it stays open). */
-  async function handleCloseBuffer(path: string): Promise<string | null> {
+  async function handleCloseBuffer(path: ProjectFile): Promise<string | null> {
     await changesEnded();
     // Again while text is typed, or a change begins, during the save.
     do {
@@ -52,7 +53,7 @@ export function useBufferManager() {
   }
 
   /** Close the files `which` picks, up to the first that could not be saved, and return why it could not. */
-  async function closeMany(which: (path: string) => boolean): Promise<string | null> {
+  async function closeMany(which: (path: ProjectFile) => boolean): Promise<string | null> {
     // Until none is left: one may open, or get another name, while another is saved.
     for (;;) {
       await changesEnded();
@@ -64,7 +65,7 @@ export function useBufferManager() {
   }
 
   /** Close the files open now but `keep`. */
-  async function handleCloseOthers(keep: string): Promise<string | null> {
+  async function handleCloseOthers(keep: ProjectFile): Promise<string | null> {
     await changesEnded();
     const others = [...workspace.get().buffers.keys()].filter((path) => path !== keep);
     return closeMany((path) => others.includes(path));

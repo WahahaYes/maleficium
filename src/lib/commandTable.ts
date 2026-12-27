@@ -169,7 +169,7 @@ export const COMMANDS = [
     section: 'file',
     group: 'file',
     label: 'Set as Main File',
-    enabled: (ctx) => ctx.isProjectFile,
+    enabled: (ctx) => ctx.hasDocument,
     run: (g) => {
       if (g.active.path) return g.files.setMain(g.active.path);
     },
@@ -294,7 +294,7 @@ export const COMMANDS = [
     group: 'file',
     label: 'File History…',
     chord: { key: 'h', mod: true },
-    enabled: (ctx) => ctx.historyAvailable,
+    enabled: (ctx) => ctx.hasDocument,
     run: (g) => g.files.openHistory(),
   },
   {
@@ -302,10 +302,10 @@ export const COMMANDS = [
     section: 'edit',
     group: 'file',
     label: 'Rename…',
-    enabled: (ctx) => ctx.isProjectFile,
+    enabled: (ctx) => ctx.hasDocument,
     run: (g) => {
-      if (g.active.inProject) g.dialogs.show('rename');
-      else workspace.setStatus('Rename needs a project file (open one first)');
+      if (g.active.path) g.dialogs.show('rename');
+      else workspace.setStatus('Rename needs an open file');
     },
   },
   {
@@ -313,7 +313,7 @@ export const COMMANDS = [
     section: 'edit',
     group: 'file',
     label: 'Delete',
-    enabled: (ctx) => ctx.isProjectFile,
+    enabled: (ctx) => ctx.hasDocument,
     run: (g) => {
       if (g.active.path) return g.files.handleDelete(g.active.path);
     },
@@ -582,7 +582,7 @@ export const COMMANDS = [
     section: 'tools',
     group: 'compile',
     label: 'Compile This File',
-    enabled: (ctx) => !ctx.compiling && ctx.isProjectFile,
+    enabled: (ctx) => !ctx.compiling && ctx.hasDocument,
     run: (g) => {
       if (g.active.path) return g.compile.handleCompileFile(g.active.path);
     },

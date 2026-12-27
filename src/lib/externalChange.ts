@@ -6,8 +6,8 @@
 // over the disk change before the user chooses.
 
 import type { BufferState } from './buffers';
-import { lookupProjectRoot } from './fs-provider';
-import { relUnder } from './paths';
+import { folded } from './paths';
+import { partsOf, type ProjectFile } from './projectFile';
 import { request } from './service.tauri';
 
 /**
@@ -28,49 +28,56 @@ export function decideExternal(
   return 'conflict';
 }
 
-/** The paths of `open` that `changed` names, or that lie in a folder it names. */
-export function touched(open: Iterable<string>, changed: readonly string[]): string[] {
+/**
+ * The paths of `open` that `changed` names, or that lie in a folder it names, in
+ * any letter case: a rename outside the app may have changed only that. One
+ * too many is only looked at.
+ */
+export function touched(
+  open: Iterable<ProjectFile>,
+  changed: readonly ProjectFile[],
+): ProjectFile[] {
   // With a separator at its end, a path lies under itself too.
-  return [...open].filter((p) => changed.some((c) => relUnder(c, p + '/') !== null));
+  const names = changed.map((c) => folded(`${c}/`));
+  return [...open].filter((p) => names.some((c) => folded(`${p}/`).startsWith(c)));
 }
 
-const held = new Set<string>();
+const held = new Set<ProjectFile>();
 
 /** Hold or release writes to `path` while its conflict is open. */
-export function holdWrites(path: string, on: boolean): void {
+export function holdWrites(path: ProjectFile, on: boolean): void {
   if (on) held.add(path);
   else held.delete(path);
 }
 
-export function writesHeld(path: string): boolean {
+export function writesHeld(path: ProjectFile): boolean {
   return held.has(path);
 }
 
-let look: (path: string) => void = () => {};
+let look: (path: ProjectFile) => void = () => {};
 
 /** Have `cb` look at each file whose save is refused; returns the end of that. */
-export function onSaveRefused(cb: (path: string) => void): () => void {
+export function onSaveRefused(cb: (path: ProjectFile) => void): () => void {
   look = cb;
   return () => {
     look = () => {};
   };
 }
 
-export function saveRefused(path: string): void {
+export function saveRefused(path: ProjectFile): void {
   look(path);
 }
 
-/** The project files of `paths` whose stat differs from the one in `stamps`, which takes the new ones. */
+/** The files of `paths` whose stat differs from the one in `stamps`, which takes the new ones. */
 export async function restamped(
-  paths: readonly string[],
-  stamps: Map<string, string>,
-): Promise<string[]> {
-  const changed: string[] = [];
+  paths: readonly ProjectFile[],
+  stamps: Map<ProjectFile, string>,
+): Promise<ProjectFile[]> {
+  const changed: ProjectFile[] = [];
   for (const path of paths) {
-    const at = lookupProjectRoot(path);
     // A file that cannot be read now is looked at again on the next call.
-    const stat = at && (await request('fileStat', at).catch(() => undefined));
-    if (!at || stat === undefined) continue;
+    const stat = await request('fileStat', partsOf(path)).catch(() => undefined);
+    if (stat === undefined) continue;
     const stamp = stat ? `${stat.mtimeMs}:${stat.size}` : 'gone';
     if (stamps.get(path) === stamp) continue;
     stamps.set(path, stamp);

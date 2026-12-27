@@ -19,6 +19,7 @@ vi.mock('../lib/article.tauri', () => ({ openArticle: vi.fn() }));
 vi.mock('../lib/texFiles', () => ({ needsTexFiles: async () => null }));
 
 import { openArticle } from '../lib/article.tauri';
+import { fileIn } from '../lib/projectFile';
 import { workspace } from '../lib/workspace';
 import { useArticle } from './useArticle';
 
@@ -49,7 +50,7 @@ function render(rootId: string) {
 const settle = () => new Promise((done) => setTimeout(done, 1));
 async function load(rootId: string) {
   workspace.setProject({ root: `/${rootId}`, rootId, watched: true });
-  void render(rootId).load(rootId, 'main.tex', 's');
+  void render(rootId).load(fileIn(rootId, 'main.tex'), 's');
   await settle();
 }
 

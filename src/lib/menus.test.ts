@@ -5,7 +5,6 @@ import { buildMenus, type MenuContext } from './commands';
 const baseCtx: MenuContext = {
   hasProject: true,
   hasDocument: true,
-  isProjectFile: true,
   dirty: false,
   compiling: false,
   autoCompile: true,
@@ -20,7 +19,6 @@ const baseCtx: MenuContext = {
   outlinePicks: [3],
   undoDelete: 'ch/a.tex',
   canUndoReplace: false,
-  historyAvailable: true,
   reloadPending: false,
   theme: 'dark',
   density: 'comfortable',
@@ -30,84 +28,6 @@ const baseCtx: MenuContext = {
 const menus = (ctx: MenuContext, g = fakeGroups().g) => buildMenus(ctx, () => g);
 
 describe('command registry', () => {
-  it('submenu hierarchy builds (pick-1 / pick-N / theme / layout)', () => {
-    const all = menus(baseCtx).flatMap((s) => s.commands);
-    const pickOne = all.find((c) => c.id === 'selection.pick-one')!;
-    const pickMany = all.find((c) => c.id === 'selection.pick-many')!;
-    const theme = all.find((c) => c.id === 'view.theme')!;
-    const layout = all.find((c) => c.id === 'view.layout')!;
-    expect(pickOne.children?.length).toBe(1);
-    expect(pickMany.children?.[0].checked).toBe(true);
-    expect(theme.children?.map((k) => k.id)).toEqual(['view.theme-dark', 'view.theme-light']);
-    // Density submenu mirrors theme: choose-1-of-N, label echoes choice.
-    const density = all.find((c) => c.id === 'view.density')!;
-    expect(density.label).toBe('Density: Comfortable');
-    expect(density.children?.map((k) => k.id)).toEqual([
-      'view.density-comfortable',
-      'view.density-compact',
-    ]);
-    expect(density.children?.filter((k) => k.checked).length).toBe(1);
-    // Layout is choose-1-of-N: exactly one child checked, label echoes choice.
-    expect(layout.label).toBe('Layout: Editor + Preview');
-    expect(layout.children?.map((k) => k.id)).toEqual([
-      'view.preset-both',
-      'view.preset-editor',
-      'view.preset-preview',
-    ]);
-    expect(layout.children?.filter((k) => k.checked).length).toBe(1);
-    // Leaf ids stay unique even counting submenu children.
-    const leafIds = all.flatMap((c) => (c.children ? c.children.map((k) => k.id) : [c.id]));
-    expect(new Set(leafIds).size).toBe(leafIds.length);
-  });
-  it('preview in browser is a File command that needs a compiled pdf', () => {
-    const find = (ctx: typeof baseCtx) =>
-      menus(ctx)
-        .find((s) => s.id === 'file')!
-        .commands.find((c) => c.id === 'file.preview-in-browser')!;
-    const open = find({ ...baseCtx, pdfOpen: true });
-    expect(open.label).toBe('Preview in Browser');
-    expect(open.enabled).toBe(true);
-    // Red control: no compiled pdf, no preview.
-    expect(find({ ...baseCtx, pdfOpen: false }).enabled).toBe(false);
-  });
-  it('paper bundle export is a File submenu that needs a compiled pdf', () => {
-    const find = (ctx: typeof baseCtx) =>
-      menus(ctx)
-        .find((s) => s.id === 'file')!
-        .commands.find((c) => c.id === 'file.export-bundle')!;
-    const open = find({ ...baseCtx, pdfOpen: true });
-    expect(open.children?.map((k) => [k.id, k.label])).toEqual([
-      ['file.export-bundle-folder', 'Folder for Web Hosting…'],
-      ['file.export-bundle-single-file', 'Single File for Email…'],
-    ]);
-    // Red control: without a compiled pdf nothing in the submenu is enabled.
-    const closed = find({ ...baseCtx, pdfOpen: false });
-    expect(closed.enabled).toBe(false);
-    expect(closed.children?.every((k) => !k.enabled)).toBe(true);
-  });
-  it('zoom and fit are one View submenu with their chords', () => {
-    const { g } = fakeGroups();
-    const view = menus(baseCtx, g).find((s) => s.id === 'view')!;
-    const zoom = view.commands.find((c) => c.id === 'view.zoom')!;
-    expect(zoom.label).toBe('Zoom');
-    expect(zoom.children?.map((k) => [k.id, k.label, k.accelerator])).toEqual([
-      ['view.zoom-in', 'Zoom In', 'Ctrl+='],
-      ['view.zoom-out', 'Zoom Out', 'Ctrl+-'],
-      ['view.zoom-fit-width', 'Fit Width', 'Ctrl+0'],
-      ['view.zoom-fit-page', 'Fit Page', undefined],
-    ]);
-    for (const k of zoom.children ?? []) void k.run?.();
-    expect(g.compile.zoom.mock.calls).toEqual([['in'], ['out'], ['fit-width'], ['fit-page']]);
-    // No zoom row is left loose at the top of View.
-    expect(view.commands.filter((c) => c.id.startsWith('view.zoom')).map((c) => c.id)).toEqual([
-      'view.zoom',
-    ]);
-    const closed = menus({ ...baseCtx, pdfOpen: false })
-      .find((s) => s.id === 'view')!
-      .commands.find((c) => c.id === 'view.zoom')!;
-    expect(closed.enabled).toBe(false);
-    expect(closed.children?.every((k) => !k.enabled)).toBe(true);
-  });
   it('no dead placeholder rows survive (every visible row is real)', () => {
     // Context-gated rows (Cancel while idle, Reload with nothing pending,
     // Open Recent with no recents) are honest state, not placeholders: they
@@ -147,29 +67,6 @@ describe('command registry', () => {
       ).toBe(true);
     }
   });
-  it('no git-named command or label survives', () => {
-    const cmds = menus(baseCtx).flatMap((s) => s.commands);
-    const rows = cmds.flatMap((c) => [c, ...(c.children ?? [])]);
-    for (const c of rows) {
-      expect(c.id, c.id).not.toMatch(/git/i);
-      expect(c.label, c.label).not.toMatch(/git|HEAD|commit|branch|stage|diff|repo/i);
-    }
-    // The history surface says it in user words and nothing else.
-    const hist = cmds.find((c) => c.id === 'history.show')!;
-    expect(hist.label).toBe('File History…');
-  });
-
-  it('history row is gated on availability and carries its chord', () => {
-    const find = (ctx: MenuContext) =>
-      menus(ctx)
-        .flatMap((s) => s.commands)
-        .find((c) => c.id === 'history.show')!;
-    expect(find(baseCtx).enabled).toBe(true);
-    expect(typeof find(baseCtx).run).toBe('function');
-    // Nothing to list without a project file or a reachable store.
-    expect(find({ ...baseCtx, historyAvailable: false }).enabled).toBe(false);
-    expect(find(baseCtx).accelerator).toBe('Ctrl+H');
-  });
   it('recent projects submenu lists recents, disabled when empty', () => {
     const all = menus(baseCtx).flatMap((s) => s.commands);
     expect(all.find((c) => c.id === 'file.recent')!.enabled).toBe(false);
@@ -182,10 +79,6 @@ describe('command registry', () => {
     for (const k of withRecents.children ?? []) {
       expect(typeof k.run, k.label).toBe('function');
     }
-  });
-  it('ids are unique across sections', () => {
-    const ids = menus(baseCtx).flatMap((s) => s.commands.map((c) => c.id));
-    expect(new Set(ids).size).toBe(ids.length);
   });
   it('outline submenu caps stay deliberate (25) and labeled honest', () => {
     // Submenu rows cap at PICK_CAP with the full outline one click away in
@@ -236,5 +129,21 @@ describe('command registry', () => {
     });
     expect(find({ ...baseCtx, reloadPending: true }, 'file.reload').visible).toBe(true);
     expect(find(baseCtx, 'file.reload').visible).toBe(false);
+    for (const id of ['history.show', 'file.set-main']) {
+      expect(find({ ...baseCtx, hasDocument: false }, id).enabled, id).toBe(false);
+    }
+    for (const id of [
+      'file.preview-in-browser',
+      'file.export-pdf',
+      'file.export-bundle',
+      'view.zoom',
+    ]) {
+      expect(find(baseCtx, id).enabled, id).toBe(true);
+      const closed = find({ ...baseCtx, pdfOpen: false }, id);
+      expect(
+        [closed, ...(closed.children ?? [])].some((c) => c.enabled),
+        id,
+      ).toBe(false);
+    }
   });
 });

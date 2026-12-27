@@ -1,6 +1,9 @@
+import { relOf, type ProjectFile } from './projectFile';
+
 /** The editor header's tooltip for the main-file chip: says where the pick came from. */
-export function mainFileTip(mainFile: string | null, source: string): string {
-  if (mainFile == null) return 'No main file detected';
+export function mainFileTip(file: ProjectFile | null, source: string): string {
+  if (!file) return 'No main file detected';
+  const mainFile = relOf(file);
   switch (source) {
     case 'config':
       return `Main file (your choice): ${mainFile}`;

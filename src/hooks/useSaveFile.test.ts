@@ -10,7 +10,7 @@ vi.mock('./useWorkspace', () => ({
 import { invoke } from '@tauri-apps/api/core';
 import { useFileSelection } from './useFileSelection';
 import { useSaveFile } from './useSaveFile';
-import { bindProjectRoot } from '../lib/fs-provider';
+import { fileIn } from '../lib/projectFile';
 import { workspace, type WorkspaceState } from '../lib/workspace';
 
 it('asks for a compile after a save that changed the file, and says when one failed', async () => {
@@ -19,9 +19,9 @@ it('asks for a compile after a save that changed the file, and says when one fai
     if (locked) throw 'read-only';
     return { op: 'fileSave', result: null };
   });
-  bindProjectRoot('p1', '/p');
-  workspace.openBuffer('/p/b.tex', 'b');
-  workspace.openBuffer('/p/a.tex', 'a');
+  workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
+  workspace.openBuffer(fileIn('p1', 'b.tex'), 'b');
+  workspace.openBuffer(fileIn('p1', 'a.tex'), 'a');
   const compileAfterSave = vi.fn();
   const refreshRevisionCount = async () => {};
   let save = async () => {};
@@ -37,18 +37,18 @@ it('asks for a compile after a save that changed the file, and says when one fai
   expect(compileAfterSave).not.toHaveBeenCalled();
   workspace.edit('a2');
   await save();
-  expect(compileAfterSave.mock.calls).toEqual([['/p/a.tex']]);
+  expect(compileAfterSave.mock.calls).toEqual([[fileIn('p1', 'a.tex')]]);
 
   locked = true;
   workspace.edit('a3');
   await save();
-  expect(workspace.get().status).toBe('save failed: /p/a.tex (read-only)');
+  expect(workspace.get().status).toBe('save failed: a.tex (read-only)');
   // Leaving the file says it too, over the switch.
   workspace.setStatus('');
-  await select('/p/b.tex');
+  await select(fileIn('p1', 'b.tex'));
   expect(workspace.get()).toMatchObject({
-    active: { path: '/p/b.tex' },
-    status: 'save failed: /p/a.tex (read-only)',
+    active: { path: fileIn('p1', 'b.tex') },
+    status: 'save failed: a.tex (read-only)',
   });
   expect(compileAfterSave).toHaveBeenCalledOnce();
 });

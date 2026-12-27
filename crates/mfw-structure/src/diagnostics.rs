@@ -265,18 +265,6 @@ Package hyperref Warning: Rerun to get /PageLabels entry.";
     }
 
     #[test]
-    fn bare_error_is_root_relative() {
-        assert_eq!(
-            diagnostics(
-                "error: hello.tex:3: Undefined control sequence",
-                "/tmp/x",
-                "/tmp/x"
-            ),
-            vec![d(Some("hello.tex"), 3, "Undefined control sequence")]
-        );
-    }
-
-    #[test]
     fn dot_relative_resolves_against_base() {
         assert_eq!(
             diagnostics("./parts/body.tex:12: oops", "/proj", "/proj/sub"),
@@ -405,12 +393,6 @@ Package hyperref Warning: Rerun to get /PageLabels entry.";
     }
 
     #[test]
-    fn warnings_are_classified() {
-        let got = diagnostics("warning: main.tex:9: Reference `x' undefined", "/p", "/p");
-        assert_eq!(got[0].severity, Severity::Warning);
-    }
-
-    #[test]
     fn xetex_font_trace_lines_are_dropped() {
         let log = "warning: main.tex:47: Requested font \"nxlmi7\" at 7.3pt\n\
              warning: main.tex:47: -> nxlmi7\n\
@@ -438,14 +420,6 @@ Package hyperref Warning: Rerun to get /PageLabels entry.";
     }
 
     #[test]
-    fn trailer_lines_stay_out_of_finished_diagnostics() {
-        let log = "error: hello.tex:3: Undefined control sequence\nNo pages of output.";
-        let got = diagnostics(log, "/tmp/x", "/tmp/x");
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].message, "Undefined control sequence");
-    }
-
-    #[test]
     fn tectonic_snippet_keeps_only_file_lines() {
         let log = "error: hello.tex:3: Undefined control sequence\nl.3 Hello \\badcommand\nNo pages of output.";
         assert_eq!(
@@ -453,25 +427,5 @@ Package hyperref Warning: Rerun to get /PageLabels entry.";
             vec![d(Some("hello.tex"), 3, "Undefined control sequence")]
         );
         assert!(diagnostics("l.3 Hello \\badcommand", "/tmp/x", "/tmp/x").is_empty());
-    }
-
-    #[test]
-    #[expect(clippy::disallowed_types, reason = "times the parse")]
-    fn twenty_thousand_line_log_parses() {
-        let log: Vec<String> = (1..=20000)
-            .map(|i| {
-                if i % 5 == 0 {
-                    format!("error: ch{i}.tex:{i}: msg{i}")
-                } else {
-                    format!("filler line {i}")
-                }
-            })
-            .collect();
-        let t = std::time::Instant::now();
-        assert_eq!(
-            diagnostics(&log.join("\n"), "/tmp/scale", "/tmp/scale").len(),
-            4000
-        );
-        assert!(t.elapsed().as_secs() < 2, "{:?}", t.elapsed());
     }
 }

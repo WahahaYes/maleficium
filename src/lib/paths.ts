@@ -3,7 +3,7 @@
 // Native paths arrive in the host's form: `/home/u/p` or `C:\Users\u\p`
 // (also UNC `\\server\share`). A path's own prefix picks its rules, so these
 // helpers behave the same on every host and tests cover both forms anywhere.
-// Project-relative paths (from the service, or `relUnder`) always use `/`.
+// Paths in a project (`projectFile.ts`) always use `/`.
 
 const WIN_PREFIX = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
@@ -48,24 +48,6 @@ export function joinPath(...parts: string[]): string {
   return lead + segs.join('\\').replace(/[\\/]+/g, '\\');
 }
 
-/**
- * `abs` relative to `root` as a `/`-path, or null when it lies outside.
- * Windows paths match either separator and compare case-insensitively.
- */
-export function relUnder(root: string, abs: string): string | null {
-  if (!root) return null;
-  if (!isWindowsPath(root)) {
-    const prefix = root.endsWith('/') ? root : root + '/';
-    return abs.startsWith(prefix) ? abs.slice(prefix.length) : null;
-  }
-  const r = root.replace(/\//g, '\\').replace(/\\+$/, '');
-  const a = abs.replace(/\//g, '\\');
-  if (a[r.length] !== '\\' || a.slice(0, r.length).toLowerCase() !== r.toLowerCase()) {
-    return null;
-  }
-  return a.slice(r.length + 1).replace(/\\/g, '/');
-}
-
 /** A file name typed by the user, with separators of either form made `_`. */
 export function safeName(name: string): string {
   return name.trim().replace(/[\\/]/g, '_');
@@ -78,6 +60,11 @@ export function safeName(name: string): string {
 export function withExtension(path: string, ext: string): string {
   const named = path.replace(/[. ]+$/, '');
   return named.toLowerCase().endsWith('.' + ext) ? named : `${named}.${ext}`;
+}
+
+/** `name` as two spellings of it compare: a disk may use another letter case or accent form. */
+export function folded(name: string): string {
+  return name.normalize().toLowerCase();
 }
 
 /**

@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     onmessage: (e: unknown) => void = () => {};
   },
 }));
+vi.mock('../lib/dialogs.tauri', () => ({ confirm: vi.fn(), refuse: vi.fn() }));
 
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { useArticleSync } from './useArticleSync';
@@ -21,12 +22,8 @@ import { heardMain, readSession } from './useSession';
 import { useViewReport } from './useViewReport';
 import { useWorkspace } from './useWorkspace';
 import { shouldLoadArticle } from '../lib/article';
-import {
-  bindProjectRoot,
-  setProviders,
-  type DialogProvider,
-  type FsProvider,
-} from '../lib/fs-provider';
+import { confirm, refuse } from '../lib/dialogs.tauri';
+import { fileIn } from '../lib/projectFile';
 import type {
   Actor,
   CompileOutcome,
@@ -36,8 +33,7 @@ import type {
   SessionEvent,
 } from '../lib/generated/api';
 import type { Finding } from '../lib/generated/structure';
-import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
-import { relInProject, workspace } from '../lib/workspace';
+import { workspace } from '../lib/workspace';
 
 let channel: Channel<SessionEvent>;
 /** The main file the service has, in every project. */
@@ -197,13 +193,17 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
       else end(`${root}/${job.main}`, 'cancelled');
       return { op, result: null };
     }
+    case 'bufferSync':
+      await indexed();
+      laid.set(params.rel, params.text);
+      return { op, result: null };
     case 'fileSave':
       return { op, result: null };
   }
   return { op, result: [] };
 });
 
-type Window = ReturnType<typeof useMainFile> &
+type Window = Pick<ReturnType<typeof useMainFile>, 'chooseMain'> &
   ReturnType<typeof useCompile> & {
     texFiles: ReturnType<typeof useTexFiles>;
     articleError: string | null;
@@ -213,24 +213,23 @@ let hooks: Window;
 let shown: string | null;
 /** How the status line reads. */
 const line = () => `${hooks.status.phase}: ${hooks.status.message}`;
-const relOf = (path: string) => relInProject(workspace.get(), path);
 
 /** The window with its Article tab open. */
 function Host() {
-  const mainFile = useMainFile();
+  const { mainFile, chooseMain } = useMainFile();
   const { project, active, buffers } = useWorkspace((w) => w);
   const projectId = project?.rootId ?? null;
-  const reportView = useViewReport(projectId, active && relOf(active.path), !active?.fellBack);
-  const syncOverlays = useBufferSync(projectId, buffers, relOf);
-  const compile = useCompile({ mainDoc: mainFile.mainDoc, syncOverlays, reportView });
+  const reportView = useViewReport(active?.path ?? null, !active?.fellBack);
+  const syncOverlays = useBufferSync(projectId, buffers);
+  const compile = useCompile({ mainFile, syncOverlays, reportView });
   const texFiles = useTexFiles({
-    canCompile: mainFile.mainDoc !== null,
+    canCompile: mainFile !== null,
     compiling: compile.mainCompiling,
     compile: compile.compile,
   });
   const doc = usePreviewDoc(compile.view);
   const { article, stamp, loadNow } = useArticleSync({
-    mainDoc: mainFile.mainDoc,
+    mainFile,
     projectId,
     currentLine: 1,
     sections: [],
@@ -241,8 +240,8 @@ function Host() {
     if (loads) loadNow();
   }, [loads, loadNow]);
   useLayoutEffect(() => {
-    hooks = { ...mainFile, ...compile, texFiles, articleError: article.error };
-    shown = doc && `${doc.source.rootId}/${doc.source.mainRel}`;
+    hooks = { chooseMain, ...compile, texFiles, articleError: article.error };
+    shown = doc && doc.source;
   });
   return null;
 }
@@ -265,7 +264,7 @@ const openProject = (rootId: string) =>
     heardMain(rootId, resolution());
     void readSession();
     workspace.setStatus('opened');
-    void hooks.warmCompile('main.tex', false);
+    void hooks.warmCompile(fileIn(rootId, 'main.tex'), false);
   });
 
 let react: Root;
@@ -274,14 +273,6 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('window', { HTMLIFrameElement: class {} });
   vi.stubGlobal('requestAnimationFrame', () => 0);
-  const index: Partial<ProjectIndexProvider> = {
-    bufferSync: async (_root, rel, text) => {
-      await indexed();
-      laid.set(rel, text);
-    },
-  };
-  setProjectIndex(index as ProjectIndexProvider);
-  bindProjectRoot('a', '/a');
   main = 'main.tex';
   tex = true;
   jobs = [];
@@ -305,10 +296,14 @@ afterEach(async () => {
 });
 
 it.each<[string, (() => unknown)[], string | null]>([
-  ['nothing until another main file has a pdf', [() => hooks.chooseMain('/a/b.tex')], null],
+  [
+    'nothing until another main file has a pdf',
+    [() => hooks.chooseMain(fileIn('a', 'b.tex'))],
+    null,
+  ],
   [
     'the pdf another main file has from before',
-    [() => wrote('a/b.tex'), () => hooks.chooseMain('/a/b.tex')],
+    [() => wrote('a/b.tex'), () => hooks.chooseMain(fileIn('a', 'b.tex'))],
     'a/b.tex',
   ],
   [
@@ -335,7 +330,7 @@ it.each<[string, (() => unknown)[], string | null]>([
   [
     'a file compiled by hand, also when the main file is found another way',
     [
-      () => void hooks.handleCompileFile('/a/ch.tex'),
+      () => void hooks.handleCompileFile(fileIn('a', 'ch.tex')),
       () => end('a/ch.tex'),
       () => choose('a', 'main.tex'),
     ],
@@ -344,7 +339,7 @@ it.each<[string, (() => unknown)[], string | null]>([
   [
     'the main file that changed while another file compiled by hand',
     [
-      () => void hooks.handleCompileFile('/a/ch.tex'),
+      () => void hooks.handleCompileFile(fileIn('a', 'ch.tex')),
       () => choose('a', 'b.tex'),
       () => wrote('a/b.tex'),
       () => end('a/ch.tex'),
@@ -354,7 +349,7 @@ it.each<[string, (() => unknown)[], string | null]>([
   [
     'the main file chosen after a file was compiled by hand, and chosen back',
     [
-      () => void hooks.handleCompileFile('/a/ch.tex'),
+      () => void hooks.handleCompileFile(fileIn('a', 'ch.tex')),
       () => end('a/ch.tex'),
       () => choose('a', 'b.tex'),
       () => choose('a', 'main.tex'),
@@ -364,7 +359,7 @@ it.each<[string, (() => unknown)[], string | null]>([
   [
     'the main file again once it compiles after a file compiled by hand',
     [
-      () => void hooks.handleCompileFile('/a/ch.tex'),
+      () => void hooks.handleCompileFile(fileIn('a', 'ch.tex')),
       () => end('a/ch.tex'),
       () => void hooks.compile(),
     ],
@@ -374,9 +369,9 @@ it.each<[string, (() => unknown)[], string | null]>([
     'a chapter compiled by hand as it opens, though its comment names another main file',
     [
       () => {
-        workspace.openBuffer('/a/ch.tex', '');
+        workspace.openBuffer(fileIn('a', 'ch.tex'), '');
       },
-      () => void hooks.handleCompileFile('/a/ch.tex'),
+      () => void hooks.handleCompileFile(fileIn('a', 'ch.tex')),
       () => end('a/ch.tex'),
     ],
     'a/ch.tex',
@@ -384,7 +379,7 @@ it.each<[string, (() => unknown)[], string | null]>([
   [
     'the main file of the chapter opened just before the compile',
     [
-      () => workspace.openBuffer('/a/ch.tex', ''),
+      () => workspace.openBuffer(fileIn('a', 'ch.tex'), ''),
       () => void hooks.compile(),
       () => end('a/thesis.tex'),
     ],
@@ -393,11 +388,11 @@ it.each<[string, (() => unknown)[], string | null]>([
   [
     'the main file of a chapter that closed onto its neighbour',
     [
-      () => workspace.openBuffer('/a/other.tex', ''),
-      () => workspace.openBuffer('/a/ch.tex', ''),
+      () => workspace.openBuffer(fileIn('a', 'other.tex'), ''),
+      () => workspace.openBuffer(fileIn('a', 'ch.tex'), ''),
       () => void hooks.compile(),
       () => end('a/thesis.tex'),
-      () => workspace.drop('/a/ch.tex'),
+      () => workspace.drop(fileIn('a', 'ch.tex')),
       () => void hooks.compile(),
       () => end('a/thesis.tex'),
     ],
@@ -406,12 +401,12 @@ it.each<[string, (() => unknown)[], string | null]>([
   [
     'the main file of the neighbour that a chapter closed onto, once it is opened',
     [
-      () => workspace.openBuffer('/a/other.tex', ''),
-      () => workspace.openBuffer('/a/ch.tex', ''),
+      () => workspace.openBuffer(fileIn('a', 'other.tex'), ''),
+      () => workspace.openBuffer(fileIn('a', 'ch.tex'), ''),
       () => void hooks.compile(),
-      () => workspace.drop('/a/ch.tex'),
+      () => workspace.drop(fileIn('a', 'ch.tex')),
       () => end('a/thesis.tex'),
-      () => workspace.activate('/a/other.tex'),
+      () => workspace.activate(fileIn('a', 'other.tex')),
       () => void hooks.compile(),
       () => end('a/main.tex'),
     ],
@@ -443,7 +438,7 @@ it("an agent's compile of the document on view shows like the window's own", asy
   expect(line()).toBe('idle: saved');
   // The main file compiled by hand stays the same document, which does not open again.
   const { view } = hooks;
-  await step(() => void hooks.handleCompileFile('/a/main.tex'));
+  await step(() => void hooks.handleCompileFile(fileIn('a', 'main.tex')));
   expect(hooks.view).toBe(view);
 });
 
@@ -488,8 +483,8 @@ it('Cancel stops the compiles of the document on view, whoever asked, and no oth
   await step(() => end('a/main.tex'));
   await openProject('a');
   // And before the session was asked.
-  await step(() => workspace.openBuffer('/a/main.tex', 'on disk'));
-  await step(() => workspace.setText('/a/main.tex', 'typed'), 600);
+  await step(() => workspace.openBuffer(fileIn('a', 'main.tex'), 'on disk'));
+  await step(() => workspace.setText(fileIn('a', 'main.tex'), 'typed'), 600);
   indexed = () => new Promise(() => {});
   await step(() => void hooks.compile());
   const asked = jobs.length;
@@ -500,7 +495,7 @@ it('Cancel stops the compiles of the document on view, whoever asked, and no oth
 
 it('the article follows the main file alone, once for each pdf', async () => {
   expect(articles).toEqual(['a/main.tex']);
-  await step(() => void hooks.handleCompileFile('/a/ch.tex'));
+  await step(() => void hooks.handleCompileFile(fileIn('a', 'ch.tex')));
   await step(() => end('a/ch.tex'));
   expect([shown, articles.length]).toEqual(['a/ch.tex', 1]);
   await step(() => start('a/main.tex'));
@@ -514,9 +509,9 @@ it('the article follows the main file alone, once for each pdf', async () => {
 });
 
 it('saves compile once they settle, and those made during a compile once more after it', async () => {
-  await step(() => workspace.openBuffer('/a/main.tex', ''));
+  await step(() => workspace.openBuffer(fileIn('a', 'main.tex'), ''));
   await step(() => {}, 600);
-  const save = () => hooks.compileAfterSave('/a/main.tex');
+  const save = () => hooks.compileAfterSave(fileIn('a', 'main.tex'));
   await step(save, 900);
   await step(save, 900);
   expect(open()).toEqual([]);
@@ -534,9 +529,9 @@ it('saves compile once they settle, and those made during a compile once more af
   expect(open()).toEqual([]);
 
   await step(save, 100);
-  await step(() => workspace.drop('/a/main.tex'), 2000);
+  await step(() => workspace.drop(fileIn('a', 'main.tex')), 2000);
   expect(open()).toEqual([]);
-  await step(() => workspace.openBuffer('/a/main.tex', ''));
+  await step(() => workspace.openBuffer(fileIn('a', 'main.tex'), ''));
   await step(() => hooks.setAutoCompile(false));
   await step(save, 2000);
   expect(open()).toEqual([]);
@@ -563,7 +558,7 @@ it('a compile stays with its project, and one that nobody told of is found', asy
 });
 
 it('a file compiled by hand leaves the view when its project opens again', async () => {
-  await step(() => void hooks.handleCompileFile('/a/ch.tex'));
+  await step(() => void hooks.handleCompileFile(fileIn('a', 'ch.tex')));
   await step(() => end('a/ch.tex'));
   await openProject('b');
   await openProject('a');
@@ -627,19 +622,20 @@ it("the warnings pop up once for the window's own compile, and are there for any
   await step(() => release());
   await openProject('a');
   expect([hooks.precheck?.findings, hooks.precheckOpen]).toEqual([prechecks, false]);
+  // Told not to, it pops up for nothing new.
+  await step(() => end('a/c.tex'));
+  prechecks = [{ ...biber, line: 6 }];
+  await step(() => hooks.closePrecheck(true));
+  await step(() => void hooks.compile());
+  expect([hooks.precheck?.findings, hooks.precheckOpen]).toEqual([prechecks, false]);
 });
 
 it('without the TeX files nothing compiles until the user asks for it', async () => {
   let answer = false;
-  const confirm = vi.fn<DialogProvider['confirm']>(async () => answer);
-  const refuse = vi.fn<DialogProvider['refuse']>(async () => {});
-  setProviders({
-    fs: {} as FsProvider,
-    dialog: { confirm, refuse } as Partial<DialogProvider> as DialogProvider,
-  });
+  vi.mocked(confirm).mockImplementation(async () => answer);
   await step(() => void hooks.texFiles.remove());
   expect([tex, hooks.texFiles.question]).toEqual([true, null]);
-  expect(confirm.mock.calls[0][0].message).toContain('3.0 GB in /tex');
+  expect(vi.mocked(confirm).mock.calls[0][0].message).toContain('3.0 GB in /tex');
   answer = true;
   await step(() => void hooks.texFiles.remove());
   expect([tex, hooks.texFiles.question?.downloadBytes]).toEqual([false, 1_506_521_641]);
@@ -650,11 +646,11 @@ it('without the TeX files nothing compiles until the user asks for it', async ()
   await step(() => hooks.texFiles.later());
   expect(hooks.texFiles.question).toBeNull();
   const none = /The TeX files are not on this computer. Compile downloads them.$/;
-  await step(() => void hooks.warmCompile('main.tex', true));
+  await step(() => void hooks.warmCompile(fileIn('a', 'main.tex'), true));
   expect([open(), line()]).toEqual([[], expect.stringMatching(none)]);
-  await step(() => workspace.openBuffer('/a/main.tex', ''));
+  await step(() => workspace.openBuffer(fileIn('a', 'main.tex'), ''));
   await step(() => workspace.setStatus('saved'));
-  await step(() => hooks.compileAfterSave('/a/main.tex'), 2000);
+  await step(() => hooks.compileAfterSave(fileIn('a', 'main.tex')), 2000);
   expect([open(), line()]).toEqual([[], expect.stringMatching(none)]);
   // The Article tab has another pdf to read.
   await step(() => wrote('a/main.tex'));
@@ -664,9 +660,9 @@ it('without the TeX files nothing compiles until the user asks for it', async ()
   await step(() => hooks.texFiles.download());
   expect([open(), hooks.texFiles.question]).toEqual([['a/main.tex running'], null]);
   await step(() => void hooks.texFiles.remove());
-  expect(refuse.mock.calls[0][0].message).toBe('A compile is using the TeX files.');
+  expect(vi.mocked(refuse).mock.calls[0][0].message).toBe('A compile is using the TeX files.');
   await step(() => workspace.setStatus('saved'));
-  await step(() => hooks.compileAfterSave('/a/main.tex'), 2000);
+  await step(() => hooks.compileAfterSave(fileIn('a', 'main.tex')), 2000);
   expect([open(), line()]).toEqual([['a/main.tex running'], 'compiling: saved']);
   // An agent's compile downloads them too, and there is nothing left to ask.
   await step(() => end('a/main.tex', 'cancelled'));
@@ -681,8 +677,8 @@ it('without a main file a compile says so, and saves say nothing', async () => {
   await step(() => void hooks.compile());
   expect(line()).toBe('idle: compile failed: no main file');
   await step(() => workspace.setStatus('saved'));
-  await step(() => workspace.openBuffer('/a/notes.txt', ''));
-  await step(() => hooks.compileAfterSave('/a/notes.txt'), 2000);
+  await step(() => workspace.openBuffer(fileIn('a', 'notes.txt'), ''));
+  await step(() => hooks.compileAfterSave(fileIn('a', 'notes.txt')), 2000);
   expect(line()).toBe('idle: saved');
 });
 
@@ -691,11 +687,11 @@ it.each([
   ['though the index refuses it', () => Promise.reject(new Error('no index')), 'unsaved'],
   ['though the index never answers', () => new Promise(() => {}), 'unsaved'],
 ])('a compile starts %s', async (_, answer, has) => {
-  await step(() => workspace.openBuffer('/a/main.tex', 'on disk'), 600);
-  await step(() => workspace.setText('/a/main.tex', 'unsaved'), 600);
+  await step(() => workspace.openBuffer(fileIn('a', 'main.tex'), 'on disk'), 600);
+  await step(() => workspace.setText(fileIn('a', 'main.tex'), 'unsaved'), 600);
   expect(laid.get('main.tex')).toBe('unsaved');
   indexed = answer;
-  await step(() => workspace.setText('/a/main.tex', 'saved by the compile'));
+  await step(() => workspace.setText(fileIn('a', 'main.tex'), 'saved by the compile'));
   await step(() => void hooks.compile(), 1100);
   expect(open()).toEqual(['a/main.tex running']);
   expect(laid.get('main.tex')).toBe(has);

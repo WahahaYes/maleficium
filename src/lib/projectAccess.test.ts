@@ -1,14 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { invoke } from '@tauri-apps/api/core';
 import { openProjectRoot, projectWatch } from './projectAccess';
-import { clearProjectRoots, lookupProjectRoot } from './fs-provider';
-
-beforeEach(() => {
-  clearProjectRoots();
-});
 
 describe('openProjectRoot', () => {
   it('carries what the session says of the project', async () => {
@@ -54,24 +49,6 @@ describe('openProjectRoot', () => {
       main: null,
       watch: null,
       error: 'forbidden path (not absolute): x',
-    });
-    expect(lookupProjectRoot('/home/u/paper/main.tex')).toBeNull();
-  });
-
-  it('binds the opened root for the desktop file seam', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({
-      op: 'projectOpen',
-      result: {
-        path: '/home/u/paper',
-        rootId: '1a2b3c4d',
-        main: null,
-        watch: { state: 'watching' },
-      },
-    });
-    await openProjectRoot('/home/u/paper/');
-    expect(lookupProjectRoot('/home/u/paper/main.tex')).toEqual({
-      rootId: '1a2b3c4d',
-      rel: 'main.tex',
     });
   });
 });

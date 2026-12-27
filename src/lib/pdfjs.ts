@@ -6,7 +6,7 @@
 import 'pdfjs-dist/web/pdf_viewer.css';
 import { outputPdfBytes } from './compile';
 import { loadPreviewBytes } from './files';
-import type { PreviewSource } from './preview-bus';
+import type { ProjectFile } from './projectFile';
 import type {
   PDFDocumentProxy,
   PDFPageProxy,
@@ -98,12 +98,12 @@ export async function openPdfFromBytes(data: Uint8Array): Promise<PDFDocumentPro
   }
 }
 
-/** Open the pdf at `path`: a compiled main file's by its `source`, else a project's own file. */
+/** Open the pdf compiled from `source`, or without a `stamp` the pdf that is `source`. */
 export async function openPdfSource(
-  path: string,
-  source: PreviewSource | null,
+  source: ProjectFile,
+  stamp: string | null,
 ): Promise<PDFDocumentProxy> {
   return openPdfFromBytes(
-    source ? await outputPdfBytes(source.rootId, source.mainRel) : await loadPreviewBytes(path),
+    stamp === null ? await loadPreviewBytes(source) : await outputPdfBytes(source),
   );
 }

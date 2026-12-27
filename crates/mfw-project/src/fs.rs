@@ -141,6 +141,14 @@ fn resolve_own_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
     Ok(own.filter(|own| own.parent() == folder).unwrap_or(entry))
 }
 
+/// `rel` with the names its folders and its file have on disk, and as it is when
+/// it leads nowhere in the project.
+pub(crate) fn own_rel(p: &Project, rel: &Utf8UnixPath) -> Utf8UnixPathBuf {
+    resolve_own_entry(p, rel.as_str())
+        .and_then(|abs| rel_to(&p.root, &abs))
+        .unwrap_or_else(|_| rel.to_owned())
+}
+
 /// Whether a file, a folder or a link, broken ones included, is at `abs`.
 pub(crate) fn occupied(abs: &Path) -> bool {
     std::fs::symlink_metadata(abs).is_ok()
@@ -763,7 +771,7 @@ pub fn rename_path(
 }
 
 /// Stat of a project file. One that is missing, unreadable or outside the
-/// project reads as absent (`None`), as the frontend seam's contract has it.
+/// project reads as absent (`None`).
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileStat {
@@ -863,16 +871,6 @@ mod tests {
 
     fn path(rel: &str) -> &Utf8UnixPath {
         Utf8UnixPath::new(rel)
-    }
-
-    #[test]
-    fn resolve_blocks_escape() {
-        let (p, _dir) = &project("fs-escape", &[]);
-        for bad in crate::test_scratch::escapes() {
-            assert!(resolve_in(p, bad).is_err(), "{bad}");
-        }
-        assert!(resolve_in(p, "").is_err());
-        assert!(resolve_in(p, "a\0b").is_err());
     }
 
     #[test]

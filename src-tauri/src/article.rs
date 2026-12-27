@@ -12,6 +12,7 @@
 
 use mfw_papers::bundle::ArticleAnchor;
 use mfw_project::RootId;
+use mfw_service::Attached;
 use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
@@ -76,7 +77,8 @@ pub async fn article_open(
     params: ArticleBuildParams,
 ) -> Result<Opened, String> {
     let root_id = params.root_id;
-    let Answer::ArticleBuild(page) = main.client()?.call(Op::ArticleBuild(params))? else {
+    let build = |client: Attached| client.call(Op::ArticleBuild(params));
+    let Answer::ArticleBuild(page) = main.run(build).await? else {
         return Err("the article was not built".to_owned());
     };
     Ok(Opened {

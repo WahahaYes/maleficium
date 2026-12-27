@@ -1,6 +1,6 @@
 // Document lifecycle for the windowed PDF preview.
 //
-// Opens the pdf.js document ONCE per pdfUrl+stamp (renders serve from the
+// Opens the pdf.js document ONCE per source+stamp (renders serve from the
 // cached handle), probes page aspects so shells reserve true heights, and
 // resets the shared render identity on every revision. Per-task liveness:
 // a superseding document cancels the probe via docKey match; the load's own
@@ -11,8 +11,8 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { getPdfJs, openPdfSource } from '../lib/pdfjs';
 import type { PdfTextContent, PdfViewport } from '../lib/pdfjs';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/pdf';
-import type { PreviewSource } from '../lib/preview-bus';
 import { clampPage } from '../lib/previewNav';
+import type { ProjectFile } from '../lib/projectFile';
 import { JUMP_LOCK_MS } from './useSyncLock';
 import { reportPreview } from './useViewReport';
 
@@ -43,9 +43,8 @@ export interface PdfJsApi {
 export type TextLayerCtor = PdfJsApi['TextLayer'];
 
 export interface PdfDocumentParams {
-  pdfUrl: string | null;
-  source: PreviewSource | null;
-  stamp: string;
+  source: ProjectFile | null;
+  stamp: string | null;
   scrollRef: RefObject<HTMLDivElement | null>;
   shellsRef: RefObject<Map<number, HTMLDivElement>>;
   docRef: RefObject<{ key: string; pdf: DocLike } | null>;
@@ -79,7 +78,6 @@ function release(pdf: DocLike | undefined) {
 }
 
 export function usePdfDocument({
-  pdfUrl,
   source,
   stamp,
   scrollRef,
@@ -163,11 +161,11 @@ export function usePdfDocument({
     [bumpDims, compRef, dimsRef, scrollRef, shellsRef, visibleRef],
   );
 
-  // Document open (per pdfUrl+stamp) + canonical reset to the pager page.
+  // Document open (per source+stamp) + canonical reset to the pager page.
   // Section-count state (numPages) commits together with the doc identity so
   // the shell list and the observer mount in the same pass.
   useEffect(() => {
-    if (!pdfUrl) return;
+    if (!source) return;
     let cancelled = false;
     const yieldUi = () => new Promise<void>((r) => setTimeout(r, 0));
 
@@ -181,7 +179,7 @@ export function usePdfDocument({
         } catch {
           /* no text layer here — canvas paint still commits */
         }
-        const key = `${pdfUrl}#${stamp}`;
+        const key = `${source}#${stamp}`;
         let pdf: DocLike;
         if (docRef.current?.key === key) {
           setPhase('rendering...');
@@ -190,7 +188,7 @@ export function usePdfDocument({
           setPhase('reading...');
           await yieldUi();
           setPhase('loading...');
-          pdf = await openPdfSource(pdfUrl, source);
+          pdf = await openPdfSource(source, stamp);
           if (cancelled) {
             release(pdf);
             return;
@@ -223,7 +221,7 @@ export function usePdfDocument({
         if (!cancelled) {
           setNumPages(pdf.numPages);
           setDocKey(key);
-          if (source) reportPreview(source, stamp);
+          if (stamp !== null) reportPreview(source, stamp);
         }
         // Probe liveness is per-document: superseded only when a NEWER docKey
         // commits (docRef moves on), never by renders or re-mounts.
@@ -232,7 +230,7 @@ export function usePdfDocument({
         if (!cancelled) {
           setError(`Failed to load PDF: ${String(e)}`);
           setPhase('');
-          if (source) reportPreview(source, stamp, e);
+          if (stamp !== null) reportPreview(source, stamp, e);
         }
       }
     };
@@ -242,7 +240,6 @@ export function usePdfDocument({
       cancelled = true;
     };
   }, [
-    pdfUrl,
     source,
     stamp,
     probeDims,

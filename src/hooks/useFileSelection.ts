@@ -1,9 +1,10 @@
 import { useCallback, useRef } from 'react';
 import { errorText } from '../lib/errorText';
-import { fs } from '../lib/fs-provider';
 import { isPreviewable, LARGE_FILE_BYTES, loadTex, saveFailure } from '../lib/files';
+import { partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { saveOpen } from '../lib/saveOpen';
-import { workspace } from '../lib/workspace';
+import { request } from '../lib/service.tauri';
+import { inOpenProject, workspace } from '../lib/workspace';
 
 // Switching the open file: persist the one being left, then show a preview,
 // a kept buffer, a large-file placeholder, or the file read from disk. The
@@ -11,19 +12,19 @@ import { workspace } from '../lib/workspace';
 export function useFileSelection({
   refreshRevisionCount,
 }: {
-  refreshRevisionCount: (path: string) => Promise<void>;
+  refreshRevisionCount: (path: ProjectFile) => Promise<void>;
 }) {
   // Latest tree selection wins: rapid clicks resolve out of order otherwise.
   const selectTokenRef = useRef(0);
 
   const handleSelect = useCallback(
-    async (path: string) => {
+    async (path: ProjectFile) => {
+      // One of a project that was left takes no turn from a click in this one.
+      if (!inOpenProject(path)) return;
+      const rel = relOf(path);
       const selectToken = ++selectTokenRef.current;
-      const { project } = workspace.get();
       /** Another file was clicked, or another project opened, since. */
-      const stale = () =>
-        selectToken !== selectTokenRef.current ||
-        project?.rootId !== workspace.get().project?.rootId;
+      const stale = () => selectToken !== selectTokenRef.current || !inOpenProject(path);
       // Persist current buffer before switching (dirty survives switch via map).
       const leaving = workspace.get().active?.path;
       let unsaved: string | null = null;
@@ -43,19 +44,19 @@ export function useFileSelection({
       // Non-text files never enter the editor: rich preview surface instead.
       if (isPreviewable(path)) {
         workspace.activate(path, 'preview');
-        say('previewing ' + path);
+        say('previewing ' + rel);
         return;
       }
       // Reuse preserved buffer without re-reading.
       const kept = workspace.get().buffers.get(path);
       if (kept) {
         workspace.activate(path, 'text');
-        say('switched ' + path + (kept.dirty ? ' (unsaved changes)' : ''));
+        say('switched ' + rel + (kept.dirty ? ' (unsaved changes)' : ''));
         return;
       }
-      say('loading ' + path);
+      say('loading ' + rel);
       try {
-        const info = await fs().stat(path);
+        const info = await request('fileStat', partsOf(path));
         // A read would open a project that has closed again.
         if (stale()) return;
         const size = info?.size ?? 0;
@@ -67,7 +68,7 @@ export function useFileSelection({
         const content = await loadTex(path);
         if (stale()) return;
         workspace.openBuffer(path, content);
-        say('loaded ' + path);
+        say('loaded ' + rel);
       } catch (e) {
         if (stale()) return;
         const failed = 'load failed: ' + errorText(e, 120);

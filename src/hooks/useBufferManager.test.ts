@@ -22,12 +22,14 @@ import { message } from '@tauri-apps/plugin-dialog';
 import { saveAll, useBufferManager } from './useBufferManager';
 import { useFileOps } from './useFileOps';
 import { useProjectReplace } from './useProjectReplace';
-import { bindProjectRoot, setProviders, type DialogProvider } from '../lib/fs-provider';
-import { desktopFs } from '../lib/fs-provider.tauri';
-import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
+import { fileIn, type ProjectFile } from '../lib/projectFile';
 import { quit, restart, SAVES_MS, saveBeforeClose } from '../lib/quit.tauri';
+import type { FileSaveParams } from '../lib/generated/api';
 import { saveOpen } from '../lib/saveOpen';
 import { workspace, type WorkspaceState } from '../lib/workspace';
+
+/** The file `rel` of the project p1. */
+const p = (rel: string) => fileIn('p1', rel);
 
 const disk = new Map<string, string>();
 /** The text that each save took the disk to hold. */
@@ -61,14 +63,13 @@ beforeEach(() => {
     bases.set(req.params.rel, req.params.base);
     return { op: req.op, result: null };
   });
-  bindProjectRoot('p1', '/p');
 });
 
 // As after a replace in open files: every one has unsaved text, d.tex shows.
 const open = () => {
   for (const f of ['a', 'b', 'c', 'd']) {
-    workspace.openBuffer(`/p/${f}.tex`, 'old');
-    workspace.setText(`/p/${f}.tex`, `new ${f}`);
+    workspace.openBuffer(p(`${f}.tex`), 'old');
+    workspace.setText(p(`${f}.tex`), `new ${f}`);
   }
 };
 const left = () => [...workspace.get().buffers.keys()];
@@ -81,37 +82,37 @@ it('closing writes the unsaved text of every file, showing or not, and keeps one
   // Typed while the file is written: that is written too.
   duringSave = () => {
     duringSave = () => {};
-    workspace.setText('/p/a.tex', 'newer a');
+    workspace.setText(p('a.tex'), 'newer a');
   };
-  await handleCloseBuffer('/p/a.tex');
+  await handleCloseBuffer(p('a.tex'));
   expect([...disk]).toEqual([['a.tex', 'newer a']]);
-  await handleCloseOthers('/p/d.tex');
+  await handleCloseOthers(p('d.tex'));
   expect(disk.get('b.tex')).toBe('new b');
   expect(disk.get('c.tex')).toBe('new c');
-  expect(left()).toEqual(['/p/d.tex']);
+  expect(left()).toEqual([p('d.tex')]);
 
   open();
   // Opened, or given another name, while the others are saved: both stay.
   duringSave = () => {
     duringSave = () => {};
-    workspace.openBuffer('/p/e.tex', 'on disk');
-    workspace.rename('/p/d.tex', '/p/f.tex');
+    workspace.openBuffer(p('e.tex'), 'on disk');
+    workspace.rename(p('d.tex'), p('f.tex'));
   };
-  await handleCloseOthers('/p/d.tex');
-  expect(left().sort()).toEqual(['/p/e.tex', '/p/f.tex']);
+  await handleCloseOthers(p('d.tex'));
+  expect(left().sort()).toEqual([p('e.tex'), p('f.tex')]);
   await handleCloseAll();
 
   open();
   disk.clear();
   locked.add('b.tex');
-  const failure = 'save failed: /p/b.tex (write failed)';
+  const failure = 'save failed: b.tex (write failed)';
   expect(await handleCloseAll()).toBe(failure);
   expect(workspace.get().status).toBe(failure);
-  expect(left()).toContain('/p/b.tex');
-  expect(workspace.get().buffers.get('/p/b.tex')).toMatchObject({ value: 'new b', dirty: true });
+  expect(left()).toContain(p('b.tex'));
+  expect(workspace.get().buffers.get(p('b.tex'))).toMatchObject({ value: 'new b', dirty: true });
   locked.clear();
   // Opened while the others are saved: that closes too.
-  duringSave = () => workspace.openBuffer('/p/e.tex', 'on disk');
+  duringSave = () => workspace.openBuffer(p('e.tex'), 'on disk');
   expect(await handleCloseAll()).toBe(null);
   expect(left()).toEqual([]);
   expect(Object.fromEntries(disk)).toEqual({
@@ -122,22 +123,24 @@ it('closing writes the unsaved text of every file, showing or not, and keeps one
   });
 });
 
-it('two saves of one file take turns, and the second writes the newest text', async () => {
+it('two saves of one file take turns, and the second writes the newest text, to its own project', async () => {
   // As the service does: a save against text the disk no longer holds is refused.
-  disk.set('t.tex', 'old');
+  const main = p('main.tex');
+  disk.set(main, 'old');
   const waiting: (() => void)[] = [];
   vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
-    const { text, base } = (args as { req: { params: { text: string; base: string } } }).req.params;
+    const { rootId, rel, text, base } = (args as { req: { params: FileSaveParams } }).req.params;
+    const file = fileIn(rootId, rel);
     await new Promise<void>((go) => waiting.push(go));
-    if (disk.get('t.tex') !== base) throw 'changed on disk';
-    disk.set('t.tex', text);
+    if (disk.get(file) !== base) throw 'changed on disk';
+    disk.set(file, text);
     return { op: 'fileSave', result: null };
   });
-  workspace.openBuffer('/p/t.tex', 'old');
+  workspace.openBuffer(main, 'old');
   workspace.edit('one');
-  const autosave = saveOpen('/p/t.tex');
+  const autosave = saveOpen(main);
   workspace.edit('one two');
-  const closed = useBufferManager().handleCloseBuffer('/p/t.tex');
+  const closed = useBufferManager().handleCloseBuffer(main);
   await vi.waitFor(() => expect(waiting).toHaveLength(1));
   waiting.shift()?.();
   expect(await autosave).toBe(true);
@@ -147,19 +150,42 @@ it('two saves of one file take turns, and the second writes the newest text', as
   await vi.waitFor(() => expect(waiting).toHaveLength(1));
   waiting.shift()?.();
   expect(await closed).toBe(null);
-  expect(disk.get('t.tex')).toBe('one two three');
+  expect(disk.get(main)).toBe('one two three');
 
   // One that fails does not stop the next.
-  workspace.openBuffer('/p/t.tex', 'stale');
-  const refused = saveOpen('/p/t.tex');
-  const next = saveOpen('/p/t.tex');
+  workspace.openBuffer(main, 'stale');
+  const refused = saveOpen(main);
+  const next = saveOpen(main);
   await vi.waitFor(() => expect(waiting).toHaveLength(1));
   waiting.shift()?.();
   await expect(refused).rejects.toBe('changed on disk');
-  disk.set('t.tex', 'stale');
+  disk.set(main, 'stale');
   await vi.waitFor(() => expect(waiting).toHaveLength(1));
   waiting.shift()?.();
   expect(await next).toBe(false);
+
+  // Nor does one that waits while a project with a file of the same name opens go there.
+  workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
+  workspace.activate(main);
+  workspace.edit('one');
+  const [first, second] = [saveOpen(main), saveOpen(main)];
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  workspace.edit('one two');
+  workspace.setProject({ root: '/q', rootId: 'q1', watched: true });
+  const other = fileIn('q1', 'main.tex');
+  disk.set(other, 'other');
+  workspace.openBuffer(other, 'other');
+  workspace.edit('other, typed');
+  waiting.shift()?.();
+  await first;
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  waiting.shift()?.();
+  await second;
+  expect(Object.fromEntries(disk)).toEqual({ [main]: 'one two', [other]: 'other' });
+  expect(workspace.get().buffers.get(main)).toMatchObject({ dirty: false });
+  expect(workspace.get().buffers.get(other)).toMatchObject({ value: 'other, typed', dirty: true });
+  workspace.drop(other);
+  workspace.drop(main);
 });
 
 it('closing the window, quitting and restarting save every file and close none, and ask when one cannot be saved', async () => {
@@ -175,8 +201,8 @@ it('closing the window, quitting and restarting save every file and close none, 
   const saved = { 'a.tex': 'new a', 'b.tex': 'new b', 'c.tex': 'new c', 'd.tex': 'new d' };
 
   open();
-  workspace.openBuffer('/p/clean.tex', 'old');
-  workspace.activate('/p/d.tex');
+  workspace.openBuffer(p('clean.tex'), 'old');
+  workspace.activate(p('d.tex'));
   const opened = left();
   // Typing goes on as d.tex is written, and a second request comes in.
   let again: Promise<boolean> | undefined;
@@ -195,7 +221,7 @@ it('closing the window, quitting and restarting save every file and close none, 
   // One file that cannot be saved does not cost the others.
   disk.clear();
   locked.add('b.tex');
-  for (const f of ['a', 'b', 'd']) workspace.setText(`/p/${f}.tex`, 'newest');
+  for (const f of ['a', 'b', 'd']) workspace.setText(p(`${f}.tex`), 'newest');
   const answers = [
     ['Stay', false],
     ['Cancel', false],
@@ -207,10 +233,10 @@ it('closing the window, quitting and restarting save every file and close none, 
       vi.mocked(message).mockClear().mockResolvedValueOnce(answer);
       await ask();
       expect(message).toHaveBeenCalledOnce();
-      expect(vi.mocked(message).mock.lastCall?.[0]).toContain('/p/b.tex (write failed)');
+      expect(vi.mocked(message).mock.lastCall?.[0]).toContain('b.tex (write failed)');
       expect(kept()).toBe(!closes);
     }
-    expect(workspace.get().buffers.get('/p/b.tex')).toMatchObject({ value: 'newest', dirty: true });
+    expect(workspace.get().buffers.get(p('b.tex'))).toMatchObject({ value: 'newest', dirty: true });
   }
   expect(texts()).toEqual({ 'a.tex': 'newest', 'd.tex': 'newest' });
   // With nothing in the way it restarts at once, the text on disk.
@@ -243,7 +269,6 @@ it('closing the window, quitting and restarting save every file and close none, 
 
 it('quitting waits for a running replace, rename and delete', async () => {
   saveBeforeClose(saveAll);
-  setProviders({ fs: desktopFs, dialog: {} as DialogProvider });
   workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
   for (const path of left()) workspace.drop(path);
   /** Runs `change`, quits while the service has not answered it, then has it answer. */
@@ -273,12 +298,6 @@ it('quitting waits for a running replace, rename and delete', async () => {
   };
 
   let replace: ReturnType<typeof useProjectReplace>['runApply'];
-  setProjectIndex({
-    replaceApply: (rootId, token, keepOpen) =>
-      invoke('call', { req: { op: 'replaceApply', params: { rootId, token, keepOpen } } }).then(
-        (r) => (r as { result: unknown }).result,
-      ),
-  } as ProjectIndexProvider);
   const checked = vi.fn(async () => {});
   const Host = () => {
     const deps = { mainFile: null, syncOverlays: async () => {}, checkExternal: checked };
@@ -286,8 +305,8 @@ it('quitting waits for a running replace, rename and delete', async () => {
     return null;
   };
   renderToString(createElement(Host));
-  for (const f of ['a', 'other', 'gone']) workspace.openBuffer(`/p/${f}.tex`, 'old');
-  workspace.setText('/p/other.tex', 'typed');
+  for (const f of ['a', 'other', 'gone']) workspace.openBuffer(p(`${f}.tex`), 'old');
+  workspace.setText(p('other.tex'), 'typed');
   const edits = ['a', 'gone', 'deleted'].map((f) => ({ rel: `${f}.tex`, text: 'replaced' }));
   const result = { batch: 'b', replacements: 4, written: ['closed.tex'], edits };
   await quitDuring(
@@ -298,27 +317,28 @@ it('quitting waits for a running replace, rename and delete', async () => {
       // What is unsaved does not wait for the replace.
       expect(disk.get('other.tex')).toBe('typed');
       // As when the buffer cap closes one; the replace left it to the window.
-      workspace.drop('/p/gone.tex');
+      workspace.drop(p('gone.tex'));
     },
   );
   expect(disk.get('a.tex')).toBe('replaced');
   expect(disk.get('gone.tex')).toBe('replaced');
   expect(bases.get('gone.tex')).toBe('on disk');
   expect(disk.has('deleted.tex')).toBe(false);
-  expect(checked).toHaveBeenCalledWith(['/p/closed.tex']);
+  expect(checked).toHaveBeenCalledWith([p('closed.tex')]);
 
   // It holds no React state, so its handlers are driven directly.
   const ops = useFileOps({
-    mainDoc: null,
+    mainFile: null,
     reloadTree: async () => {},
     handleSelect: async () => {},
     checkExternal: async () => {},
   });
   /** Has an autosave of `path` come while `change` runs. */
-  const autosaved = (path: string, change: Promise<void>) => Promise.all([change, saveOpen(path)]);
+  const autosaved = (path: ProjectFile, change: Promise<void>) =>
+    Promise.all([change, saveOpen(path)]);
   disk.clear();
-  workspace.setText('/p/a.tex', 'typed');
-  const rename = () => autosaved('/p/a.tex', ops.handleRename('/p/a.tex', 'b.tex'));
+  workspace.setText(p('a.tex'), 'typed');
+  const rename = () => autosaved(p('a.tex'), ops.handleRename(p('a.tex'), 'b.tex'));
   let closed: Promise<string | null> | undefined;
   await quitDuring(rename, 'fileRename', null, () => {
     closed = useBufferManager().handleCloseAll();
@@ -328,9 +348,9 @@ it('quitting waits for a running replace, rename and delete', async () => {
   expect([...disk]).toEqual([['b.tex', 'typed']]);
 
   disk.clear();
-  workspace.openBuffer('/p/b.tex', 'typed');
-  workspace.setText('/p/b.tex', 'typed again');
-  const remove = () => autosaved('/p/b.tex', ops.handleDelete('/p/b.tex'));
+  workspace.openBuffer(p('b.tex'), 'typed');
+  workspace.setText(p('b.tex'), 'typed again');
+  const remove = () => autosaved(p('b.tex'), ops.handleDelete(p('b.tex')));
   await quitDuring(remove, 'fileTrash', { token: 't' }, () => {
     // Undo Delete brings it back.
     expect([...disk]).toEqual([['b.tex', 'typed again']]);

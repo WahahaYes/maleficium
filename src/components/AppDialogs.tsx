@@ -6,6 +6,7 @@ import type { useTexFiles } from '../hooks/useTexFiles';
 import type { PrecheckFindings } from '../lib/precheckPanel';
 import type { AppearancePrefs } from '../lib/appearance';
 import { baseName } from '../lib/paths';
+import { relOf, type ProjectFile } from '../lib/projectFile';
 import ExportProgress from './ExportProgress';
 import ExportReportDialog from './ExportReportDialog';
 import ExternalChangeDialog from './ExternalChangeDialog';
@@ -38,8 +39,7 @@ export default function AppDialogs({
   /** The active file: rename and go-to-line act on it. */
   file: {
     /** Null when no document is open. */
-    path: string | null;
-    rel: string | null;
+    path: ProjectFile | null;
     caretLine: () => number;
     rename: (name: string) => void;
     goToLine: (n: number) => void;
@@ -54,15 +54,15 @@ export default function AppDialogs({
   history: ReturnType<typeof useRevisionHistory>;
   exporter: ReturnType<typeof useExport>;
   templates: Omit<ComponentProps<typeof TemplateGallery>, 'open' | 'onClose'>;
-  /** Files changed on disk under unsaved edits, project-relative labels. */
-  conflicts: { labels: string[]; resolve: (choice: 'reload' | 'keep') => void };
+  /** Files changed on disk under unsaved edits. */
+  conflicts: { files: ProjectFile[]; resolve: (choice: 'reload' | 'keep') => void };
   precheck: {
     findings: PrecheckFindings | null;
     open: boolean;
     popup: boolean;
     close: (dontShowAgain: boolean) => void;
-    onJump: (rootPath: string, rel: string, line: number) => void;
-    onAddPackage: (target: string) => void;
+    onJump: (file: ProjectFile, line: number) => void;
+    onAddPackage: (target: ProjectFile) => void;
   };
   texFiles: ReturnType<typeof useTexFiles>;
 }) {
@@ -110,7 +110,7 @@ export default function AppDialogs({
       <HistoryDialog
         open={history.historyOpen}
         onClose={() => history.setHistoryOpen(false)}
-        fileLabel={file.rel}
+        fileLabel={file.path && relOf(file.path)}
         availability={history.historyAvail}
         rows={history.historyRows}
         summary={history.historySummary}
@@ -132,10 +132,10 @@ export default function AppDialogs({
           onLater={texFiles.later}
         />
       ) : null}
-      {conflicts.labels.length > 0 ? (
+      {conflicts.files.length > 0 ? (
         <ExternalChangeDialog
-          path={conflicts.labels[0]}
-          more={conflicts.labels.length - 1}
+          path={relOf(conflicts.files[0])}
+          more={conflicts.files.length - 1}
           onReload={() => conflicts.resolve('reload')}
           onKeep={() => conflicts.resolve('keep')}
         />

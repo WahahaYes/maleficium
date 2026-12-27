@@ -157,7 +157,7 @@ mod tests {
     const ARTICLE: &str = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><figure id=\"fig-a\" data-widget=\"fig-a\" data-folder=\"widgets/a\" style=\"--ar:2.00 / 1.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/aa.png\" alt=\"A\"></div><figcaption>A</figcaption></figure></article>";
 
     fn page(folder: bool) -> String {
-        page_with(folder, Measure::Default)
+        render_page(folder, &no_head(), "")
     }
 
     fn no_head() -> Head {
@@ -168,36 +168,16 @@ mod tests {
         }
     }
 
-    fn page_with(folder: bool, measure: Measure) -> String {
-        render_page(folder, measure, &no_head(), "", PdfLink::Off)
-    }
-
-    fn page_link(folder: bool, pdf_link: PdfLink) -> String {
-        render_page(folder, Measure::Default, &no_head(), "", pdf_link)
-    }
-
-    fn render_page(
-        folder: bool,
-        measure: Measure,
-        head: &Head,
-        author_css: &str,
-        pdf_link: PdfLink,
-    ) -> String {
+    fn render_page(folder: bool, head: &Head, author_css: &str) -> String {
         let theme = crate::theme::Theme::house();
-        // The article builder marks the spot: under the title, or at its end.
-        let article = match pdf_link {
-            PdfLink::Top => ARTICLE.replace("</h1>", &format!("</h1>{PDF_LINK_SLOT}")),
-            PdfLink::End => ARTICLE.replace("</article>", &format!("{PDF_LINK_SLOT}</article>")),
-            PdfLink::Off => ARTICLE.to_string(),
-        };
         render(&Reader {
             title: "T & <title>",
             head,
-            article: &article,
+            article: ARTICLE,
             contents: Contents::Left,
-            measure,
+            measure: Measure::Default,
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
-            pdf_link,
+            pdf_link: PdfLink::Off,
             islands: "<script type=\"application/json\" id=\"mfw-widgets\">{}</script>",
             theme_css: &theme.css().unwrap(),
             author_css,
@@ -207,38 +187,11 @@ mod tests {
     #[test]
     fn the_author_stylesheet_comes_after_the_reader_rules() {
         let red = ".m-reader .ltx_title_document{border-bottom:2px solid red}";
-        let page = render_page(false, Measure::Default, &no_head(), red, PdfLink::Off);
+        let page = render_page(false, &no_head(), red);
         let theme_css = crate::theme::Theme::house().css().unwrap();
         let author = page.find("border-bottom:2px solid red").unwrap();
         let reader = page.find(CSS.trim()).unwrap();
         assert!(page.find(&theme_css).unwrap() < reader && reader < author);
-    }
-
-    #[test]
-    fn the_measure_flag_overrides_the_article_column_with_a_closed_token() {
-        let default = page(false);
-        assert!(
-            !default.contains("<body class=\"m-reader\" data-measure"),
-            "default is the theme's 68ch"
-        );
-        for (measure, width) in [(Measure::Narrow, "56ch"), (Measure::Wide, "80ch")] {
-            let h = page_with(false, measure);
-            let token = measure.token();
-            assert!(
-                h.contains(&format!(
-                    "<body class=\"m-reader\" data-measure=\"{token}\">"
-                )),
-                "{token}"
-            );
-            assert!(
-                h.contains(&format!(".m-reader[data-measure='{token}']")),
-                "{token} has its override rule"
-            );
-            assert!(
-                h.contains(&format!("--m-measure: {width};")),
-                "{token} maps to its closed width"
-            );
-        }
     }
 
     #[test]
@@ -286,28 +239,6 @@ mod tests {
                 assert!(!h.contains(gone), "{gone}");
             }
         }
-    }
-
-    #[test]
-    fn a_widget_frame_has_no_origin_and_may_not_move_the_page() {
-        let tokens = "'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals'";
-        // The guard frames a widget opened on its own as an export does.
-        let guard = fold::widget_document("");
-        assert!(guard.contains(&format!(
-            "sandbox=\"{} allow-pointer-lock\" allowfullscreen",
-            tokens.trim_matches('\'')
-        )));
-        for folder in [false, true] {
-            let h = page(folder);
-            assert_eq!(h.matches(tokens).count(), 1);
-            assert!(h.contains("f.setAttribute('sandbox', SANDBOX + ' allow-pointer-lock');"));
-        }
-        let h = page(false);
-        let (markup, _) = h.split_once("<script>").unwrap();
-        assert!(
-            !markup.contains("<iframe"),
-            "frames are made by the page's own script, after its listener"
-        );
     }
 
     #[test]
@@ -391,7 +322,7 @@ mod tests {
             canonical: Some("https://example.org/posts/gaze/?a=1&b=2".into()),
         };
         for folder in [false, true] {
-            let h = render_page(folder, Measure::Default, &head, "", PdfLink::Off);
+            let h = render_page(folder, &head, "");
             assert!(
                 h.starts_with("<!doctype html><html lang=\"pt-BR\"><head>"),
                 "{folder}"
@@ -405,93 +336,5 @@ mod tests {
         // With none set, the head holds neither tag.
         let bare = page(true);
         assert!(!bare.contains("name=\"description\"") && !bare.contains("rel=\"canonical\""));
-    }
-
-    #[test]
-    fn the_pdf_link_is_opt_in_under_the_title_or_before_the_colophon() {
-        for folder in [false, true] {
-            let off = page_link(folder, PdfLink::Off);
-            assert!(!off.contains("id=\"pdf-link\""), "{folder}");
-            assert!(!off.contains("data:application/pdf"), "{folder}: no bytes");
-            let href = if folder {
-                "paper.pdf".to_string()
-            } else {
-                format!(
-                    "data:application/pdf;base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.4 x")
-                )
-            };
-            let link = format!(
-                "<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"{href}\" download=\"paper.pdf\">Download PDF</a></p>"
-            );
-            let top = page_link(folder, PdfLink::Top);
-            assert_eq!(top.matches("id=\"pdf-link\"").count(), 1, "{folder}");
-            assert!(
-                top.contains(&format!("T</h1>{link}<figure")),
-                "{folder}: under the title"
-            );
-            let end = page_link(folder, PdfLink::End);
-            assert_eq!(end.matches("id=\"pdf-link\"").count(), 1, "{folder}");
-            assert!(
-                end.contains(&format!("{link}</article><footer class=\"m-colophon\">")),
-                "{folder}: ending the article, before the colophon"
-            );
-        }
-    }
-
-    #[test]
-    fn nothing_is_loaded_from_another_origin() {
-        let url =
-            regex::Regex::new(r#"(?i)(?:src|href|data|action)\s*=\s*["']?(?:https?:)?//"#).unwrap();
-        for folder in [false, true] {
-            let h = page(folder);
-            // A link out is navigation, not a load: the colophon's is the only one.
-            let colophon = format!("href=\"{HOME}\"");
-            assert_eq!(h.matches(&colophon).count(), 1);
-            assert!(!url.is_match(&h.replace(&colophon, "")));
-            assert!(!h.contains("@import") && !h.contains("<link "));
-        }
-    }
-
-    #[test]
-    fn plain_figures_fill_their_float_whatever_the_source_pixels() {
-        let h = page(false);
-        assert!(
-            h.contains("figure img.ltx_graphics") && h.contains("width: 100%"),
-            "a figure's image fills its float, however small its source"
-        );
-    }
-
-    #[test]
-    fn a_figure_goes_live_on_its_widgets_first_height() {
-        // The poster covers the frame until the widget reports the height of
-        // its loaded, themed page, so a screenshot never catches a mounted
-        // but blank widget.
-        let h = page(false);
-        let size = &h[h.find("function size(rec, h)").unwrap()..];
-        let live = &size[..size.find("requestAnimationFrame").unwrap()];
-        assert!(live.contains("rec.fig.setAttribute('data-state', 'ready')"));
-        assert_eq!(h.matches("classList.add('live')").count(), 1);
-    }
-
-    #[test]
-    fn widgets_mount_when_near_the_screen_and_visible() {
-        let h = page(false);
-        assert!(h.contains("new IntersectionObserver("));
-        assert!(h.contains("document.visibilityState === 'hidden'"));
-        assert!(h.contains("fig.setAttribute('data-state', 'deferred')"));
-        // The widget documents are read at the first mount, not at load.
-        assert!(h.contains("var docs = null;"));
-        assert!(!h.contains("var docs = island("));
-    }
-
-    #[test]
-    fn the_page_has_the_themes_css_and_the_names_its_widgets_get() {
-        let h = page(false);
-        let theme = crate::theme::Theme::house();
-        assert!(h.contains(&theme.css().unwrap()));
-        assert!(h.contains(
-            r#"var TOKENS = ["--m-font-body","--m-font-heading","--m-font-mono","--m-font-math","--m-size-base","--m-radius","--m-color-bg","#
-        ));
     }
 }

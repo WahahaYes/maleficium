@@ -2,11 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockGetDocument } = vi.hoisted(() => ({ mockGetDocument: vi.fn() }));
 
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
   PDFWorker: { create: ({ port }: { port: unknown }) => ({ port }) },
   TextLayer: class FakeTextLayer {},
   getDocument: (...args: unknown[]) => mockGetDocument(...args),
 }));
+
+import { invoke } from '@tauri-apps/api/core';
+import { fileIn } from './projectFile';
 
 const destroy = vi.fn(async () => {});
 
@@ -102,13 +106,12 @@ describe('pdf worker load failure', () => {
   it('opens a file of the project by its bytes, never a URL', async () => {
     const pdfjs = await freshPdfjs();
     const data = new Uint8Array([37]);
-    const readBytes = vi.fn(async () => data);
-    const { setProviders } = await import('./fs-provider');
-    setProviders({ fs: { readBytes } as never, dialog: {} as never });
+    vi.mocked(invoke).mockResolvedValueOnce(data.buffer);
     mockGetDocument.mockReturnValue({ promise: Promise.resolve({ numPages: 1 }) });
-    const doc = await pdfjs.openPdfSource('/p/fig.pdf', null);
+    const doc = await pdfjs.openPdfSource(fileIn('p1', 'fig.pdf'), null);
     expect(doc.numPages).toBe(1);
     expect(mockGetDocument).toHaveBeenCalledWith({ data, worker: expect.anything() });
-    expect(readBytes).toHaveBeenCalledWith('/p/fig.pdf');
+    const req = { op: 'fileReadBytes', params: { rootId: 'p1', rel: 'fig.pdf' } };
+    expect(invoke).toHaveBeenCalledWith('blob', { req });
   });
 });

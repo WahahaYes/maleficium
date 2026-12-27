@@ -51,7 +51,6 @@ function Elapsed({ since }: { since: number }) {
 
 export default function StatusBar({
   mainFile,
-  mainFileTitle,
   deletedCount,
   revisionCount,
   revisionTitle,
@@ -61,7 +60,6 @@ export default function StatusBar({
   onOpenWarnings,
 }: {
   mainFile: string | null;
-  mainFileTitle: string | null;
   /** Deleted files that can be restored. */
   deletedCount: number;
   /** Revisions kept for the active file. */
@@ -136,7 +134,7 @@ export default function StatusBar({
         </Tooltip>
       ) : null}
       {mainFile ? (
-        <Tooltip title={mainFileTitle ?? mainFile}>
+        <Tooltip title={mainFile}>
           <Typography
             variant="caption"
             noWrap

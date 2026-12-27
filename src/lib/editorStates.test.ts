@@ -3,17 +3,18 @@ import { basicSetup } from 'codemirror';
 import { undo } from '@codemirror/commands';
 import type { EditorState } from '@codemirror/state';
 import { createEditorStates } from './editorStates';
+import { fileIn, type ProjectFile } from './projectFile';
 import { createWorkspace } from './workspace';
 
 /** A workspace and the editor showing its active file, driven as the view drives them. */
 function editor() {
   const ws = createWorkspace();
   const states = createEditorStates(ws);
-  let path = '';
+  let path: ProjectFile | null = null;
   let state: EditorState;
-  const text = () => ws.get().buffers.get(path)?.value ?? '';
+  const text = () => (path && ws.get().buffers.get(path)?.value) ?? '';
   const sync = () => {
-    const next = ws.get().active?.path ?? '';
+    const next = ws.get().active!.path;
     if (path) states.keep(path, state.doc.toString(), state);
     path = next;
     state = states.show(path, text(), basicSetup);
@@ -24,11 +25,11 @@ function editor() {
   };
   return {
     ws,
-    open: (file: string, content: string) => {
+    open: (file: ProjectFile, content: string) => {
       ws.openBuffer(file, content);
       sync();
     },
-    close: (file: string) => {
+    close: (file: ProjectFile) => {
       ws.drop(file);
       sync();
     },
@@ -42,51 +43,53 @@ function editor() {
   };
 }
 
+const [a, b] = ['a.tex', 'b.tex'].map((rel) => fileIn('p1', rel));
+
 describe('undo across files', () => {
   it('stays in the file that shows, and survives switching away and back', () => {
     const e = editor();
-    e.open('a.tex', 'one');
+    e.open(a, 'one');
     e.undo();
     expect(e.text()).toBe('one');
     e.type(' more');
 
-    e.open('b.tex', '');
+    e.open(b, '');
     e.undo();
     expect(e.text()).toBe('');
     e.type('two');
 
-    e.open('a.tex', 'one');
+    e.open(a, 'one');
     expect(e.text()).toBe('one more');
     expect(e.caret()).toBe(3);
     e.undo();
     expect(e.text()).toBe('one');
-    expect(e.ws.get().buffers.get('b.tex')?.value).toBe('two');
+    expect(e.ws.get().buffers.get(b)?.value).toBe('two');
   });
 
   it('starts afresh when the text changed while another file showed', () => {
     const e = editor();
-    e.open('a.tex', 'one');
+    e.open(a, 'one');
     e.type(' more');
-    e.open('b.tex', 'two');
-    e.ws.reload('a.tex', 'from disk');
-    e.open('a.tex', '');
+    e.open(b, 'two');
+    e.ws.reload(a, 'from disk');
+    e.open(a, '');
     e.undo();
     expect(e.text()).toBe('from disk');
   });
 
   it('starts afresh in a file closed and opened again, whichever file showed', () => {
     const e = editor();
-    e.open('a.tex', 'one');
+    e.open(a, 'one');
     e.type('!');
-    e.open('b.tex', 'one!');
-    e.close('a.tex');
-    e.open('a.tex', 'one!');
+    e.open(b, 'one!');
+    e.close(a);
+    e.open(a, 'one!');
     e.undo();
     expect(e.text()).toBe('one!');
     e.type('!');
-    e.close('a.tex');
+    e.close(a);
     expect(e.text()).toBe('one!');
-    e.open('a.tex', 'one!!');
+    e.open(a, 'one!!');
     e.undo();
     expect(e.text()).toBe('one!!');
   });

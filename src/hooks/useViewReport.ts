@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import type { PreviewShown } from '../lib/generated/api';
-import type { PreviewSource } from '../lib/preview-bus';
+import { mainOf, partsOf, type ProjectFile } from '../lib/projectFile';
 import { request } from '../lib/service.tauri';
 
 const SETTLED_MS = 500;
@@ -19,19 +19,20 @@ const send = (
   );
 
 /**
- * Tells which file of the project shows, once it has settled, and whether the
+ * Tells which file shows, once it has settled, and whether the
  * user `opened` it or it shows because another one closed. The returned
  * function tells it at once and resolves when the session has it.
  */
-export function useViewReport(projectId: string | null, rel: string | null, opened: boolean) {
+export function useViewReport(file: ProjectFile | null, opened: boolean) {
   const due = useRef<(() => void) | null>(null);
   const sent = useRef(Promise.resolve());
   useEffect(() => {
-    if (!projectId || !rel) return;
+    if (!file) return;
+    const { rootId, rel } = partsOf(file);
     const tell = () => {
       stop();
       // One after the other, so an older one never lands last.
-      sent.current = sent.current.then(() => send(projectId, { rel, opened, preview: null }));
+      sent.current = sent.current.then(() => send(rootId, { rel, opened, preview: null }));
     };
     const t = setTimeout(tell, SETTLED_MS);
     const stop = () => {
@@ -40,7 +41,7 @@ export function useViewReport(projectId: string | null, rel: string | null, open
     };
     due.current = tell;
     return stop;
-  }, [projectId, rel, opened]);
+  }, [file, opened]);
   return useCallback(async () => {
     due.current?.();
     await sent.current;
@@ -53,9 +54,10 @@ let lastTold = '';
  * Tells that the preview opened the pdf of `source` that `stamp` names, or
  * could not for `error`: once, however often the preview opens it again.
  */
-export function reportPreview({ rootId, mainRel }: PreviewSource, stamp: string, error?: unknown) {
+export function reportPreview(source: ProjectFile, stamp: string, error?: unknown) {
+  const { rootId, mainRel } = mainOf(source);
   const failed = error !== undefined;
-  const telling = JSON.stringify([rootId, mainRel, stamp, failed]);
+  const telling = JSON.stringify([source, stamp, failed]);
   if (telling === lastTold) return;
   lastTold = telling;
   const why = error instanceof Error ? error.message : String(error);

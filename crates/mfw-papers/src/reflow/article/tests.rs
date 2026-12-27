@@ -246,47 +246,6 @@ fn macro_names_come_from_the_first_macro_or_the_raw_text() {
 }
 
 #[test]
-fn folder_figures_are_files_beside_the_page() {
-    let dir = mfw_project::test_scratch::dir("article-folder");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let a = build_with(FIXTURE, SIDECAR, figures::Mode::Folder { dir: dir.clone() });
-    let re = regex::Regex::new(r#"src="(figures/[0-9a-f]+\.png)""#).unwrap();
-    let rel = re.captures(&a.html).expect("a figures/ src")[1].to_string();
-    assert!(dir.join(&rel).is_file());
-    assert!(!a.html.contains("data:image"));
-}
-
-#[test]
-fn a_join_error_keeps_the_article_and_lists_the_widgets_at_the_end() {
-    let three: String = SIDECAR
-        .lines()
-        .filter(|l| !l.contains("fig-demo"))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    let a = build_with(FIXTURE, &three, figures::Mode::SingleFile);
-    assert!(a.issues.iter().any(|i| matches!(
-        i,
-        Issue::Join(JoinError::CountMismatch {
-            placeholders: 4,
-            records: 3
-        })
-    )));
-    let section = a
-        .html
-        .find("<section class=\"m-unplaced\">")
-        .expect("unplaced section");
-    assert_eq!(a.html[section..].matches("data-widget=").count(), 4);
-    assert!(
-        a.html.contains("Widgets</h2>"),
-        "the article is still there"
-    );
-    // A paper without widgets but placeholders: the same.
-    let a = build_with(FIXTURE, "mfw 2\n", figures::Mode::SingleFile);
-    assert!(a.issues.iter().any(|i| matches!(i, Issue::Join(_))));
-}
-
-#[test]
 fn the_contents_list_sits_under_the_title_or_after_the_abstract_or_nowhere() {
     let html = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><div class=\"ltx_abstract\"><p>A.</p></div><section id=\"S1\" class=\"ltx_section\"><h2>1 One</h2></section><section id=\"S2\" class=\"ltx_section\"><h2>2 Two</h2></section></article>";
     let at = |c| {

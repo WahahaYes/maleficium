@@ -1,4 +1,5 @@
 import { blob, request, subscribe } from './service.tauri';
+import { mainOf, type ProjectFile } from './projectFile';
 import type {
   BundleProfile,
   CompileOutcome,
@@ -49,11 +50,11 @@ export function canAddPackage(reason: string, file: string): boolean {
 }
 
 /**
- * Writes the bundled package beside `mainRel` and resolves to its
+ * Writes the bundled package beside `main` and resolves to its
  * root-relative path; rejects when a file of that name is already there.
  */
-export async function addInteractivePackage(rootId: string, mainRel: string): Promise<string> {
-  return await request('packageAddInteractive', { rootId, mainRel });
+export async function addInteractivePackage(main: ProjectFile): Promise<string> {
+  return await request('packageAddInteractive', mainOf(main));
 }
 
 /** How a compile of `main` ended, in words. The pdf path is app-internal, so it stays out. */
@@ -62,9 +63,9 @@ export function compileLogText(r: CompileOutcome, main: string): string {
   return r.failure === 'spawn-failed' ? r.message + ' (engine sidecar failed to start)' : r.message;
 }
 
-/** main_rel's compiled pdf; rejects before any compile left one. */
-export async function outputPdfBytes(rootId: string, mainRel: string): Promise<Uint8Array> {
-  return await blob('outputPdfBytes', { rootId, mainRel });
+/** The compiled pdf of `main`; rejects before any compile left one. */
+export async function outputPdfBytes(main: ProjectFile): Promise<Uint8Array> {
+  return await blob('outputPdfBytes', mainOf(main));
 }
 
 /**
@@ -73,12 +74,11 @@ export async function outputPdfBytes(rootId: string, mainRel: string): Promise<U
  * `taken`, unless `overwrite`.
  */
 export async function exportPdf(
-  rootId: string,
-  mainRel: string,
+  main: ProjectFile,
   dest: string,
   overwrite: boolean,
 ): Promise<ExportAnswer<Exported>> {
-  return await request('exportPdf', { rootId, mainRel, dest, overwrite });
+  return await request('exportPdf', { ...mainOf(main), dest, overwrite });
 }
 
 /** Zip the project's sources to `dest` (absolute, outside the project). */
@@ -91,32 +91,31 @@ export async function exportZip(
 }
 
 /**
- * Start writing main_rel's paper bundle to `dest` (absolute, outside the
+ * Start writing `main`'s paper bundle to `dest` (absolute, outside the
  * project): a folder for `folder`, one file for `single-file`.
  */
 export async function exportBundle(
-  rootId: string,
-  mainRel: string,
+  main: ProjectFile,
   dest: string,
   profile: BundleProfile,
   overwrite: boolean,
 ): Promise<ExportAnswer<JobStarted>> {
-  return await request('exportBundle', { rootId, mainRel, dest, profile, overwrite });
+  return await request('exportBundle', { ...mainOf(main), dest, profile, overwrite });
 }
 
 /**
- * Start exporting the single-file bundle of main_rel's last compile to the
+ * Start exporting the single-file bundle of `main`'s last compile to the
  * app's scratch folder for this project, then opening it in the OS default
  * browser. The previous preview is replaced.
  */
-export async function exportPreview(rootId: string, mainRel: string): Promise<JobStarted> {
-  return await request('exportPreview', { rootId, mainRel, open: true });
+export async function exportPreview(main: ProjectFile): Promise<JobStarted> {
+  return await request('exportPreview', { ...mainOf(main), open: true });
 }
 
 /** Whether a previous compile left a pdf. Never throws. */
-export async function outputsFresh(rootId: string, mainRel: string): Promise<boolean> {
+export async function outputsFresh(main: ProjectFile): Promise<boolean> {
   try {
-    return (await request('outputInfo', { rootId, mainRel, logTail: null })).stamp !== null;
+    return (await request('outputInfo', { ...mainOf(main), logTail: null })).stamp !== null;
   } catch {
     // Main file no longer resolvable: nothing to warm, the next Compile reports why.
     return false;
@@ -126,9 +125,9 @@ export async function outputsFresh(rootId: string, mainRel: string): Promise<boo
 export type CleanResult = { ok: boolean; removed: number; error: string | null };
 
 /** Remove the main file's build artifacts. Sources are never touched. */
-export async function outputsClean(rootId: string, mainRel: string): Promise<CleanResult> {
+export async function outputsClean(main: ProjectFile): Promise<CleanResult> {
   try {
-    const removed = await request('outputsClean', { rootId, mainRel });
+    const removed = await request('outputsClean', mainOf(main));
     return { ok: true, removed, error: null };
   } catch (e) {
     return { ok: false, removed: 0, error: String(e) };
