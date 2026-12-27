@@ -24,7 +24,7 @@ external: boolean, };
 
 export type MissingReason = "not-in-bundle" | "system-font" | "external-tool" | "shell-escape-required";
 
-export type MissingDependency = { file?: string, reason: MissingReason, };
+export type MissingDependency = { file: string, reason: MissingReason, };
 
 export type CompilePhase = "tex-files" | "format" | "tex" | "bibliography" | "xdvipdfmx" | "writing";
 

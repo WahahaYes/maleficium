@@ -113,8 +113,8 @@ pub(crate) fn export_cli<'a>(
         for line in &log[log.len().saturating_sub(FAILURE_LINES)..] {
             eprintln!("{line}");
         }
-        if log.is_empty()
-            && let JobOutcome::Compile(o) = &compiled
+        if let JobOutcome::Compile(o) = &compiled
+            && (log.is_empty() || o.missing.is_some())
         {
             eprintln!("{}", o.message);
         }

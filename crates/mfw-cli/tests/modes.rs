@@ -111,6 +111,13 @@ fn export_ends_with_the_code_of_its_outcome() {
                 json!({}),
             ],
         ),
+        (
+            "biber",
+            [
+                json!({"compile": [{"err": "note: Running external tool biber ..."}, {"err": "error: No such file or directory (os error 2)"}, {"exit": 1}]}),
+                json!({}),
+            ],
+        ),
         ("stuck", [json!({}), json!({})]),
     ] {
         let page = dir.join(project).join("widgets/demo");
@@ -161,6 +168,11 @@ fn export_ends_with_the_code_of_its_outcome() {
             "placeholder-poster: widget demo",
         ),
         ("broken --main main.tex --out new", 1, "! no such macro\n"),
+        (
+            "biber --main main.tex --out new",
+            1,
+            "error: No such file or directory (os error 2)\nbiber is not installed: ",
+        ),
         (
             "stuck --main main.tex --out new",
             1,

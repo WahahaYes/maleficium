@@ -1626,7 +1626,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_engine_reports_its_stderr_or_its_silence() {
+    fn a_failed_engine_reports_its_stderr_its_silence_or_what_it_lacked() {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(
             cx,
@@ -1635,15 +1635,29 @@ mod tests {
                 r#"{"compile": [{"err": "error: main.tex:1: Undefined control sequence"}, {"exit": 1}]}"#,
                 "\n",
                 r#"{"compile": [{"exit": 3}]}"#,
+                "\n",
+                r#"{"compile": [{"err": "note: Running external tool xindy ..."}, {"err": "error: No such file or directory (os error 2)"}, {"exit": 1}]}"#,
             ),
         );
-        for message in [
-            "bundled tectonic failed: error: main.tex:1: Undefined control sequence",
-            "bundled tectonic failed: the engine exited with code 3 and printed nothing",
+        for (failure, message) in [
+            (
+                CompileFailure::EngineError,
+                "bundled tectonic failed: error: main.tex:1: Undefined control sequence",
+            ),
+            (
+                CompileFailure::EngineError,
+                "bundled tectonic failed: the engine exited with code 3 and printed nothing",
+            ),
+            (
+                CompileFailure::MissingDependency,
+                "xindy is not installed: the engine runs it to finish this document. Install xindy and compile again.",
+            ),
         ] {
             let rec = compile(cx, id).compiled();
-            assert_eq!(rec.failure, Some(CompileFailure::EngineError));
-            assert_eq!(rec.message, message);
+            assert_eq!(
+                (rec.failure, rec.message.as_str()),
+                (Some(failure), message)
+            );
         }
     }
 

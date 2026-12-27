@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mfw_structure::{self as ms, CompileLine, CompileStream, MissingDependency, MissingReason};
+use mfw_structure::{self as ms, CompileLine, CompileStream, MissingDependency};
 
 use crate::Dirs;
 use crate::dirs::env_path;
@@ -126,37 +126,14 @@ impl Compiled {
     }
 }
 
-/// What a failure message starts with when the engine's stderr follows.
+/// What the message of a run that lacked no dependency starts with.
 pub const FAILED: &str = "bundled tectonic failed: ";
 
-/// The failure message: the first 500 bytes of the engine's stderr. A missing
-/// external tool is named instead: the engine's own "No such file or
-/// directory" reads as if the engine itself were missing.
+/// The failure message: what the run lacked, else the first 500 bytes of the
+/// engine's stderr.
 pub fn failure_text(c: &Compiled) -> String {
-    if let Some(MissingDependency {
-        file: Some(tool),
-        reason: MissingReason::ExternalTool,
-    }) = &c.missing
-    {
-        return if tool == "biber" {
-            String::from(
-                "biber is not installed: this document's biblatex uses the biber backend. \
-                 Install biber, or load biblatex with \\usepackage[backend=bibtex]{biblatex}, \
-                 which needs no other program",
-            )
-        } else {
-            format!(
-                "{tool} is not installed: the engine runs it to finish this document. Install {tool} and compile again"
-            )
-        };
-    }
-    if let Some(MissingDependency {
-        file: Some(file),
-        reason: MissingReason::NotInBundle,
-    }) = &c.missing
-        && (file.ends_with(".sty") || file.ends_with(".cls"))
-    {
-        return ms::missing_package_text(file);
+    if let Some(missing) = &c.missing {
+        return missing.text();
     }
     let tail = c
         .lines
@@ -310,57 +287,6 @@ mod tests {
             assert!(d.ends_with("resources/dumps") && d.is_dir());
         }
         assert_eq!(dev_dumps().is_none(), !cfg!(debug_assertions));
-    }
-
-    fn failed(missing: Option<MissingDependency>) -> Compiled {
-        Compiled {
-            status: Ending::Failed,
-            lines: vec![CompileLine {
-                stream: CompileStream::Stderr,
-                text: String::from("error: No such file or directory (os error 2)"),
-                signal: None,
-            }],
-            missing,
-        }
-    }
-
-    fn tool(name: &str) -> Option<MissingDependency> {
-        Some(MissingDependency {
-            file: Some(name.into()),
-            reason: MissingReason::ExternalTool,
-        })
-    }
-
-    fn not_in_bundle(file: &str) -> Option<MissingDependency> {
-        Some(MissingDependency {
-            file: Some(file.into()),
-            reason: MissingReason::NotInBundle,
-        })
-    }
-
-    #[test]
-    fn a_failure_names_what_is_missing_or_keeps_the_engine_stderr() {
-        let biber = failure_text(&failed(tool("biber")));
-        assert!(biber.starts_with("biber is not installed"), "{biber}");
-        assert!(biber.contains("\\usepackage[backend=bibtex]{biblatex}"));
-        assert!(!biber.contains("bundled tectonic failed"), "{biber}");
-        let xindy = failure_text(&failed(tool("xindy")));
-        assert!(xindy.starts_with("xindy is not installed"), "{xindy}");
-        assert_eq!(
-            failure_text(&failed(None)),
-            "bundled tectonic failed: error: No such file or directory (os error 2)"
-        );
-        for file in ["maleficium-interactive.sty", "myclass.cls"] {
-            assert_eq!(
-                failure_text(&failed(not_in_bundle(file))),
-                format!(
-                    "{file} is not in the TeX bundle: add it to your project folder next to your main file."
-                )
-            );
-        }
-        // Other support files the bundle lacks keep the engine's own text.
-        let text = failure_text(&failed(not_in_bundle("nofont.tfm")));
-        assert!(text.starts_with("bundled tectonic failed"), "{text}");
     }
 
     #[test]

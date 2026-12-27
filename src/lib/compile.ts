@@ -1,5 +1,4 @@
 import { blob, request, subscribe } from './service.tauri';
-import type { MissingDependency } from './generated/structure';
 import type {
   BundleProfile,
   CompileOutcome,
@@ -45,7 +44,7 @@ export async function cancelJob(job: string): Promise<void> {
 export const INTERACTIVE_PACKAGE = 'maleficium-interactive.sty';
 
 /** Whether a missing file is the package the app can add from its own copy. */
-export function canAddPackage(reason: string, file: string | null | undefined): boolean {
+export function canAddPackage(reason: string, file: string): boolean {
   return reason === 'not-in-bundle' && file === INTERACTIVE_PACKAGE;
 }
 
@@ -57,33 +56,10 @@ export async function addInteractivePackage(rootId: string, mainRel: string): Pr
   return await request('packageAddInteractive', { rootId, mainRel });
 }
 
-/** One sentence naming what a compile lacked and what would fix it. */
-export function describeMissing(m: MissingDependency): string {
-  const f = m.file ?? 'a file';
-  switch (m.reason) {
-    case 'not-in-bundle':
-      return `${f} is not in the TeX bundle: add it to your project folder next to your main file.`;
-    case 'system-font':
-      return `font "${f}" is not installed on this machine`;
-    case 'external-tool':
-      return f === 'biber'
-        ? 'biber is not installed: use \\usepackage[backend=bibtex]{biblatex} to compile without it'
-        : `${f} is not installed on this machine`;
-    case 'shell-escape-required':
-      return `${f} needs shell escape, which compiles never enable`;
-  }
-}
-
-/**
- * How a compile of `main` ended, in words. The sentence for a missing dependency
- * comes first, unless the message already says it. The pdf path is app-internal,
- * so it stays out.
- */
+/** How a compile of `main` ended, in words. The pdf path is app-internal, so it stays out. */
 export function compileLogText(r: CompileOutcome, main: string): string {
-  let body = r.status === 'success' ? 'compiled ' + main : r.message;
-  if (r.failure === 'spawn-failed') body += ' (engine sidecar failed to start)';
-  const missing = r.missing && describeMissing(r.missing);
-  return missing && !body.includes(missing) ? `${missing}\n${body}` : body;
+  if (r.status === 'success') return 'compiled ' + main;
+  return r.failure === 'spawn-failed' ? r.message + ' (engine sidecar failed to start)' : r.message;
 }
 
 /** main_rel's compiled pdf; rejects before any compile left one. */
