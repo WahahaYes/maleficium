@@ -622,6 +622,12 @@ it("the warnings pop up once for the window's own compile, and are there for any
   await step(() => release());
   await openProject('a');
   expect([hooks.precheck?.findings, hooks.precheckOpen]).toEqual([prechecks, false]);
+  // Told not to, it pops up for nothing new.
+  await step(() => end('a/c.tex'));
+  prechecks = [{ ...biber, line: 6 }];
+  await step(() => hooks.closePrecheck(true));
+  await step(() => void hooks.compile());
+  expect([hooks.precheck?.findings, hooks.precheckOpen]).toEqual([prechecks, false]);
 });
 
 it('without the TeX files nothing compiles until the user asks for it', async () => {

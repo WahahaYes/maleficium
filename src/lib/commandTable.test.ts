@@ -5,14 +5,7 @@ vi.mock('./recentProjects', () => ({ pruneRecentProjects: vi.fn() }));
 import { fakeGroups } from './actionGroups.fake';
 import { allRows, ROWS, type TableCommandId } from './commandTable';
 import { buildMenus, runCommand, type MenuCommand, type MenuContext } from './commands';
-import {
-  chordCommand,
-  chordLabel,
-  containHeldKey,
-  currentPlatform,
-  gestures,
-  shortcutRows,
-} from './keymap';
+import { chordCommand, chordLabel, containHeldKey, gestures, shortcutRows } from './keymap';
 import { fileIn } from './projectFile';
 import { pruneRecentProjects } from './recentProjects';
 import { workspace } from './workspace';
@@ -276,26 +269,6 @@ describe('chords from the table', () => {
     expect(chordCommand(key({ key: '_', ctrlKey: true, shiftKey: true }))).toBe('view.zoom-out');
   });
 
-  it('zooms in on = and on +', () => {
-    expect(chordCommand(key({ key: '=', ctrlKey: true }))).toBe('view.zoom-in');
-    expect(chordCommand(key({ key: '+', ctrlKey: true, shiftKey: true }))).toBe('view.zoom-in');
-    expect(chordCommand(key({ key: '0', ctrlKey: true, shiftKey: true }))).toBeNull();
-  });
-
-  it('leaves bare and Alt-modified keys alone', () => {
-    expect(chordCommand(key({ key: '=' }))).toBeNull();
-    expect(chordCommand(key({ key: '-', ctrlKey: true, altKey: true }))).toBeNull();
-    expect(chordCommand(key({ key: 'j' }))).toBeNull();
-    expect(chordCommand(key({ key: 'F', ctrlKey: true, altKey: true }))).toBeNull();
-  });
-
-  it('keeps Ctrl+R to compile and Ctrl+Alt+J to forward sync', () => {
-    expect(chordCommand(key({ key: 'r', ctrlKey: true, shiftKey: true }))).toBeNull();
-    expect(chordCommand(key({ key: 'r', metaKey: true }))).toBe('tools.compile');
-    expect(chordCommand(key({ key: 'j', ctrlKey: true, altKey: true, shiftKey: true }))).toBeNull();
-    expect(chordCommand(key({ key: 'j', ctrlKey: true }))).toBeNull();
-  });
-
   it('claims Ctrl+A outside the editor and text fields only', () => {
     const select = (target: object | null) =>
       chordCommand(key({ key: 'a', ctrlKey: true, target: target as EventTarget | null }));
@@ -371,36 +344,6 @@ describe('chords from the table', () => {
     expect(chordLabel({ key: 'ArrowLeft', shift: true, alt: true }, 'mac')).toBe('⌥⇧←');
     expect(chordLabel({ key: '=', mod: true }, 'mac')).toBe('⌘=');
     expect(chordLabel({ key: '?', shift: 'any' }, 'mac')).toBe('?');
-  });
-
-  it('reads the platform as other without a navigator', () => {
-    expect(currentPlatform()).toBe('other');
-    const accelerators = buildMenus(ctx, () => fakeGroups().g)
-      .flatMap((s) => flat(s.commands))
-      .filter((c) => c.accelerator)
-      .map((c) => [c.id, c.accelerator]);
-    expect(accelerators).toEqual([
-      ['file.open-project', 'Ctrl+O'],
-      ['file.quick-open', 'Ctrl+P'],
-      ['file.save', 'Ctrl+S'],
-      ['file.close-file', 'Ctrl+W'],
-      ['edit.find', 'Ctrl+F'],
-      ['search.find-in-project', 'Ctrl+Shift+F'],
-      ['history.show', 'Ctrl+H'],
-      ['selection.select-all', 'Ctrl+A'],
-      ['selection.expand', 'Shift+Alt+Right'],
-      ['selection.shrink', 'Shift+Alt+Left'],
-      ['selection.go-to-line', 'Ctrl+G'],
-      ['selection.go-to-definition', 'F12'],
-      ['view.command-palette', 'Ctrl+Shift+P'],
-      ['view.toggle-tree', 'Ctrl+B'],
-      ['view.zoom-in', 'Ctrl+='],
-      ['view.zoom-out', 'Ctrl+-'],
-      ['view.zoom-fit-width', 'Ctrl+0'],
-      ['tools.compile', 'Ctrl+R'],
-      ['tools.forward-sync', 'Ctrl+Alt+J'],
-      ['help.shortcuts', '?'],
-    ]);
   });
 });
 

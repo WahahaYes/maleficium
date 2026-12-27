@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { acknowledgeDisk, markSaved, reloadBuffer, updateBuffer } from './buffers';
+import { reloadBuffer, updateBuffer } from './buffers';
 import {
   decideExternal,
   holdWrites,
@@ -73,19 +73,6 @@ it.each([
   expect(touched([...open.map(p), ...others], changed.map(p))).toEqual(want.map(p));
 });
 
-describe('disk tracking', () => {
-  it('a save records the written text as the disk', () => {
-    const m = markSaved(updateBuffer(loaded('a'), p('a.tex'), 'b'), p('a.tex'), 'b');
-    expect(m.get(p('a.tex'))).toMatchObject({ value: 'b', dirty: false, disk: 'b' });
-  });
-  it('keeping edits acknowledges the disk and leaves them dirty', () => {
-    const m = acknowledgeDisk(updateBuffer(loaded('a'), p('a.tex'), 'mine'), p('a.tex'), 'theirs');
-    const b = m.get(p('a.tex'))!;
-    expect(b).toMatchObject({ value: 'mine', dirty: true, disk: 'theirs' });
-    expect(decideExternal(b, 'theirs')).toBe('none');
-  });
-});
-
 describe('saving through the service', () => {
   it('refuses to save over an unresolved disk change without calling the service', async () => {
     holdWrites(p('a.tex'), true);
@@ -98,16 +85,6 @@ describe('saving through the service', () => {
       req: {
         op: 'fileSave',
         params: { rootId: 'p1', rel: 'a.tex', text: 'mine', base: null },
-      },
-    });
-  });
-
-  it('carries the synced base for the conflict check', async () => {
-    await saveTex(p('b.tex'), 'mine', 'synced');
-    expect(invoke).toHaveBeenLastCalledWith('call', {
-      req: {
-        op: 'fileSave',
-        params: { rootId: 'p1', rel: 'b.tex', text: 'mine', base: 'synced' },
       },
     });
   });

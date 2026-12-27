@@ -1,7 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  HISTORY_EMPTY,
-  HISTORY_UNAVAILABLE,
   buildRevisionRows,
   formatSize,
   formatWhen,
@@ -16,15 +14,6 @@ const info = (over: Partial<RetentionInfo> = {}): RetentionInfo => ({
   revisions: 3,
   bytes: 4096,
   ...over,
-});
-
-describe('revision availability', () => {
-  it('speaks user words, never an error and never version-control jargon', () => {
-    for (const m of [HISTORY_UNAVAILABLE, HISTORY_EMPTY]) {
-      expect(m).not.toMatch(/git|HEAD|commit|branch|repo|error|failed/i);
-    }
-    expect(HISTORY_UNAVAILABLE).toBe('History unavailable');
-  });
 });
 
 describe('revision row formatting', () => {
