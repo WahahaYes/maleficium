@@ -6,9 +6,8 @@
 //! go-to-definition and the input graph over it.
 //!
 //! The one implementation behind every surface: the window and the MCP tools
-//! call it through the service, and a web client compiles it to wasm32. Pure by contract: text in,
-//! records out. No fs, no process, no Tauri: reading a project's files
-//! lives with the caller.
+//! call it through the service. Pure by contract: text in, records out. No
+//! fs, no process, no Tauri: reading a project's files lives with the caller.
 
 mod checks;
 pub mod definition;

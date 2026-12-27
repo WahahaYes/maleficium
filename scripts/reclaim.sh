@@ -1,7 +1,7 @@
 #!/bin/sh
-# Reclaim dev ports held by orphans of this project's hard-killed runs
-# and clear orphaned engine sidecars. Live dev sessions are never touched:
-# parallel instances each hold their own port pair (scripts/dev.sh).
+# Reclaim dev ports held by orphans of this project's hard-killed runs.
+# Live dev sessions are never touched: parallel instances each hold their
+# own port pair (scripts/dev.sh).
 # A port holder is signalled (TERM, then KILL after a grace period) only
 # if its working directory is inside this repo AND it is an orphan: the
 # topmost ancestor still inside this repo was reparented to init or a
@@ -102,20 +102,6 @@ if [ -n "$TERMED" ]; then
                 echo "reclaim: $pid still alive — KILL"
                 kill -KILL "$pid" 2>/dev/null || true
             fi
-        fi
-    done
-fi
-
-# Engine orphans: a sidecar whose app died is reparented to a reaper. A
-# live instance's sidecar keeps its app as parent and is left alone.
-# Scoped to the sidecar path fragment; the bracket trick keeps pgrep from
-# matching its own command line.
-if have pgrep; then
-    for pid in $(pgrep -f '[b]inaries/maleficium-engine' 2>/dev/null || true); do
-        ppid=$(parent_of "$pid")
-        if [ -n "$ppid" ] && reaper "$ppid"; then
-            echo "reclaim: orphaned engine pid $pid — KILL"
-            kill -KILL "$pid" 2>/dev/null || true
         fi
     done
 fi

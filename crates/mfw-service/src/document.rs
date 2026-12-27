@@ -144,14 +144,10 @@ fn words(s: &str) -> String {
 /// Whitespace-normalized text, capped at `max` chars.
 fn capped(s: &str, max: usize) -> String {
     let s = words(s);
-    if s.chars().count() <= max {
-        return s;
+    match s.char_indices().nth(max) {
+        Some((end, _)) => format!("{}…", &s[..end]),
+        None => s,
     }
-    let mut end = max;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &s[..end])
 }
 
 fn class_of(n: &dom_query::NodeRef) -> String {
@@ -486,13 +482,17 @@ mod tests {
 
     #[test]
     fn theorems_keep_kind_title_and_statement() {
-        let html = "<article class=\"ltx_document\"><section id=\"S1\"><h2>1 Results</h2>\
+        let long = "定".repeat(MAX_TEXT_CHARS + 1);
+        let html = format!(
+            "<article class=\"ltx_document\"><section id=\"S1\"><h2>1 Results</h2>\
             <div id=\"Thm1\" class=\"ltx_theorem ltx_theorem_theorem\"><h6 class=\"ltx_title ltx_title_theorem\"><span class=\"ltx_tag ltx_tag_theorem\">Theorem 1. </span>Convergence</h6>\
             <div class=\"ltx_para\"><p class=\"ltx_p\">Every bounded sequence converges somewhere.</p></div></div>\
             <div id=\"Lem1\" class=\"ltx_theorem ltx_theorem_lemma\"><div class=\"ltx_para\"><p class=\"ltx_p\">A helper fact.</p></div></div>\
-            </section></article>";
-        let p = parse(html);
-        assert_eq!(p.theorems.len(), 2);
+            <div id=\"Thm2\" class=\"ltx_theorem ltx_theorem_theorem\"><p class=\"ltx_p\">{long}</p></div>\
+            </section></article>"
+        );
+        let p = parse(&html);
+        assert_eq!(p.theorems.len(), 3);
         assert_eq!(p.theorems[0].id, "Thm1");
         assert_eq!(p.theorems[0].kind, "theorem");
         assert_eq!(
@@ -502,6 +502,10 @@ mod tests {
         assert!(p.theorems[0].statement.contains("bounded sequence"));
         assert_eq!(p.theorems[1].kind, "lemma");
         assert_eq!(p.theorems[1].title, None);
+        assert_eq!(
+            p.theorems[2].statement,
+            format!("{}…", "定".repeat(MAX_TEXT_CHARS))
+        );
     }
 
     #[test]

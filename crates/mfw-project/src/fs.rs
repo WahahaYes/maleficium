@@ -32,7 +32,7 @@ pub(crate) fn is_hidden_name(name: &str) -> bool {
     if EXACT.contains(&name) {
         return true;
     }
-    if name.starts_with('.') && name != ".maleficium.json" && name != ".gitignore" {
+    if name.starts_with('.') && name != ".gitignore" {
         return true;
     }
     SUFFIX.iter().any(|s| name.ends_with(s))
