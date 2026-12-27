@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mfw_structure::{self as ms, CompileLine, CompileStream, MissingDependency, MissingReason};
+use mfw_structure::{self as ms, CompileLine, CompileStream, MissingDependency};
 
 use crate::Dirs;
 use crate::dirs::env_path;
@@ -124,52 +124,43 @@ impl Compiled {
     pub fn texts(&self) -> Vec<String> {
         self.lines.iter().map(|l| l.text.clone()).collect()
     }
+
+    fn stderr(&self) -> impl Iterator<Item = &str> {
+        let of_stderr = |l: &&CompileLine| l.stream == CompileStream::Stderr;
+        self.lines.iter().filter(of_stderr).map(|l| l.text.as_str())
+    }
+
+    /// The first line of the engine's stderr that is an error. The others may
+    /// quote the document.
+    pub fn error_line(&self) -> &str {
+        self.stderr()
+            .find(|l| is_error(l))
+            .unwrap_or("the engine named no error")
+    }
+
+    /// What a failed engine said: 500 bytes of its stderr, from the first error
+    /// if it names one, or, with nothing there, that it named no error.
+    pub fn failure_text(&self) -> String {
+        let lines: Vec<_> = self.stderr().collect();
+        let from = lines.iter().position(|l| is_error(l)).unwrap_or(0);
+        let mut text = lines[from..].join("\n");
+        if text.is_empty() {
+            return self.error_line().to_owned();
+        }
+        let mut end = 500.min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text
+    }
 }
 
-/// What a failure message starts with when the engine's stderr follows.
-pub const FAILED: &str = "bundled tectonic failed: ";
-
-/// The failure message: the first 500 bytes of the engine's stderr. A missing
-/// external tool is named instead: the engine's own "No such file or
-/// directory" reads as if the engine itself were missing.
-pub fn failure_text(c: &Compiled) -> String {
-    if let Some(MissingDependency {
-        file: Some(tool),
-        reason: MissingReason::ExternalTool,
-    }) = &c.missing
-    {
-        return if tool == "biber" {
-            String::from(
-                "biber is not installed: this document's biblatex uses the biber backend. \
-                 Install biber, or load biblatex with \\usepackage[backend=bibtex]{biblatex}, \
-                 which needs no other program",
-            )
-        } else {
-            format!(
-                "{tool} is not installed: the engine runs it to finish this document. Install {tool} and compile again"
-            )
-        };
-    }
-    if let Some(MissingDependency {
-        file: Some(file),
-        reason: MissingReason::NotInBundle,
-    }) = &c.missing
-        && (file.ends_with(".sty") || file.ends_with(".cls"))
-    {
-        return ms::missing_package_text(file);
-    }
-    let tail = c
-        .lines
+/// Whether a line of the engine's stderr is an error.
+fn is_error(line: &str) -> bool {
+    ["error: ", "! ", "the engine "]
         .iter()
-        .filter(|l| l.stream == CompileStream::Stderr)
-        .map(|l| l.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut end = 500.min(tail.len());
-    while !tail.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{FAILED}{}", &tail[..end])
+        .any(|e| line.starts_with(e))
 }
 
 /// Compiles from the TeX files in the engine's folder, which are there
@@ -237,7 +228,7 @@ fn run(
 }
 
 /// The account of an engine that failed without printing anything, such as
-/// one Windows could not load, for [`failure_text`] to show.
+/// one Windows could not load, for [`Compiled::failure_text`] to show.
 fn silent_exit_line(code: Option<i32>) -> CompileLine {
     let text = match code {
         // NTSTATUS codes read in hex; 0xC0000135 is STATUS_DLL_NOT_FOUND.
@@ -310,57 +301,6 @@ mod tests {
             assert!(d.ends_with("resources/dumps") && d.is_dir());
         }
         assert_eq!(dev_dumps().is_none(), !cfg!(debug_assertions));
-    }
-
-    fn failed(missing: Option<MissingDependency>) -> Compiled {
-        Compiled {
-            status: Ending::Failed,
-            lines: vec![CompileLine {
-                stream: CompileStream::Stderr,
-                text: String::from("error: No such file or directory (os error 2)"),
-                signal: None,
-            }],
-            missing,
-        }
-    }
-
-    fn tool(name: &str) -> Option<MissingDependency> {
-        Some(MissingDependency {
-            file: Some(name.into()),
-            reason: MissingReason::ExternalTool,
-        })
-    }
-
-    fn not_in_bundle(file: &str) -> Option<MissingDependency> {
-        Some(MissingDependency {
-            file: Some(file.into()),
-            reason: MissingReason::NotInBundle,
-        })
-    }
-
-    #[test]
-    fn a_failure_names_what_is_missing_or_keeps_the_engine_stderr() {
-        let biber = failure_text(&failed(tool("biber")));
-        assert!(biber.starts_with("biber is not installed"), "{biber}");
-        assert!(biber.contains("\\usepackage[backend=bibtex]{biblatex}"));
-        assert!(!biber.contains("bundled tectonic failed"), "{biber}");
-        let xindy = failure_text(&failed(tool("xindy")));
-        assert!(xindy.starts_with("xindy is not installed"), "{xindy}");
-        assert_eq!(
-            failure_text(&failed(None)),
-            "bundled tectonic failed: error: No such file or directory (os error 2)"
-        );
-        for file in ["maleficium-interactive.sty", "myclass.cls"] {
-            assert_eq!(
-                failure_text(&failed(not_in_bundle(file))),
-                format!(
-                    "{file} is not in the TeX bundle: add it to your project folder next to your main file."
-                )
-            );
-        }
-        // Other support files the bundle lacks keep the engine's own text.
-        let text = failure_text(&failed(not_in_bundle("nofont.tfm")));
-        assert!(text.starts_with("bundled tectonic failed"), "{text}");
     }
 
     #[test]

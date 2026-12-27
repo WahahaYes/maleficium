@@ -680,10 +680,7 @@ mod tests {
         for (file, lacked) in [("nope.cls", true), ("article.cls", false)] {
             let log = format!("error: main.tex:1: ! LaTeX Error: File `{file}' not found.");
             let missing = diagnosed(p, &[&log]).missing;
-            assert_eq!(
-                missing.map(|m| m.file == Some(file.into())),
-                lacked.then_some(true)
-            );
+            assert_eq!(missing.map(|m| m.file == file), lacked.then_some(true));
         }
     }
 

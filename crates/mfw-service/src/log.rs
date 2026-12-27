@@ -12,7 +12,6 @@ use std::sync::{Mutex, MutexGuard};
 use mfw_papers::bundle::{BundleProfile, Export};
 use mfw_project::Dirs;
 use mfw_project::RootId;
-use mfw_project::engine::FAILED;
 use mfw_project::fs::Rel;
 use mfw_project::proc::CancelToken;
 use mfw_project::tex::{Install, TexStep};
@@ -660,9 +659,8 @@ fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
 
-/// Why a compile failed: TeX's first error, else what the outcome's message
-/// says. Of the engine's output only a line that is an error counts: the
-/// others may quote the document.
+/// Why a compile failed: TeX's first error, else the engine's error line, else
+/// what the outcome's message says.
 fn why(o: &CompileOutcome) -> String {
     let first = o
         .diagnostics
@@ -676,18 +674,7 @@ fn why(o: &CompileOutcome) -> String {
             let at = d.path.as_ref().map(|p| format!(" ({p}:{})", d.line));
             format!("{message}{}", at.unwrap_or_default())
         }
-        None => match o.message.strip_prefix(FAILED) {
-            Some(output) => {
-                let is_error = |l: &&str| {
-                    ["error: ", "! ", "the engine "]
-                        .iter()
-                        .any(|e| l.starts_with(e))
-                };
-                let error = output.lines().find(is_error);
-                error.unwrap_or("the engine named no error").to_owned()
-            }
-            None => first_line(&o.message),
-        },
+        None => (o.error_line.clone()).unwrap_or_else(|| first_line(&o.message)),
     }
 }
 

@@ -79,19 +79,20 @@ pub fn absolute_path(path: impl Into<PathBuf>) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
 
-/// Waits for the advisory lock on the file at `path`, making it and its folder
-/// first. It is held until the file is dropped, against other processes too.
+/// Waits for the advisory lock on the file at `path` ([`lock_file`]). It is held
+/// until the file is dropped, against other processes too.
 pub(crate) fn lock(path: &Path) -> std::io::Result<File> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
     let file = lock_file(path)?;
     file.lock()?;
     Ok(file)
 }
 
-/// The file at `path` that a lock is taken on, made when it is not there.
+/// The file at `path` that a lock is taken on. It and its folder are made when
+/// they are not there.
 pub(crate) fn lock_file(path: &Path) -> std::io::Result<File> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     File::options()
         .create(true)
         .truncate(false)

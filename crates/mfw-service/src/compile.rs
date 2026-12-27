@@ -28,7 +28,7 @@ use crate::log::{self, CompileWhat, LogEntry, LogKind};
 use crate::session::{Bus, JobKind, SessionEvent};
 use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Paper};
-use mfw_project::engine::{self, Ending, failure_text};
+use mfw_project::engine::{self, Ending};
 use mfw_project::export::Refusal;
 use mfw_project::outputs::{self, MainOutputs, OutputStamp};
 use mfw_project::proc::CancelToken;
@@ -79,6 +79,10 @@ pub struct CompileOutcome {
     pub failure: Option<CompileFailure>,
     /// The failure (or cancel) in a sentence; empty on success.
     pub message: String,
+    /// The error line of the engine's output, when that is what `message` holds.
+    /// For the log, which keeps no line that may quote the document.
+    #[serde(skip)]
+    pub error_line: Option<String>,
     /// The dependency the run lacked, when that is why it failed.
     pub missing: Option<MissingDependency>,
     /// The structure and widget diagnostics read after the compile: the first
@@ -109,6 +113,7 @@ impl CompileOutcome {
             status,
             failure,
             message,
+            error_line: None,
             missing: None,
             diagnostics: Vec::new(),
             truncated: 0,
@@ -632,12 +637,16 @@ fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) ->
         Ok(c) => c,
         Err(message) => return CompileOutcome::failed(CompileFailure::SpawnFailed, message),
     };
+    let mut error_line = None;
     let (failure, message) = match c.status {
         Ending::Success => (None, String::new()),
-        Ending::Failed if c.missing.is_some() => {
-            (Some(CompileFailure::MissingDependency), failure_text(c))
-        }
-        Ending::Failed => (Some(CompileFailure::EngineError), failure_text(c)),
+        Ending::Failed => match &c.missing {
+            Some(missing) => (Some(CompileFailure::MissingDependency), missing.text()),
+            None => {
+                error_line = Some(c.error_line().to_owned());
+                (Some(CompileFailure::EngineError), c.failure_text())
+            }
+        },
         Ending::TimedOut => (
             Some(CompileFailure::EngineError),
             format!(
@@ -659,6 +668,7 @@ fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) ->
         },
         failure,
         message,
+        error_line,
         missing: c.missing.clone(),
         diagnostics: Vec::new(),
         truncated: 0,
@@ -1626,24 +1636,44 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_engine_reports_its_stderr_or_its_silence() {
+    fn a_failed_engine_reports_its_stderr_its_silence_or_what_it_lacked() {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(
             cx,
             "failed",
-            concat!(
-                r#"{"compile": [{"err": "error: main.tex:1: Undefined control sequence"}, {"exit": 1}]}"#,
+            &concat!(
+                r#"{"compile": [{"err": "WARNINGS"}, {"err": "error: main.tex:1: Undefined control sequence"}, {"exit": 1}]}"#,
                 "\n",
                 r#"{"compile": [{"exit": 3}]}"#,
-            ),
+                "\n",
+                r#"{"compile": [{"err": "l.1 quoted"}, {"exit": 1}]}"#,
+                "\n",
+                r#"{"compile": [{"out": "l.1 quoted"}, {"exit": 1}]}"#,
+                "\n",
+                r#"{"compile": [{"err": "note: Running external tool xindy ..."}, {"err": "error: No such file or directory (os error 2)"}, {"exit": 1}]}"#,
+            )
+            .replace("WARNINGS", &"warning: a font path ".repeat(30)),
         );
-        for message in [
-            "bundled tectonic failed: error: main.tex:1: Undefined control sequence",
-            "bundled tectonic failed: the engine exited with code 3 and printed nothing",
+        let undefined = "error: main.tex:1: Undefined control sequence";
+        let silent = "the engine exited with code 3 and printed nothing";
+        let unnamed = "the engine named no error";
+        for (failure, error_line, message) in [
+            (CompileFailure::EngineError, Some(undefined), undefined),
+            (CompileFailure::EngineError, Some(silent), silent),
+            (CompileFailure::EngineError, Some(unnamed), "l.1 quoted"),
+            (CompileFailure::EngineError, Some(unnamed), unnamed),
+            (
+                CompileFailure::MissingDependency,
+                None,
+                "xindy is not installed: the engine runs it to finish this document. Install xindy and compile again.",
+            ),
         ] {
             let rec = compile(cx, id).compiled();
-            assert_eq!(rec.failure, Some(CompileFailure::EngineError));
-            assert_eq!(rec.message, message);
+            assert_eq!(
+                (rec.failure, rec.message.as_str()),
+                (Some(failure), message)
+            );
+            assert_eq!(rec.error_line.as_deref(), error_line);
         }
     }
 
