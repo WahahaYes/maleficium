@@ -19,6 +19,8 @@ export function useFileSelection({
 
   const handleSelect = useCallback(
     async (path: ProjectFile) => {
+      // One of a project that was left takes no turn from a click in this one.
+      if (!inOpenProject(path)) return;
       const rel = relOf(path);
       const selectToken = ++selectTokenRef.current;
       /** Another file was clicked, or another project opened, since. */

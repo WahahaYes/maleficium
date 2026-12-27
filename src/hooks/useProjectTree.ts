@@ -186,6 +186,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // one that landed later would open it again.
     if (previous) void syncOverlays().then(() => closeProjectRoot(previous.rootId));
     setRecentProjects(touchRecentProject(canon));
+    // The files of the project that was left are not there to act on.
+    setTree([]);
     setDeleted([]);
     // A freshly created project names its main file.
     const unrecorded = main ? await setMainFile(fileIn(grant.rootId, main)) : null;

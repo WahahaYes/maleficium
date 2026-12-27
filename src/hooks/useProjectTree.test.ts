@@ -232,7 +232,7 @@ it('a project inside one opened before saves its files as its own', async () => 
   expect(saved).toEqual({ [fileIn('paper', 'paper.tex')]: 'typed' });
 });
 
-it('a figure leaves the view with its project', async () => {
+it('a figure and the files listed leave the view with their project', async () => {
   const { openRoot } = windowHooks();
   await openRoot('/a', cached);
   workspace.activate(fileIn('a', 'fig.png'), 'preview');
@@ -240,6 +240,7 @@ it('a figure leaves the view with its project', async () => {
   void openRoot('/b', cached);
   await asked('fileList b');
   expect(workspace.get()).toMatchObject({ project: { root: '/b' }, active: null });
+  expect(tree).toEqual([]);
 });
 
 it('a compile asked for just before a switch does not open the old project again', async () => {
