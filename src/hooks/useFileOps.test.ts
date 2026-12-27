@@ -72,7 +72,7 @@ function harness(over: Partial<UseFileOpsDeps> = {}) {
   for (const path of [...workspace.get().buffers.keys()]) workspace.drop(path);
   workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
   workspace.openBuffer('/p/main.tex', 'main');
-  const state = { selected: [] as string[], reloads: 0 };
+  const state = { selected: [] as string[], checked: [] as string[], reloads: 0 };
   const deps = (): UseFileOpsDeps => ({
     mainDoc: { rootId: 'p1', rootPath: '/p', mainRel: 'main.tex' },
     reloadTree: async () => {
@@ -80,6 +80,9 @@ function harness(over: Partial<UseFileOpsDeps> = {}) {
     },
     handleSelect: async (p) => {
       state.selected.push(p);
+    },
+    checkExternal: async (paths) => {
+      state.checked.push(...paths);
     },
     ...over,
   });
@@ -103,9 +106,11 @@ beforeEach(() => {
 describe('useFileOps delete → undo', () => {
   it('deletes through the service, then restores the last deleted first', async () => {
     let trash: string[] = [];
+    let listing = Promise.resolve();
     vi.mocked(invoke).mockImplementation(async (_cmd, args) => {
       const { op, params } = (args as { req: Request }).req;
       if (op === 'trashList') {
+        await listing;
         return { op, result: trash.map((rel) => ({ token: `token of ${rel}`, rel })) };
       }
       if (op === 'fileTrash') {
@@ -132,6 +137,8 @@ describe('useFileOps delete → undo', () => {
     await ops().handleUndo();
     expect(said()).toBe('restored /p/ch/fig.tex');
     expect(trash).toEqual(['a.tex']);
+    // It may be open with another text.
+    expect(state.checked).toEqual(['/p/ch/fig.tex']);
 
     // Two at once restore two files, and one more finds nothing.
     await ops().handleDelete('/p/ch/fig.tex');
@@ -141,6 +148,18 @@ describe('useFileOps delete → undo', () => {
     await ops().handleUndo();
     expect(said()).toBe('undo failed: nothing to undo');
     expect(state.reloads).toBe(7);
+
+    // Once another project is open, neither this undo nor one that waits asks for the old one.
+    await ops().handleDelete('/p/a.tex');
+    vi.mocked(invoke).mockClear();
+    let answer!: () => void;
+    listing = new Promise((done) => (answer = done));
+    const undos = [ops().handleUndo(), ops().handleUndo()];
+    workspace.setProject({ root: '/q', rootId: 'q1', watched: true });
+    answer();
+    await Promise.all(undos);
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(trash).toEqual(['a.tex']);
   });
 
   it('reports a failed delete and leaves the file and buffer alone', async () => {

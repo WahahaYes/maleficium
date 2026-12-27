@@ -312,6 +312,7 @@ it('quitting waits for a running replace, rename and delete', async () => {
     mainDoc: null,
     reloadTree: async () => {},
     handleSelect: async () => {},
+    checkExternal: async () => {},
   });
   /** Has an autosave of `path` come while `change` runs. */
   const autosaved = (path: string, change: Promise<void>) => Promise.all([change, saveOpen(path)]);

@@ -176,6 +176,7 @@ export default function App({
     mainDoc,
     reloadTree,
     handleSelect,
+    checkExternal,
   });
   const dialogs = useDialogs();
   // Project search replaces the tree + outline in the side column while open.

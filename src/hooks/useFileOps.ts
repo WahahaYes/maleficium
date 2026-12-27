@@ -17,10 +17,12 @@ export interface UseFileOpsDeps {
   mainDoc: PreviewSource | null;
   reloadTree: (r: string) => Promise<unknown>;
   handleSelect: (path: string) => Promise<void>;
+  /** Has the open documents among `paths` take what the disk holds. */
+  checkExternal: (paths: readonly string[]) => Promise<void>;
 }
 
 export function useFileOps(deps: UseFileOpsDeps) {
-  const { mainDoc, reloadTree, handleSelect } = deps;
+  const { mainDoc, reloadTree, handleSelect, checkExternal } = deps;
 
   async function handleCreate(dirPath: string, name: string) {
     try {
@@ -97,17 +99,24 @@ export function useFileOps(deps: UseFileOpsDeps) {
     const { project } = workspace.get();
     if (!project) return;
     const { root, rootId } = project;
+    // A call that names a closed project opens it again.
+    const isOpen = () => workspace.get().project?.rootId === rootId;
     const restore = async () => {
+      if (!isOpen()) return;
       const [newest] = await request('trashList', { rootId });
-      if (!newest) return null;
-      return await request('fileUndoTrash', { rootId, token: newest.token });
+      if (!isOpen()) return;
+      if (!newest) {
+        workspace.setStatus('undo failed: nothing to undo');
+        return;
+      }
+      const path = joinPath(root, await request('fileUndoTrash', { rootId, token: newest.token }));
+      // It may still be open, with another text.
+      await checkExternal([path]);
+      workspace.setStatus('restored ' + path);
     };
     try {
       // One at a time: a second undo lists what the first one left.
-      const rel = await inTurn(root, restore);
-      workspace.setStatus(
-        rel === null ? 'undo failed: nothing to undo' : 'restored ' + joinPath(root, rel),
-      );
+      await inTurn(root, restore);
     } catch (e) {
       workspace.setStatus('undo failed: ' + errorText(e, 120));
     }
