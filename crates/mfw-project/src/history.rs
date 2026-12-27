@@ -30,8 +30,6 @@ pub(crate) const SNAPSHOT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Replace batches remembered per project, newest kept.
 const MAX_BATCHES: usize = 20;
 
-const FORMAT: u32 = 2;
-
 const UNAVAILABLE: &str = "the revision is not in history";
 
 /// Why history does not hold a file's content.
@@ -122,7 +120,6 @@ struct Batch {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Index {
-    v: u32,
     seq: u64,
     files: BTreeMap<String, Vec<Entry>>,
     #[serde(default)]
@@ -132,24 +129,11 @@ struct Index {
 impl Index {
     fn empty() -> Self {
         Index {
-            v: FORMAT,
             seq: 0,
             files: BTreeMap::new(),
             batches: BTreeMap::new(),
         }
     }
-}
-
-/// Parse a stored index. Another format version is not read (starts empty);
-/// a damaged index of this version is an error, so no caller replaces
-/// history it could not read.
-fn parse_index(raw: &str) -> Result<Index, String> {
-    let j: serde_json::Value =
-        serde_json::from_str(raw).map_err(|_| "history index is damaged".to_string())?;
-    if j.get("v").and_then(|v| v.as_u64()) != Some(FORMAT as u64) {
-        return Ok(Index::empty());
-    }
-    serde_json::from_value(j).map_err(|_| "history index is damaged".to_string())
 }
 
 fn hash_bytes(bytes: &[u8]) -> String {
@@ -282,10 +266,12 @@ impl Store {
             .map_err(|e| format!("history unavailable at {}: {e}", self.dir.display()))
     }
 
-    /// Missing means no history yet; anything unreadable is an error.
+    /// Missing means no history yet; anything unreadable is an error, so no
+    /// caller replaces history it could not read. A field it does not know is
+    /// left out.
     fn read_index(&self) -> Result<Index, String> {
         match std::fs::read_to_string(self.index_path()) {
-            Ok(raw) => parse_index(&raw),
+            Ok(raw) => serde_json::from_str(&raw).map_err(|_| "history index is damaged".into()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Index::empty()),
             Err(e) => Err(format!("history index unreadable: {}", e)),
         }
@@ -562,6 +548,7 @@ pub fn retention(p: &Project) -> RetentionInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn tmp_store(name: &str) -> (Store, PathBuf) {
         let dir = crate::test_scratch::dir(&format!("history-{}", name));
@@ -625,24 +612,28 @@ mod tests {
     fn refuses_to_replace_a_damaged_index() {
         let (s, _) = tmp_store("damaged");
         s.keep("a.tex", b"x").unwrap();
-        std::fs::write(s.index_path(), r#"{"v":2,"seq":"#).unwrap();
+        std::fs::write(s.index_path(), r#"{"seq":"#).unwrap();
         assert_eq!(
             s.keep("a.tex", b"y"),
             Err(RevisionSkipReason::IndexUnreadable)
         );
         assert_eq!(
             std::fs::read_to_string(s.index_path()).unwrap(),
-            r#"{"v":2,"seq":"#
+            r#"{"seq":"#
         );
     }
 
     #[test]
-    fn another_format_version_starts_empty() {
-        let (s, _) = tmp_store("version");
+    fn an_index_with_fields_it_does_not_know_keeps_its_revisions() {
+        let (s, _) = tmp_store("unknown-fields");
         std::fs::create_dir_all(&s.dir).unwrap();
-        std::fs::write(s.index_path(), r#"{"v":1,"seq":3,"files":{}}"#).unwrap();
-        assert!(s.list("a.tex").is_empty());
+        let index = json!({"v": 2, "seq": 3, "files": {
+            "a.tex": [{"rev": "3", "hash": "h", "at": 1, "bytes": 1, "batch": "b3"}],
+        }});
+        std::fs::write(s.index_path(), index.to_string()).unwrap();
         s.keep("a.tex", b"x").unwrap();
+        let revs: Vec<_> = s.list("a.tex").into_iter().map(|r| r.rev).collect();
+        assert_eq!(revs, ["4", "3"]);
     }
 
     #[test]
