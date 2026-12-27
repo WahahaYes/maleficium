@@ -3,10 +3,9 @@
 //! the arguments the app uses and the same plain status lines on stderr;
 //! `convert` is latexml; `dump` generates latexml's format dumps;
 //! `synctex` answers forward and inverse SyncTeX queries; `tex` installs the
-//! folder of TeX files the others read; `kpsewhich` is the file finder latexml
-//! runs (the engine also answers as it when started under that name, see
-//! `session.rs`). With `MFW_ENDS_WITH_STDIN` set, it ends as soon as its stdin
-//! closes.
+//! folder of TeX files the others read. Started under the name `kpsewhich`, the
+//! engine is the file finder latexml runs (see `session.rs`). With
+//! `MFW_ENDS_WITH_STDIN` set, it ends as soon as its stdin closes.
 
 mod compile;
 mod convert;
@@ -57,9 +56,8 @@ fn main() {
         Some("dump") => dump::run(args.collect()),
         Some("synctex") => synctex::run(args.collect()),
         Some("tex") => tex::run(args.collect()),
-        Some("kpsewhich") => kpsewhich::run(args.collect()),
         _ => {
-            eprintln!("usage: maleficium-engine compile|convert|dump|synctex|tex|kpsewhich ...");
+            eprintln!("usage: maleficium-engine compile|convert|dump|synctex|tex ...");
             2
         }
     };

@@ -46,7 +46,7 @@ sh scripts/package.sh             # packages land in out/
 
 `make build-engine` builds both from source instead (36-65 min, a few GB of RAM, the toolchain and libraries above) and smoke-tests the engine. It installs the TeX files it needs in the folder `scripts/tex-dir.sh` prints, a 1.5 GB download (3.1 GB on disk) that every checkout shares; `MFW_TEX` names another folder. An unchanged key is not rebuilt.
 
-`package.sh` refuses to run without the engine or the dumps. The installed engine finds the dumps in the app's resources; `--dumps` or `MALEFICIUM_DUMP_DIR` points it elsewhere.
+`package.sh` refuses to run without the engine or the dumps. The installed engine finds the dumps in the app's resources; `--dumps` points it elsewhere.
 
 ### Generated files
 

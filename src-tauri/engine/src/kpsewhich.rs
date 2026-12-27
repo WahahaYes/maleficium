@@ -1,8 +1,7 @@
 //! The engine as `kpsewhich`. latexml, built without a linked libkpathsea,
 //! finds every TeX file by running a `kpsewhich` executable; `convert` and
 //! `dump` put a link to this binary under that name first on the child's
-//! `PATH`, so a paper converts with no TeX installed. The binary also answers
-//! as `maleficium-engine kpsewhich ...` for tests.
+//! `PATH`, so a paper converts with no TeX installed.
 //!
 //! Protocol (all latexml uses of it):
 //! - `--miktex-disable-installer` anywhere: exit 1 (this is not MiKTeX).

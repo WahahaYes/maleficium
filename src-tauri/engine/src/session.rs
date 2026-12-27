@@ -42,22 +42,15 @@ fn resource_dir(exe: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The directory of latexml format dumps: `--dumps`, else
-/// `MALEFICIUM_DUMP_DIR`, else `resources/dumps` in the app's resource
-/// directory. A directory without `latex.*.dump.txt` is refused: latexml
-/// would run without the LaTeX format, lose expl3, and report packages as
-/// missing instead of failing.
+/// The directory of latexml format dumps: `--dumps`, else `resources/dumps` in
+/// the app's resource directory. A directory without `latex.*.dump.txt` is
+/// refused: latexml would run without the LaTeX format, lose expl3, and report
+/// packages as missing instead of failing.
 pub fn dump_dir(arg: Option<PathBuf>) -> Result<PathBuf, String> {
-    let chosen = arg
-        .or_else(|| {
-            std::env::var_os("MALEFICIUM_DUMP_DIR")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        })
-        .or_else(|| {
-            let exe = std::env::current_exe().ok()?;
-            Some(resource_dir(&exe)?.join("resources").join("dumps"))
-        });
+    let chosen = arg.or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        Some(resource_dir(&exe)?.join("resources").join("dumps"))
+    });
     match chosen {
         Some(d) if d.is_dir() && has_latex_dump(&d) => {
             // Absolute: convert changes into the input's directory.
@@ -67,11 +60,8 @@ pub fn dump_dir(arg: Option<PathBuf>) -> Result<PathBuf, String> {
             "no LaTeX format dump (latex.*.dump.txt) in {}; run scripts/build-engine.sh to make it",
             d.display()
         )),
-        Some(d) => Err(format!(
-            "no format dumps at {}; pass --dumps or set MALEFICIUM_DUMP_DIR",
-            d.display()
-        )),
-        None => Err("no format dumps; pass --dumps or set MALEFICIUM_DUMP_DIR".into()),
+        Some(d) => Err(format!("no format dumps at {}; pass --dumps", d.display())),
+        None => Err("no format dumps; pass --dumps".into()),
     }
 }
 
