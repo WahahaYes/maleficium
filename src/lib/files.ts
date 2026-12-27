@@ -152,23 +152,28 @@ export async function loadTex(path: string): Promise<string> {
 }
 
 /**
- * Save a buffer through the service: conflict check + write +
- * history revision in one call. `expected` is what the buffer last synced
- * from disk; refused when the disk holds something else the caller has not
- * seen, and without it the save only creates a file. A refused file is looked
- * at again, so its conflict reaches the user. Paths outside any open project
- * are refused.
+ * Run `send`, a request that saves the text of the buffer `path`. Refused while
+ * a conflict of the file is open. When the request is refused, the file is
+ * looked at again, so its conflict reaches the user.
  */
-export async function saveTex(path: string, content: string, expected?: string): Promise<void> {
+export async function sendText<T>(path: string, send: () => Promise<T>): Promise<T> {
   if (writesHeld(path)) throw new Error('changed on disk: reload or keep your edits first');
-  await request('fileSave', {
-    ...projectPath(path),
-    text: content,
-    base: expected ?? null,
-  }).catch((e: unknown) => {
+  return send().catch((e: unknown) => {
     saveRefused(path);
     throw e;
   });
+}
+
+/**
+ * Save a buffer through the service: conflict check + write +
+ * history revision in one call. `expected` is what the buffer last synced
+ * from disk; refused when the disk holds something else the caller has not
+ * seen, and without it the save only creates a file. Paths outside any open
+ * project are refused.
+ */
+export async function saveTex(path: string, content: string, expected?: string): Promise<void> {
+  const params = { ...projectPath(path), text: content, base: expected ?? null };
+  await sendText(path, () => request('fileSave', params));
 }
 
 /** The status line of a save that failed. */
