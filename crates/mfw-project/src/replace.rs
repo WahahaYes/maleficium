@@ -332,8 +332,8 @@ mod tests {
             assert_eq!(s.read("a.tex"), "old old\r\n");
             let b = Utf8UnixPath::new("ch/b.tex");
             let rev = &history::list(&s.p, b)[0].rev;
-            assert!(history::get(&s.p, b, rev).is_ok());
-            assert!(history::restore(&s.p, &s.own, b, rev).is_err());
+            let kept = history::get(&s.p, b, rev).unwrap();
+            assert!(history::restore(&s.p, &s.own, b, &kept).is_err());
             assert_eq!(
                 std::fs::read_to_string(outside.join("b.tex")).unwrap(),
                 "outside"

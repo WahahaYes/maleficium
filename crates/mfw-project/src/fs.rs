@@ -1258,11 +1258,9 @@ mod tests {
         save(p, own, path("a.tex"), b"edited", Some(b"original")).unwrap();
         let revs = crate::history::list(p, path("a.tex"));
         assert_eq!(revs.len(), 2, "{revs:?}");
-        let rev = &revs[1].rev;
-        assert_eq!(
-            crate::history::restore(p, own, path("a.tex"), rev).unwrap(),
-            b"original"
-        );
+        let first = crate::history::get(p, path("a.tex"), &revs[1].rev).unwrap();
+        assert_eq!(first, b"original");
+        crate::history::restore(p, own, path("a.tex"), &first).unwrap();
         assert_eq!(read_bytes(p, path("a.tex")).unwrap(), b"original");
         // The disk matches the latest revision: only the save is added. An
         // outside edit since then is kept first.

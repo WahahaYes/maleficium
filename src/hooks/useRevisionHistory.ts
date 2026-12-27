@@ -15,8 +15,9 @@ import {
   type HistoryAvailability,
   type RevisionRow,
 } from '../lib/history.view';
+import { sendText } from '../lib/files';
 import { relUnder } from '../lib/paths';
-import { changeFiles, onceSaved } from '../lib/saveOpen';
+import { changeFiles, inTurn } from '../lib/saveOpen';
 import { relInProject as relInWorkspace, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -93,12 +94,22 @@ export function useRevisionHistory() {
       if (!projectId || !fileName || !rel) return;
       setRestoringRev(rev);
       try {
+        const buffer = () => workspace.get().buffers.get(fileName);
         const restore = async () => {
-          const bytes = await history.restoreRevision(projectId, rel, rev);
-          workspace.reload(fileName, new TextDecoder().decode(bytes));
+          const sent = buffer();
+          const unsaved = sent?.dirty ? { text: sent.value, base: sent.disk } : null;
+          const send = () => history.restoreRevision(projectId, rel, rev, unsaved);
+          const bytes = await (unsaved ? sendText(fileName, send) : send());
+          const text = new TextDecoder().decode(bytes);
+          if (buffer()?.value === sent?.value) {
+            workspace.reload(fileName, text);
+            return 'restored ' + rel;
+          }
+          // Typed while the request ran: the next save keeps the revision in history.
+          workspace.acknowledgeDisk(fileName, text);
+          return `restored ${rel} on disk; the editor keeps what you typed since`;
         };
-        await changeFiles(() => onceSaved(fileName, restore));
-        workspace.setStatus('restored ' + rel);
+        workspace.setStatus(await changeFiles(() => inTurn(fileName, restore)));
       } catch (e) {
         workspace.setStatus(`${rel} not restored: ${String(e)}`);
         return;

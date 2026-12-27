@@ -46,6 +46,15 @@ pub struct Trashed {
     pub token: String,
 }
 
+/// What a file's editor holds that is not on disk.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UnsavedText {
+    pub text: String,
+    /// The text the caller last read from disk, as `FileSave` takes it.
+    pub base: String,
+}
+
 /// The project a params struct names: its first field, when that is `root_id`.
 macro_rules! root_of {
     ($p:ident, root_id $($rest:ident)*) => {
@@ -223,7 +232,14 @@ params! {
         keep_open: Vec<Rel>,
     },
     HistoryListParams { root_id: RootId, rel: Rel },
-    HistoryRestoreParams { root_id: RootId, rel: Rel, rev: String },
+    HistoryRestoreParams {
+        root_id: RootId,
+        rel: Rel,
+        rev: String,
+        /// The caller's unsaved text of `rel`, saved before the revision
+        /// replaces it. When that is refused, nothing is restored.
+        unsaved: Option<UnsavedText>,
+    },
     TemplateListParams {},
     TemplateCreateParams {
         /// A template's id.
@@ -304,9 +320,10 @@ params! {
     },
 }
 
-/// What a handler that `operations!` lists with `actor` or `client` takes of
-/// the caller: the actor it stands for, or its id. Every operation that changes
-/// what a project holds takes the id: the change is the client's.
+/// What a handler that `operations!` lists with `actor`, `client` or
+/// `attached` takes of the caller: the actor it stands for, its id, or the client
+/// itself, to call another operation. Every operation that changes what a project
+/// holds takes one of the last two: the change is the client's.
 macro_rules! caller {
     (actor, $attached:expr) => {
         $attached.actor()
@@ -314,15 +331,21 @@ macro_rules! caller {
     (client, $attached:expr) => {
         $attached.id()
     };
+    (attached, $attached:expr) => {
+        $attached
+    };
 }
 
-/// After an operation that took the client's id, the project it named may have
+/// After an operation that took the client or its id, the project it named may have
 /// another main file.
 macro_rules! operated {
     ($attached:expr, $root:expr, client) => {
         if let Some(root) = $root {
             crate::session::operated($attached.service(), root);
         }
+    };
+    ($attached:expr, $root:expr, attached) => {
+        operated!($attached, $root, client)
     };
     ($attached:expr, $root:expr $(, actor)?) => {};
 }
@@ -523,7 +546,7 @@ operations! {
     blob {
         FileReadBytes via file_read_bytes(FileReadBytesParams),
         OutputPdfBytes via output_pdf_bytes(OutputPdfBytesParams),
-        HistoryRestore via history_restore(HistoryRestoreParams, client),
+        HistoryRestore via history_restore(HistoryRestoreParams, attached),
     }
 }
 
@@ -856,13 +879,24 @@ fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, Str
     })
 }
 
-fn history_restore(cx: &Service, p: HistoryRestoreParams, client: u64) -> Result<Vec<u8>, String> {
-    history::restore(
-        &cx.project(p.root_id)?,
-        &cx.owns().by(client),
-        &p.rel,
-        &p.rev,
-    )
+/// The revision is read first: the save may push it out of history.
+fn history_restore(
+    cx: &Service,
+    p: HistoryRestoreParams,
+    by: &Attached,
+) -> Result<Vec<u8>, String> {
+    let project = &cx.project(p.root_id)?;
+    let bytes = history::get(project, &p.rel, &p.rev)?;
+    if let Some(UnsavedText { text, base }) = p.unsaved {
+        by.call(Request::FileSave(FileSaveParams {
+            root_id: p.root_id,
+            rel: p.rel.clone(),
+            text,
+            base: Some(base),
+        }))?;
+    }
+    history::restore(project, &cx.owns().by(by.id()), &p.rel, &bytes)?;
+    Ok(bytes)
 }
 
 fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
@@ -948,6 +982,7 @@ pub fn typescript() -> String {
         FileStat::decl(&cfg),
         fs::Saved::decl(&cfg),
         Trashed::decl(&cfg),
+        UnsavedText::decl(&cfg),
         fs::TrashEntry::decl(&cfg),
         FileRevisions::decl(&cfg),
         history::Revision::decl(&cfg),
@@ -1045,7 +1080,9 @@ pub fn typescript() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::call;
     use crate::{ClientKind, ServiceConfig};
+    use serde_json::json;
 
     #[test]
     fn typescript_bindings_are_fresh() {
@@ -1094,6 +1131,52 @@ mod tests {
         assert!(matches!(resp, Response::TemplateList(_)));
         let v = serde_json::to_value(&resp).unwrap();
         assert_eq!(v["op"], "templateList");
+    }
+
+    /// A restore keeps the caller's unsaved text in history and gives the
+    /// revision asked for, also one that saving that text pushes out. When the
+    /// text is refused, the file and its history stay as they are.
+    #[test]
+    fn a_restore_over_unsaved_text_keeps_both() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let dir = &crate::testing::folder("restore-unsaved");
+        let file = &dir.join("a.tex");
+        std::fs::write(file, "v0").unwrap();
+        let p = &cx.open(&dir.to_string_lossy()).unwrap();
+        let window = &cx.attach(ClientKind::Window, "window");
+        let rel = typed_path::Utf8UnixPath::new("a.tex");
+        // As many revisions as a file keeps, "v0" the oldest.
+        let cap = history::retention(p).max_revisions_per_file;
+        for n in 1..cap {
+            let base = format!("v{}", n - 1);
+            let save = json!({"rootId": p.id(), "rel": rel, "text": format!("v{n}"), "base": base});
+            call(window, "fileSave", save);
+        }
+        let texts = || -> Vec<_> {
+            let kept = history::list(p, rel).into_iter();
+            let text = |r: history::Revision| history::get(p, rel, &r.rev).unwrap();
+            kept.map(|r| String::from_utf8(text(r)).unwrap()).collect()
+        };
+        let (full, last) = (texts(), format!("v{}", cap - 1));
+        assert_eq!((full.len(), &*full[0]), (cap as usize, &*last));
+        assert_eq!(full.last().unwrap(), "v0");
+        let oldest = history::list(p, rel).pop().unwrap().rev;
+        let restore = |base: &str| {
+            let unsaved = json!({"text": "typed", "base": base});
+            let params = json!({"rootId": p.id(), "rel": rel, "rev": oldest, "unsaved": unsaved});
+            let restore = json!({"op": "historyRestore", "params": params});
+            window.blob(serde_json::from_value(restore).unwrap())
+        };
+
+        let why = restore("stale").unwrap_err();
+        assert!(why.starts_with("changed on disk"), "{why}");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), last);
+        assert_eq!(texts(), full);
+
+        assert_eq!(restore(&last).unwrap(), b"v0");
+        assert_eq!(std::fs::read(file).unwrap(), b"v0");
+        assert_eq!(texts()[..2], ["typed", &*last]);
+        assert!(!texts().contains(&"v0".to_owned()), "pushed out");
     }
 
     /// Params take their own fields and no others, an optional one may be

@@ -46,8 +46,10 @@ export default function HistoryDialog({
   restoringRev: string | null;
   onRestore: (rev: string) => void;
 }) {
+  // Closing it would let the file be edited while it is written back.
+  const restoring = restoringRev != null;
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={restoring ? undefined : onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ pb: 0.5 }}>
         History
         {fileLabel ? (
@@ -83,11 +85,7 @@ export default function HistoryDialog({
                       {r.size}
                     </TableCell>
                     <TableCell align="right" sx={{ width: 96 }}>
-                      <Button
-                        size="small"
-                        disabled={restoringRev != null}
-                        onClick={() => onRestore(r.rev)}
-                      >
+                      <Button size="small" disabled={restoring} onClick={() => onRestore(r.rev)}>
                         {restoringRev === r.rev ? 'Restoring…' : 'Restore'}
                       </Button>
                     </TableCell>
@@ -113,7 +111,7 @@ export default function HistoryDialog({
         )}
       </DialogContent>
       <DialogActions>
-        <Button variant="contained" onClick={onClose}>
+        <Button variant="contained" disabled={restoring} onClick={onClose}>
           Close
         </Button>
       </DialogActions>

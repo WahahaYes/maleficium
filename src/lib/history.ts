@@ -4,15 +4,21 @@
 // The store is the service (shared with the MCP server); the desktop impl
 // reaches it over IPC. The project dir never holds history.
 
-import type { FileRevisions } from './generated/api';
+import type { FileRevisions, UnsavedText } from './generated/api';
 
 export interface HistoryStore {
   /** A file's revisions, newest first (none when history is unreadable), and
    *  what the project's history keeps. */
   list(projectId: string, relPath: string): Promise<FileRevisions>;
-  /** Write the revision back to disk (the replaced state is kept first).
-   *  Rejects with the store's reason when it refuses. */
-  restoreRevision(projectId: string, relPath: string, rev: string): Promise<Uint8Array>;
+  /** Write the revision back to disk (the replaced state is kept first, and
+   *  the file's `unsaved` text saved before that). Rejects with the store's
+   *  reason when it refuses either. */
+  restoreRevision(
+    projectId: string,
+    relPath: string,
+    rev: string,
+    unsaved: UnsavedText | null,
+  ): Promise<Uint8Array>;
 }
 
 let impl: HistoryStore | null = null;
