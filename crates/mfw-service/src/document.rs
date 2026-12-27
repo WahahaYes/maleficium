@@ -123,7 +123,7 @@ pub struct DocumentStructure {
     pub truncated: usize,
 }
 
-/// The six lists before the envelope (`main`) is added.
+/// The categories read from the page itself: all but the widgets.
 #[derive(Debug, Default)]
 pub struct Parts {
     pub sections: Vec<Section>,
@@ -131,7 +131,6 @@ pub struct Parts {
     pub equations: Vec<Equation>,
     pub citations: Vec<Citation>,
     pub figures: Vec<Figure>,
-    pub widgets: Vec<WidgetRef>,
 }
 
 /// Whitespace-normalized text.
@@ -203,7 +202,7 @@ fn widget_refs(found: Vec<join::Placeholder>) -> Result<Vec<WidgetRef>, String> 
         .collect()
 }
 
-/// The six categories of converted HTML, in document order within each.
+/// The categories of converted HTML but its widgets, in document order within each.
 /// Pure: no fs, no converter, so tests hand it HTML directly.
 pub fn parse(html: &str) -> Parts {
     let doc = dom_query::Document::from(html);
@@ -352,16 +351,6 @@ pub fn parse(html: &str) -> Parts {
         });
     }
 
-    // Widgets are the conversion's placeholders in document order. Best
-    // effort here: document_structure re-extracts strictly and refuses an
-    // unreadable placeholder, so a malformed span never voids the rest.
-    if let Ok(widgets) = join::extract_placeholders(html)
-        .map_err(|e| e.to_string())
-        .and_then(widget_refs)
-    {
-        out.widgets = widgets;
-    }
-
     out
 }
 
@@ -392,13 +381,13 @@ pub fn document_structure(
         .html
         .map_err(|e| format!("{main_rel} could not be converted to HTML: {e}"))?;
     let placeholders = join::extract_placeholders(&html).map_err(|e| e.to_string())?;
+    let mut widgets = widget_refs(placeholders)?;
     let mut p = parse(&html);
-    p.widgets = widget_refs(placeholders)?;
     let recorded = mfw_papers::widgets::read(project, main_rel)
         .map(|p| p.widgets)
         .unwrap_or_default();
     if join::join(&html, &recorded).is_ok() {
-        for (w, r) in p.widgets.iter_mut().zip(recorded) {
+        for (w, r) in widgets.iter_mut().zip(recorded) {
             (w.id, w.folder) = (Some(r.id), Some(r.folder));
         }
     }
@@ -407,7 +396,7 @@ pub fn document_structure(
         + cap(&mut p.equations)
         + cap(&mut p.citations)
         + cap(&mut p.figures)
-        + cap(&mut p.widgets);
+        + cap(&mut widgets);
     Ok(DocumentStructure {
         main: Utf8UnixPathBuf::from(rel),
         sections: p.sections,
@@ -415,7 +404,7 @@ pub fn document_structure(
         equations: p.equations,
         citations: p.citations,
         figures: p.figures,
-        widgets: p.widgets,
+        widgets,
         truncated,
     })
 }
@@ -432,7 +421,7 @@ mod tests {
         include_str!("../../mfw-papers/src/reflow/fixtures/interactive-converted.frag");
 
     #[test]
-    fn the_fixture_parses_to_its_sections_citations_figures_and_widgets() {
+    fn the_fixture_parses_to_its_sections_citations_and_figures() {
         let p = parse(CONVERTED);
         let got: Vec<(&str, &str, u32)> = p
             .sections
@@ -470,10 +459,6 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(p.widgets.len(), 4);
-        for (i, w) in p.widgets.iter().enumerate() {
-            assert_eq!(w.index, i as u32);
-        }
     }
 
     #[test]
@@ -562,7 +547,11 @@ mod tests {
         assert_eq!(d.main, "main.tex");
         assert_eq!(d.sections.len(), 2);
         assert_eq!(d.figures.len(), 4);
-        assert_eq!(d.widgets.len(), 4);
+        assert!(
+            d.widgets.iter().map(|w| w.index).eq(0..4),
+            "{:?}",
+            d.widgets
+        );
         assert_eq!(d.truncated, 0);
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"main\":\"main.tex\""), "{json}");
