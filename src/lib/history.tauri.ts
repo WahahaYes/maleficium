@@ -6,5 +6,6 @@ import type { HistoryStore } from './history';
 
 export const desktopHistory: HistoryStore = {
   list: (rootId, rel) => request('historyList', { rootId, rel }),
-  restoreRevision: (rootId, rel, rev) => blob('historyRestore', { rootId, rel, rev }),
+  restoreRevision: (rootId, rel, rev, unsaved) =>
+    blob('historyRestore', { rootId, rel, rev, unsaved }),
 };

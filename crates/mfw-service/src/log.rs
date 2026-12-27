@@ -1165,7 +1165,8 @@ mod tests {
     }
 
     /// A replace names how many matches in how many files, and its undo how
-    /// many files it put back. A restored revision is an entry of its file.
+    /// many files it put back. A restored revision is an entry of its file, after
+    /// one for the unsaved text that was saved first.
     #[test]
     fn a_replace_and_a_restore_are_entries_of_their_files() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1191,20 +1192,23 @@ mod tests {
         call(agent, "replaceUndo", undo);
         let told = "info agent replaceUndone: Undid a replace in 2 files";
         assert_eq!(heard(), [told]);
-        for (rev, told) in [
-            (
-                "1",
-                "info agent restored: Restored an earlier version of a.tex",
-            ),
-            (
-                "99",
-                "error agent restored: Restore of an earlier version of a.tex failed: the revision is not in history",
-            ),
-        ] {
-            let params = json!({"rootId": root, "rel": "a.tex", "rev": rev});
+        let restored = "info agent restored: Restored an earlier version of a.tex";
+        let typed = |base: &str| json!({"text": "typed", "base": base});
+        #[rustfmt::skip]
+        let rows = [
+            ("1", json!(null), vec![restored]),
+            ("99", json!(null), vec!["error agent restored: Restore of an earlier version of a.tex failed: the revision is not in history"]),
+            ("1", typed("old old"), vec!["info agent saved: Saved a.tex", restored]),
+            ("1", typed("stale"), vec![
+                "error agent saved: Save of a.tex failed: changed on disk: reload or keep your edits first",
+                "error agent restored: Restore of an earlier version of a.tex failed: changed on disk: reload or keep your edits first",
+            ]),
+        ];
+        for (rev, unsaved, told) in rows {
+            let params = json!({"rootId": root, "rel": "a.tex", "rev": rev, "unsaved": unsaved});
             let restore = json!({"op": "historyRestore", "params": params});
             let _ = agent.blob(serde_json::from_value(restore).unwrap());
-            assert_eq!(heard(), [told]);
+            assert_eq!(heard(), told);
         }
     }
 

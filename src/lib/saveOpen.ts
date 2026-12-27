@@ -61,7 +61,7 @@ export function saveOpen(path: string): Promise<boolean> {
 }
 
 /**
- * Run `work`, which replaces or removes the file `path`, in its turn and once
+ * Run `work`, which removes the file `path`, in its turn and once
  * no unsaved text of the file is left: what was typed is saved first, also
  * while this waited. Rejects without running it when that cannot be saved.
  */

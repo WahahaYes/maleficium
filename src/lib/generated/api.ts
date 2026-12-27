@@ -111,6 +111,12 @@ export type Trashed = {
  */
 token: string, };
 
+export type UnsavedText = { text: string, 
+/**
+ * The text the caller last read from disk, as `FileSave` takes it.
+ */
+base: string, };
+
 export type FileRevisions = { revisions: Array<Revision>, retention: RetentionInfo, };
 
 export type Revision = { rev: string, 
@@ -677,7 +683,12 @@ keepOpen: Array<Rel>, };
 
 export type HistoryListParams = { rootId: RootId, rel: Rel, };
 
-export type HistoryRestoreParams = { rootId: RootId, rel: Rel, rev: string, };
+export type HistoryRestoreParams = { rootId: RootId, rel: Rel, rev: string, 
+/**
+ * The caller's unsaved text of `rel`, saved before the revision
+ * replaces it. When that is refused, nothing is restored.
+ */
+unsaved: UnsavedText | null, };
 
 export type TemplateListParams = Record<symbol, never>;
 

@@ -473,23 +473,21 @@ fn replaceable(p: &Project, rel: &Utf8UnixPath) -> Result<Option<Vec<u8>>, Strin
     Ok(current)
 }
 
-/// Write a revision back to its file, snapshotting what is on disk first so the
-/// restore is itself undoable: refused when history cannot keep that. Returns
-/// the restored bytes.
+/// Write `bytes`, those of a revision ([`get`]), back to the file `rel`,
+/// snapshotting what is on disk first so the restore is itself undoable:
+/// refused when history cannot keep that.
 pub fn restore(
     p: &Project,
     own: &OwnWrites,
     rel: &Utf8UnixPath,
-    rev: &str,
-) -> Result<Vec<u8>, String> {
+    bytes: &[u8],
+) -> Result<(), String> {
     let store = Store::of(p);
-    let bytes = get(p, rel, rev)?;
     let current = replaceable(p, rel)?;
     if let Some(current) = &current {
         store.keep(rel.as_str(), current).map_err(not_kept)?;
     }
-    crate::fs::write_over(p, own, rel.as_str(), current.as_deref(), &bytes, true)?;
-    Ok(bytes)
+    crate::fs::write_over(p, own, rel.as_str(), current.as_deref(), bytes, true)
 }
 
 /// Undo a replace batch: each file back on disk as it was, but the files in
@@ -695,21 +693,20 @@ mod tests {
         let (p, dir) = &crate::test_scratch::project("restore", &[]);
         let s = Store::of(p);
         let abs = dir.join("main.tex");
-        let restore = |rev: &str| restore(p, own, Utf8UnixPath::new("main.tex"), rev);
+        let restore = |bytes: &[u8]| restore(p, own, Utf8UnixPath::new("main.tex"), bytes);
         s.keep("main.tex", b"old").unwrap();
         std::fs::write(&abs, b"new unsaved-to-history").unwrap();
-        assert_eq!(restore("1").unwrap(), b"old");
+        restore(b"old").unwrap();
         assert_eq!(std::fs::read(&abs).unwrap(), b"old");
         let prior = &s.list("main.tex")[0];
         assert_eq!(
             s.get("main.tex", &prior.rev).unwrap(),
             b"new unsaved-to-history"
         );
-        assert!(restore("99").is_err());
         // Content history cannot keep is not overwritten.
         let big = vec![b'a'; SNAPSHOT_MAX_FILE_BYTES as usize + 1];
         std::fs::write(&abs, &big).unwrap();
-        let err = restore("1").unwrap_err();
+        let err = restore(b"old").unwrap_err();
         assert!(err.contains("over 2 MB"), "{err}");
         assert_eq!(std::fs::read(&abs).unwrap(), big);
     }

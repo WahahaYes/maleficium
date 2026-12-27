@@ -18,7 +18,8 @@ import { useFileOps, type UseFileOpsDeps } from './useFileOps';
 import { useRevisionHistory } from './useRevisionHistory';
 import { bindProjectRoot, setProviders, type DirEntry, type FsProvider } from '../lib/fs-provider';
 import { FileHistory } from '../lib/file-history';
-import { setHistoryStore } from '../lib/history';
+import { setHistoryStore, type HistoryStore } from '../lib/history';
+import { holdWrites, onSaveRefused } from '../lib/externalChange';
 import { inTurn } from '../lib/saveOpen';
 import { workspace, type WorkspaceState } from '../lib/workspace';
 
@@ -200,14 +201,14 @@ describe('useFileOps delete → undo', () => {
 });
 
 describe('restoring a revision', () => {
-  const restored = vi.fn(async () => new TextEncoder().encode('old body'));
-  /** The hook over the open file with unsaved text, and the texts saved. */
-  function typing(save: () => unknown) {
+  type Restore = HistoryStore['restoreRevision'];
+  const oldBody = async () => new TextEncoder().encode('old body');
+  /** Restores revision 3 of the open file through `store`; the unsaved text of each request. */
+  async function restoring(store: Restore, typed?: string) {
     harness();
-    bindProjectRoot('p1', '/p');
     workspace.openBuffer('/p/fig.tex', 'fig body');
-    workspace.edit('typed');
-    restored.mockClear();
+    if (typed !== undefined) workspace.edit(typed);
+    const restoreRevision = vi.fn(store);
     setHistoryStore({
       list: async () => ({
         revisions: [],
@@ -218,43 +219,63 @@ describe('restoring a revision', () => {
           bytes: 0,
         },
       }),
-      restoreRevision: restored,
+      restoreRevision,
     });
-    vi.mocked(invoke)
-      .mockReset()
-      .mockImplementation(async () => save());
     let hook!: ReturnType<typeof useRevisionHistory>;
     const Probe = () => {
       hook = useRevisionHistory();
       return null;
     };
     renderToString(createElement(Probe));
-    return hook;
+    // The restore waits for this turn.
+    const turn = inTurn('/p/fig.tex', async () => {
+      await Promise.resolve();
+      if (typed !== undefined) workspace.edit(typed + ', waiting');
+    });
+    await Promise.all([turn, hook.restoreRevision('3')]);
+    return restoreRevision.mock.calls.map(([, , , unsaved]) => unsaved);
   }
-  const fig = () => workspace.get().buffers.get('/p/fig.tex')?.value;
+  const fig = () => workspace.get().buffers.get('/p/fig.tex');
 
-  it('saves what is typed first, so history keeps it', async () => {
-    const order: string[] = [];
-    restored.mockImplementationOnce(async () => {
-      order.push('restore');
-      return new TextEncoder().encode('old body');
-    });
-    const hook = typing(() => {
-      order.push('save');
-      return { op: 'fileSave', result: null };
-    });
-    await hook.restoreRevision('3');
-    expect(order).toEqual(['save', 'restore']);
-    expect(fig()).toBe('old body');
+  it('sends what is typed until its turn comes, and shows the revision', async () => {
+    expect(await restoring(oldBody, 'typed')).toEqual([
+      { text: 'typed, waiting', base: 'fig body' },
+    ]);
+    expect(fig()).toMatchObject({ value: 'old body', dirty: false, disk: 'old body' });
     expect(said()).toBe('restored fig.tex');
+    expect(await restoring(oldBody)).toEqual([null]);
+    expect(fig()).toMatchObject({ value: 'old body', dirty: false });
   });
 
-  it('restores nothing over text that cannot be saved', async () => {
-    const hook = typing(() => Promise.reject('read-only'));
-    await hook.restoreRevision('3');
-    expect(restored).not.toHaveBeenCalled();
-    expect(fig()).toBe('typed');
-    expect(said()).toBe('fig.tex not restored: save failed: /p/fig.tex (read-only)');
+  it('restores again over what is typed while the request runs', async () => {
+    let typing = true;
+    const store = () => {
+      if (typing) workspace.edit('typed, sent');
+      typing = false;
+      return oldBody();
+    };
+    expect(await restoring(store, 'typed')).toEqual([
+      { text: 'typed, waiting', base: 'fig body' },
+      { text: 'typed, sent', base: 'old body' },
+    ]);
+    expect(fig()).toMatchObject({ value: 'old body', dirty: false });
+  });
+
+  it('keeps text that cannot be saved, and has its file looked at', async () => {
+    const looked: string[] = [];
+    const stop = onSaveRefused((path) => looked.push(path));
+    await restoring(() => Promise.reject('read-only'), 'typed');
+    expect(fig()).toMatchObject({ value: 'typed, waiting', dirty: true });
+    expect(said()).toBe('fig.tex not restored: read-only');
+    expect(looked).toEqual(['/p/fig.tex']);
+
+    // While its conflict is open, nothing is asked for.
+    holdWrites('/p/fig.tex', true);
+    expect(await restoring(oldBody, 'typed')).toEqual([]);
+    holdWrites('/p/fig.tex', false);
+    stop();
+    expect(fig()).toMatchObject({ value: 'typed, waiting', dirty: true });
+    expect(said()).toContain('changed on disk: reload or keep your edits first');
   });
 });
 
