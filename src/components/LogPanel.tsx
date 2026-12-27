@@ -108,7 +108,7 @@ const Row = memo(function Row({
         </Button>
       ) : null}
       {finish.problems.map((p, i) => {
-        const rel = entry.root === root && !p.external ? p.path : undefined;
+        const rel = entry.rootId === root && !p.external ? p.path : undefined;
         const said = `${p.path ? `${p.path}:${p.line}: ` : ''}${p.message}`;
         return rel !== undefined && rootPath !== null ? (
           <ButtonBase
@@ -126,7 +126,7 @@ const Row = memo(function Row({
         );
       })}
       {finish.more > 0 ? <div className="problem quiet">and {finish.more} more</div> : null}
-      {job !== undefined && entry.root !== undefined ? (
+      {job !== undefined && entry.rootId !== undefined ? (
         <details
           onToggle={(e) => {
             setOpen(e.currentTarget.open);
@@ -134,7 +134,7 @@ const Row = memo(function Row({
           }}
         >
           <summary>Engine output</summary>
-          {open ? <Transcript job={job} root={entry.root} /> : null}
+          {open ? <Transcript job={job} root={entry.rootId} /> : null}
         </details>
       ) : null}
     </div>

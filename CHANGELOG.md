@@ -53,11 +53,11 @@
   - `paper` `poll` returns `outcome`: null while the job runs, then its `status`, `message` and, for a compile, `missing`, `pdfPath` and `diagnostics`, 100 at most with the rest counted in `truncated`, or for an export `exported`.
   - `paper` `poll` and `cancel` tell a job of another session, or from before a restart, from one that never was.
   - `paper` `output` returns the last compile's `diagnostics`, `stamp` and `pdfPath`, and the end of the log with `logTail`. They come from disk, whichever session compiled. `last` tells how this session's last compile ended, and is absent before one has. The diagnostics stop at 100, and their `max` is gone. It takes the place of `paper` `diagnostics` and `log` and of the `export_read` tool. `prechecks` come with `start`.
-  - `sync_view` is `sync`. `forward` takes `texRel`, and `inverse` needs `x` and `y`.
+  - `sync_view` is `sync`. `forward` takes `texRel`. `inverse` needs `x` and `y`, and returns `rel` and `line`.
   - `search` and `replace` take a `query` that holds `pattern`, `regex`, `caseSensitive` and `wholeWord`. `find_files` takes `name`.
   - `structure` `definition` takes a position, `rel` with `line` and `col`, and no `kind` and `key`. With `text`, it and `outline` read that text in place of the file's. It returns `ref` and `definitions` themselves, with no `lookup` around them.
   - `replace` `undo` lists in `skipped` each file it left alone, with the reason.
-  - `scaffold` `create` takes `parent`, and returns `root` and `main`.
+  - `scaffold` `create` takes `parent`, and returns `path` and `main`.
   - `export_write` `preview` takes `open`, true to show the page in the browser, in place of the `open` action.
   - `describe` takes `tool`, and returns each action's hint and exact fields, with no examples. Its `action` is optional.
   - A result that is a list, a text or nothing comes as `result`. Tools declare no output schema.

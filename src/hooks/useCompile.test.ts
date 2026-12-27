@@ -74,7 +74,7 @@ const tell = (e: SessionEvent) => void (late ? late.push(e) : channel.onmessage(
 function move(entry: (typeof jobs)[number], state: JobInfo['state'], silent = false) {
   entry.job = { ...entry.job, state };
   jobRev += 1;
-  if (!silent) tell({ event: 'job', root: entry.root, rev: jobRev, job: entry.job });
+  if (!silent) tell({ event: 'job', rootId: entry.root, rev: jobRev, job: entry.job });
 }
 const inState = (type: JobInfo['state']['type'], file: string) =>
   jobs.find(({ root, job }) => `${root}/${job.main}` === file && job.state.type === type);
@@ -131,12 +131,12 @@ let writes = 0;
 function wrote(file: string) {
   const [root, rel] = file.split('/');
   const stamp = { path: `/out/${file}.pdf`, mtimeMs: ++writes, bytes: 1 };
-  tell({ event: 'outputChanged', root, main: rel, stamp });
+  tell({ event: 'outputChanged', rootId: root, main: rel, stamp });
 }
 /** `rel` becomes the main file, or it is told again: chosen by anyone, or found. */
 function choose(root: string, rel: string | null) {
   main = rel;
-  tell({ event: 'mainChanged', root, main: resolution() });
+  tell({ event: 'mainChanged', rootId: root, main: resolution() });
 }
 /** The compiles asked for and not yet begun or ended, and those that run. */
 const open = () =>
@@ -300,7 +300,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await step(() => react.unmount());
   for (const path of workspace.get().buffers.keys()) workspace.drop(path);
-  for (const root of ['a', 'b']) tell({ event: 'projectClosed', root });
+  for (const rootId of ['a', 'b']) tell({ event: 'projectClosed', rootId });
   vi.useRealTimers();
 });
 

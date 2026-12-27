@@ -130,7 +130,7 @@ fw = drv.call("sync", "forward", mainRel="main.tex", texRel="main.tex", line=10)
 check("forward query", fw["ok"] and (fw.get("page") or 0) >= 1, fw)
 iv = drv.call("sync", "inverse", mainRel="main.tex", page=1, x=100, y=600)
 check("inverse query", iv["ok"] and (iv.get("line") or 0) >= 1, iv)
-check("inverse hit is root-relative", bool(iv.get("relPath")) and not iv["relPath"].startswith("/"), iv)
+check("inverse hit is root-relative", bool(iv.get("rel")) and not iv["rel"].startswith("/"), iv)
 
 st = drv.call("structure", "file_graph", mainRel="main.tex")
 st_files = {f["rel"]: f["exists"] for f in (st.get("files") or [])}
@@ -194,7 +194,7 @@ for tid in tids + ["welcome"]:
     if not nc["ok"]:
         bad.append(f"{tid}: {nc['error']}")
         continue
-    tpl.grant(nc["root"])
+    tpl.grant(nc["path"])
     _, rec = tpl.compile(nc["main"])
     if rec["status"] != "success" or not os.path.exists(rec.get("pdfPath") or ""):
         bad.append(f"{tid}: {rec['status']} {rec.get('missing')} {rec.get('message')}")

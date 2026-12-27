@@ -74,11 +74,11 @@ describe('synctex IPC', () => {
   it('inverse returns a relative hit and maps refusals to ok:false', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({
       op: 'syncInverse',
-      result: { relPath: 'ch/a.tex', line: 7 },
+      result: { rel: 'ch/a.tex', line: 7 },
     });
     expect(await inverse_sync('r1', 'main.tex', 2, 10, 20)).toEqual({
       ok: true,
-      relPath: 'ch/a.tex',
+      rel: 'ch/a.tex',
       line: 7,
       error: null,
     });

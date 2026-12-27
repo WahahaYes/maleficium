@@ -217,7 +217,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   async function openWelcome(compile = true, turn = ++asked.current) {
     try {
       const c = await welcomeProject();
-      await openRoot(c.root, { compile, main: c.main, turn });
+      await openRoot(c.path, { compile, main: c.main, turn });
     } catch (e) {
       if (!late(turn)) workspace.setStatus('welcome project unavailable: ' + errorText(e));
     }

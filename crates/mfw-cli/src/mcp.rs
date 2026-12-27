@@ -288,7 +288,7 @@ const GROUPS: &[Group] = &[
             action(
                 "inverse",
                 RequestKind::SyncInverse,
-                "the source file `relPath` and `line` behind the point `x`, `y` of a page, or null.",
+                "the source file `rel` and `line` behind the point `x`, `y` of a page, or null.",
             ),
         ],
         annotations: READS,
@@ -306,7 +306,7 @@ const GROUPS: &[Group] = &[
             action(
                 "create",
                 RequestKind::TemplateCreate,
-                "makes the folder `parent`/`name` from a template and returns its `root` and `main`; grant the root next. A folder that is not empty is refused.",
+                "makes the folder `parent`/`name` from a template and returns its `path` and `main`; grant the path next. A folder that is not empty is refused.",
             ),
             action(
                 "add_interactive_package",

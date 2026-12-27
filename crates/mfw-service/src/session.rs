@@ -214,7 +214,7 @@ fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<Watch
         return;
     };
     cx.bus().publish(&SessionEvent::FilesChanged {
-        root,
+        root_id: root,
         changes: changes.clone(),
         origin: by.map_or(Origin::External, Origin::Client),
     });
@@ -263,8 +263,9 @@ pub(crate) fn viewed(cx: &Service, root: RootId, rel: &Utf8UnixPath) {
 /// changed, in the order it did.
 fn resolve_main(cx: &Service, p: &Project) -> MainResolution {
     mainfile::resolve(p, |main| {
-        let (root, main) = (p.id(), main.clone());
-        cx.bus().publish(&SessionEvent::MainChanged { root, main });
+        let (root_id, main) = (p.id(), main.clone());
+        cx.bus()
+            .publish(&SessionEvent::MainChanged { root_id, main });
     })
 }
 
@@ -345,9 +346,9 @@ pub(crate) fn sweep(cx: &Service, now: Instant) {
     let closed = {
         let mut projects = cx.projects();
         let closed: Vec<_> = projects.extract_if(unheld).collect();
-        for (root, _) in &closed {
+        for (root_id, _) in &closed {
             cx.bus()
-                .publish(&SessionEvent::ProjectClosed { root: *root });
+                .publish(&SessionEvent::ProjectClosed { root_id: *root_id });
         }
         closed
     };
@@ -411,9 +412,12 @@ pub(crate) fn output_changed(cx: &Service, out: &MainOutputs) {
     let open: Vec<_> = cx.projects().values().map(|o| o.project.clone()).collect();
     for p in open {
         if let Ok(main) = rel_to(p.root(), &path) {
-            let (root, stamp) = (p.id(), stamp.clone());
-            cx.bus()
-                .publish(&SessionEvent::OutputChanged { root, main, stamp });
+            let (root_id, stamp) = (p.id(), stamp.clone());
+            cx.bus().publish(&SessionEvent::OutputChanged {
+                root_id,
+                main,
+                stamp,
+            });
         }
     }
 }
@@ -455,23 +459,30 @@ impl Updates {
 
 /// One thing that happened in the session.
 #[derive(Debug, Clone, Serialize, TS)]
-#[serde(tag = "event", rename_all = "camelCase")]
+#[serde(
+    tag = "event",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum SessionEvent {
     /// The session let go of a project that no client held any more.
-    ProjectClosed { root: RootId },
+    ProjectClosed { root_id: RootId },
     /// The project's main file is another one, or found another way.
-    MainChanged { root: RootId, main: MainResolution },
+    MainChanged {
+        root_id: RootId,
+        main: MainResolution,
+    },
     /// Files the project shows changed on disk. The client that wrote them
     /// does not hear of it. No changes: some were missed, so any file may have.
     FilesChanged {
-        root: RootId,
+        root_id: RootId,
         changes: Vec<WatchEvent>,
         origin: Origin,
     },
     /// A compile of `main` ended, or its outputs were cleaned: the pdf it has
     /// now, which a failed compile leaves as it was. `None` without one.
     OutputChanged {
-        root: RootId,
+        root_id: RootId,
         #[ts(as = "String")]
         main: Utf8UnixPathBuf,
         stamp: Option<OutputStamp>,
@@ -479,16 +490,16 @@ pub enum SessionEvent {
     /// The file at `path`, Maleficium or its engine, was replaced: nothing
     /// runs until a restart. Comes once.
     Updated { path: String },
-    /// A job asked for in `root` moved on, to where `job` says. `rev` counts
+    /// A job asked for in `root_id` moved on, to where `job` says. `rev` counts
     /// these events ([`JobInfo`]).
     Job {
-        root: RootId,
+        root_id: RootId,
         rev: u64,
         job: JobInfo,
     },
     /// The compile `job` printed a line.
     JobLine {
-        root: RootId,
+        root_id: RootId,
         job: String,
         text: String,
     },
@@ -669,12 +680,12 @@ mod tests {
             while !all.iter().any(|(_, r)| r == rel) {
                 let event = heard.recv_timeout(Duration::from_secs(20));
                 if let SessionEvent::FilesChanged {
-                    root,
+                    root_id,
                     changes,
                     origin,
                 } = event.unwrap()
                 {
-                    assert_eq!(root, id);
+                    assert_eq!(root_id, id);
                     // macOS also reports a file made just before the watch began.
                     let changes = changes.into_iter().filter(|c| c.rel != "main.tex");
                     all.extend(changes.map(|c| (origin, c.rel.to_string())));
@@ -740,7 +751,7 @@ mod tests {
         let heard =
             std::iter::from_fn(|| to_a.recv_timeout(Duration::from_secs(20)).ok()).find(told);
         assert!(
-            matches!(heard, Some(SessionEvent::MainChanged { root, main }) if root == id && main.rel == Some("main.tex".into()))
+            matches!(heard, Some(SessionEvent::MainChanged { root_id, main }) if root_id == id && main.rel == Some("main.tex".into()))
         );
         // It follows a rename, by an agent too.
         for (from, to) in [("main.tex", "paper.tex"), ("paper.tex", "main.tex")] {
@@ -792,7 +803,7 @@ mod tests {
         sweep(cx, in_minutes(11));
         assert_eq!(holders(), None);
         let heard = to_a.try_iter().filter(told).last();
-        assert!(matches!(heard, Some(SessionEvent::ProjectClosed { root }) if root == id));
+        assert!(matches!(heard, Some(SessionEvent::ProjectClosed { root_id }) if root_id == id));
         close(&a);
         assert_eq!(holders(), None, "a close opens nothing");
         call(&a, "fileStat", json!({"rootId": id, "rel": "main.tex"}));
@@ -864,10 +875,10 @@ mod tests {
                 json!({"job": started.job, "waitMs": 60_000}),
             );
             for event in events.try_iter() {
-                if let SessionEvent::MainChanged { root, main } = event
+                if let SessionEvent::MainChanged { root_id, main } = event
                     && main.rev > shown.borrow().rev
                 {
-                    assert_eq!(root, id);
+                    assert_eq!(root_id, id);
                     shown.replace(main);
                 }
             }
@@ -968,7 +979,12 @@ mod tests {
         let project = info.projects.iter().find(|p| p.project.root_id == root);
         let mut held = project.unwrap().compiles.clone();
         for event in heard {
-            let SessionEvent::Job { root: of, rev, job } = event else {
+            let SessionEvent::Job {
+                root_id: of,
+                rev,
+                job,
+            } = event
+            else {
                 continue;
             };
             if *of != root || *rev <= info.rev || job.kind != JobKind::Compile {
@@ -1116,8 +1132,12 @@ mod tests {
             let mut heard = Vec::new();
             loop {
                 match events.recv_timeout(Duration::from_secs(30)).unwrap() {
-                    SessionEvent::OutputChanged { root, main, stamp } => {
-                        assert_eq!(root, id);
+                    SessionEvent::OutputChanged {
+                        root_id,
+                        main,
+                        stamp,
+                    } => {
+                        assert_eq!(root_id, id);
                         heard.push((main.to_string(), stamp));
                     }
                     SessionEvent::Job { job, .. } if has_ended(&job) => return heard,
@@ -1270,9 +1290,11 @@ mod tests {
         // whether there is one.
         let told = || {
             let pdfs = events.try_iter().filter_map(|event| match event {
-                SessionEvent::OutputChanged { root, main, stamp } => {
-                    Some(((root, main.to_string()), stamp.is_some()))
-                }
+                SessionEvent::OutputChanged {
+                    root_id,
+                    main,
+                    stamp,
+                } => Some(((root_id, main.to_string()), stamp.is_some())),
                 _ => None,
             });
             pdfs.collect::<BTreeMap<_, _>>()

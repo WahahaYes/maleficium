@@ -15,7 +15,7 @@ const saved = (seq: number, more: Partial<LogEntry> = {}): LogEntry => ({
   at: seq,
   level: 'info',
   actor: 'user',
-  root: 'r1',
+  rootId: 'r1',
   kind: { type: 'file', op: { type: 'saved' }, rels: ['a.tex'] },
   message: `${seq}`,
   ...more,
@@ -60,8 +60,8 @@ it('holds each entry once, in order, however it came', () => {
 
 const mixed = [
   saved(1),
-  saved(2, { root: 'r2' }),
-  saved(3, { root: undefined }),
+  saved(2, { rootId: 'r2' }),
+  saved(3, { rootId: undefined }),
   saved(4, { actor: 'agent' }),
   saved(5, { level: 'error' }),
   finished(6, { problems: [problem] }),
@@ -91,7 +91,7 @@ const lacks = (seq: number) => finished(seq, { status: 'failed', missing }, { le
 it.each<[string, LogEntry[], number | null]>([
   ['the latest compile when it lacks it', [lacks(1), lacks(2), saved(3)], 2],
   ['none once one ended without lacking it', [lacks(1), finished(2)], null],
-  ['one whatever ended in another project', [lacks(1), finished(2, {}, { root: 'r2' })], 1],
+  ['one whatever ended in another project', [lacks(1), finished(2, {}, { rootId: 'r2' })], 1],
   ['none for another package', [finished(1, { missing: { ...missing, file: 'x.sty' } })], null],
 ])('the package is offered by %s', (_, entries, seq) => {
   expect(offersPackage(entries, 'r1')).toBe(seq);

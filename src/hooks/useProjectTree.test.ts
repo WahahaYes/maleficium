@@ -93,9 +93,9 @@ beforeEach(() => {
       case 'sessionInfo':
         return { op, result: { projects: [], updated: false, rev: 0 } };
       case 'templateCreate':
-        return { op, result: { root: `/${id}`, main: `${id}.tex` } };
+        return { op, result: { path: `/${id}`, main: `${id}.tex` } };
       case 'syncInverse':
-        return { op, result: { relPath: 'ch.tex', line: 1 } };
+        return { op, result: { rel: 'ch.tex', line: 1 } };
     }
     return { op, result: null };
   });

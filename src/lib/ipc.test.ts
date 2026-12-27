@@ -66,7 +66,7 @@ describe('job adapter', () => {
     const end = (id: string, message: string) =>
       channel!.onmessage({
         event: 'job',
-        root: '1a2b3c4d',
+        rootId: '1a2b3c4d',
         rev: 1,
         job: {
           id,

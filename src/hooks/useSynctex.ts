@@ -97,7 +97,7 @@ export function useSynctex(deps: UseSynctexDeps) {
     }
     const { line } = result;
     const fileName = workspace.get().active?.path ?? null;
-    const hitFile = result.relPath ? joinPath(source.rootPath, result.relPath) : null;
+    const hitFile = result.rel ? joinPath(source.rootPath, result.rel) : null;
     const path = hitFile ?? fileName;
     if (line != null && path) {
       // Jump the owning file when SyncTeX names one (multi-file projects);

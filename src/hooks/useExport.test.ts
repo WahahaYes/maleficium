@@ -49,7 +49,7 @@ function service(channel: { current?: Channel<SessionEvent> }) {
     const exported = { path: dest, profile: params.profile, bytes: 1, widgets: 0, warnings: [] };
     channel.current?.onmessage({
       event: 'job',
-      root: 'p1',
+      rootId: 'p1',
       rev: 1,
       job: {
         id: 'j1',

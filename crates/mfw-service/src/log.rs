@@ -52,7 +52,7 @@ pub struct LogEntry {
     /// The project it is about.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub root: Option<RootId>,
+    pub root_id: Option<RootId>,
     pub kind: LogKind,
     /// Why it failed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -491,7 +491,7 @@ impl LogEntry {
             at: mfw_project::now_ms(),
             level: Level::Info,
             actor,
-            root,
+            root_id: root,
             message: kind.said().0,
             error: None,
             kind,
@@ -813,7 +813,7 @@ pub(crate) fn answered(
         Response::TemplateCreate(made) if !made.written => return None,
         Response::TemplateCreate(made) => {
             done(LogKind::file(FileOp::Created, vec![made.main.clone()]))
-                .say(&format!(" in {}", made.root))
+                .say(&format!(" in {}", made.path))
         }
         Response::ExportPdf(wrote) => match &wrote.warning {
             Some(warning) => done(kind).say(&format!(": {warning}")).warn(),
@@ -955,7 +955,7 @@ impl Log {
         let held = self.held();
         let asked = held.entries.iter().rev().filter(|e| {
             p.since.is_none_or(|seq| e.seq > seq)
-                && p.root_id.is_none_or(|root| e.root == Some(root))
+                && p.root_id.is_none_or(|root| e.root_id == Some(root))
                 && p.min_level.is_none_or(|level| e.level >= level)
                 && p.kinds.as_ref().is_none_or(|k| k.contains(&e.kind.name()))
         });
@@ -1129,7 +1129,7 @@ mod tests {
         let (Ok(Response::TemplateCreate(made)), told) = welcome() else {
             panic!("no welcome");
         };
-        let created = format!("info user created: Created welcome.tex in {}", made.root);
+        let created = format!("info user created: Created welcome.tex in {}", made.path);
         assert_eq!(told, [created]);
         assert!(welcome().1.is_empty(), "it was there");
 

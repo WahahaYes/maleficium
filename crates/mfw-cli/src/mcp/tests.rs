@@ -282,7 +282,7 @@ fn every_action_answers() {
     let page = ask("sync", "forward", json!({"texRel": "main.tex", "line": 1}));
     assert_eq!(page["page"], 3);
     let source = ask("sync", "inverse", json!({"page": 1, "x": 1, "y": 1}));
-    assert_eq!(source, json!({"relPath": "main.tex", "line": 1}));
+    assert_eq!(source, json!({"rel": "main.tex", "line": 1}));
 
     let outline = ask("structure", "outline", json!({"rel": "main.tex"}));
     assert_eq!(outline["entries"].as_array().unwrap().len(), 1, "{outline}");

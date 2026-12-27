@@ -55,7 +55,7 @@ mod tests {
     fn a_created_project_and_welcome_both_carry_the_package() {
         let dirs = &Dirs::under(&tmp("data"));
         let parent = tmp("created");
-        let sty = |made: &Created| Path::new(&made.root).join(PACKAGE);
+        let sty = |made: &Created| Path::new(&made.path).join(PACKAGE);
         let ids = templates::list().templates.into_iter().map(|t| t.id);
         for id in ids.chain([templates::WELCOME.to_string()]) {
             let made = create_project(dirs, &id, Some(&parent.to_string_lossy()), None).unwrap();

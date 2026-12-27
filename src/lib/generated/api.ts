@@ -170,7 +170,7 @@ export type Created = {
 /**
  * Absolute path of the new project folder.
  */
-root: string, 
+path: string, 
 /**
  * Root-relative main file.
  */
@@ -178,7 +178,7 @@ main: string, };
 
 export type ForwardHit = { page: number | null, };
 
-export type InverseHit = { relPath: string | null, line: number | null, };
+export type InverseHit = { rel: string | null, line: number | null, };
 
 export type MainResolution = { rel: string | null, source: MainSource, 
 /**
@@ -358,7 +358,7 @@ export type JobRecord = {
  */
 lines: Array<string>, progress: Progress, outcome: JobOutcome | null, };
 
-export type SessionEvent = { "event": "projectClosed", root: RootId, } | { "event": "mainChanged", root: RootId, main: MainResolution, } | { "event": "filesChanged", root: RootId, changes: Array<WatchEvent>, origin: Origin, } | { "event": "outputChanged", root: RootId, main: string, stamp: OutputStamp | null, } | { "event": "updated", path: string, } | { "event": "job", root: RootId, rev: number, job: JobInfo, } | { "event": "jobLine", root: RootId, job: string, text: string, } | { "event": "log" } & LogEntry;
+export type SessionEvent = { "event": "projectClosed", rootId: RootId, } | { "event": "mainChanged", rootId: RootId, main: MainResolution, } | { "event": "filesChanged", rootId: RootId, changes: Array<WatchEvent>, origin: Origin, } | { "event": "outputChanged", rootId: RootId, main: string, stamp: OutputStamp | null, } | { "event": "updated", path: string, } | { "event": "job", rootId: RootId, rev: number, job: JobInfo, } | { "event": "jobLine", rootId: RootId, job: string, text: string, } | { "event": "log" } & LogEntry;
 
 export type Origin = "external" | { "client": number };
 
@@ -401,7 +401,7 @@ actor: Actor,
 /**
  * The project it is about.
  */
-root?: RootId, kind: LogKind, 
+rootId?: RootId, kind: LogKind, 
 /**
  * Why it failed.
  */

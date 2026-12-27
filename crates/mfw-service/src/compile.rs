@@ -449,7 +449,7 @@ impl Registry {
         };
         self.rev += 1;
         bus.publish(&SessionEvent::Job {
-            root: tracked.job.root,
+            root_id: tracked.job.root,
             rev: self.rev,
             job: tracked.info(),
         });
@@ -475,7 +475,7 @@ impl Registry {
         };
         tracked.lines.push(line.text.clone());
         bus.publish(&SessionEvent::JobLine {
-            root: tracked.job.root,
+            root_id: tracked.job.root,
             job: id.to_owned(),
             text: line.text.clone(),
         });
@@ -1955,9 +1955,9 @@ mod tests {
                 assert_eq!(compile_status(cx, &third.job), JobStatus::Success);
                 assert_eq!(compile_status(cx, &second.job), JobStatus::Success);
                 let ended = events.try_iter().filter_map(|event| match event {
-                    SessionEvent::Job { job, root, .. } => {
+                    SessionEvent::Job { job, root_id, .. } => {
                         let ended = matches!(job.state, JobState::Ended { .. });
-                        ended.then_some((job.id, root, job.main))
+                        ended.then_some((job.id, root_id, job.main))
                     }
                     _ => None,
                 });

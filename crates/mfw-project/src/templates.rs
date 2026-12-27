@@ -39,7 +39,7 @@ pub struct TemplateList {
 #[serde(rename_all = "camelCase")]
 pub struct Created {
     /// Absolute path of the new project folder.
-    pub root: String,
+    pub path: String,
     /// Root-relative main file.
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
@@ -192,7 +192,7 @@ fn instantiate(
     let dest = parent.join(name);
     write_into(&dest, &files)?;
     Ok(Created {
-        root: dest.to_string_lossy().to_string(),
+        path: dest.to_string_lossy().to_string(),
         main: info.main,
         written: true,
     })
@@ -208,7 +208,7 @@ fn welcome(dirs: &Dirs, beside_main: &[(&str, &[u8])]) -> Result<Created, String
         write_into(&dir, &files)?;
     }
     Ok(Created {
-        root: dir.to_string_lossy().to_string(),
+        path: dir.to_string_lossy().to_string(),
         main: info.main,
         written,
     })
@@ -258,7 +258,7 @@ mod tests {
         let parent = tmp("inst");
         let c = instantiate("report", &parent.to_string_lossy(), "thesis", &[]).unwrap();
         assert_eq!(c.main, "main.tex");
-        let root = PathBuf::from(&c.root);
+        let root = PathBuf::from(&c.path);
         assert!(root.join("chapters/introduction.tex").is_file());
         assert!(!root.join(MANIFEST).exists());
         let again = instantiate("report", &parent.to_string_lossy(), "thesis", &[]).unwrap_err();
@@ -321,8 +321,8 @@ mod tests {
     fn welcome_is_written_once_into_app_data() {
         let dirs = &Dirs::scratch();
         let c = create(dirs, WELCOME, None, None, &[]).unwrap();
-        assert!(PathBuf::from(&c.root).starts_with(dirs.data()));
-        let main = PathBuf::from(&c.root).join(c.main.as_str());
+        assert!(PathBuf::from(&c.path).starts_with(dirs.data()));
+        let main = PathBuf::from(&c.path).join(c.main.as_str());
         std::fs::write(&main, "edited").unwrap();
         assert!(c.written);
         let there = Created {
@@ -336,6 +336,6 @@ mod tests {
         assert!(create(dirs, WELCOME, None, Some("tour"), &[]).is_err());
         let parent = tmp("named");
         let c = create(dirs, "article", Some(&parent.to_string_lossy()), None, &[]).unwrap();
-        assert_eq!(PathBuf::from(c.root), parent.join("article"));
+        assert_eq!(PathBuf::from(c.path), parent.join("article"));
     }
 }
