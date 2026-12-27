@@ -206,7 +206,6 @@ jobs:
           path: ${{ runner.temp }}/dumps-out/*
           if-no-files-found: error
 
-  # The merge-prep bead drops slim-core from this condition.
   publish:
     needs: [resolve, build, dumps_only]
     if: >-

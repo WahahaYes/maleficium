@@ -85,7 +85,7 @@ export interface MenuSection {
   commands: MenuCommand[];
 }
 
-/** The menu bar's sections, in order. */
+/** One menu row, with its submenu, from its row in the command table. */
 function menuCommand(row: TableRow, ctx: MenuContext, g: () => ActionGroups): MenuCommand {
   const run = row.run;
   const children = [
@@ -127,7 +127,6 @@ function tableSection(
   };
 }
 
-/** The menus, every section built from the command table. */
 /** The menus for `ctx`; each command looks up its actions through `g` when it runs. */
 export function buildMenus(ctx: MenuContext, g: () => ActionGroups): MenuSection[] {
   return SECTIONS.map(([id, title]) => tableSection(id, title, ctx, g));
