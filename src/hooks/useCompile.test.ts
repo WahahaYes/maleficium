@@ -434,7 +434,7 @@ it("an agent's compile of the document on view shows like the window's own", asy
   await step(() => end('a/main.tex', 'failed'));
   expect(line()).toBe('failure: failed: a/main.tex');
   await step(() => workspace.setRemark('not recorded'));
-  expect(line()).toBe('failure: failed: a/main.tex; not recorded');
+  expect(line()).toBe('failure: failed: a/main.tex (not recorded)');
   await step(() => workspace.setStatus('saved'));
   expect(line()).toBe('idle: saved');
   // One of another file says nothing here.
