@@ -88,16 +88,11 @@ fn macro_name(text: &str) -> String {
         }
         rest = tail;
     }
-    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut short = flat.trim().to_string();
-    if short.is_empty() {
-        short = String::from("(unreadable TeX)");
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.is_empty() {
+        return String::from("(unreadable TeX)");
     }
-    const MAX: usize = 32;
-    if short.len() > MAX {
-        short.truncate(MAX);
-    }
-    short
+    flat.chars().take(32).collect()
 }
 
 /// Group span texts into per-macro counts, most spots first, ties by name.
