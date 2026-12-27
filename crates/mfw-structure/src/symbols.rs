@@ -35,7 +35,7 @@ pub struct PackageAt {
 /// A macro definition (`\newcommand`, `\def`, `\DeclareMathOperator`,
 /// `\NewDocumentCommand`, …): name with its backslash, the defining command,
 /// the parameter count where the form states one, and the body as written
-/// (capped at `MACRO_BODY_MAX` bytes).
+/// (cut after `MACRO_BODY_MAX` bytes).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MacroAt {
     pub name: String,
@@ -45,7 +45,7 @@ pub struct MacroAt {
     pub line: u32,
 }
 
-/// Longest macro body kept, in bytes.
+/// Longest macro body kept whole, in bytes. A cut body is always longer.
 pub(crate) const MACRO_BODY_MAX: usize = 400;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -227,11 +227,7 @@ fn capped(body: &str) -> String {
     if body.len() <= MACRO_BODY_MAX {
         return body.to_string();
     }
-    let mut end = MACRO_BODY_MAX;
-    while !body.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &body[..end])
+    format!("{}…", &body[..body.ceil_char_boundary(MACRO_BODY_MAX)])
 }
 
 /// The parameters and body after a macro head ending at byte `i`.

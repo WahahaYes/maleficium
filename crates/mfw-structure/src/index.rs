@@ -446,7 +446,8 @@ mod tests {
     #[test]
     fn macro_list_names_each_macro_once_and_skips_cut_bodies() {
         let mut i = ProjectIndex::new();
-        let long = "x".repeat(crate::symbols::MACRO_BODY_MAX + 1);
+        // Cut inside a four-byte character.
+        let long = "x".repeat(crate::symbols::MACRO_BODY_MAX - 3) + "𝐀𝐀";
         i.set_disk(
             "a.tex",
             text(&format!(
