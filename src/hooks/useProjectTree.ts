@@ -16,11 +16,11 @@ import {
   pruneRecentProjects,
   touchRecentProject,
 } from '../lib/recentProjects';
-import type { FileHistory } from '../lib/file-history';
 import { welcomeProject } from '../lib/templates';
 import { joinPath } from '../lib/paths';
 import { touched } from '../lib/externalChange';
-import type { Watch } from '../lib/generated/api';
+import type { TrashEntry, Watch } from '../lib/generated/api';
+import { request } from '../lib/service.tauri';
 import { openPaths, workspace } from '../lib/workspace';
 import { setMainFile } from './useMainFile';
 import {
@@ -37,7 +37,8 @@ export interface UseProjectTreeDeps {
   setTree: (v: TreeEntry[]) => void;
   /** Check open files that changed on disk. */
   checkExternal: (paths: readonly string[]) => Promise<void>;
-  trash: FileHistory;
+  /** The deleted files that Undo Delete can restore, the last deleted first. */
+  setDeleted: (v: TrashEntry[]) => void;
   handleSelect: (path: string) => Promise<void>;
   warmCompile: (mainRel: string, cold?: boolean) => Promise<void>;
   /** Close every open file, saving its unsaved text; why one could not be saved and stays open, or null. */
@@ -60,14 +61,25 @@ function isWatched(watch: Watch | null): boolean {
 }
 
 export function useProjectTree(deps: UseProjectTreeDeps) {
-  const { setTree, checkExternal, trash, handleSelect, warmCompile, closeAll, syncOverlays } = deps;
+  const { setTree, setDeleted, checkExternal, handleSelect, warmCompile, closeAll, syncOverlays } =
+    deps;
   const root = useWorkspace((s) => s.project?.root ?? null);
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
-  /** Show the files of `r`; false when they cannot be listed, or `r` is no longer open. */
+  /** Show the files of `r`, and what was deleted from it; false when they cannot be listed, or `r` is no longer open. */
   const reloadTree = useCallback(
     async (r: string): Promise<boolean> => {
+      const { project } = workspace.get();
       const left = () => r !== workspace.get().project?.root;
+      if (!project || left()) return false;
+      void request('trashList', { rootId: project.rootId }).then(
+        (deleted) => {
+          if (!left()) setDeleted(deleted);
+        },
+        (e: unknown) => {
+          if (!left()) workspace.setStatus('could not list deleted files: ' + errorText(e, 120));
+        },
+      );
       let t: TreeEntry[];
       try {
         t = await listDir1Level(r);
@@ -81,7 +93,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       setTree(t);
       return true;
     },
-    [setTree],
+    [setTree, setDeleted],
   );
 
   /** The files the index knows of the open project, root-relative. */
@@ -173,7 +185,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // one that landed later would open it again.
     if (previous) void syncOverlays().then(() => closeProjectRoot(previous.rootId));
     setRecentProjects(touchRecentProject(canon));
-    trash.clear();
+    setDeleted([]);
     // A freshly created project names its main file.
     const opened = { rootId: grant.rootId, root: canon };
     const unrecorded = main ? await setMainFile(opened, main) : null;

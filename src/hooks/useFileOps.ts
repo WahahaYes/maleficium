@@ -6,22 +6,21 @@
 
 import { errorText } from '../lib/errorText';
 import { createFile, renamePath } from '../lib/files';
-import { moveToTrash, undoTrash } from '../lib/trash';
 import { outputsClean } from '../lib/compile';
 import type { PreviewSource } from '../lib/preview-bus';
 import { changeFiles, inTurn, onceSaved } from '../lib/saveOpen';
-import type { FileHistory } from '../lib/file-history';
+import { joinPath, relUnder } from '../lib/paths';
+import { request } from '../lib/service.tauri';
 import { workspace } from '../lib/workspace';
 
 export interface UseFileOpsDeps {
   mainDoc: PreviewSource | null;
-  trash: FileHistory;
   reloadTree: (r: string) => Promise<unknown>;
   handleSelect: (path: string) => Promise<void>;
 }
 
 export function useFileOps(deps: UseFileOpsDeps) {
-  const { mainDoc, trash, reloadTree, handleSelect } = deps;
+  const { mainDoc, reloadTree, handleSelect } = deps;
 
   async function handleCreate(dirPath: string, name: string) {
     try {
@@ -54,10 +53,14 @@ export function useFileOps(deps: UseFileOpsDeps) {
   async function handleDelete(path: string) {
     const { project } = workspace.get();
     if (!project) return;
-    const { root, rootId: projectId } = project;
+    const { root, rootId } = project;
+    const rel = relUnder(root, path);
+    if (rel === null) {
+      workspace.setStatus('delete failed: not in project: ' + path);
+      return;
+    }
     const remove = async () => {
-      const moved = await moveToTrash(trash, projectId, root, path);
-      if (!moved.ok) throw moved.error;
+      await request('fileTrash', { rootId, rel, confirm: rel });
       workspace.drop(path);
     };
     try {
@@ -91,19 +94,26 @@ export function useFileOps(deps: UseFileOpsDeps) {
   }
 
   async function handleUndo() {
-    const projectId = workspace.get().project?.rootId;
-    if (!projectId) return;
-    const list = trash.list();
-    const entry = list[list.length - 1];
-    const r = await undoTrash(trash, projectId);
-    if (r.ok) {
-      workspace.setStatus('restored ' + (entry?.originalPath ?? 'from trash'));
-    } else {
-      workspace.setStatus('undo failed: ' + errorText(r.error, 120));
+    const { project } = workspace.get();
+    if (!project) return;
+    const { root, rootId } = project;
+    const restore = async () => {
+      const [newest] = await request('trashList', { rootId });
+      if (!newest) return null;
+      return await request('fileUndoTrash', { rootId, token: newest.token });
+    };
+    try {
+      // One at a time: a second undo lists what the first one left.
+      const rel = await inTurn(root, restore);
+      workspace.setStatus(
+        rel === null ? 'undo failed: nothing to undo' : 'restored ' + joinPath(root, rel),
+      );
+    } catch (e) {
+      workspace.setStatus('undo failed: ' + errorText(e, 120));
     }
     // One that failed may have made the file's folder.
-    const root = workspace.get().project?.root;
-    if (root) await reloadTree(root);
+    const current = workspace.get().project?.root;
+    if (current) await reloadTree(current);
   }
 
   return {

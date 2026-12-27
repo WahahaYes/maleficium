@@ -32,7 +32,7 @@ import { useExport } from './hooks/useExport';
 import { buildMenus, runCommand, type MenuContext } from './lib/commands';
 import { quit } from './lib/quit.tauri';
 import type { ActionGroups } from './lib/actionGroups';
-import { FileHistory } from './lib/file-history';
+import type { TrashEntry } from './lib/generated/api';
 import { useProjectReplace } from './hooks/useProjectReplace';
 import { useFileSelection } from './hooks/useFileSelection';
 import { useMainFile } from './hooks/useMainFile';
@@ -99,7 +99,7 @@ export default function App({
   const [tree, setTree] = useState<TreeEntry[]>([]);
   // The tree's open folders, held here so they stay open while the project search replaces it.
   const [openDirs, setOpenDirs] = useState<ReadonlySet<string>>(new Set());
-  const [trash] = useState(() => new FileHistory());
+  const [deleted, setDeleted] = useState<TrashEntry[]>([]);
 
   // Viewport bridge assigned via viewportRef prop. Without it
   // selectAll/expand/shrink/goToLine no-op.
@@ -163,8 +163,8 @@ export default function App({
   const { reloadTree, listFiles, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
       setTree,
+      setDeleted,
       checkExternal,
-      trash,
       handleSelect,
       warmCompile,
       closeAll: handleCloseAll,
@@ -174,7 +174,6 @@ export default function App({
 
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
     mainDoc,
-    trash,
     reloadTree,
     handleSelect,
   });
@@ -237,7 +236,7 @@ export default function App({
     // Selection submenus navigate sections only.
     outlineLines: outline.sections,
     outlinePicks: outline.picks,
-    canUndoDelete: trash.size > 0,
+    undoDelete: deleted[0]?.rel ?? null,
     canUndoReplace: lastReplace != null,
     historyAvailable:
       historyAvailability({
@@ -472,7 +471,7 @@ export default function App({
       <StatusBar
         mainFile={relOf(mainFile)}
         mainFileTitle={mainFile}
-        historyCount={trash.size}
+        deletedCount={deleted.length}
         revisionCount={history.revisionCount}
         revisionTitle={`${history.revisionCount} revision${history.revisionCount === 1 ? '' : 's'} of ${
           relInProject(fileName) ?? fileName ?? ''

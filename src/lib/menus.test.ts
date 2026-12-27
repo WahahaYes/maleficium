@@ -18,7 +18,7 @@ const baseCtx: MenuContext = {
   outlineVisible: true,
   outlineLines: [{ line: 3, title: 'Intro' }],
   outlinePicks: [3],
-  canUndoDelete: true,
+  undoDelete: 'ch/a.tex',
   canUndoReplace: false,
   historyAvailable: true,
   reloadPending: false,
@@ -226,7 +226,14 @@ describe('command registry', () => {
     expect(find({ ...baseCtx, compiling: true }, 'tools.cancel').enabled).toBe(true);
     expect(find({ ...baseCtx, hasProject: false }, 'file.new-file').enabled).toBe(false);
     expect(find({ ...baseCtx, hasDocument: false }, 'file.close-file').enabled).toBe(false);
-    expect(find({ ...baseCtx, canUndoDelete: false }, 'edit.undo-delete').enabled).toBe(false);
+    expect(find(baseCtx, 'edit.undo-delete')).toMatchObject({
+      label: 'Undo Delete of ch/a.tex',
+      enabled: true,
+    });
+    expect(find({ ...baseCtx, undoDelete: null }, 'edit.undo-delete')).toMatchObject({
+      label: 'Undo Delete',
+      enabled: false,
+    });
     expect(find({ ...baseCtx, reloadPending: true }, 'file.reload').visible).toBe(true);
     expect(find(baseCtx, 'file.reload').visible).toBe(false);
   });
