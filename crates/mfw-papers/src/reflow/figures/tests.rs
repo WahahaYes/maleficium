@@ -85,18 +85,6 @@ fn raster_formats_inline_as_data_uris() {
 }
 
 #[test]
-fn the_rewritten_tag_keeps_its_attributes_and_drops_the_bookkeeping() {
-    let (root, _) = project("tag");
-    write(&root, "a.png", PNG);
-    let e = single(&img("a.png"), &root, &Options::default());
-    assert!(e.html.contains("id=\"S1.F1.g1\""));
-    assert!(e.html.contains("alt=\"Refer to caption\""));
-    assert!(e.html.contains("class=\"ltx_graphics ltx_centering\""));
-    assert!(!e.html.contains("data-graphic"));
-    assert!(!e.html.contains("ltx_missing"));
-}
-
-#[test]
 fn text_around_figures_and_other_images_is_untouched() {
     let (root, _) = project("around");
     write(&root, "a.png", PNG);

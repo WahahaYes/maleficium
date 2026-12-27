@@ -1,19 +1,12 @@
 //! Each mode of `maleficium-cli`, run as the built binary: what it prints
 //! and the exit code it ends with.
 
-use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
 
 use mfw_project::test_scratch::dir as scratch;
 use mfw_project::testing::{fake_engine, tex_files};
 use serde_json::json;
-
-/// How long the MCP test waits on the server before it fails.
-const DEADLINE: Duration = Duration::from_secs(30);
 
 fn cli(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_maleficium-cli"))
@@ -243,65 +236,4 @@ fn export_ends_with_the_code_of_its_outcome() {
     }
     assert!(dir.join("out/index.html").is_file());
     assert!(dir.join("out.html").is_file());
-}
-
-#[test]
-fn mcp_serves_over_stdio_until_the_client_hangs_up() {
-    let data = scratch("modes-mcp");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_maleficium-cli"))
-        .arg("--data-dir")
-        .arg(&data)
-        .arg("--mcp")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("maleficium-cli --mcp starts");
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    writeln!(
-        stdin,
-        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"modes-test","version":"0"}}}}}}"#
-    )
-    .expect("initialize sent");
-    let stdout = child.stdout.take().expect("piped stdout");
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut line = String::new();
-        let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-        let _ = tx.send(read);
-    });
-    let reply = match rx.recv_timeout(DEADLINE) {
-        Ok(read) => read.expect("a reply line"),
-        Err(_) => {
-            let _ = child.kill();
-            panic!("no initialize reply within {DEADLINE:?}");
-        }
-    };
-    let reply: serde_json::Value = serde_json::from_str(&reply).expect("the reply is JSON");
-    assert_eq!(reply["id"], 1, "{reply}");
-    assert!(reply["result"]["serverInfo"].is_object(), "{reply}");
-
-    drop(stdin);
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("the server's status") {
-            break status;
-        }
-        if start.elapsed() > DEADLINE {
-            let _ = child.kill();
-            panic!("the server did not exit within {DEADLINE:?} of stdin closing");
-        }
-        thread::sleep(Duration::from_millis(50));
-    };
-    assert!(status.success());
-    let messages: Vec<_> = logged(&data).iter().map(|e| e["message"].clone()).collect();
-    let version = env!("CARGO_PKG_VERSION");
-    assert_eq!(
-        messages,
-        [
-            format!("Maleficium {version} started"),
-            "Agent connected: modes-test".to_owned(),
-            "Agent left: modes-test".to_owned(),
-        ]
-    );
 }

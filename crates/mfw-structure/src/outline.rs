@@ -262,13 +262,16 @@ mod tests {
     }
 
     #[test]
-    fn section_hierarchy_with_line_numbers() {
-        let text = "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nHi\n\\subsection{Bits}\nX\n\\end{document}\n";
+    fn rows_come_in_document_order_at_the_current_level() {
+        let text = "\\section{Intro}\n\\label{sec:intro}\nText \\ref{fig:a}.\n\\subsection{Bits}\n\\label{b}\n\\input{chapters/background}\n";
         assert_eq!(
             outline(text).entries,
             vec![
-                e(1, "Intro", 3, Section, None),
-                e(2, "Bits", 5, Section, None)
+                e(1, "Intro", 1, Section, None),
+                e(1, "sec:intro", 2, Label, Some("sec:intro")),
+                e(2, "Bits", 4, Section, None),
+                e(2, "b", 5, Label, Some("b")),
+                e(2, "background", 6, Input, Some("chapters/background")),
             ]
         );
     }
@@ -304,18 +307,6 @@ mod tests {
     }
 
     #[test]
-    fn labels_in_document_order() {
-        let text = "\\section{Intro}\n\\label{sec:intro}\nText \\ref{fig:a}.\n";
-        assert_eq!(
-            outline(text).entries,
-            vec![
-                e(1, "Intro", 1, Section, None),
-                e(1, "sec:intro", 2, Label, Some("sec:intro")),
-            ]
-        );
-    }
-
-    #[test]
     fn floats_prefer_captions_then_file_name() {
         let text = "\\begin{figure}[h]\n\\centering\n\\includegraphics[width=0.5\\textwidth]{figs/diagram}\n\\caption{A diagram.}\n\\label{fig:diagram}\n\\end{figure}\n";
         assert_eq!(
@@ -340,33 +331,6 @@ mod tests {
             "x".repeat(FLOAT_BODY_MAX + 1)
         );
         assert!(outline(&far).entries.is_empty());
-    }
-
-    #[test]
-    fn input_boundaries_with_paths() {
-        let text = "\\section{A}\n\\input{chapters/background}\n\\include{ch/method}\n";
-        assert_eq!(
-            outline(text).entries,
-            vec![
-                e(1, "A", 1, Section, None),
-                e(1, "background", 2, Input, Some("chapters/background")),
-                e(1, "method", 3, Input, Some("ch/method")),
-            ]
-        );
-    }
-
-    #[test]
-    fn markers_take_the_current_level() {
-        let text = "\\section{A}\n\\label{a}\n\\subsection{B}\n\\label{b}\n";
-        let levels: Vec<(OutlineKind, u8)> = outline(text)
-            .entries
-            .iter()
-            .map(|e| (e.kind, e.level))
-            .collect();
-        assert_eq!(
-            levels,
-            vec![(Section, 1), (Label, 1), (Section, 2), (Label, 2)]
-        );
     }
 
     #[test]

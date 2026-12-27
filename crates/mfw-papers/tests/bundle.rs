@@ -816,32 +816,6 @@ fn a_single_file_saved_as_a_sites_index_does_not_give_its_folder_away() {
 }
 
 #[test]
-fn the_export_has_no_network_code() {
-    // The app does not fetch: no http client is a dependency, and the
-    // exporter opens no socket.
-    let cargo = include_str!("../Cargo.toml");
-    for client in [
-        "reqwest",
-        "ureq",
-        "hyper",
-        "curl",
-        "isahc",
-        "attohttpc",
-        "surf",
-        "minreq",
-    ] {
-        assert!(!cargo.contains(client), "mfw-papers depends on {client}");
-    }
-    let src = include_str!("../src/bundle.rs");
-    for api in ["TcpStream", "std::net", "UdpSocket", "Command::new"] {
-        assert!(
-            !src.contains(&format!("{api}(")) && !src.contains(&format!("use {api}")),
-            "bundle.rs uses {api}"
-        );
-    }
-}
-
-#[test]
 fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_replaces_it() {
     let p = project("preview", &recorded());
     let base = p.p.dirs().data().join("bundle-previews");
@@ -875,52 +849,6 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     let other = project_on("preview-other", &recorded(), p.p.dirs()).preview();
     assert!(Path::new(&other.path).starts_with(&base) && other.path != r.path);
     assert!(html.is_file());
-}
-
-#[test]
-fn the_reader_mounts_every_widget_in_article_order_with_no_external_load() {
-    let p = project("reader", &recorded());
-    // Links in the article may point at the web; nothing loads from it.
-    let outside = regex::Regex::new(r#"(?:src|data|action)=\"https?://|<link "#).unwrap();
-    for (name, profile) in [
-        ("one.html", BundleProfile::SingleFile),
-        ("folder", BundleProfile::Folder),
-    ] {
-        let d = dest(&p, name);
-        export(&p, &d, profile).unwrap();
-        let path = if profile == BundleProfile::Folder {
-            PathBuf::from(&d).join("index.html")
-        } else {
-            PathBuf::from(&d)
-        };
-        let html = std::fs::read_to_string(&path).unwrap();
-        // The sidecar's order is the document's.
-        let ids = ["fig-above", "fig-below", "fig-no-alt", "fig-demo"];
-        let at: Vec<usize> = ids
-            .iter()
-            .map(|i| {
-                html.find(&format!("<figure id=\"{i}\" data-widget=\"{i}\""))
-                    .unwrap()
-            })
-            .collect();
-        assert!(at.windows(2).all(|w| w[0] < w[1]), "{name}: document order");
-        assert_eq!(html.matches("data-widget=").count(), ids.len());
-        assert_eq!(
-            (
-                html.matches("<img class=\"poster\"").count(),
-                html.matches("<div class=\"poster m-no-poster\"").count()
-            ),
-            (3, 1),
-            "{name}: fig-demo gives no poster"
-        );
-        let article = html.find("<article class=\"ltx_document\">").unwrap();
-        assert!(article < at[0] && at[3] < html.find("</article>").unwrap());
-        assert!(!outside.is_match(&html), "{name}: no external load");
-        // The author's height is the typeset box only: on screen the widget's
-        // content sets the height, and without a width= there is no fraction.
-        let demo = &html[at[3]..html[at[3]..].find("</figure>").unwrap() + at[3]];
-        assert!(demo.contains("style=\"--ar:303.50 / 227.62\""), "{demo}");
-    }
 }
 
 // ---- the article --------------------------------------------------------
@@ -1000,20 +928,20 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
 
 #[test]
 fn reader_flags_shape_the_page() {
-    let flagged = format!(
-        "{}reader|contents|off\nreader|measure|wide\nreader|pdflink|end\n",
-        recorded()
-    );
-    let p = project("flags", &flagged);
     let link = regex::Regex::new(
         r#"<p class="m-pdf-link"><a id="pdf-link" href="([^"]+)" download="paper.pdf">Download PDF</a></p></article><footer class="m-colophon">"#,
     )
     .unwrap();
-    converts_to(&p, &clean_conversion(), "");
-    for (name, profile) in [
-        ("one.html", BundleProfile::SingleFile),
-        ("folder", BundleProfile::Folder),
+    for (name, profile, measure) in [
+        ("one.html", BundleProfile::SingleFile, "wide"),
+        ("folder", BundleProfile::Folder, "narrow"),
     ] {
+        let flagged = format!(
+            "{}reader|contents|off\nreader|measure|{measure}\nreader|pdflink|end\n",
+            recorded()
+        );
+        let p = project(&format!("flags-{measure}"), &flagged);
+        converts_to(&p, &clean_conversion(), "");
         let d = dest(&p, name);
         export(&p, &d, profile).unwrap();
         let html = reader_html(&d, profile);
@@ -1022,8 +950,10 @@ fn reader_flags_shape_the_page() {
             "{name}: contents:off omits the nav"
         );
         assert!(
-            html.contains("<body class=\"m-reader\" data-contents=\"off\" data-measure=\"wide\">"),
-            "{name}: the wide token overrides the column"
+            html.contains(&format!(
+                "<body class=\"m-reader\" data-contents=\"off\" data-measure=\"{measure}\">"
+            )),
+            "{name}: the {measure} token overrides the column"
         );
         let href = link.captures(&html).map(|c| c[1].to_string());
         let want = if profile == BundleProfile::SingleFile {

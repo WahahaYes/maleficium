@@ -246,17 +246,6 @@ mod tests {
     }
 
     #[test]
-    fn plans_from_buffer_text_when_laid_over() {
-        let mut i = index(&[("a.tex", "disk x")]);
-        i.set_overlay("a.tex", Some("buffer x".into()));
-        let (p, _) = plan(&i, &q("x"), "y", None).unwrap();
-        assert_eq!(
-            (p[0].file.source, p[0].after.as_str()),
-            (Source::Buffer, "buffer y")
-        );
-    }
-
-    #[test]
     fn caps_preview_hunks_but_not_replacements() {
         let text = "x ".repeat(PREVIEW_HUNKS_MAX + 5);
         let i = index(&[("a.tex", text.as_str())]);

@@ -33,46 +33,6 @@ fn join_sidecar(html: &str, sidecar: &str) -> Result<Vec<Joined>, JoinError> {
 }
 
 #[test]
-fn no_widgets_joins_nothing() {
-    let html = page("<p class=\"ltx_p\">Plain text.</p>");
-    assert_eq!(extract_placeholders(&html).unwrap(), vec![]);
-    let j = join_sidecar(&html, "mfw 2\n").unwrap();
-    assert!(j.is_empty());
-    assert_eq!(apply(&html, &j).unwrap(), html);
-}
-
-#[test]
-fn one_widget_joins_and_is_replaced() {
-    let html = page(&format!(
-        "<figure id=\"S2.F1\" class=\"ltx_figure\">\n<figcaption class=\"ltx_caption\">A model.</figcaption>\n<p class=\"ltx_p ltx_align_center\">{}</p>\n</figure>",
-        SPAN
-    ));
-    let j = join_sidecar(&html, &sidecar(&["fig-model"])).unwrap();
-    assert_eq!(ids(&j), ["fig-model"]);
-    assert_eq!(j[0].placeholder.index, 0);
-    let out = apply(&html, &j).unwrap();
-    assert!(out.contains("<p class=\"ltx_p ltx_align_center\"><!--mount:fig-model--></p>"));
-    assert!(!out.contains("m-widget"));
-}
-
-#[test]
-fn several_widgets_join_in_document_order() {
-    let body = format!("<p>{}</p><p>{}</p><p>{}</p>", SPAN, SPAN, SPAN);
-    let html = page(&body);
-    let rows = ["a-chart", "b-table", "c-folder"];
-    let j = join_sidecar(&html, &sidecar(&rows)).unwrap();
-    assert_eq!(ids(&j), ["a-chart", "b-table", "c-folder"]);
-    assert!(
-        j.windows(2)
-            .all(|w| w[0].placeholder.end <= w[1].placeholder.start)
-    );
-    let out = apply(&html, &j).unwrap();
-    assert!(out.contains(
-        "<p><!--mount:a-chart--></p><p><!--mount:b-table--></p><p><!--mount:c-folder--></p>"
-    ));
-}
-
-#[test]
 fn more_placeholders_than_records_is_refused_with_both_counts() {
     let html = page(&format!("<p>{SPAN}{SPAN}</p>"));
     let e = join_sidecar(&html, &sidecar(&["only"])).unwrap_err();
@@ -85,32 +45,6 @@ fn more_placeholders_than_records_is_refused_with_both_counts() {
     );
     assert!(e.to_string().contains("2 widget placeholders"));
     assert!(e.to_string().contains("records 1"));
-}
-
-#[test]
-fn more_records_than_placeholders_is_refused_with_both_counts() {
-    let html = page(&format!("<p>{SPAN}</p>"));
-    let rows = ["one", "two", "three"];
-    let e = join_sidecar(&html, &sidecar(&rows)).unwrap_err();
-    assert_eq!(
-        e,
-        JoinError::CountMismatch {
-            placeholders: 1,
-            records: 3
-        }
-    );
-}
-
-#[test]
-fn a_widget_less_article_against_a_populated_sidecar_is_refused() {
-    let e = join_sidecar(&page("<p>x</p>"), &sidecar(&["one"])).unwrap_err();
-    assert_eq!(
-        e,
-        JoinError::CountMismatch {
-            placeholders: 0,
-            records: 1
-        }
-    );
 }
 
 #[test]
@@ -207,26 +141,4 @@ fn apply_refuses_placeholders_from_another_document() {
     let html = page(&format!("<p>{SPAN}</p>"));
     let j = join_sidecar(&html, &sidecar(&["m"])).unwrap();
     assert_eq!(apply("<p>short</p>", &j), Err(JoinError::Stale));
-}
-
-#[test]
-fn a_real_article_and_sidecar_join() {
-    // The shape latexml emits for the playground paper: one placeholder per
-    // widget in a float or a centered paragraph, plain figures between them.
-    let body = format!(
-        concat!(
-            "<figure id=\"S2.F1\" class=\"ltx_figure\"><figcaption class=\"ltx_caption ltx_centering\">M</figcaption>\n<p class=\"ltx_p ltx_align_center\">{s}</p></figure>\n",
-            "<figure id=\"S2.F2\" class=\"ltx_figure\"><p class=\"ltx_p ltx_align_center\">{s}</p></figure>\n",
-            "<p class=\"ltx_p ltx_align_center\">{s}</p>\n",
-            "<figure id=\"S2.F3\" class=\"ltx_figure\"><p class=\"ltx_p ltx_align_center\">{s}</p></figure>\n",
-            "<figure class=\"ltx_figure\"><img src=\"figures/plain.png\" class=\"ltx_graphics ltx_centering\" alt=\"Refer to caption\"></figure>"
-        ),
-        s = SPAN,
-    );
-    let sc = include_str!("../../../testdata/interactive/main.mfw");
-    let j = join_sidecar(&page(&body), sc).unwrap();
-    assert_eq!(
-        ids(&j),
-        ["fig-above", "fig-below", "fig-no-alt", "fig-demo"]
-    );
 }

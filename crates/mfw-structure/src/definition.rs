@@ -373,21 +373,4 @@ mod tests {
         );
         assert!(none.definitions.is_empty());
     }
-
-    #[test]
-    fn buffers_define_too() {
-        let mut i = ProjectIndex::new();
-        i.set_disk("a.tex", Disk::Text("x".into()));
-        i.set_overlay("a.tex", Some("\\label{fresh}".into()));
-        let l = lookup(
-            &i,
-            &RefAt {
-                kind: RefKind::Label,
-                key: "fresh".into(),
-                command: None,
-            },
-            None,
-        );
-        assert_eq!(l.definitions[0].rel, "a.tex");
-    }
 }

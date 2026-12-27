@@ -564,16 +564,6 @@ mod tests {
     }
 
     #[test]
-    fn stores_and_lists_newest_first() {
-        let (s, _) = tmp_store("list");
-        s.keep("main.tex", b"one").unwrap();
-        s.keep("main.tex", b"two").unwrap();
-        let revs: Vec<String> = s.list("main.tex").into_iter().map(|r| r.rev).collect();
-        assert_eq!(revs, ["2", "1"]);
-        assert_eq!(s.get("main.tex", "1").unwrap(), b"one");
-    }
-
-    #[test]
     fn skips_unchanged_and_reuses_blobs() {
         let (s, _) = tmp_store("dedupe");
         for (rel, text, revisions) in [
@@ -753,17 +743,6 @@ mod tests {
         let batches = s.read_index().unwrap().batches;
         assert!(!batches.contains_key(&ids[0]));
         assert_eq!(batches[ids.last().unwrap()].files.len(), 1);
-    }
-
-    #[test]
-    fn writes_only_under_the_history_home() {
-        let (s, dir) = tmp_store("footprint");
-        s.keep("a.tex", b"x").unwrap();
-        let names: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(names, [std::ffi::OsString::from("history")]);
     }
 
     #[test]

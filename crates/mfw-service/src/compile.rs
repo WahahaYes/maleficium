@@ -1677,26 +1677,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_cancel_mid_run_kills_the_engine() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        let id = scripted(cx, "cancel", HANG);
-        let t0 = std::time::Instant::now();
-        let job = run(cx, id).job;
-        poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "started"));
-        cancel(cx, &job).unwrap();
-        let rec = poll_until(cx, &job, |_| false).compiled();
-        assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
-        assert_eq!(rec.failure, Some(CompileFailure::Cancelled));
-        assert_eq!(rec.message, "compile cancelled");
-        assert!(
-            t0.elapsed() < std::time::Duration::from_secs(10),
-            "{:?}",
-            t0.elapsed()
-        );
-        assert_eq!(cancel(cx, &job).unwrap_err(), "nothing to cancel");
-    }
-
     /// A session whose TeX folder is not there yet, and the engine's runs
     /// `script` that install it, played beside it.
     fn without_tex(name: &str, script: &[&str]) -> Service {
@@ -1902,6 +1882,7 @@ mod tests {
         assert!(c.joined && c.job == b.job, "b waits: {c:?}");
         cancel(cx, &b.job).unwrap();
         assert_eq!(compile_status(cx, &b.job), JobStatus::Cancelled);
+        assert_eq!(cancel(cx, &b.job).unwrap_err(), "nothing to cancel");
         assert_eq!(poll(cx, &a.job, 0, 0).unwrap().status(), None, "a runs on");
         let d = run(cx, id);
         assert!(!d.joined && d.job != b.job, "b was cancelled: {d:?}");

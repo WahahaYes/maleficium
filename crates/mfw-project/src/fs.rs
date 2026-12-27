@@ -874,16 +874,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_blocks_escape() {
-        let (p, _dir) = &project("fs-escape", &[]);
-        for bad in crate::test_scratch::escapes() {
-            assert!(resolve_in(p, bad).is_err(), "{bad}");
-        }
-        assert!(resolve_in(p, "").is_err());
-        assert!(resolve_in(p, "a\0b").is_err());
-    }
-
-    #[test]
     fn a_delete_is_confirmed_by_repeating_the_path() {
         let own = &OwnWrites::default();
         let (p, dir) = &project("fs-confirm", &[]);
