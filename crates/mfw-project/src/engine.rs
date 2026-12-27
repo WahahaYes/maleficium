@@ -124,29 +124,39 @@ impl Compiled {
     pub fn texts(&self) -> Vec<String> {
         self.lines.iter().map(|l| l.text.clone()).collect()
     }
-}
 
-/// What the message of a run that lacked no dependency starts with.
-pub const FAILED: &str = "bundled tectonic failed: ";
+    fn stderr(&self) -> impl Iterator<Item = &str> {
+        let of_stderr = |l: &&CompileLine| l.stream == CompileStream::Stderr;
+        self.lines.iter().filter(of_stderr).map(|l| l.text.as_str())
+    }
 
-/// The failure message: what the run lacked, else the first 500 bytes of the
-/// engine's stderr.
-pub fn failure_text(c: &Compiled) -> String {
-    if let Some(missing) = &c.missing {
-        return missing.text();
+    /// The first line of the engine's stderr that is an error. The others may
+    /// quote the document.
+    pub fn error_line(&self) -> &str {
+        let is_error = |l: &&str| {
+            ["error: ", "! ", "the engine "]
+                .iter()
+                .any(|e| l.starts_with(e))
+        };
+        self.stderr()
+            .find(is_error)
+            .unwrap_or("the engine named no error")
     }
-    let tail = c
-        .lines
-        .iter()
-        .filter(|l| l.stream == CompileStream::Stderr)
-        .map(|l| l.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut end = 500.min(tail.len());
-    while !tail.is_char_boundary(end) {
-        end -= 1;
+
+    /// What a failed engine said: the first 500 bytes of its stderr, or, with
+    /// nothing there, that it named no error.
+    pub fn failure_text(&self) -> String {
+        let mut text = self.stderr().collect::<Vec<_>>().join("\n");
+        if text.is_empty() {
+            return self.error_line().to_owned();
+        }
+        let mut end = 500.min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text
     }
-    format!("{FAILED}{}", &tail[..end])
 }
 
 /// Compiles from the TeX files in the engine's folder, which are there
@@ -214,7 +224,7 @@ fn run(
 }
 
 /// The account of an engine that failed without printing anything, such as
-/// one Windows could not load, for [`failure_text`] to show.
+/// one Windows could not load, for [`Compiled::failure_text`] to show.
 fn silent_exit_line(code: Option<i32>) -> CompileLine {
     let text = match code {
         // NTSTATUS codes read in hex; 0xC0000135 is STATUS_DLL_NOT_FOUND.
