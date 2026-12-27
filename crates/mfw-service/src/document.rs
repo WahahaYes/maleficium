@@ -123,7 +123,7 @@ pub struct DocumentStructure {
     pub truncated: usize,
 }
 
-/// The six lists before the envelope (source, revision, main) is added.
+/// The six lists before the envelope (`main`) is added.
 #[derive(Debug, Default)]
 pub struct Parts {
     pub sections: Vec<Section>,
@@ -366,9 +366,10 @@ pub fn parse(html: &str) -> Parts {
 }
 
 /// The six categories of a main file's conversion. Converts the main file
-/// from its saved files, then parses the result; a conversion that produced no HTML is an error, never an empty
-/// document. Needs no compile: widgets are the conversion's placeholders,
-/// named by the last compile's sidecar when it records the same ones.
+/// from its saved files, then parses the result; a conversion that produced no
+/// HTML is an error, never an empty document. Needs no compile: widgets are the
+/// conversion's placeholders, named by the last compile's sidecar when it
+/// records the same ones.
 pub fn document_structure(
     cx: &Service,
     root_id: RootId,
