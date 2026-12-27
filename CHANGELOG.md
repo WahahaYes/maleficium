@@ -61,7 +61,7 @@
   - `export_write` `preview` takes `open`, true to show the page in the browser, in place of the `open` action.
   - `describe` takes `tool`, and returns each action's hint and exact fields, with no examples. Its `action` is optional.
   - A result that is a list, a text or nothing comes as `result`. Tools declare no output schema.
-- **An export replaces nothing unless it is told to.** `export_write` `pdf`, `zip` and `bundle` are refused where a file or an earlier export already is, unless `overwrite` is true. The app asks before it replaces: the save dialog does for the name you pick, and the app does for a name it completed with its extension and for a paper bundle's folder. `export` on the command line replaces.
+- **An export replaces nothing unless it is told to.** `export_write` `pdf`, `zip` and `bundle` are refused where a file or an earlier export already is, unless `overwrite` is true. The app asks before it replaces: the save dialog does for the name you pick, and the app does for a name it completed with its extension and for a paper bundle's folder. `export` on the command line is refused there too, unless it has `--overwrite`.
 - **An exported file is named for what it is.** The app adds a missing `.pdf`, `.zip` or `.html` to the name you type. `export_write`, and `export` with `--single-file`, refuse a name with another ending.
 - **The PDF is not exported onto itself.** Choosing the compiled PDF as the destination emptied it and reported success. That is refused.
 - **A search returns 1000 matches at most.** An agent that names no `max` gets 100, a larger one counts as 1000, and `truncated` tells how many more there are.

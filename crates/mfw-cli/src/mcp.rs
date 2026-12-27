@@ -598,6 +598,11 @@ fn run(client: &Attached, group: &Group, mut args: JsonObject) -> Result<Value, 
     let request: Request = serde_json::from_value(json!({"op": action.op, "params": args}))
         .map_err(|e| format!("{e}; call {} as {}", group.tool, action.signature()))?;
     let response = client.call(request)?;
+    if let Some(taken) = response.taken() {
+        return Err(format!(
+            "{taken} already exists: choose another destination, or pass `overwrite`: true to replace it"
+        ));
+    }
     let mut response =
         serde_json::to_value(response).map_err(|e| format!("the result is not JSON: {e}"))?;
     // MCP's structured content is an object.

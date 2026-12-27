@@ -29,6 +29,7 @@ use crate::session::{Bus, JobKind, SessionEvent};
 use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Paper};
 use mfw_project::engine::{self, Ending, failure_text};
+use mfw_project::export::Refusal;
 use mfw_project::outputs::{self, MainOutputs, OutputStamp};
 use mfw_project::proc::CancelToken;
 use mfw_project::structure::{self, Diagnostics};
@@ -892,7 +893,7 @@ pub(crate) fn start_export(
     main_rel: &Utf8UnixPath,
     export: Export,
     actor: Actor,
-) -> Result<JobStarted, String> {
+) -> Result<JobStarted, Refusal> {
     let p = &cx.project(root_id)?;
     let new = Job {
         id: cx.jobs().next_id(),
@@ -1250,7 +1251,7 @@ pub(crate) fn output_info(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{ExportPdfParams, Request, Response};
+    use crate::api::{ExportAnswer, ExportPdfParams, Request, Response};
     use crate::{Attached, ClientKind, ServiceConfig};
     use mfw_papers::bundle::{BundleDest, BundleProfile};
 
@@ -2078,7 +2079,7 @@ mod tests {
                 overwrite: true,
             });
             match cx.attach(ClientKind::Window, "window").call(pdf)? {
-                Response::ExportPdf(pdf) => Ok(pdf),
+                Response::ExportPdf(ExportAnswer::Done(pdf)) => Ok(pdf),
                 other => panic!("{other:?}"),
             }
         };

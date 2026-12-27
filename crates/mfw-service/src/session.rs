@@ -546,7 +546,7 @@ impl Bus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::Response;
+    use crate::api::{ExportAnswer, Response};
     use crate::compile::{JobState, JobStatus};
     use crate::testing::{call, folder, try_call};
     use crate::{Attached, ServiceConfig};
@@ -1286,7 +1286,8 @@ mod tests {
         assert_eq!(info.last.unwrap().status, JobStatus::Failed);
         let dest = folder("session-overlap-out").join("a.pdf");
         let export = json!({"rootId": outer.1, "mainRel": outer.2, "dest": dest});
-        let Response::ExportPdf(exported) = call(&agent, "exportPdf", export) else {
+        let Response::ExportPdf(ExportAnswer::Done(exported)) = call(&agent, "exportPdf", export)
+        else {
             panic!("not exported");
         };
         assert!(exported.warning.is_some(), "the last compile failed");

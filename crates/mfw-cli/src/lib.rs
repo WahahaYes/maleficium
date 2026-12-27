@@ -40,7 +40,7 @@ const APP_USAGE: &str = "\
 usage: maleficium [options]                open the editor
        maleficium [options] --background   run without a window until no agent is connected
        maleficium [options] --mcp          serve MCP over stdio
-       maleficium [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
+       maleficium [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--overwrite] [--deny-warnings]
        maleficium --version                print the version
        maleficium --help                   print this help
 options (before or after the mode):
@@ -55,7 +55,7 @@ options (before or after the mode):
 /// One line per mode, then the options.
 const CLI_USAGE: &str = "\
 usage: maleficium-cli [options] --mcp          serve MCP over stdio
-       maleficium-cli [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
+       maleficium-cli [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--overwrite] [--deny-warnings]
        maleficium-cli --version                print the version
        maleficium-cli --help                   print this help
 options (before or after the mode):

@@ -10,7 +10,7 @@
 use crate::{Actor, Attached, Service};
 
 use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export};
-use mfw_project::export::{Exported, PASS_OVERWRITE};
+use mfw_project::export::{Exported, Refusal};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
 use mfw_project::mainfile::{MainResolution, MainSource};
@@ -507,9 +507,9 @@ operations! {
         TemplateList via template_list(TemplateListParams) -> TemplateList,
         TemplateCreate via template_create(TemplateCreateParams) -> Created,
         PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams, client) -> String,
-        ExportPdf via export_pdf(ExportPdfParams) -> Exported,
-        ExportZip via export_zip(ExportZipParams) -> Exported,
-        ExportBundle via export_bundle(ExportBundleParams, actor) -> JobStarted,
+        ExportPdf via export_pdf(ExportPdfParams) -> ExportAnswer<Exported>,
+        ExportZip via export_zip(ExportZipParams) -> ExportAnswer<Exported>,
+        ExportBundle via export_bundle(ExportBundleParams, actor) -> ExportAnswer<JobStarted>,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
         ArticleBuild via article_build(ArticleBuildParams, actor) -> ArticleView,
         TexRemovable via tex_removable(TexRemovableParams) -> TexRemoval,
@@ -525,15 +525,49 @@ operations! {
     }
 }
 
+/// What an export to a destination answers.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(untagged)]
+pub enum ExportAnswer<T> {
+    /// Something is at this path and the request did not say `overwrite`, so
+    /// nothing was written.
+    Taken {
+        taken: String,
+    },
+    Done(T),
+}
+
+impl<T> ExportAnswer<T> {
+    fn of(done: Result<T, Refusal>) -> Result<Self, String> {
+        match done {
+            Ok(done) => Ok(Self::Done(done)),
+            Err(Refusal::Taken(out)) => Ok(Self::Taken {
+                taken: out.to_string_lossy().into_owned(),
+            }),
+            Err(Refusal::Failed(why)) => Err(why),
+        }
+    }
+}
+
+impl Response {
+    /// The destination that kept an export from writing.
+    pub fn taken(&self) -> Option<&str> {
+        match self {
+            Response::ExportPdf(ExportAnswer::Taken { taken })
+            | Response::ExportZip(ExportAnswer::Taken { taken })
+            | Response::ExportBundle(ExportAnswer::Taken { taken }) => Some(taken),
+            _ => None,
+        }
+    }
+}
+
 impl Attached {
-    /// Log how the operation that planned `plan` ended. The refusal of an
-    /// export that `overwrite` would let through only asks.
+    /// Log how the operation that planned `plan` ended.
     fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<Option<&Response>, &String>) {
         let actor = self.actor();
         let entry = match done {
             Ok(Some(response)) => answered(actor, root, plan, response),
             Ok(None) => Some(LogEntry::new(actor, root, plan)),
-            Err(e) if export::asks_to_overwrite(e) => None,
             Err(e) => Some(LogEntry::failed(actor, root, plan, e.clone())),
         };
         if let Some(entry) = entry {
@@ -607,17 +641,19 @@ fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<usize, String> {
     crate::compile::clean(cx, p.root_id, &p.main_rel)
 }
 
-fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<Exported, String> {
+fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<ExportAnswer<Exported>, String> {
     let project = &cx.project(p.root_id)?;
     let main = structure::main_of(project, &p.main_rel)?;
-    let (mut exported, written) = export::pdf(project, &main, &p.dest, p.overwrite)?;
-    exported.warning = outdated(cx, project, &main, written)
-        .then(|| format!("this PDF is older than the last compile of {main}"));
-    Ok(exported)
+    let done = export::pdf(project, &main, &p.dest, p.overwrite);
+    ExportAnswer::of(done.map(|(mut exported, written)| {
+        exported.warning = outdated(cx, project, &main, written)
+            .then(|| format!("this PDF is older than the last compile of {main}"));
+        exported
+    }))
 }
 
-fn export_zip(cx: &Service, p: ExportZipParams) -> Result<Exported, String> {
-    export::zip(&cx.project(p.root_id)?, &p.dest, p.overwrite)
+fn export_zip(cx: &Service, p: ExportZipParams) -> Result<ExportAnswer<Exported>, String> {
+    ExportAnswer::of(export::zip(&cx.project(p.root_id)?, &p.dest, p.overwrite))
 }
 
 fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<TemplateList, String> {
@@ -641,13 +677,18 @@ fn package_add_interactive(
     mfw_papers::package::add(&cx.project(p.root_id)?, &cx.owns().by(client), &p.main_rel)
 }
 
-fn export_bundle(cx: &Service, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {
+fn export_bundle(
+    cx: &Service,
+    p: ExportBundleParams,
+    actor: Actor,
+) -> Result<ExportAnswer<JobStarted>, String> {
     let export = Export::Bundle(BundleDest {
         path: p.dest,
         profile: p.profile,
         overwrite: p.overwrite,
     });
-    crate::compile::start_export(cx, p.root_id, &p.main_rel, export, actor)
+    let started = crate::compile::start_export(cx, p.root_id, &p.main_rel, export, actor);
+    ExportAnswer::of(started)
 }
 
 fn export_preview(
@@ -656,7 +697,13 @@ fn export_preview(
     actor: Actor,
 ) -> Result<JobStarted, String> {
     let export = Export::Preview { open: p.open };
-    crate::compile::start_export(cx, p.root_id, &p.main_rel, export, actor)
+    Ok(crate::compile::start_export(
+        cx,
+        p.root_id,
+        &p.main_rel,
+        export,
+        actor,
+    )?)
 }
 
 fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<ArticleView, String> {
@@ -887,6 +934,7 @@ pub fn typescript() -> String {
         crate::session::ClientInfo::decl(&cfg),
         SessionInfo::decl(&cfg),
         Exported::decl(&cfg),
+        ExportAnswer::<Exported>::decl(&cfg),
         OutputStamp::decl(&cfg),
         OutputInfo::decl(&cfg),
         crate::compile::LastCompile::decl(&cfg),
@@ -971,10 +1019,6 @@ pub fn typescript() -> String {
          import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
          import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
     );
-    out.push_str(&format!(
-        "\n/** How the refusal of an export that `overwrite` would let through ends. */\n\
-         export const PASS_OVERWRITE = {PASS_OVERWRITE:?};\n",
-    ));
     for d in decls {
         out.push_str("\nexport ");
         out.push_str(&d);

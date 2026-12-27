@@ -8,7 +8,8 @@ use anyhow::{anyhow, bail};
 use mfw_papers::bundle::BundleProfile;
 use mfw_project::tex::{TexFiles, TexStep};
 use mfw_service::api::{
-    CompileStartParams, ExportBundleParams, JobPollParams, ProjectOpenParams, Request, Response,
+    CompileStartParams, ExportAnswer, ExportBundleParams, JobPollParams, ProjectOpenParams,
+    Request, Response,
 };
 use mfw_service::compile::JobOutcome;
 use mfw_service::{Attached, ClientKind, JobStatus, Service, ServiceConfig};
@@ -27,6 +28,7 @@ pub(crate) fn export_cli<'a>(
     let mut main_rel = None;
     let mut out = None;
     let mut profile = BundleProfile::Folder;
+    let mut overwrite = false;
     let mut deny_warnings = false;
     while let Some(arg) = args.next() {
         let arg = arg.to_string_lossy();
@@ -35,6 +37,10 @@ pub(crate) fn export_cli<'a>(
             "--out" => &mut out,
             "--single-file" => {
                 profile = BundleProfile::SingleFile;
+                continue;
+            }
+            "--overwrite" => {
+                overwrite = true;
                 continue;
             }
             "--deny-warnings" => {
@@ -86,7 +92,7 @@ pub(crate) fn export_cli<'a>(
         },
         dest,
         profile,
-        overwrite: true,
+        overwrite,
     };
 
     eprintln!("compiling {}", bundle.main_rel.as_str());
@@ -138,7 +144,14 @@ pub(crate) fn export_cli<'a>(
 /// Starts the job `start` asks for and waits for it to finish: every line it
 /// printed, and its outcome.
 fn run_job(client: &Attached, start: Request) -> Result<(Vec<String>, JobOutcome), String> {
-    let (Response::CompileStart(started) | Response::ExportBundle(started)) = client.call(start)?
+    let response = client.call(start)?;
+    if let Some(taken) = response.taken() {
+        return Err(format!(
+            "{taken} already exists: pass --overwrite to replace it"
+        ));
+    }
+    let (Response::CompileStart(started) | Response::ExportBundle(ExportAnswer::Done(started))) =
+        response
     else {
         return Err("the request starts no job".to_owned());
     };
@@ -182,7 +195,7 @@ fn install_line(at: TexFiles) -> String {
 /// Prints the usage and `msg`; the exit code of a usage error.
 fn usage_error(msg: &str) -> anyhow::Result<ExitCode> {
     eprintln!(
-        "usage: maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]"
+        "usage: maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--overwrite] [--deny-warnings]"
     );
     eprintln!("error: {msg}");
     Ok(ExitCode::from(2))

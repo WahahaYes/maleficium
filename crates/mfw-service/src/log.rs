@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
-use crate::api::{LogTailParams, Request, Response};
+use crate::api::{ExportAnswer, LogTailParams, Request, Response};
 use crate::compile::{CompileFailure, CompileOutcome, JobOutcome, JobStatus};
 use crate::session::{Bus, SessionEvent};
 use crate::{Actor, Service};
@@ -778,6 +778,8 @@ pub(crate) fn answered(
 ) -> Option<LogEntry> {
     let done = |kind| LogEntry::new(actor, root, kind);
     Some(match response {
+        // The one who asked decides whether to overwrite.
+        _ if response.taken().is_some() => return None,
         Response::CompileStart(_) | Response::ExportBundle(_) | Response::ExportPreview(_) => {
             return None;
         }
@@ -815,7 +817,7 @@ pub(crate) fn answered(
             done(LogKind::file(FileOp::Created, vec![made.main.clone()]))
                 .say(&format!(" in {}", made.path))
         }
-        Response::ExportPdf(wrote) => match &wrote.warning {
+        Response::ExportPdf(ExportAnswer::Done(wrote)) => match &wrote.warning {
             Some(warning) => done(kind).say(&format!(": {warning}")).warn(),
             None => done(kind),
         },
@@ -1330,7 +1332,8 @@ mod tests {
         let dest = dir.join("web").to_string_lossy().into_owned();
         let bundle =
             json!({"rootId": root, "mainRel": "main.tex", "dest": dest, "profile": "folder"});
-        let Response::ExportBundle(job) = call(agent, "exportBundle", bundle) else {
+        let Response::ExportBundle(ExportAnswer::Done(job)) = call(agent, "exportBundle", bundle)
+        else {
             panic!("no export");
         };
         end(&job.job);

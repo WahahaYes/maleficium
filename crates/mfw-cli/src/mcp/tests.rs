@@ -222,6 +222,13 @@ fn a_call_answers_with_an_object_or_says_how_to_call() {
     assert!(e.contains("one of start, poll, cancel, output"), "{e}");
     let e = refused("paper", json!({"action": 3}));
     assert_eq!(e, "action is a string, not 3");
+    let dest = mfw_project::test_scratch::dir("mcp-taken.zip");
+    std::fs::write(&dest, "held").unwrap();
+    let e = refused(
+        "export_write",
+        json!({"action": "zip", "rootId": id, "dest": dest}),
+    );
+    assert!(e.contains("pass `overwrite`: true to replace it"), "{e}");
 }
 
 /// Every action succeeds once over one project, on the fake engine.

@@ -31,12 +31,28 @@ pub struct Exported {
     pub warning: Option<String>,
 }
 
-/// How the refusal of an export that `overwrite` would let through ends.
-pub const PASS_OVERWRITE: &str = "pass overwrite: true to replace it";
+/// Why an export wrote nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// Something is at this destination, and the caller did not say to
+    /// overwrite it.
+    Taken(PathBuf),
+    Failed(String),
+}
 
-/// Whether `error` is the refusal of [`check_overwrite`], which only asks.
-pub fn asks_to_overwrite(error: &str) -> bool {
-    error.ends_with(PASS_OVERWRITE)
+impl From<String> for Refusal {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl From<Refusal> for String {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Taken(out) => format!("{} already exists", out.display()),
+            Refusal::Failed(why) => why,
+        }
+    }
 }
 
 /// An absolute destination whose directory exists, outside the root, and that
@@ -86,12 +102,9 @@ pub fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<PathBuf
 }
 
 /// Refuses to write over what is at `out` unless the caller said `overwrite`.
-pub fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), String> {
+pub fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), Refusal> {
     if !overwrite && crate::fs::occupied(out) {
-        return Err(format!(
-            "{} already exists: choose another destination, or {PASS_OVERWRITE}",
-            out.display()
-        ));
+        return Err(Refusal::Taken(out.to_path_buf()));
     }
     Ok(())
 }
@@ -114,7 +127,7 @@ pub fn hidden_beside(out: &Path, what: &str) -> PathBuf {
 /// which then takes its place, so a failed export leaves what was there. The new
 /// file has the permissions of the one it replaces, where the disk keeps any;
 /// they must let it be written.
-fn write(out: &Path, overwrite: bool, bytes: &[u8]) -> Result<(), String> {
+fn write(out: &Path, overwrite: bool, bytes: &[u8]) -> Result<(), Refusal> {
     let stage = hidden_beside(out, "partial");
     let failed = |e| format!("cannot write {}: {e}", out.display());
     let held = match File::options().write(true).open(out) {
@@ -137,10 +150,10 @@ fn write(out: &Path, overwrite: bool, bytes: &[u8]) -> Result<(), String> {
         .map_err(failed);
     // Closed before it is renamed.
     drop(file);
-    let written = written.and_then(|()| {
+    let written = written.map_err(Refusal::from).and_then(|()| {
         // It may have appeared since the export began.
         check_overwrite(out, overwrite)?;
-        std::fs::rename(&stage, out).map_err(failed)
+        Ok(std::fs::rename(&stage, out).map_err(failed)?)
     });
     if written.is_err() {
         // necro-allow rust/swallowed-error: the caller gets the first error; a failure leaves the hidden file beside the destination
@@ -157,18 +170,19 @@ pub fn pdf(
     main_rel: &Utf8UnixPath,
     dest: &str,
     overwrite: bool,
-) -> Result<(Exported, Option<SystemTime>), String> {
+) -> Result<(Exported, Option<SystemTime>), Refusal> {
     let o = outputs::outputs_of(p, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
     if !pdf.is_file() {
-        return Err(outputs::no_pdf(main_rel));
+        return Err(outputs::no_pdf(main_rel).into());
     }
     let out = destination(&p.root, dest, Some(".pdf"))?;
     if guard::within(&pdf, &out)? {
         return Err(format!(
             "export destination {} is the compiled pdf itself: choose another destination",
             out.display()
-        ));
+        )
+        .into());
     }
     check_overwrite(&out, overwrite)?;
     let (bytes, written) = outputs::read_pdf(&o, main_rel)?;
@@ -211,7 +225,7 @@ pub fn walk_sources(root: &Path) -> Result<Vec<String>, String> {
 
 /// Zip the project's sources (uncompressed) to `dest`, over what is there
 /// only when `overwrite`.
-pub fn zip(p: &Project, dest: &str, overwrite: bool) -> Result<Exported, String> {
+pub fn zip(p: &Project, dest: &str, overwrite: bool) -> Result<Exported, Refusal> {
     let out = destination(&p.root, dest, Some(".zip"))?;
     check_overwrite(&out, overwrite)?;
     let files = walk_sources(&p.root)?;
@@ -337,7 +351,7 @@ mod tests {
     fn zip_packs_sources_only_and_refuses_a_destination_inside() {
         let (p, root) = &project("export-zip");
         let out = test_scratch::dir("export.zip");
-        let zip_to = |dest: &Path, overwrite| zip(p, &dest.to_string_lossy(), overwrite);
+        let zip_to = |dest: &Path, on| zip(p, &dest.to_string_lossy(), on).map_err(String::from);
         let zip = |overwrite| zip_to(&out, overwrite);
         let e = zip(false).unwrap();
         assert_eq!(
@@ -398,7 +412,8 @@ mod tests {
         let (p, _) = &project("export-pdf");
         let out = test_scratch::dir("export.pdf");
         let main = Utf8UnixPath::new("main.tex");
-        let pdf_to = |dest: &Path, overwrite| pdf(p, main, &dest.to_string_lossy(), overwrite);
+        let pdf_to =
+            |dest: &Path, on| pdf(p, main, &dest.to_string_lossy(), on).map_err(String::from);
         let pdf = |overwrite| pdf_to(&out, overwrite);
         assert!(pdf(false).unwrap_err().contains("no compiled pdf"));
         let o = outputs::outputs_of(p, main).unwrap();
