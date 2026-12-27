@@ -95,6 +95,7 @@
 - **The app runs on without its window while an agent is connected.** Closing the window saves the open files, and agents and their compiles go on. Starting Maleficium again opens the window in the same session. The app ends 10 seconds after the last agent leaves. **File > Quit** is new and ends it at once, and `maleficium --background` starts it without a window.
 - **A bar offers a restart once Maleficium was updated.** Nothing compiles after an update while it is open, and only the failed compile said why. The bar comes up under the menus the next time something compiles, and stays until you restart. Restart saves every open file first, as quitting does, and opens the app on the same data folder, cache and engine. An app without a window ends by itself after an update, once its compiles are done, and an agent's next message starts the new version.
 - **The log takes about 10 MB at most.** Once `log.jsonl` passes 5 MB it becomes `log.1.jsonl`, in place of the one before, and a new file is started.
+- **Messages and tooltips name a file by its path in the project.** The status bar says `saved chapters/intro.tex`, where it gave the full path on disk. The project's own folder keeps its full path.
 - **Project ids are longer.** History, trash and main-file choices kept under the old ids are no longer reachable, though the old folders stay in the app's data folder.
 
 ### Fixes
@@ -166,6 +167,7 @@
 - **A paper that drops its widgets and the package has none.** The widget list and the exports refused such a paper, asking for a recompile that did not help. A compile that fails keeps the widgets of the last good one.
 - **An exported page shows figures from the whole project.** A path with `..`, such as `\includegraphics{../figures/plot}` in a paper with a folder of its own, showed a placeholder; now only a path that leaves the project does.
 - **A compile still running at a project switch leaves the new project alone.** Its PDF, message and warnings showed in the project opened meanwhile, which was not compiled. The new project now compiles once that run ends, and until then shows no PDF or article of another project. **Compile this file** in its file tree waits for that run too, where it did nothing.
+- **A project inside another one saves its files as its own.** With a folder opened first and then a folder in it, the inner project's saves were kept in the outer one's history, and its own File History missed them.
 - **The project you open last is the one that opens.** When two were opened in quick succession, the slower one could replace the other, or show its files in the other's tree. A figure that was showing also stayed on show in the next project, and a compile asked for just before the switch opened the old project again.
 - **A click in the PDF saves the file you leave.** When it led to another file, the one you were editing kept its unsaved text until you came back to it.
 - **Export Project as Zip includes unsaved text.** It left out what was not saved yet. Every open file is now saved first, and when one cannot be saved the export stops and names it.
