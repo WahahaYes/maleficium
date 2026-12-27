@@ -12,7 +12,8 @@
 # src-tauri/resources/dumps/, which the app bundles as resources; they are
 # stamped with scripts/dumps-key.sh so an unchanged pin is not regenerated.
 # Then a smoke test: compile a two-page document and query it both ways
-# (view -> Page:, edit -> Input:/Line:) through the built engine.
+# (view -> Page:, edit -> Input:/Line:) through the built engine, and compile it
+# again from an empty and from a cut-off LaTeX format file.
 # Idempotent: the cargo build is incremental, and skipped, with the static
 # libraries below, when the installed binary is stamped with the current
 # scripts/engine-key.sh, which hashes the tracked files that pin the engine
@@ -219,6 +220,15 @@ view=$(cd "$doc" && "$engine" synctex view -i "5:1:$native_doc/smoke.tex" -o "sm
 echo "$view" | grep -q '^Page:2$' || die "synctex view smoke failed: $view"
 edit=$(cd "$doc" && "$engine" synctex edit -o "1:100:100:smoke.pdf" | tr -d '\r')
 { echo "$edit" | grep -q '^Input:' && echo "$edit" | grep -q '^Line:'; } || die "synctex edit smoke failed: $edit"
+# A LaTeX format file that a power loss left empty or cut off is made again.
+for kib in 0 100; do
+    fmt=$(ls "$doc"/cache/formats/*.fmt) || die "the smoke compile kept no format"
+    dd if="$fmt" of="$doc/cut.fmt" bs=1024 count="$kib" 2>/dev/null
+    mv -f "$doc/cut.fmt" "$fmt"
+    rm "$doc/smoke.pdf"
+    logged smoke-format smoke_compile || die "compile with a cut-off format failed (log $ELOGS/smoke-format.log)"
+    [ -f "$doc/smoke.pdf" ] || die "compile with a cut-off format made no PDF"
+done
 # Convert with no TeX installed: the engine answers latexml's kpsewhich calls
 # from the binding directory and the TeX files.
 printf '\\documentclass{article}\n\\begin{document}\n\\section{Smoke}\nHello $x^2$.\n\\end{document}\n' >"$doc/convert.tex"
