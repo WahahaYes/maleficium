@@ -23,7 +23,7 @@ pub mod search;
 mod symbols;
 mod text;
 
-pub use checks::{CheckEnv, CheckKind, Finding, precompile_checks};
+pub use checks::{CheckEnv, CheckKind, Finding, SHELL_ESCAPE_PACKAGES, precompile_checks};
 pub use diagnostics::{
     Diagnostic, Severity, TexWarning, TexWarningKind, diagnostics, tex_warnings,
 };
