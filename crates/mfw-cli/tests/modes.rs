@@ -133,9 +133,10 @@ fn export_ends_with_the_code_of_its_outcome() {
             0,
             "export succeeded: ",
         ),
-        // The folder the row above wrote is replaced only when told to.
+        // The folder the row above wrote is replaced only when told to, and
+        // nothing compiles before the refusal.
         (
-            "plain --main main.tex --out out",
+            "broken --main main.tex --out out",
             1,
             "already exists: pass --overwrite to replace it",
         ),
@@ -159,14 +160,14 @@ fn export_ends_with_the_code_of_its_outcome() {
             3,
             "placeholder-poster: widget demo",
         ),
-        ("broken --main main.tex --out out", 1, "! no such macro\n"),
+        ("broken --main main.tex --out new", 1, "! no such macro\n"),
         (
-            "stuck --main main.tex --out out",
+            "stuck --main main.tex --out new",
             1,
             "engine cache unreachable",
         ),
         (
-            "plain --main gone.tex --out out",
+            "plain --main gone.tex --out new",
             1,
             "Error: compile start failed: ",
         ),

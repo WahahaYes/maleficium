@@ -1,11 +1,13 @@
 //! `export`: a headless one-shot compile, then a paper bundle. Never opens a window.
 
 use std::ffi::OsString;
+use std::fmt::Display;
 use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{anyhow, bail};
 use mfw_papers::bundle::BundleProfile;
+use mfw_project::export::check_overwrite;
 use mfw_project::tex::{TexFiles, TexStep};
 use mfw_service::api::{
     CompileStartParams, ExportAnswer, ExportBundleParams, JobPollParams, ProjectOpenParams,
@@ -69,7 +71,7 @@ pub(crate) fn export_cli<'a>(
         );
     }
     let path = std::path::absolute(project_dir)?;
-    let dest = std::path::absolute(out)?.to_string_lossy().into_owned();
+    let dest = std::path::absolute(out)?;
 
     let client = &Service::new(config).attach(ClientKind::Cli, "export");
     let open = Request::ProjectOpen(ProjectOpenParams {
@@ -90,10 +92,14 @@ pub(crate) fn export_cli<'a>(
             Ok(rel) => rel,
             Err(e) => return usage_error(&e.to_string()),
         },
-        dest,
+        dest: dest.to_string_lossy().into_owned(),
         profile,
         overwrite,
     };
+    // The export checks this too, but only after the compile.
+    if check_overwrite(&dest, overwrite).is_err() {
+        bail!(taken(dest.display()));
+    }
 
     eprintln!("compiling {}", bundle.main_rel.as_str());
     let compile = Request::CompileStart(CompileStartParams {
@@ -141,14 +147,16 @@ pub(crate) fn export_cli<'a>(
     Ok(ExitCode::SUCCESS)
 }
 
+fn taken(dest: impl Display) -> String {
+    format!("{dest} already exists: pass --overwrite to replace it")
+}
+
 /// Starts the job `start` asks for and waits for it to finish: every line it
 /// printed, and its outcome.
 fn run_job(client: &Attached, start: Request) -> Result<(Vec<String>, JobOutcome), String> {
     let response = client.call(start)?;
-    if let Some(taken) = response.taken() {
-        return Err(format!(
-            "{taken} already exists: pass --overwrite to replace it"
-        ));
+    if let Some(dest) = response.taken() {
+        return Err(taken(dest));
     }
     let (Response::CompileStart(started) | Response::ExportBundle(ExportAnswer::Done(started))) =
         response
