@@ -1453,10 +1453,8 @@ mod tests {
                     assert_eq!(files(), before, "{case}");
                 }
             }
-            // A text that the disk holds is saved, and a folder that is there
-            // already is not changed.
+            // A text that the disk holds is saved.
             run("fileSave", save("same.tex", old("same.tex"))).unwrap();
-            run("fileMkdir", json!({"rel": at("ch")})).unwrap();
         }
     }
 

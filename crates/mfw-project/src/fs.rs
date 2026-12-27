@@ -708,16 +708,6 @@ pub fn rename_path(
     Ok(())
 }
 
-/// Create a project directory in a folder that exists; one already there is fine.
-pub fn make_dir(p: &Project, own: &OwnWrites, rel: &Utf8UnixPath) -> Result<(), String> {
-    let abs = resolve_write(p, rel.as_str())?;
-    // A new folder changes no file.
-    let mut own = own.changing(p, &[])?;
-    std::fs::create_dir_all(&abs).map_err(|e| format!("mkdir failed: {}", e))?;
-    own.mark_settled(&abs);
-    Ok(())
-}
-
 /// Stat of a project file. One that is missing, unreadable or outside the
 /// project reads as absent (`None`), as the frontend seam's contract has it.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1040,10 +1030,10 @@ mod tests {
     }
 
     #[test]
-    fn save_rename_mkdir_stat_round_trip() {
+    fn save_rename_stat_round_trip() {
         let own = &OwnWrites::default();
         let (p, dir) = &project("fs-mutate", &[]);
-        make_dir(p, own, path("sub")).unwrap();
+        std::fs::create_dir(dir.join("sub")).unwrap();
         save(p, own, path("sub/a.tex"), b"hello", None).unwrap();
         assert_eq!(read_bytes(p, path("sub/a.tex")).unwrap(), b"hello");
         let st = stat_path(p, path("sub/a.tex")).unwrap().unwrap();
@@ -1061,7 +1051,7 @@ mod tests {
         // Folders come first, then by name whatever the letter case, and what a
         // compile leaves is not listed.
         for folder in ["sub/z", "sub/out"] {
-            make_dir(p, own, path(folder)).unwrap();
+            std::fs::create_dir(dir.join(folder)).unwrap();
         }
         for file in ["sub/a.tex", "sub/c.aux"] {
             save(p, own, path(file), b"", None).unwrap();
@@ -1103,7 +1093,6 @@ mod tests {
                 rename_path(p, own, path("ok.tex"), path(bad)).is_err(),
                 "{bad}"
             );
-            assert!(make_dir(p, own, path(bad)).is_err(), "{bad}");
             assert!(stat_path(p, path(bad)).unwrap().is_none(), "{bad}");
             assert!(save(p, own, path(bad), b"x", None).is_err(), "{bad}");
         }
@@ -1250,10 +1239,8 @@ mod tests {
         assert!(trash_file(p, own, secret, Some(secret)).is_err());
         assert!(save(p, own, path("linkdir/a.tex"), b"x", None).is_err());
         assert!(save(p, own, path("linkdir/secret.tex"), b"x", None).is_err());
-        assert!(make_dir(p, own, path("linkdir/sub")).is_err());
         // A link to nothing is refused before its target is made.
         assert!(save(p, own, path("dangling.tex"), b"x", None).is_err());
-        assert!(make_dir(p, own, path("dangling.tex")).is_err());
         assert!(!outside.join("new.tex").exists());
         // A delete is not restored through a folder that became a link out.
         for rel in ["sub/secret.tex", "sub/deep/b.tex"] {

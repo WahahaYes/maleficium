@@ -540,6 +540,7 @@ pub fn list(p: &Project, rel: &Utf8UnixPath) -> Vec<Revision> {
     Store::of(p).list(rel.as_str())
 }
 
+/// Exact bytes of one revision of the file `rel`.
 pub fn get(p: &Project, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String> {
     let bytes = Store::of(p).get(rel.as_str(), rev);
     bytes.ok_or_else(|| UNAVAILABLE.to_string())
@@ -567,7 +568,7 @@ pub fn restore(
     rev: &str,
 ) -> Result<Vec<u8>, String> {
     let store = Store::of(p);
-    let bytes = store.get(rel.as_str(), rev).ok_or(UNAVAILABLE)?;
+    let bytes = get(p, rel, rev)?;
     let current = replaceable(p, rel)?;
     if let Some(current) = &current {
         store.keep(rel.as_str(), current).map_err(not_kept)?;

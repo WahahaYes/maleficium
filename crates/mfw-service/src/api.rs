@@ -103,7 +103,6 @@ params! {
         base: Option<String>,
     },
     FileRenameParams { root_id: RootId, old_rel: Rel, new_rel: Rel },
-    FileMkdirParams { root_id: RootId, rel: Rel },
     FileTrashParams {
         root_id: RootId,
         rel: Rel,
@@ -223,7 +222,6 @@ params! {
         keep_open: Vec<Rel>,
     },
     HistoryListParams { root_id: RootId, rel: Rel },
-    HistoryGetParams { root_id: RootId, rel: Rel, rev: String },
     HistoryRestoreParams { root_id: RootId, rel: Rel, rev: String },
     TemplateListParams {},
     TemplateCreateParams {
@@ -483,7 +481,6 @@ operations! {
         FileStat via file_stat(FileStatParams) -> Option<FileStat>,
         FileSave via file_save(FileSaveParams, client) -> RecordOutcome,
         FileRename via file_rename(FileRenameParams, client) -> (),
-        FileMkdir via file_mkdir(FileMkdirParams, client) -> (),
         FileTrash via file_trash(FileTrashParams, client) -> Trashed,
         FileUndoTrash via file_undo_trash(FileUndoTrashParams, client) -> String,
         CompileStart via compile_start(CompileStartParams, actor) -> JobStarted,
@@ -524,7 +521,6 @@ operations! {
     blob {
         FileReadBytes via file_read_bytes(FileReadBytesParams),
         OutputPdfBytes via output_pdf_bytes(OutputPdfBytesParams),
-        HistoryGet via history_get(HistoryGetParams),
         HistoryRestore via history_restore(HistoryRestoreParams, client),
     }
 }
@@ -811,10 +807,6 @@ fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, Str
     })
 }
 
-fn history_get(cx: &Service, p: HistoryGetParams) -> Result<Vec<u8>, String> {
-    history::get(&cx.project(p.root_id)?, &p.rel, &p.rev)
-}
-
 fn history_restore(cx: &Service, p: HistoryRestoreParams, client: u64) -> Result<Vec<u8>, String> {
     history::restore(
         &cx.project(p.root_id)?,
@@ -864,10 +856,6 @@ fn file_rename(cx: &Service, p: FileRenameParams, client: u64) -> Result<(), Str
         cx.problem(Some(p.root_id), what);
     }
     Ok(())
-}
-
-fn file_mkdir(cx: &Service, p: FileMkdirParams, client: u64) -> Result<(), String> {
-    fs::make_dir(&cx.project(p.root_id)?, &cx.owns().by(client), &p.rel)
 }
 
 fn file_stat(cx: &Service, p: FileStatParams) -> Result<Option<FileStat>, String> {
@@ -1035,8 +1023,8 @@ mod tests {
         have.sort();
         let want = "ArticleBuild BufferSync Citations CompileStart DefinitionAt DocumentStructure \
             ExportBundle ExportPdf ExportPreview ExportZip \
-            FileGraph FileList FileMkdir FileRead FileReadBytes FileRename FileSave \
-            FileStat FileTrash FileUndoTrash FuzzyRank HistoryGet HistoryList \
+            FileGraph FileList FileRead FileReadBytes FileRename FileSave \
+            FileStat FileTrash FileUndoTrash FuzzyRank HistoryList \
             HistoryRestore JobCancel \
             JobPoll LabelsRefs LogTail Macros MainSet Outline OutputInfo \
             OutputPdfBytes OutputsClean PackageAddInteractive ProjectClose ProjectOpen ReplaceApply \

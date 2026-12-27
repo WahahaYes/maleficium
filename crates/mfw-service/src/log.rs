@@ -238,7 +238,6 @@ pub enum FileOp {
     ReplaceUndone {
         batch: String,
     },
-    Mkdir,
     /// By something outside the session. No files: some changes were missed.
     ChangedOnDisk,
     /// Changed from outside while a client held unsaved text of them.
@@ -408,7 +407,6 @@ impl LogKind {
                     FileOp::ReplaceUndone { .. } => {
                         (format!("Undid a replace in {}", of()), "Undo of a replace")
                     }
-                    FileOp::Mkdir => (format!("Made the folder {files}"), "Creation of the folder"),
                     FileOp::ChangedOnDisk if rels.is_empty() => {
                         let missed = "Changes on disk were missed";
                         (format!("{missed}: any file may have changed"), missed)
@@ -723,7 +721,6 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
             let to = p.new_rel.clone().into();
             file(FileOp::Renamed { to }, &p.old_rel)
         }
-        Request::FileMkdir(p) => file(FileOp::Mkdir, &p.rel),
         Request::FileTrash(p) if p.confirm.as_deref() == Some(&*p.rel) => {
             file(FileOp::Trashed, &p.rel)
         }
@@ -1073,6 +1070,7 @@ mod tests {
         let out = folder("log-ops-out");
         std::fs::write(dir.join("a.tex"), "SECRET one SECRET").unwrap();
         std::fs::write(dir.join("b.tex"), "b").unwrap();
+        std::fs::create_dir(dir.join("sec")).unwrap();
         let window = &cx.attach(ClientKind::Window, "window");
         let agent = &cx.attach(ClientKind::Agent, "claude-code");
         let Response::ProjectOpen(opened) = call(window, "projectOpen", json!({"path": dir}))
@@ -1081,7 +1079,7 @@ mod tests {
         };
         let seen = &Cell::new(0);
         let version = env!("CARGO_PKG_VERSION");
-        let told = || news_but(cx, seen, &["a.tex", "b.tex"]);
+        let told = || news_but(cx, seen, &["a.tex", "b.tex", "sec"]);
         assert_eq!(
             told(),
             [
@@ -1111,7 +1109,6 @@ mod tests {
             (window, "fileSave", json!({"rel": "new.tex", "text": big, "base": ""}), "warn user saved: Saved new.tex, but not in its history: it is over 2 MB"),
             (window, "fileRename", json!({"oldRel": "a.tex", "newRel": "b.tex"}), "error user renamed: Rename of a.tex failed: b.tex already exists: move or rename it first"),
             (window, "fileRename", json!({"oldRel": "b.tex", "newRel": "c.tex"}), "info user renamed: Renamed b.tex to c.tex"),
-            (window, "fileMkdir", json!({"rel": "sec"}), "info user mkdir: Made the folder sec"),
             (window, "mainSet", json!({"rel": "a.tex"}), "info user mainSet: The main file is a.tex"),
             (agent, "packageAddInteractive", json!({"mainRel": "sec/m.tex"}), "info agent created: Created sec/maleficium-interactive.sty"),
             (agent, "packageAddInteractive", json!({"mainRel": "sec/m.tex"}), "error agent created: Creation of sec/maleficium-interactive.sty failed: sec/maleficium-interactive.sty already exists; it is left as it is"),

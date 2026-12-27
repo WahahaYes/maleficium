@@ -16,10 +16,6 @@ const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
         "agents rename with their own tools",
     ),
     (
-        RequestKind::FileMkdir,
-        "agents make folders with their own tools",
-    ),
-    (
         RequestKind::OutputPdfBytes,
         "`paper` `output` gives the pdf's path",
     ),
@@ -30,7 +26,6 @@ const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
     (RequestKind::Macros, "for the editor's completion"),
     (RequestKind::FuzzyRank, "for the window's own lists"),
     (RequestKind::HistoryList, "the user's safety net"),
-    (RequestKind::HistoryGet, "the user's safety net"),
     (RequestKind::HistoryRestore, "the user's safety net"),
     (RequestKind::ArticleBuild, "for the window's Article tab"),
     (
