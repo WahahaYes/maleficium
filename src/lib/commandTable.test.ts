@@ -32,7 +32,7 @@ const ctx: MenuContext = {
   outlineVisible: true,
   outlineLines: [{ line: 7, title: 'Intro' }],
   outlinePicks: [],
-  canUndoDelete: false,
+  undoDelete: null,
   canUndoReplace: false,
   historyAvailable: true,
   reloadPending: true,

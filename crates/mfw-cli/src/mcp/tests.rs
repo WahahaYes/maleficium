@@ -24,6 +24,10 @@ const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
         RequestKind::OutputsClean,
         "the user's command in the window",
     ),
+    (
+        RequestKind::TrashList,
+        "agents keep the token of their own delete",
+    ),
     (RequestKind::Macros, "for the editor's completion"),
     (RequestKind::FuzzyRank, "for the window's own lists"),
     (RequestKind::HistoryList, "the user's safety net"),

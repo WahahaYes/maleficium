@@ -22,7 +22,6 @@ import { message } from '@tauri-apps/plugin-dialog';
 import { saveAll, useBufferManager } from './useBufferManager';
 import { useFileOps } from './useFileOps';
 import { useProjectReplace } from './useProjectReplace';
-import { FileHistory } from '../lib/file-history';
 import { bindProjectRoot, setProviders, type DialogProvider } from '../lib/fs-provider';
 import { desktopFs } from '../lib/fs-provider.tauri';
 import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
@@ -311,9 +310,9 @@ it('quitting waits for a running replace, rename and delete', async () => {
   // It holds no React state, so its handlers are driven directly.
   const ops = useFileOps({
     mainDoc: null,
-    trash: new FileHistory(),
     reloadTree: async () => {},
     handleSelect: async () => {},
+    checkExternal: async () => {},
   });
   /** Has an autosave of `path` come while `change` runs. */
   const autosaved = (path: string, change: Promise<void>) => Promise.all([change, saveOpen(path)]);
