@@ -5,10 +5,8 @@
 // project dir is never touched. Entries are validated on read (absolute,
 // trimmed, deduped, capped); stale roots are pruned at restore time.
 
-import { PROJECT_POINTER_KEYS, store } from './app-store';
+import { readPref, writePref } from './prefs';
 import { isAbsolutePath } from './paths';
-
-const KEY = PROJECT_POINTER_KEYS.recentProjects;
 
 /** Cap: recents are a short jump-list, not a log. */
 export const MAX_RECENT_PROJECTS = 10;
@@ -30,7 +28,7 @@ function clean(list: unknown): string[] {
 /** Most-recent-first project roots (possibly stale). */
 export function getRecentProjects(): string[] {
   try {
-    const raw = store().get(KEY);
+    const raw = readPref('recentProjects');
     if (!raw) return [];
     return clean(JSON.parse(raw));
   } catch {
@@ -43,14 +41,14 @@ export function getRecentProjects(): string[] {
 export function touchRecentProject(root: string): string[] {
   const p = root.trim();
   const next = clean([p, ...getRecentProjects()]);
-  store().set(KEY, JSON.stringify(next));
+  writePref('recentProjects', JSON.stringify(next));
   return next;
 }
 
 /** Drop roots that no longer resolve. */
 export function pruneRecentProjects(keep: (root: string) => boolean): string[] {
   const next = getRecentProjects().filter(keep);
-  store().set(KEY, JSON.stringify(next));
+  writePref('recentProjects', JSON.stringify(next));
   return next;
 }
 

@@ -3,11 +3,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { DEFAULT_PREFS, loadAppearance, saveAppearance } from './appearance';
 import type { AppearancePrefs } from './appearance';
-import { setAppStore } from './app-store';
-import { localAppStore } from './app-store.web';
 import { createAppTheme, PAGE_FILTERS, pageFilter } from './theme';
-
-setAppStore(localAppStore);
 
 const mem: Record<string, string> = {};
 vi.stubGlobal('localStorage', {

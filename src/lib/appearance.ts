@@ -4,7 +4,7 @@
 // factory consumes it.
 
 import { typeScale, type Density, type PageDim, type ThemeMode } from './theme';
-import { DEVICE_PREF_KEYS, store } from './app-store';
+import { readPref, writePref } from './prefs';
 
 export type ContrastStep = 'standard' | 'high';
 
@@ -39,7 +39,7 @@ export const DEFAULT_PREFS: AppearancePrefs = {
 export function loadAppearance(): AppearancePrefs {
   let parsed: Partial<AppearancePrefs> = {};
   try {
-    const raw = store().get(DEVICE_PREF_KEYS.appearance);
+    const raw = readPref('appearance');
     if (raw) parsed = JSON.parse(raw) as Partial<AppearancePrefs>;
   } catch {
     // Unparseable stored prefs: defaults win.
@@ -66,5 +66,5 @@ export function loadAppearance(): AppearancePrefs {
 
 /** Persist the whole prefs object under one versioned key. */
 export function saveAppearance(prefs: AppearancePrefs): void {
-  store().set(DEVICE_PREF_KEYS.appearance, JSON.stringify(prefs));
+  writePref('appearance', JSON.stringify(prefs));
 }

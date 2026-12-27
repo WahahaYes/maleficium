@@ -15,7 +15,7 @@
 import { Box, Typography, useTheme } from '@mui/material';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useLatest } from '../hooks/useLatest';
-import { DEVICE_PREF_KEYS, store } from '../lib/app-store';
+import { readPref, writePref } from '../lib/prefs';
 import {
   applyZoom,
   pageWidth,
@@ -52,15 +52,6 @@ export interface PreviewProps {
 
 /** Page size (PDF points) assumed before a page is probed: A4. */
 const UNPROBED: Size = { width: 595, height: 842 };
-
-function loadZoom(): ZoomMode {
-  try {
-    return parseZoom(store().get(DEVICE_PREF_KEYS.previewZoom));
-  } catch {
-    // No app store configured (tests, storage off): the default zoom.
-    return parseZoom(null);
-  }
-}
 
 export default function Preview({
   pdfUrl,
@@ -112,7 +103,7 @@ export default function Preview({
   const pageFilterCss = useTheme().preview.pageFilter;
 
   // Zoom: the mode is a device pref; the pane size drives the fit modes.
-  const [zoom, setZoom] = useState<ZoomMode>(loadZoom);
+  const [zoom, setZoom] = useState<ZoomMode>(() => parseZoom(readPref('previewZoom')));
   const [pane, setPane] = useState<Size>({ width: 836, height: 600 });
   const anchorRef = useRef<{ page: number; frac: number } | null>(null);
   // Measured before paint, so the first layout already uses the real pane.
@@ -142,11 +133,7 @@ export default function Preview({
       };
     }
     setZoom(next);
-    try {
-      store().set(DEVICE_PREF_KEYS.previewZoom, JSON.stringify(next));
-    } catch {
-      // No app store configured: the zoom lasts for this session only.
-    }
+    writePref('previewZoom', JSON.stringify(next));
     const size = pageSize(visibleRef.current);
     onZoom?.(next, percentOf(pageWidth(next, pane, size), size));
   };

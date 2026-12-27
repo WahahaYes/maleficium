@@ -8,11 +8,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cancelJob, outputsFresh } from '../lib/compile';
 import { statusLine } from '../lib/compileStatus';
-import { DEVICE_PREF_KEYS, loadSwitch, saveSwitch } from '../lib/app-store';
 import { errorText } from '../lib/errorText';
 import { findingsKey, shouldPop, type PrecheckFindings } from '../lib/precheckPanel';
 import type { PreviewSource } from '../lib/preview-bus';
 import { joinPath, relUnder } from '../lib/paths';
+import { loadSwitch, saveSwitch } from '../lib/prefs';
 import { saveOpen } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
 import { needsTexFiles } from '../lib/texFiles';
@@ -66,9 +66,7 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   const line = statusLine({ starting, job, jobAt, said, saidAt });
   const status = remark ? { ...line, message: `${line.message} (${remark})` } : line;
 
-  const [precheckPopup, setPrecheckPopupState] = useState(() =>
-    loadSwitch(DEVICE_PREF_KEYS.precheckPopup),
-  );
+  const [precheckPopup, setPrecheckPopupState] = useState(() => loadSwitch('precheckPopup'));
   /** Finding-set key last popped per target. */
   const popped = useRef(new Map<string, string>());
   /** The document whose findings the panel shows, while it is the one on view. */
@@ -154,9 +152,7 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
     await Promise.all(open.map((c) => cancelJob(c.job.id)));
   };
 
-  const [autoCompile, setAutoCompileState] = useState(() =>
-    loadSwitch(DEVICE_PREF_KEYS.autoCompile),
-  );
+  const [autoCompile, setAutoCompileState] = useState(() => loadSwitch('autoCompile'));
   const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
   const savesSettled = useLatest((path: string) => {
     // Without a main file every save would say so. A file closed since, as by a
@@ -174,12 +170,12 @@ export function useCompile({ mainDoc, syncOverlays, reportView }: UseCompileDeps
   useEffect(() => () => clearTimeout(settling.current), []);
   const setAutoCompile = (on: boolean) => {
     setAutoCompileState(on);
-    saveSwitch(DEVICE_PREF_KEYS.autoCompile, on);
+    saveSwitch('autoCompile', on);
   };
 
   const setPrecheckPopup = (on: boolean) => {
     setPrecheckPopupState(on);
-    saveSwitch(DEVICE_PREF_KEYS.precheckPopup, on);
+    saveSwitch('precheckPopup', on);
   };
 
   /**

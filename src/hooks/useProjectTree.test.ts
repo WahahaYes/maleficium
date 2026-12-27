@@ -29,7 +29,6 @@ import { useCompile } from './useCompile';
 import { useFileSelection } from './useFileSelection';
 import { useProjectTree } from './useProjectTree';
 import { useSynctex } from './useSynctex';
-import { setAppStore } from '../lib/app-store';
 import type { TreeEntry } from '../lib/files';
 import { setProviders, type DialogProvider } from '../lib/fs-provider';
 import { desktopFs } from '../lib/fs-provider.tauri';
@@ -54,10 +53,9 @@ beforeEach(() => {
   tree = [];
   deleted = [];
   const kept = new Map<string, string>();
-  setAppStore({
-    get: (key) => kept.get(key) ?? null,
-    set: (key, value) => void kept.set(key, value),
-    remove: (key) => void kept.delete(key),
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
   });
   setProviders({ fs: desktopFs, dialog: {} as DialogProvider });
   for (const path of workspace.get().buffers.keys()) workspace.drop(path);

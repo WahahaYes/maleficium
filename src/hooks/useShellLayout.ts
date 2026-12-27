@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { DEVICE_PREF_KEYS, store } from '../lib/app-store';
 import { presetOf } from '../lib/commands';
+import { readPref, writePref } from '../lib/prefs';
 
 export interface PaneLayout {
   editorRatio: number;
@@ -39,9 +39,9 @@ export function useShellLayout() {
   const [previewCollapsed, setPreviewCollapsed] = useState(false);
   const [logCollapsed, setLogCollapsed] = useState(false);
   const [outlineVisible, setOutlineVisible] = useState(true);
-  const [layout, setLayout] = useState(() => parseLayout(store().get(DEVICE_PREF_KEYS.layout)));
+  const [layout, setLayout] = useState(() => parseLayout(readPref('layout')));
   useEffect(() => {
-    store().set(DEVICE_PREF_KEYS.layout, JSON.stringify(layout));
+    writePref('layout', JSON.stringify(layout));
   }, [layout]);
 
   const setPreset = useCallback((preset: 'both' | 'editor' | 'preview') => {
