@@ -58,6 +58,18 @@ impl Main {
         let held = held.as_ref().ok_or("the window is closed")?;
         Ok(held.client.clone())
     }
+
+    /// Runs a call of the window's on a thread of its own, as it may take long
+    /// and the runtime's workers are few.
+    pub async fn run<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(Attached) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let client = self.client()?;
+        tauri::async_runtime::spawn_blocking(move || call(client))
+            .await
+            .map_err(|e| e.to_string())?
+    }
 }
 
 /// Opens the window the app is started with, unless another launch did. An

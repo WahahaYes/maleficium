@@ -19,8 +19,9 @@ The one smoke path for every OS. Only installing is per OS:
 Then the same checks everywhere:
   1. shared_session, on Linux for the .deb and the AppImage: an agent, the app's
      --mcp, starts the app, which ends after the agent; it compiles a page with
-     the bundled engine, the first one after installing the TeX files, and looks a line up in it, there and then in the open
-     window's session; the first launch opens the
+     the bundled engine, the first one after installing the TeX files, and jumps
+     from its text to the PDF and back, there and then in the open window's
+     session; the first launch opens the
      welcome project; the app outlives a killed agent, a second launch leaves
      it to the open app, which outlives its window until the agent leaves; a
      launch opens the window of an app that an agent started, whose compile
@@ -91,7 +92,7 @@ def tool(mcp, name, **args):
 
 
 def compile_page(mcp, paper):
-    """session grant -> paper start -> paper poll -> sync forward: the project's id."""
+    """session grant -> paper start -> paper poll -> sync forward -> sync inverse: the project's id."""
     root = tool(mcp, "session", action="grant", path=paper)["rootId"]
     job = tool(mcp, "paper", action="start", rootId=root, mainRel="main.tex")["job"]
     rec = {"outcome": None}
@@ -100,6 +101,9 @@ def compile_page(mcp, paper):
     expect(rec["outcome"]["status"] == "success", "compile: %s" % rec)
     hit = tool(mcp, "sync", action="forward", rootId=root, mainRel="main.tex", texRel="main.tex", line=3)
     expect(hit.get("page") == 1, "sync forward: %s" % hit)
+    # In points from the top left: on the page's one word.
+    back = tool(mcp, "sync", action="inverse", rootId=root, mainRel="main.tex", page=1, x=150, y=130)
+    expect(back == {"rel": "main.tex", "line": 3}, "sync inverse: %s" % back)
     return root
 
 

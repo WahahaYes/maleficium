@@ -2,10 +2,14 @@
 //! every paper compiles or fails naming its cause, the sidecar and the widget
 //! list read as the papers say, and the exportable papers export in both
 //! profiles into `target/papers-bundles/` with each converted widget
-//! placeholder joined to its record.
+//! placeholder joined to its record. Every built-in template compiles, and a
+//! paper's own packages and an undefined macro leave it an article.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
-use mfw_papers::bundle::{BundleDest, BundleExported, BundleProfile, BundleWarningKind, Export};
+use mfw_papers::bundle::{
+    BundleDest, BundleExported, BundleProfile, BundleWarningKind, Export, article_page,
+};
+use mfw_papers::package::create_project;
 use mfw_papers::widgets::{self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget};
 use mfw_project::dirs::env_path;
 use mfw_project::engine::EngineCfg;
@@ -229,7 +233,7 @@ fn fixture_papers() {
         tmp.join("papers"),
         tmp.parent().unwrap().join("papers-bundles"),
     );
-    let roots = [scratch.join("proj"), scratch.join("playground")];
+    let roots = ["proj", "playground", "own", "templates"].map(|d| scratch.join(d));
     for d in [&scratch, &bundles] {
         if d.exists() {
             std::fs::remove_dir_all(d).unwrap();
@@ -257,6 +261,8 @@ fn fixture_papers() {
     let mut c = Vec::new();
     interactive(&mut c, &cx, &roots[0], &bundles);
     playground(&mut c, &cx, &roots[1], &bundles.join("playground"));
+    own_packages(&mut c, &cx, &roots[2]);
+    every_template(&mut c, &cx, &roots[3]);
     assert!(c.is_empty(), "{} checks failed:\n{}", c.len(), c.join("\n"));
 }
 
@@ -633,4 +639,61 @@ fn playground(c: &mut Vec<String>, cx: &Service, root: &Path, dir: &Path) {
         .collect();
     check! {c, "playground: every figure resolves, one through the \\graphicspath of an \\input file", figures.is_empty(), figures}
     check! {c, "playground: no project writes", walk(root, None) == before, ""}
+}
+
+/// The Article tab's page of a paper with packages of its own, a plain and an
+/// expl3 one, and then of that paper with a macro nothing defines.
+fn own_packages(c: &mut Vec<String>, cx: &Service, root: &Path) {
+    const PLAIN: &str = r"\ProvidesPackage{plain}
+\newcommand\hello[1]{\textbf{Hello #1}}";
+    const EXPL: &str = r"\ProvidesPackage{expl}
+\RequirePackage{expl3}
+\ExplSyntaxOn
+\NewDocumentCommand\greet{m}{\textit{Greetings~#1}}
+\ExplSyntaxOff";
+    const MAIN: &str = r"\documentclass{article}
+\usepackage{plain,expl}
+\begin{document}
+\section{Before} \hello{world}. \greet{there}.
+\section{After} The end.
+\end{document}";
+    /// How the page marks what the converter cannot read.
+    const ERROR: &str = "class=\"ltx_ERROR";
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    write("plain.sty", PLAIN);
+    write("expl.sty", EXPL);
+    write("main.tex", MAIN);
+    let id = cx.open(&root.to_string_lossy()).unwrap().id();
+    let article = || {
+        let (project, cancel) = (cx.project(id).unwrap(), CancelToken::default());
+        let main = path("main.tex");
+        article_page(&project, cx.engine(), main, &cancel, &mut |_| {}).map(|page| page.html)
+    };
+    let has = |page: &Result<String, String>, texts: &[&str]| {
+        page.as_ref()
+            .is_ok_and(|html| texts.iter().all(|t| html.contains(t)))
+    };
+    let (r, text) = compile(cx, id, "main.tex");
+    check! {c, "own packages: the paper compiles", r.failure.is_none(), text}
+    let page = article();
+    check! {c, "own packages: the article has the text of both", has(&page, &["Hello world", "Greetings", "The end."]) && !has(&page, &[ERROR]), page}
+    write(
+        "main.tex",
+        &MAIN.replace("The end.", r"\undefinedmacro{here} The end."),
+    );
+    let page = article();
+    check! {c, "an undefined macro shows in an article that is whole", has(&page, &["Hello world", ERROR, "\\undefinedmacro", "The end."]), page}
+}
+
+/// Every built-in template and the welcome tour, as the app makes a project of
+/// each in `parent`, compiles.
+fn every_template(c: &mut Vec<String>, cx: &Service, parent: &Path) {
+    let listed = mfw_project::templates::list().templates;
+    for template in listed.iter().map(|t| t.id.as_str()).chain(["welcome"]) {
+        let made = create_project(cx.dirs(), template, Some(&parent.to_string_lossy()), None);
+        let made = made.unwrap();
+        let id = cx.open(&made.path).unwrap().id();
+        let (r, text) = compile(cx, id, made.main.as_str());
+        check! {c, format!("the template {template} compiles"), r.failure.is_none() && r.pdf_path.is_some(), text}
+    }
 }

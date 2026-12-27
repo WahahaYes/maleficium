@@ -5,11 +5,11 @@
 #   rust     fmt, clippy, the fake engine, cargo test (default members: no
 #            app, no engine), clippy for Windows
 #   native   cargo test -p mfw-project -p mfw-papers -p mfw-service
-#            -p mfw-cli and the path vitest files on Windows and macOS; no
-#            system libraries, no engine
+#            -p mfw-cli on Windows and macOS; no system libraries, no
+#            engine
 #   web      vitest
 #   engine   engine.yml: the engine and format dumps from the engine release,
-#            or built in this run; lint, app, papers and e2e fetch them
+#            or built in this run; lint, app and papers fetch them
 #            (scripts/fetch-engine.sh)
 #   papers   make test-papers: the fixture papers through the engine, their
 #            bundles read in three browsers, the real papers scored
@@ -52,7 +52,6 @@ jobs:
     outputs:
       src: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.src }}
       papers: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.papers }}
-      e2e: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.e2e }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       matrix_all: ${{ steps.matrix.outputs.all }}
       # Whether this run may save caches: every cache save in this workflow
@@ -81,7 +80,7 @@ jobs:
               - '.github/actions/**'
             # What can differ by platform in the packages: the app and engine
             # builds, packaging, the install smoke and the toolchain pins (the
-            # native job covers mfw-service and the TS path layer on every PR).
+            # native job covers mfw-service on every PR).
             platform:
               - 'crates/**'
               - 'src-tauri/**'
@@ -101,9 +100,8 @@ jobs:
               - 'package-lock.json'
               - '.github/workflows/**'
               - '.github/actions/**'
-            # What papers and e2e both read: embed-runtime, the CLI's crates,
-            # the pins, the engine fetch and their own jobs.
-            cli: &cli
+            # make test-papers: its papers and drivers.
+            papers:
               - 'embed-runtime/**'
               - 'crates/**'
               - 'Cargo.toml'
@@ -118,9 +116,6 @@ jobs:
               - 'e2e/fixtures/**'
               - '.github/workflows/build.yml'
               - '.github/actions/**'
-            # make test-papers: its papers and drivers.
-            papers:
-              - *cli
               - 'src-tauri/tauri.conf.json'
               - 'package-lock.json'
               - 'Makefile'
@@ -131,11 +126,6 @@ jobs:
               - 'e2e/reader-run.mjs'
               - 'e2e/article-run.mjs'
               - 'e2e/article-frame-run.mjs'
-            # scripts/ci-e2e.sh and its suite.
-            e2e:
-              - *cli
-              - 'scripts/ci-e2e.sh'
-              - 'e2e/cli-export-run.sh'
 
       # Pull requests get the Linux app leg, and macOS and Windows only when
       # the PR touches a platform-sensitive path, carries the full-ci label
@@ -170,8 +160,8 @@ jobs:
       contents: write
       actions: read
 
-  # Every hook as the first gate: e2e waits for it, app and papers do not.
-  # Formatters rewrite files, so a hook that changes anything fails here.
+  # Every hook. Formatters rewrite files, so a hook that changes anything
+  # fails here.
   lint:
     needs: [changes, engine]
     runs-on: ubuntu-24.04
@@ -287,9 +277,9 @@ jobs:
         run: cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
 
   # What can differ by OS without the app or the engine: mfw-project's process,
-  # file and endpoint code, the paths of mfw-papers and mfw-service, mfw-cli's
-  # hosting and hand-off, and the TS path layer. The steps are make test-native's (Windows runners have no make). Only the app's
-  # Rust toolchain and npm.
+  # file and endpoint code, the paths of mfw-papers and mfw-service, and
+  # mfw-cli's hosting and hand-off. The steps are make test-native's (Windows
+  # runners have no make). Only the app's Rust toolchain.
   native:
     needs: [changes]
     if: ${{ !inputs.skip_tests }}
@@ -310,15 +300,13 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           with-system-deps: 'false'
+          with-npm: 'false'
           save: ${{ needs.changes.outputs.save }}
           rust-save: ${{ needs.changes.outputs.save }}
       - name: Fake engine
         run: cargo build -p mfw-project --bin fake-engine
       - name: Rust tests
         run: cargo test --no-fail-fast -p mfw-project -p mfw-papers -p mfw-service -p mfw-cli --features mfw-project/endpoint
-      - name: Path tests (vitest)
-        if: ${{ !cancelled() }}
-        run: npm run test:paths
 
   web:
     needs: [changes]
@@ -349,8 +337,8 @@ jobs:
     # rebuild every dependency, so they cannot share a cache.
     env:
       MALEFICIUM_LTO: ${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'thin' }}
-      # No debug info in the Linux leg's clippy and e2e's debug build: it is
-      # most of each package cache.
+      # No debug info in the Linux leg's clippy: it is most of the package
+      # cache.
       CARGO_PROFILE_DEV_DEBUG: '0'
     defaults:
       run:
@@ -440,51 +428,11 @@ jobs:
       - name: Papers
         run: xvfb-run -a make test-papers
 
-  # The e2e suites (e2e/README.md), as scripts/ci-e2e.sh lists and runs them,
-  # locally too. Linux only, in a debug build of the CLI, with no display.
-  e2e:
-    needs: [changes, engine, lint]
-    if: (needs.changes.outputs.e2e == 'true' || needs.engine.outputs.source == 'built') && !inputs.skip_tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      # No debug info: the debug build is only run, and it is large.
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The service and the CLI link no system libraries. The engine is fetched after
-      # setup; ci-e2e.sh passes it to the suites as MFW_ENGINE.
-      - uses: ./.github/actions/setup
-        with:
-          with-system-deps: 'false'
-          with-npm: 'false'
-          # The Linux app job's entry, restore-only. It holds clippy
-          # metadata, not debug builds, so this job's cargo build starts
-          # mostly cold.
-          rust-shared-key: lto-thin-package
-          rust-save: 'false'
-      - uses: ./.github/actions/fetch-engine
-        with:
-          engine: ${{ toJSON(needs.engine.outputs) }}
-      - name: E2E suites
-        env:
-          CI_E2E_LOGS: ${{ runner.temp }}/e2e-logs
-          # Below the job's limit, so a hung suite still uploads its log.
-          CI_E2E_TIMEOUT: '900'
-        run: sh scripts/ci-e2e.sh
-      - name: Upload suite logs
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: e2e-logs
-          path: ${{ runner.temp }}/e2e-logs/*.log
-          if-no-files-found: ignore
-
   purge_caches:
     runs-on: ubuntu-24.04
     # After every job that restores or saves a cache, and only when they all
     # passed: a job that failed early may not have touched the caches it uses.
-    needs: [lint, rust, native, web, app, papers, e2e]
+    needs: [lint, rust, native, web, app, papers]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core')
     permissions:
       actions: write
@@ -536,13 +484,13 @@ jobs:
           if [ "$used" -gt 7516192768 ]; then echo "::warning::repo cache use is above 7 GiB (cap is 10 GiB)"; fi
 
   # The required check. changes, lint, rust, native, web and engine must
-  # pass. app, papers and e2e are needed when their filter matched or the
+  # pass. app and papers are needed when their filter matched or the
   # engine was built in this run: needed, they must pass; not needed,
   # they must be skipped. A release caller's skip_tests lets the test jobs
   # skip.
   ci:
     runs-on: ubuntu-24.04
-    needs: [changes, engine, lint, rust, native, web, app, papers, e2e, purge_caches]
+    needs: [changes, engine, lint, rust, native, web, app, papers, purge_caches]
     if: always()
     steps:
       - name: Gate
@@ -579,7 +527,6 @@ jobs:
           must web "${{ needs.web.result }}" test
           filtered app "${{ needs.app.result }}" "${{ needs.changes.outputs.src }}"
           filtered papers "${{ needs.papers.result }}" "${{ needs.changes.outputs.papers }}" test
-          filtered e2e "${{ needs.e2e.result }}" "${{ needs.changes.outputs.e2e }}" test
           PURGE="${{ needs.purge_caches.result }}"
           if [ "$PURGE" != skipped ] && [ "$PURGE" != success ]; then
             echo "purge_caches: $PURGE"

@@ -6,11 +6,9 @@ These scripts check the built app and its automation sidecar from the outside. T
 
 Each harness is a script or folder in this directory. Shared helpers sit beside them.
 
-Each script's header comment or docstring says what it proves, what it needs, and how to run it. Read it before running the script. Shell harnesses take no arguments. They print `ok:` or `FAIL:` per check and exit non-zero when a check misses.
+Each script's header comment or docstring says what it proves, what it needs, and how to run it. Read it before running the script.
 
-Most harnesses drive `maleficium-cli --mcp` over stdio and build it first. Those that compile through the engine need `make fetch-engine` to have run.
-
-`make test-papers` compiles, checks and exports the papers of `fixtures/interactive/` through the engine (`crates/mfw-service/tests/papers.rs`, bundles in `target/papers-bundles/`), runs `reader-run.mjs` over them, and `article-run.mjs` and `article-frame-run.mjs` over the playground paper's pages (`fixtures/playground/` with the folders of `examples/widgets/`), then `papers-run.py --brief`.
+`make test-papers` compiles, checks and exports the papers of `fixtures/interactive/` through the engine, and compiles every built-in template (`crates/mfw-service/tests/papers.rs`, bundles in `target/papers-bundles/`), runs `reader-run.mjs` over them, and `article-run.mjs` and `article-frame-run.mjs` over the playground paper's pages (`fixtures/playground/` with the folders of `examples/widgets/`), then `papers-run.py --brief`.
 
 ## Display
 
@@ -20,7 +18,7 @@ The browser suites run headless, but headless Firefox has no WebGL without a dis
 
 ## In CI
 
-The `e2e` job in `.github/workflows/build.yml` runs `scripts/ci-e2e.sh` on Linux. That script lists its suites, and its header says what they need and how to run one locally. It works the same way locally once `make fetch-engine` has run. Other jobs in `build.yml` run further harnesses; read it for which.
+In `.github/workflows/build.yml` the `papers` job runs `make test-papers`, and each `app` leg runs `package-smoke.py` on the packages it built.
 
 ## Conventions
 

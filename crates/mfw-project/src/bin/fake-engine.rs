@@ -18,6 +18,8 @@
 //! `{log}`, `{dir}` and `{cwd}` stand for the `--outdir`, `--out`, `--log` and
 //! `--dir` arguments and the working directory; relative `copy` files resolve
 //! against the script's folder. A run with no `exit` step exits 0.
+//!
+//! Like the engine, it ends with the process that started it.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,8 +27,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-/// How long a hang lasts: long past any test deadline, short enough that a
-/// process a failed test leaves behind still goes away.
+/// How long a hang lasts: long past any test deadline.
 const HANG: Duration = Duration::from_secs(600);
 
 fn main() {
@@ -35,6 +36,8 @@ fn main() {
         std::thread::sleep(HANG);
         return;
     }
+    #[cfg(unix)]
+    end_with_stdin();
     let sub = argv.get(1).cloned().unwrap_or_default();
     if let Err(e) = log(&argv) {
         fail(&format!("cannot write FAKE_ENGINE_LOG: {e}"));
@@ -55,6 +58,22 @@ fn main() {
             fail(&format!("step {step}: {e}"));
         }
     }
+}
+
+/// With `MFW_ENDS_WITH_STDIN` set, end this process and its holder when stdin
+/// closes. On Windows the job object they are in does this.
+#[cfg(unix)]
+fn end_with_stdin() {
+    if std::env::var_os("MFW_ENDS_WITH_STDIN").is_none() {
+        return;
+    }
+    std::thread::spawn(|| {
+        // necro-allow rust/swallowed-error: an stdin that cannot be read has no test behind it either
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        // SAFETY: a plain syscall. Who sets the variable starts this process as
+        // the leader of a group, which 0 names.
+        unsafe { libc::kill(0, libc::SIGKILL) }
+    });
 }
 
 fn fail(msg: &str) -> ! {
