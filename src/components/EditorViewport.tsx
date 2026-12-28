@@ -10,8 +10,11 @@ import Paper from '@mui/material/Paper';
 import { useTheme } from '@mui/material/styles';
 import { EditorView, basicSetup } from 'codemirror';
 import { hoverTooltip, keymap } from '@codemirror/view';
-import { Compartment, EditorState, EditorSelection, Prec } from '@codemirror/state';
-import { search } from '@codemirror/search';
+import { Compartment, EditorSelection, Prec, type Extension, type Text } from '@codemirror/state';
+import { getSearchQuery, search, setSearchQuery } from '@codemirror/search';
+import type { ProjectFile } from '../lib/projectFile';
+import type { BufferState } from '../lib/buffers';
+import { editorStates } from '../lib/editorStates';
 import { externalSync, hasUserEdit } from '../lib/editorSync';
 import { appOwnedEditorKeys } from '../lib/editorKeys';
 import { texMode } from '../lib/texMode';
@@ -19,8 +22,45 @@ import { DEFAULT_PREFS } from '../lib/appearance';
 import type { AppearancePrefs } from '../lib/appearance';
 import { editorTheme } from '../lib/editorTheme';
 import { mathPreview } from '../lib/mathPreview';
+import { nativeSelectAll } from '../lib/nativeSelectAll';
 import type { DefinitionBridge } from '../hooks/useNavigation';
+import type { EditorPlace } from '../lib/project-index';
 import FindBar from './FindBar';
+
+function placeAt(doc: Text, pos: number): EditorPlace {
+  const line = doc.lineAt(pos);
+  return { line: line.number, col: pos - line.from, text: doc.toString() };
+}
+
+/**
+ * The line jump and the search hit last shown. The editor unmounts for an image
+ * or a large file, and does not show them again when it comes back.
+ */
+const revealed: { line?: number; flashKey: number; select?: number } = { flashKey: 0 };
+
+/** Moves the keyboard to the editor, with its selection. */
+function focusEditor(view: EditorView) {
+  // WebKit drops the page's selection as focus goes to a menu's button, and says
+  // so only later. A view that has not heard takes its selection to be in place.
+  document.dispatchEvent(new Event('selectionchange'));
+  view.focus();
+}
+
+/**
+ * `focusEditor` for an effect. An open dialog stops watching the focus while the
+ * effects of a render run, so this waits for them: then the dialog takes it back,
+ * and what had the focus in it gets it again.
+ */
+function focusEditorAfterEffects(view: EditorView) {
+  queueMicrotask(() => {
+    if (!view.dom.isConnected) return;
+    const before = document.activeElement;
+    focusEditor(view);
+    // Not view.hasFocus, which is false in a window behind another.
+    const taken = document.activeElement !== view.contentDOM;
+    if (taken && before instanceof HTMLElement) before.focus();
+  });
+}
 
 export interface EditorViewportProps {
   value: string;
@@ -41,8 +81,8 @@ export interface EditorViewportHandle {
   goToLine: (line: number) => void;
   /** Open the in-file find panel. */
   openFind: () => void;
-  /** The caret's line text and UTF-16 column in it. */
-  caretAt: () => { text: string; col: number } | null;
+  /** The caret's place in the document. */
+  caretAt: () => EditorPlace | null;
   /** Current caret line (1-based) — drives double-click forward SyncTeX. */
   caretLine: () => number;
 }
@@ -57,15 +97,18 @@ function EditorViewport({
   viewportRef,
   onDoubleClick,
   filePath,
+  buffer,
   prefs,
   definition,
 }: EditorViewportProps & {
   /** Drives select-all/expand/shrink/goto on the live view. */
   viewportRef?: React.MutableRefObject<EditorViewportHandle | null>;
   /** Double-click file + line for forward SyncTeX. */
-  onDoubleClick?: (file: string, line: number) => void;
-  /** Absolute path of the file in the viewport (captured at click time). */
-  filePath?: string;
+  onDoubleClick?: (file: ProjectFile, line: number) => void;
+  /** The file in the viewport (captured at click time). */
+  filePath: ProjectFile;
+  /** That file's buffer; a rename moves it to the new path. */
+  buffer?: BufferState;
   /** Live appearance prefs driving editor font and size. */
   prefs?: AppearancePrefs;
   /** Definitions: hover text for a line + column, and Ctrl+click to go there. */
@@ -76,12 +119,13 @@ function EditorViewport({
   const prefsRef = useLatest(prefs ?? DEFAULT_PREFS);
   const definitionRef = useLatest(definition);
   // The file and handler at click time, not when the view was built.
-  const onEditorDoubleClick = useEffectEvent((line: number) =>
-    onDoubleClick?.(filePath ?? '', line),
-  );
+  const onEditorDoubleClick = useEffectEvent((line: number) => onDoubleClick?.(filePath, line));
   // Last value sent downstream. Keystrokes update it synchronously in the
   // updateListener so an echo-back never triggers a full-doc replace.
   const lastSentRef = useRef(value);
+  // The file the view holds, which lags the props until the sync effect runs.
+  const shownRef = useRef({ path: filePath, buffer });
+  const extensionsRef = useRef<Extension>([]);
   const onChangeRef = useLatest(onChange);
   const onSaveRef = useLatest(onSave);
   const muiTheme = useTheme();
@@ -110,84 +154,85 @@ function EditorViewport({
   useEffect(() => {
     if (!hostRef.current) return;
     const t0 = performance.now();
-    const state = EditorState.create({
-      doc: value,
-      extensions: [
-        basicSetup,
-        texMode,
-        // Wrap long lines instead of horizontal scroll.
-        EditorView.lineWrapping,
-        // In-file find uses the MUI bar below, never the stock panel.
-        search(),
-        Prec.highest(keymap.of(appOwnedEditorKeys(doOpenFind))),
-        // Hover a reference, macro or input: where it is defined.
-        hoverTooltip(async (view, pos) => {
-          const hover = definitionRef.current?.hover;
-          if (!hover) return null;
-          const line = view.state.doc.lineAt(pos);
-          const text = await hover(line.text, pos - line.from);
-          if (!text) return null;
-          return {
-            pos,
-            above: true,
-            create: () => {
-              const dom = document.createElement('div');
-              dom.className = 'cm-definition-hover';
-              dom.style.whiteSpace = 'pre-wrap';
-              dom.style.maxWidth = '60ch';
-              dom.style.padding = '2px 6px';
-              dom.textContent = text;
-              return { dom };
-            },
-          };
-        }),
-        // Caret in a formula: the formula rendered above it.
-        mathPreview({
-          macros: () => definitionRef.current?.macros() ?? Promise.resolve([]),
-          errorColor: () => muiThemeRef.current.palette.error.main,
-        }),
-        themeCompartment.of(editorTheme(prefsRef.current, muiTheme)),
-        EditorView.updateListener.of((u) => {
-          if (hasUserEdit(u.transactions)) {
-            lastSentRef.current = u.state.doc.toString();
-            onChangeRef.current(lastSentRef.current);
-          }
-        }),
-        EditorView.domEventHandlers({
-          keydown: (e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-              e.preventDefault();
-              onSaveRef.current();
-              return true;
-            }
-            return false;
+    extensionsRef.current = [
+      basicSetup,
+      texMode,
+      // Wrap long lines instead of horizontal scroll.
+      EditorView.lineWrapping,
+      // In-file find uses the MUI bar below, never the stock panel.
+      search(),
+      Prec.highest(keymap.of(appOwnedEditorKeys(doOpenFind))),
+      // Hover a reference, macro or input: where it is defined.
+      hoverTooltip(async (view, pos) => {
+        const hover = definitionRef.current?.hover;
+        if (!hover) return null;
+        const text = await hover(placeAt(view.state.doc, pos));
+        if (!text) return null;
+        return {
+          pos,
+          above: true,
+          create: () => {
+            const dom = document.createElement('div');
+            dom.className = 'cm-definition-hover';
+            dom.style.whiteSpace = 'pre-wrap';
+            dom.style.maxWidth = '60ch';
+            dom.style.padding = '2px 6px';
+            dom.textContent = text;
+            return { dom };
           },
-          // Double-click = forward SyncTeX from the caret line; single click
-          // stays caret-only. The file is captured at click time (state may
-          // lag the visible buffer after a fast file switch + double-click).
-          // Ctrl+click = go to definition of what was clicked.
-          mousedown: (e, view) => {
-            if (!(e.ctrlKey || e.metaKey) || !definitionRef.current) return false;
-            const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-            if (pos == null) return false;
-            const line = view.state.doc.lineAt(pos);
+        };
+      }),
+      // Caret in a formula: the formula rendered above it.
+      mathPreview({
+        macros: () => definitionRef.current?.macros() ?? Promise.resolve([]),
+        errorColor: () => muiThemeRef.current.palette.error.main,
+      }),
+      nativeSelectAll(),
+      themeCompartment.of(editorTheme(prefsRef.current, muiTheme)),
+      EditorView.updateListener.of((u) => {
+        if (hasUserEdit(u.transactions)) {
+          lastSentRef.current = u.state.doc.toString();
+          onChangeRef.current(lastSentRef.current);
+        }
+      }),
+      EditorView.domEventHandlers({
+        keydown: (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 's') {
             e.preventDefault();
-            definitionRef.current.go(line.text, pos - line.from);
+            onSaveRef.current();
             return true;
-          },
-          dblclick: (_e, view) => {
-            try {
-              const head = view.state.selection.main.head;
-              onEditorDoubleClick(view.state.doc.lineAt(head).number);
-            } catch {
-              /* no selection — ignore */
-            }
-            return false;
-          },
-        }),
-      ],
-    });
-    const view = new EditorView({ state, parent: hostRef.current });
+          }
+          return false;
+        },
+        // Double-click = forward SyncTeX from the caret line; single click
+        // stays caret-only. The file is captured at click time (state may
+        // lag the visible buffer after a fast file switch + double-click).
+        // Ctrl+click = go to definition of what was clicked.
+        mousedown: (e, view) => {
+          if (!(e.ctrlKey || e.metaKey) || !definitionRef.current) return false;
+          const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+          if (pos == null) return false;
+          e.preventDefault();
+          definitionRef.current.go(placeAt(view.state.doc, pos));
+          return true;
+        },
+        dblclick: (_e, view) => {
+          try {
+            const head = view.state.selection.main.head;
+            onEditorDoubleClick(view.state.doc.lineAt(head).number);
+          } catch {
+            /* no selection — ignore */
+          }
+          return false;
+        },
+      }),
+    ];
+    const state = editorStates.show(filePath, value, extensionsRef.current);
+    shownRef.current = { path: filePath, buffer };
+    lastSentRef.current = value;
+    // Where the caret was left.
+    const scrollTo = EditorView.scrollIntoView(state.selection.main.head, { y: 'center' });
+    const view = new EditorView({ state, scrollTo, parent: hostRef.current });
     viewRef.current = view;
     const dt = Math.round(performance.now() - t0);
     if (value.length > 1_000_000) {
@@ -197,6 +242,7 @@ function EditorViewport({
       );
     }
     return () => {
+      editorStates.keep(shownRef.current.path, lastSentRef.current, view.state);
       view.destroy();
       viewRef.current = null;
     };
@@ -211,11 +257,27 @@ function EditorViewport({
     });
   }, [muiTheme, prefs, prefsRef, themeCompartment]);
 
-  // External value sync (file switch / reload / jump): replace doc, keep viewport.
-  // Guarded by ref-equality with last-sent value so typing never resets cursor.
+  // File switch: each file has its own state, so undo stays in the file. The
+  // theme and the find query belong to the view and carry over. A rename moves
+  // the same buffer to a new path, and the view keeps its state.
+  // External value sync (reload / restore / replace): an undoable change,
+  // guarded by the last-sent value so typing never resets the cursor.
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const shown = shownRef.current;
+    shownRef.current = { path: filePath, buffer };
+    if (shown.path !== filePath && shown.buffer !== buffer) {
+      editorStates.keep(shown.path, lastSentRef.current, view.state);
+      lastSentRef.current = value;
+      view.setState(
+        editorStates.show(filePath, value, extensionsRef.current, [
+          themeCompartment.reconfigure(editorTheme(prefsRef.current, muiThemeRef.current)),
+          setSearchQuery.of(getSearchQuery(view.state)),
+        ]),
+      );
+      return;
+    }
     if (lastSentRef.current === value) return;
     lastSentRef.current = value;
     const cur = view.state.doc.toString();
@@ -225,40 +287,41 @@ function EditorViewport({
         annotations: externalSync.of(true),
       });
     }
-  }, [value]);
+  }, [value, filePath, buffer, prefsRef, muiThemeRef, themeCompartment]);
 
   // Range reveal (a search hit): applied once per key, after the value sync
   // above has loaded the file it belongs to.
-  const selectKeyRef = useRef<number | null>(null);
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || !select || selectKeyRef.current === select.key) return;
-    selectKeyRef.current = select.key;
+    if (!view || !select || revealed.select === select.key) return;
+    revealed.select = select.key;
     try {
       const ln = view.state.doc.line(Math.min(Math.max(1, select.line), view.state.doc.lines));
       const from = Math.min(ln.from + select.col, ln.to);
       const to = Math.min(from + select.len, view.state.doc.length);
       view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
-      view.focus();
+      focusEditorAfterEffects(view);
     } catch {
       /* the document changed under the hit — ignore */
     }
   }, [select, value]);
 
   // Line reveal + amber flash on flashKey.
-  const flashKeyRef = useRef(flashKey);
   useEffect(() => {
     const view = viewRef.current;
     if (!view || line == null || line < 1) return;
+    const flash = flashKey !== undefined && flashKey !== revealed.flashKey;
+    if (line === revealed.line && !flash) return;
+    revealed.line = line;
     try {
       const ln = view.state.doc.line(Math.min(line, view.state.doc.lines));
       view.dispatch({ selection: { anchor: ln.from }, scrollIntoView: true });
-      view.focus();
+      focusEditorAfterEffects(view);
     } catch {
       /* line out of range — ignore */
     }
-    if (flashKeyRef.current !== flashKey) {
-      flashKeyRef.current = flashKey;
+    if (flash) {
+      revealed.flashKey = flashKey;
       const dom = view.domAtPos(
         Math.min(line, view.state.doc.lines) >= 1
           ? (() => {
@@ -297,7 +360,7 @@ function EditorViewport({
         selection: EditorSelection.range(sel.anchor, dir > 0 ? target.to : target.from),
         scrollIntoView: true,
       });
-      view.focus();
+      focusEditor(view);
     };
     viewportRef.current = {
       selectAll: () => {
@@ -307,7 +370,7 @@ function EditorViewport({
           selection: { anchor: 0, head: view.state.doc.length },
           scrollIntoView: true,
         });
-        view.focus();
+        focusEditor(view);
       },
       expandSelection: () => stepOut(1),
       shrinkSelection: () => stepOut(-1),
@@ -321,7 +384,7 @@ function EditorViewport({
             selection: { anchor: ln.from },
             effects: EditorView.scrollIntoView(ln.from, { y: 'center' }),
           });
-          view.focus();
+          focusEditor(view);
         } catch {
           /* out of range — ignore */
         }
@@ -329,9 +392,7 @@ function EditorViewport({
       caretAt: () => {
         const view = viewRef.current;
         if (!view) return null;
-        const head = view.state.selection.main.head;
-        const line = view.state.doc.lineAt(head);
-        return { text: line.text, col: head - line.from };
+        return placeAt(view.state.doc, view.state.selection.main.head);
       },
       openFind: () => {
         doOpenFind();

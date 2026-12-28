@@ -62,22 +62,6 @@ describe('text layer viewport scale', () => {
     expect(render).toHaveBeenCalledTimes(1);
   });
 
-  it('stays CSS px per pt at 2x DPR while the canvas backing folds DPR', () => {
-    const folded = renderGeometry(CSS_WIDTH, A4, 2).scale;
-    expect(folded).toBeCloseTo((2 * CSS_WIDTH) / A4.width, 10);
-    const text = cssScaleFor(CSS_WIDTH, A4);
-    expect(text).toBeCloseTo(CSS_WIDTH / A4.width, 10);
-
-    const { el, props } = fakeLayer();
-    const { ctor, seen } = fakeCtor();
-    const viewport = { scale: text } as PdfViewport;
-    commitTextLayer(el as unknown as HTMLElement, ctor, {} as PdfTextContent, viewport);
-
-    expect(seen[0].viewport.scale).toBeCloseTo(text, 10);
-    expect(seen[0].viewport.scale).not.toBeCloseTo(folded, 2);
-    expect(props.get('--total-scale-factor')).toBe(String(text));
-  });
-
   it('never blocks paint when the text layer throws', () => {
     const { el } = fakeLayer();
     class BrokenTextLayer {

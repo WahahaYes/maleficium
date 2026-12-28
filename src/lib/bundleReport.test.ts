@@ -3,7 +3,7 @@ import { groupWarnings, kindLabel, makeReport } from './bundleReport';
 
 describe('bundleReport', () => {
   it('derives a label from any kind string', () => {
-    expect(kindLabel('size-cap')).toBe('Size cap');
+    expect(kindLabel('unfolded-files')).toBe('Unfolded files');
     expect(kindLabel('convert')).toBe('Convert');
     expect(kindLabel('figure_missing.x')).toBe('Figure missing x');
     expect(kindLabel('')).toBe('Other');

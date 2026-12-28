@@ -1,23 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
-  appTrashDir,
   baseName,
   dialogStart,
   dirName,
-  hasDir,
   isAbsolutePath,
   joinPath,
-  relUnder,
   safeName,
+  withExtension,
 } from './paths';
 import { previewKindFor, isPreviewable } from './files';
 
 describe('app-local paths', () => {
-  it('trash dirs shard by the grant root id under the app home', () => {
-    // The backend's id is used verbatim: the frontend never hashes paths.
-    expect(appTrashDir('/app/data', '53bf67b2')).toBe('/app/data/maleficium-trash/53bf67b2');
-    expect(appTrashDir('/app/data', '1a2b3c4d')).not.toBe(appTrashDir('/app/data', '53bf67b2'));
-  });
   it('dialogs start at home unless given an absolute path', () => {
     expect(dialogStart(undefined, '/home/u')).toBe('/home/u');
     expect(dialogStart('', '/home/u')).toBe('/home/u');
@@ -40,6 +33,18 @@ describe('native path forms', () => {
       expect(isAbsolutePath(p), p).toBe(false);
     }
   });
+  it('adds an extension a name lacks', () => {
+    for (const [picked, want] of [
+      ['/out/paper.pdf', '/out/paper.pdf'],
+      ['/out/paper.PDF', '/out/paper.PDF'],
+      ['/out.d/paper', '/out.d/paper.pdf'],
+      ['/out/a.b', '/out/a.b.pdf'],
+      ['C:\\out\\paper.', 'C:\\out\\paper.pdf'],
+      ['C:\\out\\paper.pdf. ', 'C:\\out\\paper.pdf'],
+    ]) {
+      expect(withExtension(picked, 'pdf')).toBe(want);
+    }
+  });
   it('splits base and dir by the path form', () => {
     expect(baseName('/home/u/p/main.tex')).toBe('main.tex');
     expect(dirName('/home/u/p/main.tex')).toBe('/home/u/p');
@@ -51,28 +56,11 @@ describe('native path forms', () => {
     expect(baseName('untitled.tex')).toBe('untitled.tex');
     expect(dirName('untitled.tex')).toBe('');
   });
-  it('tells a located file from a bare untitled name', () => {
-    expect(hasDir('/p/a.tex')).toBe(true);
-    expect(hasDir('C:\\p\\a.tex')).toBe(true);
-    expect(hasDir('untitled.tex')).toBe(false);
-  });
   it('joins in the base path form, converting rels on Windows', () => {
     expect(joinPath('/home/u/p', 'sub/a.tex')).toBe('/home/u/p/sub/a.tex');
     expect(joinPath('C:\\Users\\u\\p', 'sub/a.tex')).toBe('C:\\Users\\u\\p\\sub\\a.tex');
     expect(joinPath('C:\\', 'a.tex')).toBe('C:\\a.tex');
     expect(joinPath('\\\\srv\\share', 'p', 'a.tex')).toBe('\\\\srv\\share\\p\\a.tex');
-  });
-  it('rebases onto a root as a /-rel, or null outside it', () => {
-    expect(relUnder('/home/u/p', '/home/u/p/sub/a.tex')).toBe('sub/a.tex');
-    expect(relUnder('/home/u/p', '/home/u/paper/a.tex')).toBeNull();
-    expect(relUnder('/', '/etc/x')).toBe('etc/x');
-    const win = 'C:\\Users\\u\\p';
-    expect(relUnder(win, 'C:\\Users\\u\\p\\sub\\a.tex')).toBe('sub/a.tex');
-    expect(relUnder(win, 'C:/Users/u/p/sub/a.tex')).toBe('sub/a.tex');
-    expect(relUnder(win, 'c:\\users\\U\\P\\a.tex')).toBe('a.tex');
-    expect(relUnder(win, 'C:\\Users\\u\\paper\\a.tex')).toBeNull();
-    expect(relUnder(win, 'D:\\Users\\u\\p\\a.tex')).toBeNull();
-    expect(relUnder('', '/a')).toBeNull();
   });
   it('dialogs keep Windows absolutes and anchor rels at a Windows home', () => {
     expect(dialogStart('D:\\talks', 'C:\\Users\\u')).toBe('D:\\talks');

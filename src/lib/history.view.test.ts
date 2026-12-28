@@ -1,49 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import {
-  HISTORY_EMPTY,
-  HISTORY_UNAVAILABLE,
   buildRevisionRows,
   formatSize,
   formatWhen,
-  historyAvailability,
   retentionSummary,
   truncationNotice,
 } from './history.view';
-import type { RetentionInfo } from './history';
+import type { RetentionInfo } from './generated/api';
 
 const info = (over: Partial<RetentionInfo> = {}): RetentionInfo => ({
   maxRevisionsPerFile: 50,
   maxHistoryBytesPerProject: 256 * 1024 * 1024,
-  minRevisionsKeptPerFile: 5,
-  snapshotMaxFileBytes: 2 * 1024 * 1024,
   revisions: 3,
   bytes: 4096,
   ...over,
-});
-
-describe('revision availability', () => {
-  it('lists only for a project file with a reachable store', () => {
-    expect(
-      historyAvailability({ hasProject: true, relPath: 'chapters/a.tex', storeReady: true }),
-    ).toBe('ready');
-  });
-  it('degrades quietly with no project, no project file, or no store', () => {
-    expect(historyAvailability({ hasProject: false, relPath: 'a.tex', storeReady: true })).toBe(
-      'unavailable',
-    );
-    expect(historyAvailability({ hasProject: true, relPath: null, storeReady: true })).toBe(
-      'unavailable',
-    );
-    expect(historyAvailability({ hasProject: true, relPath: 'a.tex', storeReady: false })).toBe(
-      'unavailable',
-    );
-  });
-  it('speaks user words, never an error and never version-control jargon', () => {
-    for (const m of [HISTORY_UNAVAILABLE, HISTORY_EMPTY]) {
-      expect(m).not.toMatch(/git|HEAD|commit|branch|repo|error|failed/i);
-    }
-    expect(HISTORY_UNAVAILABLE).toBe('History unavailable');
-  });
 });
 
 describe('revision row formatting', () => {

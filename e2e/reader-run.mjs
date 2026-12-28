@@ -1,82 +1,40 @@
 // Reader check: a headless browser (Firefox unless --browser says otherwise) loads the index.html of an exported
 // single-file bundle (over http and from file://) and of a folder bundle (over
-// http; from file:// it must say it is unsupported). Asserts widgets mount
+// http). Asserts widgets mount
 // lazily (a figure below the fold stays its poster, with no frame and, in a
 // folder, no request for its document, until scrolled to), every widget frame
-// is mounted once inside the reflowed article, sandbox="allow-scripts" exactly,
+// is mounted once inside the reflowed article with exactly the widget sandbox,
 // every widget reaches ready (its poster is then replaced), the poster is
 // shown with scripts off, the article itself (title, headings, one contents
-// nav, footnotes collected into a list, the pdf offered as a download and not
-// embedded), the reader's meta CSP, no request beyond the
-// bundle's own files, and the spike's controls: an unsandboxed and an
-// allow-same-origin frame read their parent (red), a widget that navigates its
-// own frame off-site is stopped by the reader's CSP but not by a copy of the
-// page with the CSP removed (red).
+// nav, footnotes collected into a list, the pdf offered as a download link
+// under the title, as main.tex's \maleficiumpdflink{top} asks, and not
+// embedded; the folder's link is followed once), no
+// request beyond the bundle's own files, and the sandbox controls: an
+// unsandboxed and an allow-same-origin frame read their parent (red), a frame
+// with the widget sandbox does not. A widget reaches the network from both
+// exports, and a folder's widget page opened at its own address runs with no
+// origin.
 //
 //   node e2e/reader-run.mjs --single <file.html> --folder <dir> [--browser chromium|firefox|webkit]
 //
-// e2e/export-run.sh produces both bundles and calls this with them. Needs a
+// make test-papers exports the bundles (tests/papers.rs) and calls this with them. Needs a
 // browser for playwright-core (npx playwright-core install firefox chromium webkit).
 //
-// With --embed-single, --embed-folder, --embed-ports A,B,U, --cert and --key it
-// also runs the declared-origin cells over the two-widget embed variant:
-// three https listeners on 127.0.0.1 (one self-signed certificate, which the
-// browser context is told to accept) play fig-embed's widget.json origin (A),
-// fig-macro's macro-option origin (B) and an origin nobody declared (U).
-// Declared frames must load and render; U, and A framed by fig-macro, must
-// not; fig-macro navigating its own frame to A must not either (the
-// single-file reader's frame-src is the union, so a per-widget wrapper
-// policy holds it). Copies of the bundles with each policy removed show
-// which layer holds (red controls).
-//
-// With --video-single and --video-folder it plays fig-clip, a youtube@1
-// widget, in each profile, the provider answered by a stub: nothing is
-// requested before the click, and after it the page frames the player over
-// the widget; it moves, closes, and refuses a provider the runtime does not
-// declare.
-import { chromium, firefox, webkit } from 'playwright-core';
-import { readFileSync, existsSync, statSync } from 'node:fs';
+// With --folders it reads the folders paper's exports in dark mode, the folder
+// one from file:// too (see "folder widgets").
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { createServer as createHttpsServer } from 'node:https';
 import { extname, join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { arg, check, finish, launch, sleep, until } from './browser.mjs';
 
-const arg = (name) => {
-  const i = process.argv.indexOf(name);
-  return i < 0 ? null : process.argv[i + 1];
-};
 const singleFile = arg('--single');
-const customProof = arg('--custom-proof');
-const customProofBad = arg('--custom-proof-bad');
-const kitSingle = arg('--kit-single');
-const kitFolder = arg('--kit-folder');
-const kitRealSingle = arg('--kit-real-single');
-const kitRealFolder = arg('--kit-real-folder');
-const paramsSingle = arg('--params-single');
-const paramsFolder = arg('--params-folder');
-const selectionsSingle = arg('--selections-single');
-const selectionsFolder = arg('--selections-folder');
-const extendsProof = arg('--extends-proof');
-const videoSingle = arg('--video-single');
-const videoFolder = arg('--video-folder');
-const embedSingle = arg('--embed-single');
-const embedFolder = arg('--embed-folder');
-const embedPorts = arg('--embed-ports');
 const folderDir = arg('--folder');
-const engines = { chromium, firefox, webkit };
-const engineName = arg('--browser') ?? 'firefox';
-if (!singleFile || !folderDir || !engines[engineName]) {
-  console.error(
-    'usage: node e2e/reader-run.mjs --single <file.html> --folder <dir> [--browser chromium|firefox|webkit]',
-  );
-  process.exit(2);
-}
-
-let failed = 0;
-const check = (name, ok, detail = '') => {
-  console.log(`${ok ? 'ok' : 'FAIL'}: ${name}${ok ? '' : ` -- ${detail}`}`);
-  if (!ok) failed++;
-};
+const foldersDir = arg('--folders');
+const browser = await launch('e2e/reader-run.mjs --single <file.html> --folder <dir>', [
+  '--single',
+  '--folder',
+]);
 
 const MIME = {
   '.html': 'text/html',
@@ -87,66 +45,23 @@ const MIME = {
   '.css': 'text/css',
 };
 
-// One static host per bundle, plus a listener that must never be reached.
-// `nocsp` serves the same index.html with its reader CSP meta removed, and
-// `hosted` with a host's head script that sets the colour mode to dark and
-// a host's header before <main>; `inline` with paper.reader.contents set to
-// inline in its manifest (the nav already sits after the abstract, where the
-// exporter puts an inline list).
-const leaks = [];
-const leakServer = createServer((req, res) => {
-  leaks.push(req.url);
-  res.statusCode = 404;
-  res.end();
-});
-await new Promise((r) => leakServer.listen(0, '127.0.0.1', r));
-const leakOrigin = `http://127.0.0.1:${leakServer.address().port}`;
+// The sandbox of a page framed over a widget, before its own two, and of every
+// widget's frame.
+const SANDBOX =
+  'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals';
+const WIDGET_SANDBOX = `${SANDBOX} allow-pointer-lock`;
 
-function host(root, indexFile) {
+// A listener on 127.0.0.1 answering each path with handler(path), a
+// { type, body } or null for a 404, and recording the paths asked for.
+function serve(handler) {
   const requests = [];
   const server = createServer((req, res) => {
-    const url = new URL(req.url, 'http://x');
-    requests.push(url.pathname);
-    let rel = decodeURIComponent(url.pathname);
-    let body;
-    let type = 'text/html';
-    if (
-      rel === '/' ||
-      rel === '/index.html' ||
-      rel === '/nocsp.html' ||
-      rel === '/hosted.html' ||
-      rel === '/inline.html'
-    ) {
-      body = readFileSync(indexFile, 'utf8');
-      if (rel === '/nocsp.html') {
-        body = body.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
-      }
-      if (rel === '/inline.html') {
-        body = body.replace('"contents":"left"', '"contents":"inline"');
-      }
-      if (rel === '/hosted.html') {
-        body = body
-          .replace(
-            '</title>',
-            `</title><script>document.documentElement.setAttribute('data-m-mode', 'dark')</script>`,
-          )
-          .replace(
-            '<main>',
-            '<header class="note host-chrome"><a href="/">Host</a><h1>Site</h1></header><main>',
-          );
-      }
-    } else {
-      const p = join(root, normalize(rel));
-      if (!p.startsWith(root) || !existsSync(p) || !statSync(p).isFile()) {
-        res.statusCode = 404;
-        res.end();
-        return;
-      }
-      body = readFileSync(p);
-      type = MIME[extname(p)] ?? 'application/octet-stream';
-    }
-    res.setHeader('content-type', type);
-    res.end(body);
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    requests.push(path);
+    const r = handler(path);
+    res.statusCode = r ? 200 : 404;
+    if (r) res.setHeader('content-type', r.type);
+    res.end(r?.body);
   });
   return new Promise((r) =>
     server.listen(0, '127.0.0.1', () =>
@@ -155,37 +70,65 @@ function host(root, indexFile) {
   );
 }
 
+// The file at `rel` under `root`, or null.
+function fileIn(root, rel) {
+  const p = join(root, normalize(rel));
+  if (!p.startsWith(root) || !existsSync(p) || !statSync(p).isFile()) return null;
+  return { type: MIME[extname(p)] ?? 'application/octet-stream', body: readFileSync(p) };
+}
+
+// One static host per bundle. `hosted` serves the same index.html with a
+// host's head script that sets the colour mode to dark and a host's header
+// before <main>; `inline` and `margin` as a paper with its contents there (the
+// nav already sits after the abstract, where the exporter puts both lists), and
+// `margin-full` with a full measure too.
+const contentsAt = (place) => (html) =>
+  html.replace('<body class="m-reader"', `$& data-contents="${place}"`);
+const pages = {
+  '/': (html) => html,
+  '/index.html': (html) => html,
+  '/inline.html': contentsAt('inline'),
+  '/margin.html': contentsAt('margin'),
+  '/margin-full.html': contentsAt('margin" data-measure="full'),
+  '/hosted.html': (html) =>
+    html
+      .replace(
+        '</title>',
+        `</title><script>document.documentElement.setAttribute('data-m-mode', 'dark')</script>`,
+      )
+      .replace(
+        '<main>',
+        '<header class="note host-chrome"><a href="/">Host</a><h1>Site</h1></header><main>',
+      ),
+};
+const host = (root, indexFile) =>
+  serve((rel) =>
+    pages[rel]
+      ? { type: 'text/html', body: pages[rel](readFileSync(indexFile, 'utf8')) }
+      : fileIn(root, rel),
+  );
+
 const singleHtml = readFileSync(singleFile, 'utf8');
-const manifestOf = (html) =>
-  JSON.parse(/<script type="application\/json" id="mfw-manifest">(.*?)<\/script>/s.exec(html)[1]);
-const manifest = manifestOf(singleHtml);
-const ids = manifest.widgets.map((w) => w.id);
-const folderManifest = JSON.parse(readFileSync(join(folderDir, 'manifest.json'), 'utf8'));
+// The widgets of a bundle's page: each figure's id and its folder's page, from
+// the bundle's root.
+const widgetsOf = (html) =>
+  Object.fromEntries(
+    [...html.matchAll(/ data-widget="([^"]*)" data-folder="([^"]*)"/g)].map(([, id, folder]) => [
+      id,
+      `/${folder}/index.html`,
+    ]),
+  );
+const pageFor = widgetsOf(readFileSync(join(folderDir, 'index.html'), 'utf8'));
+const ids = Object.keys(pageFor);
 check(
-  'both bundles list the same widgets in the same order',
-  JSON.stringify(folderManifest.widgets.map((w) => w.id)) === JSON.stringify(ids) && ids.length > 0,
+  'both bundles have the same widgets in the same order',
+  JSON.stringify(widgetsOf(singleHtml)) === JSON.stringify(pageFor) && ids.length > 0,
   ids.join(','),
 );
 
 const singleDir = join(singleFile, '..');
 const single = await host(singleDir, singleFile);
 const folder = await host(folderDir, join(folderDir, 'index.html'));
-// Headless Firefox refuses WebGL on a software renderer (Mesa llvmpipe on a
-// GPU-less CI runner), which leaves the model widget in error; force it on.
-const browser = await engines[engineName].launch({
-  headless: true,
-  ...(engineName === 'firefox' ? { firefoxUserPrefs: { 'webgl.force-enabled': true } } : {}),
-});
-
-async function until(fn, ms = 30_000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  return null;
-}
 
 // Widgets mount lazily, as they come near the screen: scroll each figure
 // into view in turn until it leaves `deferred`, then back to the top.
@@ -198,6 +141,31 @@ async function scrollThrough(page) {
     await until(async () => (await f.getAttribute('data-state')) !== 'deferred', 10_000);
   }
   await page.evaluate(() => window.scrollTo(0, 0));
+}
+
+// A page at `url`, every widget brought near the screen.
+async function opened(url, options = {}) {
+  const ctx = await browser.newContext(options);
+  const page = await ctx.newPage();
+  await page.goto(url);
+  await scrollThrough(page);
+  return { ctx, page };
+}
+
+// The page's state once every widget named in `ids` is live, else null.
+const liveAll = (page, ids) =>
+  until(async () => {
+    const s = await inspect(page);
+    const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => ids.includes(id));
+    return mine.length === ids.length && mine.every(([, f]) => f.live) ? s : null;
+  });
+
+// The first frame of the page where `probe` holds.
+async function frameOf(page, probe) {
+  for (const f of page.frames()) {
+    if (await f.evaluate(probe).catch(() => false)) return f;
+  }
+  return null;
 }
 
 // Where each widget figure sits against the screen at load, and whether it
@@ -218,65 +186,37 @@ const atLoad = (page) =>
     }),
   );
 
-// What a loaded reader looks like, read from its live DOM.
-// A chart widget's hover tooltip (`#tip`): whether the page has one, whether
-// hovering its marks shows it, and its text. Single-file nests the widget
-// document inside a per-widget wrapper frame, so it scans every frame rather
-// than the figure's own iframe.
-async function chartTip(page) {
-  let found = false;
-  let shown = false;
-  let text = '';
-  for (const fr of page.frames()) {
-    let has = false;
-    try {
-      has = (await fr.locator('#tip').count()) > 0;
-    } catch {
-      continue;
-    }
-    if (!has) continue;
-    found = true;
-    // The chart renders SVG marks (createView(..., 'svg')); Vega only
-    // tooltips over actual marks, so sweep a grid across the svg rather
-    // than hovering its possibly-empty centre.
-    try {
-      const svg = fr.locator('#chart svg');
-      const bb = await svg.boundingBox();
-      if (bb) {
-        for (const fx of [0.2, 0.4, 0.5, 0.6, 0.8]) {
-          for (const fy of [0.25, 0.4, 0.55, 0.7]) {
-            await svg.hover({
-              position: { x: Math.floor(bb.width * fx), y: Math.floor(bb.height * fy) },
-              timeout: 5000,
-            });
-            await page.waitForTimeout(250);
-            text = (await fr.locator('#tip').textContent()) ?? '';
-            shown = !(await fr.locator('#tip[hidden]').count()) && text.trim().length > 0;
-            if (shown) break;
-          }
-          if (shown) break;
-        }
-      }
-    } catch {
-      /* detached mid-hover; shown stays false with the evidence below */
-    }
-    break;
-  }
-  return { found, shown, text };
-}
+// The page framed over widget figure `fig`, as [x, y, width, height] from the
+// widget's own frame, or null. One read of both, so a scroll cannot part them.
+const overRect = (fig) =>
+  fig.evaluate((figure) => {
+    const over = figure.querySelector('iframe.m-over');
+    if (!over) return null;
+    const a = over.getBoundingClientRect();
+    const b = figure.querySelector('.frame iframe:not(.m-over)').getBoundingClientRect();
+    return [a.x - b.x, a.y - b.y, a.width, a.height];
+  });
+// Clicks the middle of `spot` with the mouse. The reader scrolls smoothly: the
+// point is taken once the spot is still.
+const clickOn = async (page, spot) => {
+  await spot.scrollIntoViewIfNeeded();
+  let box = null;
+  await until(async () => {
+    const last = box?.y;
+    box = await spot.boundingBox();
+    return box.y === last;
+  });
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+};
+const isRect = (rect, want) => !!rect && rect.every((v, i) => Math.abs(v - want[i]) < 1);
 
+// What a loaded reader looks like, read from its live DOM.
 const inspect = (page) =>
   page.evaluate(() => {
     const figs = [...document.querySelectorAll('figure[data-widget]')];
-    // Resolve the plate token through a dummy so hex and rgb compare equal.
-    const dummy = document.createElement('div');
-    dummy.style.background = 'var(--m-figure-bg)';
-    document.body.append(dummy);
-    const plateToken = getComputedStyle(dummy).backgroundColor;
-    dummy.remove();
     return {
       order: figs.map((f) => f.dataset.widget),
-      plateToken,
+      background: getComputedStyle(document.body).backgroundColor,
       frames: figs.map((f) => {
         const fr = f.querySelectorAll('iframe');
         return {
@@ -290,19 +230,26 @@ const inspect = (page) =>
               f.querySelector('figcaption') ??
               f.parentElement?.closest('figure')?.querySelector(':scope > figcaption')
             )?.textContent ?? '',
-          alt: f.querySelector('.poster')?.getAttribute('alt') ?? '',
+          id: f.dataset.widget,
+          // A placeholder is a box, not an image: its alt text is its label.
+          alt: ((p) => p?.getAttribute('alt') ?? p?.getAttribute('aria-label') ?? '')(
+            f.querySelector('.poster'),
+          ),
           note: f.querySelector('.m-widget-note')?.textContent?.trim() ?? '',
-          plate: (() => {
-            // The plate is the .frame box inside the figure, not the
-            // figure itself (which stays transparent).
-            const bg = getComputedStyle(f.querySelector('.frame') ?? f).backgroundColor;
-            const alpha = bg.startsWith('rgba') ? Number(bg.split(',').pop().replace(')', '')) : 1;
-            return { bg, opaque: alpha === 1 };
-          })(),
+          background: getComputedStyle(f.querySelector('.frame')).backgroundColor,
           mounted: !!(fr[0] && (fr[0].srcdoc || fr[0].getAttribute('src'))),
         };
       }),
       pdfLink: document.getElementById('pdf-link')?.getAttribute('href')?.slice(0, 30),
+      pdfLinkTop: (() => {
+        const a = document.getElementById('pdf-link');
+        const h = document.querySelector('article h2.ltx_title');
+        return (
+          !!a?.closest('article') &&
+          !!h &&
+          !!(a.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING)
+        );
+      })(),
       pdfEmbedded: !!document.querySelector('object, embed, #pdf'),
       title: document.querySelector('article h1')?.textContent?.trim() ?? '',
       headings: [...document.querySelectorAll('article h2.ltx_title')].length,
@@ -324,30 +271,22 @@ const inspect = (page) =>
         const r = i.getBoundingClientRect();
         const fr = f.querySelector('.frame').getBoundingClientRect();
         return {
+          id: f.dataset.widget,
+          placeholder: i.matches('div.m-no-poster') && i.textContent === 'Interactive figure',
           fit: getComputedStyle(i).objectFit,
           ar: f.style.getPropertyValue('--ar').trim(),
           framed: Math.abs(r.width - fr.width) < 2 && Math.abs(r.height - fr.height) < 2,
         };
       }),
-      csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content,
       title: document.title,
-      unsupported: document.querySelector('.unsupported')?.textContent ?? '',
       anyUnsafeFrame: [...document.querySelectorAll('iframe')].some((f) =>
         (f.getAttribute('sandbox') ?? '').includes('allow-same-origin'),
       ),
     };
   });
 
-async function reader(label, url, expectCsp, requests = null) {
-  const ctx = await browser.newContext({ viewport: { width: 900, height: 700 } });
-  await ctx.addInitScript(() => {
-    window.__csp = [];
-    // Not counted: the favicon request.
-    document.addEventListener('securitypolicyviolation', (e) => {
-      if (e.blockedURI.endsWith('/favicon.ico')) return;
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
+async function reader(label, url, requests = null) {
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 400 } });
   const page = await ctx.newPage();
   await page.goto(url);
   // Lazy mount: give a wrong eager mount time to happen first.
@@ -366,7 +305,7 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(inView),
   );
   if (requests) {
-    const early = far.filter((f) => requests.includes(`/widgets/${f.id}/index.html`));
+    const early = far.filter((f) => requests.includes(pageFor[f.id]));
     check(
       `${label}: an off-screen widget's document is not requested until it mounts`,
       early.length === 0,
@@ -386,8 +325,8 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(s.order),
   );
   check(
-    `${label}: every frame is sandbox="allow-scripts" exactly`,
-    s.frames.every((f) => f.sandbox === 'allow-scripts') && !s.anyUnsafeFrame,
+    `${label}: every frame has exactly the widget sandbox`,
+    s.frames.every((f) => f.sandbox === WIDGET_SANDBOX) && !s.anyUnsafeFrame,
     JSON.stringify(s.frames.map((f) => f.sandbox)),
   );
   check(
@@ -401,9 +340,14 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(s.frames.map((f) => f.state)),
   );
   check(
-    `${label}: the pdf is offered as a download and not embedded`,
-    !!s.pdfLink && !s.pdfEmbedded,
+    `${label}: the pdf is not embedded`,
+    !s.pdfEmbedded,
     JSON.stringify([s.pdfLink, s.pdfEmbedded]),
+  );
+  check(
+    `${label}: the pdf link sits in the article, before the first section`,
+    s.pdfLinkTop,
+    JSON.stringify(s.pdfLink),
   );
   check(
     `${label}: the article has its title and section headings`,
@@ -427,92 +371,32 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify([s.notesListed, s.notesInline]),
   );
   check(
-    `${label}: each poster fills its frame, contained, at the widget's aspect ratio`,
-    s.posters.every((p) => p.fit === 'contain' && /^[\d.]+ \/ [\d.]+$/.test(p.ar)),
+    `${label}: each poster is contained at the widget's aspect ratio; fig-demo has a placeholder box`,
+    s.posters.every(
+      (p) =>
+        p.placeholder === (p.id === 'fig-demo') &&
+        (p.placeholder || p.fit === 'contain') &&
+        /^[\d.]+ \/ [\d.]+$/.test(p.ar),
+    ),
     JSON.stringify(s.posters),
   );
   check(
-    `${label}: each widget's poster carries its alt text, which no caption repeats`,
-    s.frames.every((f) => f.alt.trim().length > 0 && !f.caption.includes(f.alt)),
+    `${label}: each poster carries its alt text, which no caption repeats; fig-no-alt gave none`,
+    s.frames.every((f) =>
+      f.id === 'fig-no-alt' ? f.alt === '' : f.alt.trim().length > 0 && !f.caption.includes(f.alt),
+    ),
     JSON.stringify(s.frames.map((f) => [f.alt, f.caption])),
   );
   check(
-    `${label}: every widget frame sits on the opaque figure plate`,
-    s.frames.length > 0 &&
-      s.plateToken !== 'rgba(0, 0, 0, 0)' &&
-      s.frames.every((f) => f.plate.opaque),
-    JSON.stringify([s.plateToken, s.frames.map((f) => f.plate.bg)]),
-  );
-  // Chart hover tooltip: only pages with a chart widget have one to hover
-  // (the embed variant has none, so absence there is a skip, not a pass).
-  {
-    const { found, shown, text } = await chartTip(page);
-    check(
-      `${label}: chart hover shows its tooltip`,
-      found && shown,
-      found ? JSON.stringify(text.slice(0, 120)) : 'no chart widget on this page',
-    );
-  }
-  // Plotly hover: its own hover label, drawn into the plot's hover layer.
-  {
-    let found = false;
-    let text = '';
-    for (const fr of page.frames()) {
-      let has = false;
-      try {
-        has = (await fr.locator('#plot .main-svg').count()) > 0;
-      } catch {
-        continue;
-      }
-      if (!has) continue;
-      found = true;
-      try {
-        const plot = fr.locator('#plot .nsewdrag').first();
-        const bb = await plot.boundingBox();
-        if (bb) {
-          for (const fx of [0.15, 0.4, 0.6, 0.85]) {
-            await plot.hover({
-              position: { x: Math.floor(bb.width * fx), y: Math.floor(bb.height * 0.5) },
-              timeout: 5000,
-            });
-            await page.waitForTimeout(250);
-            text = (await fr.locator('#plot .hoverlayer .hovertext').allTextContents()).join(' ');
-            if (text.trim()) break;
-          }
-        }
-      } catch {
-        /* detached mid-hover; text stays empty with the evidence below */
-      }
-      break;
-    }
-    check(
-      `${label}: plotly hover shows its label`,
-      found && text.trim().length > 0,
-      found ? JSON.stringify(text.slice(0, 120)) : 'no plotly widget on this page',
-    );
-  }
-  check(`${label}: the reader's meta CSP is the exporter's`, s.csp === expectCsp, s.csp);
-  const violations = await page.evaluate(() => window.__csp);
-  check(
-    `${label}: the reader's own page breaks no CSP directive`,
-    violations.length === 0,
-    violations.join('; '),
+    `${label}: every widget's frame has the page's background`,
+    s.frames.length > 0 && s.frames.every((f) => f.background === s.background),
+    JSON.stringify([s.background, s.frames.map((f) => f.background)]),
   );
   return { ctx, page, s };
 }
 
-const fold = readFileSync(new URL('../src-tauri/core/src/bundle/fold.rs', import.meta.url), 'utf8');
-const constant = (name) => new RegExp(`const ${name}: &str = "([^"]*)";`).exec(fold)[1];
-const SINGLE_CSP = constant('SINGLE_FILE_READER_POLICY');
-// The fixture's chart@1 and table@1 run on the kit: a folder mounts kit
-// widgets as srcdoc, so its reader policy carries their media.
-const FOLDER_CSP = constant('FOLDER_READER_POLICY').replace(
-  'font-src',
-  'media-src data: blob:; font-src',
-);
-
 // ---- the three loads ----
-const sH = await reader('single-file over http', `${single.origin}/`, SINGLE_CSP);
+const sH = await reader('single-file over http', `${single.origin}/`);
 check(
   'single-file over http: the pdf link is the inline data url',
   sH.s.pdfLink.startsWith('data:application/pdf'),
@@ -525,22 +409,37 @@ check(
 );
 await sH.ctx.close();
 
-const sF = await reader('single-file from file://', pathToFileURL(singleFile).href, SINGLE_CSP);
+const sF = await reader('single-file from file://', pathToFileURL(singleFile).href);
 await sF.ctx.close();
 
-const fH = await reader('folder over http', `${folder.origin}/`, FOLDER_CSP, folder.requests);
+const fH = await reader('folder over http', `${folder.origin}/`, folder.requests);
 check(
-  'folder over http: the pdf link points at paper.pdf',
+  'folder over http: the pdf link is paper.pdf beside the page',
   fH.s.pdfLink === 'paper.pdf',
-  JSON.stringify(fH.s),
+  JSON.stringify(fH.s.pdfLink),
 );
 check(
   'folder over http: only bundle files were requested',
   folder.requests.every(
-    (p) => p === '/' || p === '/favicon.ico' || /^\/(assets|widgets|figures|kit)\//.test(p),
+    (p) => p === '/' || p === '/favicon.ico' || /^\/(widgets|figures)\//.test(p),
   ),
   folder.requests.join(','),
 );
+{
+  const [download] = await Promise.all([
+    fH.page.waitForEvent('download', { timeout: 15000 }),
+    fH.page.click('#pdf-link'),
+  ]);
+  const saved = await download.path();
+  const head = saved ? readFileSync(saved).subarray(0, 5).toString() : '';
+  check(
+    'folder over http: following the pdf link downloads paper.pdf',
+    download.suggestedFilename() === 'paper.pdf' &&
+      head === '%PDF-' &&
+      folder.requests.includes('/paper.pdf'),
+    JSON.stringify([download.suggestedFilename(), head, folder.requests.slice(-3)]),
+  );
+}
 await fH.ctx.close();
 
 // ---- a host page that sets the colour mode itself ----
@@ -635,741 +534,126 @@ await fH.ctx.close();
   await ctx.close();
 }
 
-// ---- a paper whose contents sit in the text ----
-// paper.reader.contents inline keeps the list in the text, open, even where
-// main has room to put it beside the text.
-{
+// ---- a paper whose contents sit in the text, or in the margin ----
+// In a window with room beside the text, inline keeps the list in the text,
+// open, and margin hangs it left of the text, which stays centered. Text of a
+// full measure leaves no margin, so there the list stays in the text.
+for (const [label, origin] of [
+  ['folder', folder.origin],
+  ['single-file', single.origin],
+]) {
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-  const page = await ctx.newPage();
-  await page.goto(`${folder.origin}/inline.html`);
-  const layout = () =>
-    page.evaluate(() => {
+  const layout = async (place) => {
+    const page = await ctx.newPage();
+    await page.goto(`${origin}/${place}.html`);
+    await until(() => page.locator('.m-contents ol').isVisible(), 10_000);
+    const seen = await page.evaluate(() => {
+      const box = (e) => e.getBoundingClientRect();
       const nav = document.querySelector('.m-contents');
+      const list = box(nav);
+      const text = box(document.querySelector('main section'));
       return {
-        manifest: JSON.parse(document.getElementById('mfw-manifest').textContent).paper.reader
-          .contents,
-        grid: getComputedStyle(document.querySelector('main article')).display === 'grid',
-        open: (nav?.querySelector('ol')?.getBoundingClientRect().height ?? 0) > 0,
-        toggle: !!nav?.querySelector('button'),
-        above:
-          !!nav &&
-          nav.getBoundingClientRect().bottom <=
-            document.querySelector('main section').getBoundingClientRect().top,
+        open: box(nav.querySelector('ol')).height > 0,
+        toggle: !!nav.querySelector('button'),
+        above: list.bottom <= text.top,
+        left: list.right <= text.left,
+        offCentre: Math.abs(text.left + text.right - document.documentElement.clientWidth) / 2,
       };
     });
-  const inline = await until(async () => {
-    const l = await layout();
-    return l.open ? l : null;
-  }, 10_000);
+    await page.close();
+    return seen;
+  };
+  const inline = await layout('inline');
   check(
-    'contents inline: in a wide window the list stays in the text, open, with no toggle',
-    inline?.manifest === 'inline' && !inline.grid && !inline.toggle && inline.above,
-    JSON.stringify(inline ?? (await layout())),
+    `${label}: contents inline: in a wide window the list stays in the text, open, with no toggle`,
+    inline.open && !inline.toggle && inline.above && !inline.left,
+    JSON.stringify(inline),
+  );
+  const margin = await layout('margin');
+  check(
+    `${label}: contents margin: in a wide window the list hangs left of the centered text, open`,
+    margin.open && !margin.above && margin.left && margin.offCentre < 2,
+    JSON.stringify(margin),
+  );
+  const full = await layout('margin-full');
+  check(
+    `${label}: contents margin with a full measure: the list stays in the text, open`,
+    full.open && full.above && !full.left,
+    JSON.stringify(full),
   );
   await ctx.close();
 }
 
-const fF = await browser.newContext();
-const fFP = await fF.newPage();
-await fFP.goto(pathToFileURL(join(folderDir, 'index.html')).href);
-const fFs = await until(async () => {
-  const s = await inspect(fFP);
-  return s.unsupported ? s : null;
-}, 5000);
-check(
-  'folder from file://: the page says it is unsupported and shows no frame',
-  !!fFs && /http/.test(fFs.unsupported) && (await fFP.locator('iframe').count()) === 0,
-  fFs?.unsupported,
-);
-await fF.close();
-
-// ---- custom runtimes: one live widget, one fallback poster ----
-// --custom-proof points at a proof bundle (bundle/tests.rs regenerates it
-// with MALEFICIUM_RUNTIME_PROOF set): heatmap@1 approved and live,
-// stl-viewer@1 missing and poster-only.
-if (customProof) {
-  const proofHtml = readFileSync(customProof, 'utf8');
-  const proofManifest = JSON.parse(
-    /<script type="application\/json" id="mfw-manifest">(.*?)<\/script>/s.exec(proofHtml)[1],
-  );
-  check(
-    'custom proof: the manifest carries the approved runtime entry, flagged a package',
-    !!proofManifest.runtimes?.['heatmap@1']?.digest &&
-      proofManifest.runtimes['heatmap@1'].license === 'MIT-0' &&
-      proofManifest.runtimes['heatmap@1'].builtin === false,
-    Object.keys(proofManifest.runtimes ?? {}).join(','),
-  );
-  check(
-    'custom proof: format 2 lists the built-ins it runs, flagged built-in',
-    proofManifest.formatVersion === 2 &&
-      proofManifest.widgets
-        .filter((w) => w.type !== 'html' && w.type !== 'custom')
-        .every((w) => proofManifest.runtimes?.[w.runtime]?.builtin === true),
-    JSON.stringify(proofManifest.runtimes ?? {}).slice(0, 300),
-  );
-  const proof = await host(join(customProof, '..'), customProof);
-  const ctx = await browser.newContext();
-  await ctx.addInitScript(() => {
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', (e) => {
-      // Not counted: the favicon request (same guard as the main loads).
-      if (e.blockedURI.endsWith('/favicon.ico')) return;
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
+// ---- a widget among others, and in print ----
+// A real click at a point of the page reaches the live widget drawn there.
+// A sibling frame posting a forged theme to every frame reaches none of them:
+// a widget takes its theme from the reader alone. In print each live widget
+// gives its place back to its poster.
+{
+  const { ctx, page } = await opened(`${single.origin}/`, {
+    colorScheme: 'light',
+    viewport: { width: 900, height: 900 },
+  });
+  check('siblings: every widget is live', !!(await liveAll(page, ids)));
+  const sheet = await (
+    await page.locator('figure[data-widget="fig-above"] iframe').elementHandle()
+  ).contentFrame();
+  const mark = sheet.locator('#mark');
+  await clickOn(page, mark);
+  const clicked = await until(async () => (await mark.textContent()) === 'A clicked', 5000);
+  check('a mouse click on a live widget reaches it', !!clicked, await mark.textContent());
+  // The colour the widget drew, and its theme's.
+  const look = () =>
+    sheet.evaluate(() => {
+      const root = document.documentElement;
+      const drawn = document.querySelector('canvas').getContext('2d').getImageData(5, 5, 1, 1).data;
+      return [
+        root.dataset.theme,
+        getComputedStyle(root).getPropertyValue('--m-color-text'),
+        ...drawn,
+      ].join();
+    });
+  await sheet.evaluate(() => {
+    window.forged = 0;
+    addEventListener('message', (e) => {
+      if (e.source !== parent && e.data?.type === 'theme') window.forged++;
     });
   });
-  const page = await ctx.newPage();
-  await page.goto(`${proof.origin}/`);
-  await scrollThrough(page);
-  // The proof carries the whole playground sidecar: only two widgets are
-  // custom (heatmap@1 live, stl-viewer@1 fallback), the rest are built-ins.
-  const heatW = proofManifest.widgets.find((w) => w.runtime === 'heatmap@1') ?? {};
-  const stlW = proofManifest.widgets.find((w) => w.runtime === 'stl-viewer@1') ?? {};
-  const heatId = heatW.id;
-  const stlId = stlW.id;
-  check(
-    'custom proof: the manifest names the live and the missing runtimes',
-    !!heatId && !!stlId,
-    proofManifest.widgets.map((w) => `${w.id}:${w.runtime ?? w.type}`).join(','),
-  );
-  const c = await until(async () => {
-    const s = await inspect(page);
-    return s.frames.length > 0 && s.frames.every((f) => f.live || f.state === 'poster-only')
-      ? s
-      : null;
+  const before = await look();
+  await page.evaluate(() => {
+    const f = document.createElement('iframe');
+    f.setAttribute('sandbox', 'allow-scripts');
+    f.srcdoc =
+      `<script>
+      for (let i = 0; i < parent.frames.length; i++) {
+        const tokens = { '--m-color-text': '#ff00ff' };
+        parent.frames[i].postMessage({ mfw: 1, type: 'theme', mode: 'dark', tokens }, '*');
+      }
+    <` + '/script>';
+    document.body.append(f);
   });
-  check('custom proof: the page settles with every widget live or poster-only', !!c);
-  const st = await page.evaluate(
-    ([h, s]) => {
-      const fig = (id) => document.querySelector(`figure[data-widget="${id}"]`);
-      const heat = fig(h);
-      const stl = fig(s);
-      return {
-        heatLive: heat?.classList.contains('live') ?? null,
-        heatSandbox: heat?.querySelector(':scope iframe')?.getAttribute('sandbox') ?? null,
-        heatPosterShown:
-          heat == null ? null : getComputedStyle(heat.querySelector('.poster')).display !== 'none',
-        stlState: stl?.dataset.state ?? null,
-        stlNote: stl?.querySelector('.m-widget-note')?.textContent?.trim() ?? null,
-      };
-    },
-    [heatId, stlId],
-  );
+  const heard = await until(() => sheet.evaluate(() => window.forged), 5000);
+  const after = await look();
   check(
-    'custom proof: the approved runtime mounts live, sandboxed exactly allow-scripts',
-    st.heatLive === true && st.heatSandbox === 'allow-scripts' && st.heatPosterShown === false,
-    JSON.stringify(st),
+    "siblings: a sibling's forged theme arrives and changes nothing",
+    heard === 1 && after === before && before.startsWith('light,'),
+    JSON.stringify([heard, before, after]),
   );
+  await page.emulateMedia({ media: 'print' });
+  const printed = await page.evaluate(() => {
+    const shows = (e) => getComputedStyle(e).display !== 'none';
+    return [...document.querySelectorAll('figure[data-widget]')].map((f) => [
+      f.classList.contains('live'),
+      shows(f.querySelector('.poster')),
+      [...f.querySelectorAll('iframe')].some(shows),
+    ]);
+  });
   check(
-    'custom proof: the missing runtime stays poster-only with its note',
-    st.stlState === 'poster-only' &&
-      (stlW.runtime == null ||
-        (st.stlNote?.includes(stlW.runtime) && st.stlNote?.includes('not installed'))),
-    JSON.stringify(st),
-  );
-  check(
-    'custom proof: the reader CSP is the single-file policy with no violations',
-    c?.csp === SINGLE_CSP && (await page.evaluate(() => window.__csp)).length === 0,
-    JSON.stringify([c?.csp?.slice(0, 60), await page.evaluate(() => window.__csp)]),
+    'print shows every poster and no live view',
+    printed.some(([live]) => live) && printed.every(([, poster, frame]) => poster && !frame),
+    JSON.stringify(printed),
   );
   await ctx.close();
-}
-
-// ---- kit delivery: modules spliced into each widget at mount ----
-// --kit-single and --kit-folder point at the same paper exported both ways
-// (bundle/tests.rs writes them with MALEFICIUM_KIT_PROOF set): two custom
-// widgets whose runtimes list kit modules (controls and axes; axes and
-// tooltip), where axes reads scales, and the built-ins on theirs (table@1
-// on table, model@1 on scene3d, video@1 on layout). The bundle stores each module once;
-// at mount the reader splices each widget's modules, dependencies first,
-// as inline classic scripts ahead of the widget's own, in the folder too
-// (which then mounts from a fetched document), with no CSP violation.
-// --kit-real-single and --kit-real-folder are that paper over the kit this
-// build embeds: the stored bytes are embed-runtime/built/kit's, once each,
-// and axes draws ticks through the scales spliced before it.
-const kitExpected = {
-  'fig-chart': ['controls', 'scales', 'axes'],
-  'fig-demo': ['scales', 'axes', 'tooltip'],
-  'tab-results': ['table'],
-  'fig-mesh': ['scene3d'],
-  'fig-clip': ['layout'],
-};
-// The built-ins: a synthetic module cannot run them, so there they only splice.
-const kitBuiltins = ['tab-results', 'fig-mesh', 'fig-clip'];
-const kitModules = ['axes', 'controls', 'layout', 'scales', 'scene3d', 'table', 'tooltip'];
-const builtKit = new URL('../embed-runtime/built/kit/', import.meta.url);
-const kitProofs = [];
-if (kitSingle && kitFolder) kitProofs.push(['kit', kitSingle, kitFolder, false]);
-if (kitRealSingle && kitRealFolder)
-  kitProofs.push(['kit real', kitRealSingle, kitRealFolder, true]);
-for (const [proof, single, folder, real] of kitProofs) {
-  if (real) {
-    const html = readFileSync(single, 'utf8');
-    const island = JSON.parse(
-      /<script type="application\/json" id="mfw-kit">(.*?)<\/script>/s.exec(html)?.[1] ?? '{}',
-    );
-    const once = kitModules.map((n) => {
-      const src = readFileSync(new URL(`${n}.js`, builtKit), 'utf8');
-      const stored = readFileSync(join(folder, 'kit', `${n}.js`), 'utf8');
-      return [n, island[n] === src, html.split(`this.mkit.${n}=`).length - 1, stored === src];
-    });
-    check(
-      `${proof}: the single file holds each built module once`,
-      Object.keys(island).sort().join() === kitModules.join() &&
-        once.every(([, same, count]) => same && count === 1),
-      JSON.stringify(once),
-    );
-    check(
-      `${proof}: the folder stores each built module as its own file`,
-      once.every(([, , , same]) => same),
-      JSON.stringify(once),
-    );
-  }
-  for (const [label, root, file] of [
-    ['single-file', join(single, '..'), single],
-    ['folder', folder, join(folder, 'index.html')],
-  ]) {
-    const kit = await host(root, file);
-    const ctx = await browser.newContext();
-    await ctx.addInitScript(() => {
-      window.__csp = [];
-      document.addEventListener('securitypolicyviolation', (e) => {
-        if (e.blockedURI.endsWith('/favicon.ico')) return;
-        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-      });
-    });
-    const page = await ctx.newPage();
-    await page.goto(`${kit.origin}/`);
-    await scrollThrough(page);
-    const settled = await until(async () => {
-      const s = await inspect(page);
-      const live = Object.keys(kitExpected).filter((id) => real || !kitBuiltins.includes(id));
-      const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => live.includes(id));
-      return mine.length === live.length && mine.every(([, f]) => f.live) ? s : null;
-    });
-    check(
-      `${proof} ${label}: every kit widget reaches live`,
-      !!settled,
-      JSON.stringify(settled?.frames),
-    );
-    // The widget's own document is the innermost frame: it holds its modules.
-    const spliced = [];
-    for (const f of page.frames()) {
-      const got = await f
-        .evaluate(() => {
-          if (typeof mkit === 'undefined') return null;
-          let ticks = null;
-          if (mkit.axes?.axisTicks && mkit.scales?.linear) {
-            try {
-              const scale = mkit.scales.linear({ domain: [0, 10], range: [0, 100] });
-              ticks = mkit.axes.axisTicks(scale, 3).map((t) => t.text);
-            } catch (e) {
-              ticks = String(e);
-            }
-          }
-          return {
-            mkit: Object.keys(mkit),
-            seen: Object.fromEntries(Object.entries(mkit).map(([k, v]) => [k, v.seen])),
-            exports: Object.fromEntries(
-              Object.entries(mkit).map(([k, v]) => [k, Object.keys(v).length]),
-            ),
-            ticks,
-            scripts: [...document.scripts].map((x) => x.textContent.slice(0, 30)),
-          };
-        })
-        .catch(() => null);
-      if (got) spliced.push(got);
-    }
-    const names = spliced.map((g) => g.mkit.join(',')).sort();
-    check(
-      `${proof} ${label}: each widget runs its modules in dependency order`,
-      JSON.stringify(names) ===
-        JSON.stringify(
-          Object.values(kitExpected)
-            .map((m) => m.join(','))
-            .sort(),
-        ),
-      JSON.stringify(names),
-    );
-    if (real) {
-      check(
-        `${proof} ${label}: every spliced module exports its api`,
-        spliced.every((g) => Object.values(g.exports).every((n) => n > 0)),
-        JSON.stringify(spliced.map((g) => g.exports)),
-      );
-      check(
-        `${proof} ${label}: axes draws ticks through the spliced scales`,
-        spliced.every(
-          (g) => !g.mkit.includes('axes') || (Array.isArray(g.ticks) && g.ticks.length > 1),
-        ),
-        JSON.stringify(spliced.map((g) => g.ticks)),
-      );
-    } else {
-      check(
-        `${proof} ${label}: a module finds its dependencies already spliced`,
-        spliced.every((g) => g.mkit.every((n, i) => g.seen[n] === g.mkit.slice(0, i).join(','))),
-        JSON.stringify(spliced.map((g) => g.seen)),
-      );
-    }
-    check(
-      `${proof} ${label}: the modules come before the widget's own scripts`,
-      spliced.every((g) => g.scripts.slice(0, g.mkit.length).every((t) => t.includes('this.mkit'))),
-      JSON.stringify(spliced.map((g) => g.scripts)),
-    );
-    const csp = await page.evaluate(() => window.__csp);
-    check(`${proof} ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
-    if (label === 'folder') {
-      const kitRequests = kit.requests.filter((r) => r.startsWith('/kit/'));
-      check(
-        `${proof} folder: only the modules the widgets list are fetched`,
-        [...new Set(kitRequests)].sort().join() === kitModules.map((n) => `/kit/${n}.js`).join(),
-        kitRequests.join(','),
-      );
-    }
-    await ctx.close();
-    kit.server.close();
-  }
-}
-
-// ---- widget-owned params: one widget's slider drives another ----
-// --params-single and --params-folder are one paper exported both ways
-// (bundle/tests.rs writes them with MALEFICIUM_PARAMS_PROOF set): fig-demo
-// runs series@1 and takes over the paper's `cursor` (default 2, shown in
-// the text) with its own param `at`; fig-chart, a chart@1 whose spec draws
-// a rule at its `at`, follows it. Moving the series slider moves the
-// chart's rule and the text; the chart's own frame cannot set the param.
-if (paramsSingle && paramsFolder) {
-  for (const [label, root, file] of [
-    ['single-file', join(paramsSingle, '..'), paramsSingle],
-    ['folder', paramsFolder, join(paramsFolder, 'index.html')],
-  ]) {
-    const site = await host(root, file);
-    const ctx = await browser.newContext();
-    await ctx.addInitScript(() => {
-      window.__csp = [];
-      document.addEventListener('securitypolicyviolation', (e) => {
-        if (e.blockedURI.endsWith('/favicon.ico')) return;
-        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-      });
-    });
-    const page = await ctx.newPage();
-    await page.goto(`${site.origin}/`);
-    await scrollThrough(page);
-    const settled = await until(async () => {
-      const s = await inspect(page);
-      const mine = s.order
-        .map((id, i) => [id, s.frames[i]])
-        .filter(([id]) => id === 'fig-demo' || id === 'fig-chart');
-      return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
-    });
-    check(`params ${label}: the series and the chart reach live`, !!settled);
-    const frameOf = async (probe) => {
-      for (const f of page.frames()) {
-        if (await f.evaluate(probe).catch(() => false)) return f;
-      }
-      return null;
-    };
-    const series = await frameOf(() => document.documentElement.dataset.at !== undefined);
-    const chart = await frameOf(() => !!document.querySelector('.mark-rule.role-mark line'));
-    check(`params ${label}: both widget frames found`, !!series && !!chart);
-    if (series && chart) {
-      const rule = () =>
-        chart.evaluate(() => {
-          const l = document.querySelector('.mark-rule.role-mark line');
-          const g = l?.closest('g[transform]');
-          return `${l?.getAttribute('transform') ?? ''}|${g?.getAttribute('transform') ?? ''}|${l?.getAttribute('x1') ?? ''}`;
-        });
-      const at0 = await series.evaluate(() => document.documentElement.dataset.at);
-      const disabled = await series.evaluate(
-        () => document.querySelector('input[type=range]').disabled,
-      );
-      const text = () =>
-        page.evaluate(() => document.querySelector('.m-docparam-cursor')?.textContent);
-      const text0 = await text();
-      check(
-        `params ${label}: the owner and the text start at the paper's default`,
-        at0 === '2' && !disabled && text0 === '2',
-        `${at0} ${disabled} ${text0}`,
-      );
-      const before = await rule();
-      await series.evaluate(() => {
-        const input = document.querySelector('input[type=range]');
-        input.value = '3';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      const after = await until(async () => {
-        const r = await rule();
-        return r !== before ? r : null;
-      });
-      const text1 = await until(async () => ((await text()) === '3' ? '3' : null));
-      check(
-        `params ${label}: the text follows the series slider`,
-        text1 === '3',
-        String(await text()),
-      );
-      check(
-        `params ${label}: moving the series slider moves the chart's rule`,
-        !!after,
-        `${before} -> ${after}`,
-      );
-      // A follower cannot write: the reader drops a param-set from the chart.
-      await chart.evaluate(() =>
-        parent.postMessage({ mfw: 1, type: 'param-set', name: 'at', value: 1 }, '*'),
-      );
-      await new Promise((r) => setTimeout(r, 300));
-      const at1 = await series.evaluate(() => document.documentElement.dataset.at);
-      check(`params ${label}: the follower cannot set the param`, at1 === '3', String(at1));
-    }
-    const csp = await page.evaluate(() => window.__csp);
-    check(`params ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
-    await ctx.close();
-    site.server.close();
-  }
-}
-
-// ---- shared selections: a brush in one widget highlights another ----
-// --selections-single and --selections-folder are one paper exported both
-// ways (bundle/tests.rs writes them with MALEFICIUM_PARAMS_PROOF set):
-// fig-demo runs series@1, whose kit brush sets the interval selection
-// `window` (its local `span`); fig-chart, a chart@1 whose spec colours the
-// points inside its plain param `brush`, binds the same selection. Dragging
-// across the series highlights the chart's points inside the range; a
-// click clears it.
-if (selectionsSingle && selectionsFolder) {
-  const HOT = '#d62a2a';
-  for (const [label, root, file] of [
-    ['single-file', join(selectionsSingle, '..'), selectionsSingle],
-    ['folder', selectionsFolder, join(selectionsFolder, 'index.html')],
-  ]) {
-    const site = await host(root, file);
-    // Tall enough that the series is wholly on screen to drag across.
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 1200 } });
-    await ctx.addInitScript(() => {
-      window.__csp = [];
-      document.addEventListener('securitypolicyviolation', (e) => {
-        if (e.blockedURI.endsWith('/favicon.ico')) return;
-        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-      });
-    });
-    const page = await ctx.newPage();
-    await page.goto(`${site.origin}/`);
-    await scrollThrough(page);
-    const settled = await until(async () => {
-      const s = await inspect(page);
-      const mine = s.order
-        .map((id, i) => [id, s.frames[i]])
-        .filter(([id]) => id === 'fig-demo' || id === 'fig-chart');
-      return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
-    });
-    check(`selections ${label}: the series and the chart reach live`, !!settled);
-    const frameOf = async (probe) => {
-      for (const f of page.frames()) {
-        if (await f.evaluate(probe).catch(() => false)) return f;
-      }
-      return null;
-    };
-    const series = await frameOf(() => !!document.querySelector('.mkit-brush'));
-    const chart = await frameOf(() => !!document.querySelector('.mark-symbol.role-mark path'));
-    check(`selections ${label}: the brush and the chart frames found`, !!series && !!chart);
-    if (series && chart) {
-      const hot = () =>
-        chart.evaluate(
-          (c) =>
-            [...document.querySelectorAll('.mark-symbol.role-mark path')].filter(
-              (p) => (p.getAttribute('fill') ?? '').toLowerCase() === c,
-            ).length,
-          HOT,
-        );
-      check(`selections ${label}: nothing is highlighted at first`, (await hot()) === 0);
-      await page.evaluate(() =>
-        document
-          .querySelector('figure[data-widget="fig-demo"]')
-          .scrollIntoView({ block: 'center' }),
-      );
-      await new Promise((r) => setTimeout(r, 300));
-      const box = await series.locator('.mkit-brush').boundingBox();
-      // From 45% of the way across to the right edge: points 2, 3 and 4.
-      const y = box.y + box.height / 2;
-      await page.mouse.move(box.x + box.width * 0.45, y);
-      await page.mouse.down();
-      await page.mouse.move(box.x + box.width * 0.7, y, { steps: 4 });
-      await page.mouse.move(box.x + box.width - 2, y, { steps: 4 });
-      await page.mouse.up();
-      const lit = await until(async () => ((await hot()) === 3 ? 3 : null));
-      check(
-        `selections ${label}: brushing the series highlights the chart's points inside it`,
-        lit === 3,
-        `${await hot()} highlighted; span ${await series.evaluate(() => document.documentElement.dataset.span)}`,
-      );
-      // The page may scroll while the frames resize: measure again.
-      const again = await series.locator('.mkit-brush').boundingBox();
-      await page.mouse.click(again.x + again.width * 0.2, again.y + again.height / 2);
-      const cleared = await until(async () => ((await hot()) === 0 ? true : null));
-      check(
-        `selections ${label}: a click clears it in both`,
-        cleared === true,
-        String(await hot()),
-      );
-    }
-    const csp = await page.evaluate(() => window.__csp);
-    check(`selections ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
-    await ctx.close();
-    site.server.close();
-  }
-}
-
-// ---- video: a runtime asks the page to frame its player ----
-// --video-single and --video-folder are the pair bundle/tests.rs writes with
-// MALEFICIUM_VIDEO_PROOF set: fig-clip runs youtube@1. The provider is a
-// stub that records each request; its page marks itself so the cell can see
-// it ran in the frame the page made.
-if (videoSingle && videoFolder) {
-  const PLAYER = 'https://www.youtube-nocookie.com/embed/ANOevQ_9mPg?autoplay=1&rel=0';
-  for (const [profile, root, index] of [
-    ['single-file', join(videoSingle, '..'), videoSingle],
-    ['folder', videoFolder, join(videoFolder, 'index.html')],
-  ]) {
-    const label = `video ${profile}`;
-    const site = await host(root, index);
-    const ctx = await browser.newContext();
-    const provider = [];
-    const elsewhere = [];
-    await ctx.route('**/*', (route) => {
-      const url = route.request().url();
-      if (url.startsWith('https://www.youtube-nocookie.com/')) {
-        provider.push(url);
-        return route.fulfill({
-          contentType: 'text/html',
-          body: '<!doctype html><title>stub</title><script>document.title = "stub ran"</script>',
-        });
-      }
-      // about:, blob: and data: are the page's own, never a network load.
-      if (!url.startsWith(site.origin) && !/^(about|blob|data):/.test(url)) elsewhere.push(url);
-      return route.continue();
-    });
-    await ctx.addInitScript(() => {
-      window.__csp = [];
-      document.addEventListener('securitypolicyviolation', (e) => {
-        if (e.blockedURI.endsWith('/favicon.ico')) return;
-        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-      });
-    });
-    const page = await ctx.newPage();
-    await page.goto(`${site.origin}/`);
-    await scrollThrough(page);
-    const fig = page.locator('figure[data-widget="fig-clip"]');
-    await until(async () => (await fig.getAttribute('data-state')) === 'ready' || null);
-    // The runtime's document: in a single-file bundle it sits inside the
-    // widget's policy wrapper, one frame deeper.
-    const runtime = await until(async () => {
-      for (const f of page.frames()) if (await f.$('#play').catch(() => null)) return f;
-      return null;
-    });
-    check(
-      `${label}: the widget shows its play button and no player before a click`,
-      (await runtime.locator('#play').isVisible()) &&
-        (await fig.locator('iframe.m-player').count()) === 0 &&
-        provider.length === 0,
-      provider.join(' '),
-    );
-    await runtime.locator('#play').click();
-    const frame = await until(
-      async () =>
-        page.frames().find((f) => f.url().startsWith('https://www.youtube-nocookie.com/')) ?? null,
-    );
-    const box = async (sel) => fig.locator(sel).first().boundingBox();
-    const [w, pl] = [await box('.frame iframe:not(.m-player)'), await box('iframe.m-player')];
-    const attrs = await fig.locator('iframe.m-player').evaluate((f) => ({
-      src: f.getAttribute('src'),
-      sandbox: f.getAttribute('sandbox'),
-      referrer: f.getAttribute('referrerpolicy'),
-      focused: document.activeElement === f,
-    }));
-    check(
-      `${label}: the click frames the player over the whole widget, focused`,
-      !!w &&
-        !!pl &&
-        Math.abs(w.x - pl.x) < 1 &&
-        Math.abs(w.y - pl.y) < 1 &&
-        Math.abs(w.width - pl.width) < 1 &&
-        Math.abs(w.height - pl.height) < 1 &&
-        attrs.src === PLAYER &&
-        attrs.focused &&
-        attrs.sandbox === 'allow-scripts allow-same-origin allow-popups allow-presentation' &&
-        attrs.referrer === 'strict-origin-when-cross-origin',
-      JSON.stringify({ w, pl, attrs }),
-    );
-    check(
-      `${label}: the provider page loads and runs in that frame`,
-      !!frame &&
-        provider.length === 1 &&
-        (await until(async () => (await frame.title()) === 'stub ran' || null, 10_000)) === true,
-      provider.join(' '),
-    );
-    // The bridge itself, from inside the widget: move, close, and a
-    // provider the runtime does not declare.
-    const ask = (msg) =>
-      runtime.evaluate(
-        (m) =>
-          new Promise((done) => {
-            const on = (e) => {
-              if (e.data && e.data.type === 'player') {
-                removeEventListener('message', on);
-                done(e.data.state);
-              }
-            };
-            addEventListener('message', on);
-            parent.postMessage({ mfw: 1, ...m }, '*');
-            setTimeout(() => done('no answer'), 3000);
-          }),
-        msg,
-      );
-    await runtime.evaluate(() =>
-      parent.postMessage({ mfw: 1, type: 'player-move', rect: [10, 20, 100, 50] }, '*'),
-    );
-    const moved = await until(async () => {
-      const b = await box('iframe.m-player');
-      return b && Math.abs(b.x - w.x - 10) < 1 && Math.abs(b.width - 100) < 1 ? b : null;
-    }, 5_000);
-    check(`${label}: player-move places the player again`, !!moved, JSON.stringify(moved));
-    const closed = await ask({ type: 'player-close' });
-    check(
-      `${label}: player-close removes it and answers closed`,
-      closed === 'closed' && (await fig.locator('iframe.m-player').count()) === 0,
-      closed,
-    );
-    const refused = await ask({
-      type: 'player-open',
-      provider: 'vimeo',
-      video: '76979871',
-      rect: [0, 0, 100, 50],
-    });
-    const badId = await ask({
-      type: 'player-open',
-      provider: 'youtube',
-      video: 'x"><script>',
-      rect: [0, 0, 100, 50],
-    });
-    check(
-      `${label}: an undeclared provider and a bad id are refused`,
-      refused === 'refused' &&
-        badId === 'refused' &&
-        (await fig.locator('iframe.m-player').count()) === 0,
-      `${refused} ${badId}`,
-    );
-    check(
-      `${label}: nothing is requested beyond the bundle and the provider`,
-      elsewhere.length === 0,
-      elsewhere.join(' '),
-    );
-    const csp = await page.evaluate(() => window.__csp);
-    check(`${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
-    await ctx.close();
-    site.server.close();
-  }
-} else if (videoSingle || videoFolder) {
-  check('video cells need --video-single and --video-folder together', false);
-}
-
-// ---- extends: chart@1 with its tooltip replaced ----
-// --extends-proof is a single-file bundle (bundle/tests.rs writes it with
-// MALEFICIUM_EXTENDS_PROOF set) whose chart runs chart-tip@1: chart@1's
-// files and manifest with its own tooltip.js on top. The chart draws as
-// chart@1 does, and hovering a mark shows the extender's tooltip.
-if (extendsProof) {
-  const site = await host(join(extendsProof, '..'), extendsProof);
-  const ctx = await browser.newContext();
-  await ctx.addInitScript(() => {
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', (e) => {
-      if (e.blockedURI.endsWith('/favicon.ico')) return;
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
-  const page = await ctx.newPage();
-  await page.goto(`${site.origin}/`);
-  await scrollThrough(page);
-  const settled = await until(async () => {
-    const s = await inspect(page);
-    const i = s.order.indexOf('fig-chart');
-    return i >= 0 && s.frames[i].live ? s : null;
-  });
-  check('extends: the chart extending chart@1 reaches live', !!settled);
-  const { found, shown, text } = await chartTip(page);
-  check(
-    "extends: hovering a mark shows the extender's tooltip, not chart@1's",
-    found && shown && text.startsWith('Point: '),
-    JSON.stringify(text.slice(0, 120)),
-  );
-  const csp = await page.evaluate(() => window.__csp);
-  check('extends: no CSP violation', csp.length === 0, JSON.stringify(csp));
-  await ctx.close();
-  site.server.close();
-}
-
-// ---- custom runtimes, red: a scan-failed runtime is poster-only ----
-// --custom-proof-bad points at a proof bundle (bundle/tests.rs regenerates
-// it with MALEFICIUM_RUNTIME_PROOF_BAD set): bad-cdn@1 invalid and
-// poster-only, stl-viewer@1 missing and poster-only, no custom runtime
-// listed (only the built-ins). The scan error can never be approved: the page mounts no frame for
-// it, shows the note, and reports no CSP violation.
-if (customProofBad) {
-  const badHtml = readFileSync(customProofBad, 'utf8');
-  const badManifest = JSON.parse(
-    /<script type="application\/json" id="mfw-manifest">(.*?)<\/script>/s.exec(badHtml)[1],
-  );
-  const badW = badManifest.widgets.find((w) => w.runtime === 'bad-cdn@1') ?? {};
-  check(
-    'bad-cdn proof: no custom runtime listed, the scan-failed widget falls back to runtime-invalid',
-    Object.values(badManifest.runtimes ?? {}).every((e) => e.builtin === true) &&
-      badW.fallback === 'runtime-invalid',
-    badManifest.widgets
-      .map((w) => `${w.id}:${w.runtime ?? w.type}=${w.fallback ?? 'live'}`)
-      .join(','),
-  );
-  const bad = await host(join(customProofBad, '..'), customProofBad);
-  const bctx = await browser.newContext();
-  await bctx.addInitScript(() => {
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', (e) => {
-      if (e.blockedURI.endsWith('/favicon.ico')) return;
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
-  const bpage = await bctx.newPage();
-  await bpage.goto(`${bad.origin}/`);
-  await scrollThrough(bpage);
-  const bs = await until(async () => {
-    const s = await inspect(bpage);
-    return s.frames.length > 0 && s.frames.every((f) => f.live || f.state === 'poster-only')
-      ? s
-      : null;
-  });
-  check('bad-cdn proof: the page settles with every widget live or poster-only', !!bs);
-  const bst = await bpage.evaluate((id) => {
-    const fig = document.querySelector(`figure[data-widget="${id}"]`);
-    return {
-      state: fig?.dataset.state ?? null,
-      frames: fig?.querySelectorAll(':scope iframe').length ?? null,
-      posterShown:
-        fig == null ? null : getComputedStyle(fig.querySelector('.poster')).display !== 'none',
-      note: fig?.querySelector('.m-widget-note')?.textContent?.trim() ?? null,
-    };
-  }, badW.id);
-  check(
-    'bad-cdn proof: the invalid runtime mounts no frame, keeps its poster, and says validation failed',
-    bst.state === 'poster-only' &&
-      bst.frames === 0 &&
-      bst.posterShown === true &&
-      bst.note?.includes('bad-cdn@1') &&
-      bst.note?.includes('did not pass validation'),
-    JSON.stringify(bst),
-  );
-  check(
-    'bad-cdn proof: the reader CSP is the single-file policy with no violations',
-    bs?.csp === SINGLE_CSP && (await bpage.evaluate(() => window.__csp)).length === 0,
-    JSON.stringify([bs?.csp?.slice(0, 60), await bpage.evaluate(() => window.__csp)]),
-  );
-  await bctx.close();
 }
 
 // ---- scripts off: the posters and captions stay ----
@@ -1379,11 +663,15 @@ if (customProofBad) {
   await page.goto(`${single.origin}/`);
   const posters = await page.evaluate(() =>
     [...document.querySelectorAll('figure[data-widget] .poster')].map(
-      (i) => getComputedStyle(i).display !== 'none' && i.complete && i.naturalWidth > 0,
+      (p) =>
+        getComputedStyle(p).display !== 'none' &&
+        (p instanceof HTMLImageElement
+          ? p.complete && p.naturalWidth > 0
+          : p.textContent === 'Interactive figure' && p.offsetHeight > 0),
     ),
   );
   check(
-    'scripts off: every widget shows its poster and no frame is mounted',
+    'scripts off: every widget shows its poster or its placeholder and no frame is mounted',
     posters.length === ids.length &&
       posters.every(Boolean) &&
       (await page.locator('iframe').count()) === 0,
@@ -1398,11 +686,8 @@ if (customProofBad) {
 }
 
 // ---- controls: the browser enforces what the page asks for ----
-async function probes(origin, label, expectNavLeak) {
-  const ctx = await browser.newContext();
-  const page = await ctx.newPage();
-  await page.goto(`${origin}`);
-  await scrollThrough(page);
+async function probes(origin, label) {
+  const { ctx, page } = await opened(origin);
   await until(async () => (await inspect(page)).frames.every((f) => f.live));
   const readsParent = (sandbox) =>
     page.evaluate(async (sb) => {
@@ -1425,8 +710,8 @@ async function probes(origin, label, expectNavLeak) {
     await readsParent('allow-scripts allow-same-origin'),
   );
   check(
-    `${label}: green, allow-scripts alone cannot read its parent`,
-    !(await readsParent('allow-scripts')),
+    `${label}: green, a frame with the widget sandbox cannot read its parent`,
+    !(await readsParent(WIDGET_SANDBOX)),
   );
   check(
     `${label}: the real widget frames are opaque to the reader`,
@@ -1440,244 +725,597 @@ async function probes(origin, label, expectNavLeak) {
       }),
     ),
   );
-  // A sandboxed widget that navigates its own frame off-site.
-  const before = leaks.length;
-  await page.evaluate((u) => {
-    const f = document.createElement('iframe');
-    f.setAttribute('sandbox', 'allow-scripts');
-    f.srcdoc =
-      `<script>setTimeout(function(){location.href=${JSON.stringify(u)}},50)<` + '/script>';
-    document.body.append(f);
-  }, `${leakOrigin}/nav`);
-  await new Promise((r) => setTimeout(r, 2500));
-  const leaked = leaks.length - before;
+  await ctx.close();
+}
+await probes(`${single.origin}/`, 'single-file');
+await probes(`${folder.origin}/`, 'folder');
+
+// ---- folder widgets ----
+// --folders holds the folders paper as tests/papers.rs exports it: `one` and
+// `two` show one folder with different options, `fixed` has only fixed content
+// and names another site's script, and `tall` is always taller than its frame.
+if (foldersDir) {
+  const LIBRARY = 'https://cdn.example.org:8443/library.js';
+  const PLAYER = 'https://player.example/watch?v=1';
+  const LABELS = { one: 'plain', two: 'a & b# 50%+c_d' };
+  // The widget's own frame, once it is live.
+  const widgetFrame = async (reader, id) => {
+    const fig = reader.locator(`figure[data-widget="${id}"]`);
+    await fig.scrollIntoViewIfNeeded();
+    await until(async () => (await fig.getAttribute('data-state')) === 'ready');
+    return (await fig.locator('iframe').first().elementHandle()).contentFrame();
+  };
+  // Posts a message as the widget does; the reader's `embed` answer.
+  const ask = (frame, message) =>
+    frame.evaluate(
+      (m) =>
+        new Promise((done) => {
+          const heard = (e) => {
+            if (e.data?.type !== 'embed') return;
+            removeEventListener('message', heard);
+            done(e.data.state);
+          };
+          addEventListener('message', heard);
+          parent.postMessage({ mfw: 1, ...m }, '*');
+          setTimeout(() => done('no answer'), 3000);
+        }),
+      message,
+    );
+  const FULL = [0, 0, 300, 150];
+  const open = (frame, url, rect = FULL) => ask(frame, { type: 'embed-open', url, rect });
+  // What the widget drew and set, and the token it should have.
+  const look = (frame) =>
+    frame.evaluate(() => {
+      const root = document.documentElement;
+      const [r, g, b] = document
+        .querySelector('canvas')
+        .getContext('2d')
+        .getImageData(5, 5, 1, 1).data;
+      return {
+        mode: root.dataset.theme,
+        scheme: root.style.colorScheme,
+        token: getComputedStyle(root).getPropertyValue('--m-color-text').toLowerCase(),
+        drawn: `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`,
+      };
+    });
+
+  const folderRoot = join(foldersDir, 'folder');
+  const sites = [
+    await host(folderRoot, join(folderRoot, 'index.html')),
+    await host(foldersDir, join(foldersDir, 'single.html')),
+  ];
+  const [inFolder, inSingle] = sites.map((site) => site.origin);
+  for (const [label, origin, url] of [
+    ['folder', inFolder, `${inFolder}/`],
+    ['single-file', inSingle, `${inSingle}/`],
+    ['folder from file://', null, pathToFileURL(join(folderRoot, 'index.html')).href],
+  ]) {
+    const ctx = await browser.newContext({
+      colorScheme: 'dark',
+      viewport: { width: 900, height: 700 },
+    });
+    // When each widget's page got its first theme and each figure went live,
+    // and the origin each page framed over a widget says it has. The reader
+    // hears a widget ask for its theme a second late, as a busy page would.
+    await ctx.addInitScript(() => {
+      const late = (e) => {
+        if (!e.isTrusted || self !== top || e.data?.type !== 'theme') return;
+        e.stopImmediatePropagation();
+        const { data, origin, source } = e;
+        const again = new MessageEvent('message', { data, origin });
+        // Firefox takes no window of another site as a new event's source.
+        Object.defineProperty(again, 'source', { value: source });
+        setTimeout(() => dispatchEvent(again), 1000);
+      };
+      addEventListener('message', late, true);
+      window.__origins = {};
+      addEventListener('message', (e) => {
+        if (e.data?.from) window.__origins[e.data.from] = e.data.origin;
+      });
+      window.__when = {};
+      new MutationObserver(() => {
+        const now = performance.timeOrigin + performance.now();
+        const mode = document.documentElement.dataset.theme;
+        if (mode) window.__when.themed ??= [mode, now];
+        for (const f of document.querySelectorAll('figure.live'))
+          window.__when[f.dataset.widget] ??= now;
+      }).observe(document, { subtree: true, attributeFilter: ['data-theme', 'class'] });
+    });
+    await ctx.route(/^https:/, (route) => {
+      const to = route.request().url();
+      if (to === LIBRARY)
+        return route.fulfill({ contentType: 'text/javascript', body: 'window.library = 1' });
+      // A page that names its origin.
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><script>parent.postMessage({ from: location.href, origin: self.origin }, "*")</script>',
+      });
+    });
+    const page = await ctx.newPage();
+    // How often the reader's console gave each reason to refuse a page.
+    const told = {};
+    page.on('console', (m) => {
+      const [, why] = m.text().split('Maleficium: widget one: embed-open refused: ');
+      if (why) told[why] = (told[why] ?? 0) + 1;
+    });
+    await page.goto(url);
+    const frames = {};
+    for (const id of ['one', 'two', 'fixed', 'tall']) frames[id] = await widgetFrame(page, id);
+
+    for (const [id, want] of Object.entries(LABELS)) {
+      const seen = await until(async () => {
+        const got = await frames[id].evaluate(async () => {
+          await document.fonts.load('20px Sheet');
+          const text = (name) => document.getElementById(name).textContent;
+          return {
+            label: text('label'),
+            read: text('read'),
+            image: document.querySelector('img').naturalWidth > 0,
+            // Its one glyph is two ems wide.
+            glyph: document.getElementById('mark').getBoundingClientRect().width,
+          };
+        });
+        return got.read ? got : null;
+      }, 10_000);
+      check(
+        `folders ${label}: ${id} shows its own option, a ../ image, a font and a data file`,
+        seen?.label === want &&
+          seen.read === 'name,score alpha,1' &&
+          seen.image &&
+          Math.abs(seen.glyph - 40) < 0.1,
+        JSON.stringify(seen),
+      );
+    }
+
+    const when = await page.evaluate(() => window.__when);
+    const late = {};
+    for (const [id, frame] of Object.entries(frames)) {
+      const [mode, at] = (await frame.evaluate(() => window.__when.themed)) ?? [];
+      if (mode !== 'dark' || !(at <= when[id])) late[id] = [mode, at, when[id]];
+    }
+    check(
+      `folders ${label}: in dark mode every widget is dark before it is shown`,
+      Object.keys(late).length === 0,
+      JSON.stringify(late),
+    );
+    const dark = await look(frames.one);
+    await page.click('.m-mode');
+    const light = await until(async () => {
+      const now = await look(frames.one);
+      return now.mode === 'light' && now.drawn !== dark.drawn ? now : null;
+    }, 5000);
+    check(
+      `folders ${label}: a widget drawn in script follows the mode`,
+      [dark, light].every((l) => l && l.scheme === l.mode && l.drawn === l.token) &&
+        dark.mode === 'dark',
+      JSON.stringify([dark, light]),
+    );
+
+    const shape = (id) =>
+      page.evaluate((id) => {
+        const frame = document.querySelector(`figure[data-widget="${id}"] .frame`);
+        return { sized: frame.classList.contains('sized'), height: frame.clientHeight };
+      }, id);
+    const fixed = await shape('fixed');
+    check(
+      `folders ${label}: a page of only fixed content goes live at its poster's shape, its script loaded`,
+      !fixed.sized &&
+        fixed.height > 100 &&
+        (await frames.fixed.evaluate(() => window.library)) === 1,
+      JSON.stringify(fixed),
+    );
+    const cap = 1400; // twice the window
+    await until(async () => (await shape('tall')).height >= cap, 10_000);
+    await sleep(500);
+    const tall = await shape('tall');
+    check(
+      `folders ${label}: a page taller than its frame stops growing at the cap`,
+      tall.height === cap,
+      JSON.stringify(tall),
+    );
+
+    // Pages framed over a widget.
+    const fig = page.locator('figure[data-widget="one"]');
+    await fig.scrollIntoViewIfNeeded();
+    const over = fig.locator('iframe.m-over');
+    const gone = () => until(async () => (await over.count()) === 0, 5000);
+    // The widget asks on a click, as a play button does.
+    await frames.one.evaluate(
+      (m) => addEventListener('click', () => parent.postMessage(m, '*'), { once: true }),
+      { mfw: 1, type: 'embed-open', url: PLAYER, rect: FULL },
+    );
+    await clickOn(page, frames.one.locator('#mark'));
+    const first = await until(
+      () => page.evaluate((from) => window.__origins[from], PLAYER),
+      10_000,
+    );
+    const at = await overRect(fig);
+    check(
+      `folders ${label}: a page opens over the widget where it asked, with its own origin`,
+      first === 'https://player.example' && isRect(at, FULL),
+      JSON.stringify([first, at]),
+    );
+    const framed = await page.evaluate(() => {
+      const over = document.querySelector('iframe.m-over');
+      return {
+        focused: !!over && document.activeElement === over,
+        sandbox: over?.getAttribute('sandbox'),
+        referrer: over?.getAttribute('referrerpolicy'),
+      };
+    });
+    check(
+      `folders ${label}: a page opened by a click has the keyboard, its sandbox and its referrer policy`,
+      framed.focused &&
+        framed.sandbox === `${SANDBOX} allow-same-origin allow-presentation` &&
+        framed.referrer === 'strict-origin-when-cross-origin',
+      JSON.stringify(framed),
+    );
+    const move = (rect) =>
+      frames.one.evaluate(
+        (r) => parent.postMessage({ mfw: 1, type: 'embed-move', rect: r }, '*'),
+        rect,
+      );
+    await move([20, 30, 100, 50]);
+    const moved = await until(async () => {
+      const rect = await overRect(fig);
+      return isRect(rect, [20, 30, 100, 50]) ? rect : null;
+    }, 5000);
+    check(`folders ${label}: it moves`, !!moved, JSON.stringify(await overRect(fig)));
+    await move([-5000, -5000, 1e9, 1e9]);
+    await until(async () => (await over.boundingBox()).width > 1e4, 5000);
+    const covered = await page.evaluate(() => {
+      const box = document
+        .querySelector('figure[data-widget="one"] .frame')
+        .getBoundingClientRect();
+      const at = (x, y) => document.elementFromPoint(x, y)?.classList.contains('m-over') ?? false;
+      const x = box.x + box.width / 2;
+      return [
+        at(x, box.y + 20),
+        at(x, box.y - 4),
+        at(x, box.bottom + 4),
+        at(box.x - 4, box.y + 20),
+      ];
+    });
+    check(
+      `folders ${label}: a rect of any size stays inside the widget's own box`,
+      covered.join() === 'true,false,false,false',
+      covered.join(),
+    );
+    check(
+      `folders ${label}: a second page takes the first one's place, and closes`,
+      (await open(frames.one, `${PLAYER}&next`)) === 'open' &&
+        (await over.count()) === 1 &&
+        (await ask(frames.one, { type: 'embed-close' })) === 'closed' &&
+        (await over.count()) === 0,
+    );
+    const refused = {};
+    for (const [url, rect] of [
+      ['javascript:parent.document.title=1'],
+      [`blob:${origin ?? 'https://player.example'}/x`],
+      ['data:text/html,x'],
+      ['http://player.example/'],
+      ['/index.html'],
+      [[PLAYER]],
+      [PLAYER, [0, 0, 0, 10]],
+      [PLAYER, [0, 0, '1px;', 10]],
+      [PLAYER, null],
+    ])
+      refused[`${url} ${rect}`] = await open(frames.one, url, rect);
+    check(
+      `folders ${label}: only an https: address and a real rect open a page`,
+      Object.values(refused).every((s) => s === 'refused') && (await over.count()) === 0,
+      JSON.stringify(refused),
+    );
+    const reasons = {
+      'the address is not a whole https:// address': 6,
+      'the rect is not [x, y, width, height] with a size above 0': 3,
+    };
+    if (origin) {
+      // The paper's address over https, which the context answers.
+      const own = `${origin.replace('http:', 'https:')}/x`;
+      check(
+        `folders ${label}: a page of the paper's own site opens`,
+        (await open(frames.one, own)) === 'open' &&
+          !!(await until(() => page.evaluate((from) => window.__origins[from], own), 5000)),
+      );
+      await ask(frames.one, { type: 'embed-close' });
+    }
+    check(
+      `folders ${label}: the console gives the reason of each refusal`,
+      JSON.stringify(told) === JSON.stringify(reasons),
+      JSON.stringify(told),
+    );
+    await open(frames.one, PLAYER);
+    await frames.one.evaluate((to) => void (location.href = to), PLAYER);
+    check(`folders ${label}: a page goes with the widget that opened it`, await gone());
+    await ctx.close();
+  }
+  for (const site of sites) site.server.close();
+}
+
+// ---- the network ----
+// A widget tries fetch, an image, a script and then its own location against
+// an https address the route below answers. All of them arrive.
+{
+  const OUT = 'https://out.example';
+  // What the page heard back from each try but the last, which unloads it.
+  const tryAll = (out) => {
+    const heard = (el, src) =>
+      new Promise((done) => {
+        el.onload = () => done('loaded');
+        el.onerror = () => done('blocked');
+        el.src = src;
+        document.body.append(el);
+      });
+    return Promise.all([
+      fetch(`${out}/fetch`).then(
+        () => 'loaded',
+        () => 'blocked',
+      ),
+      heard(document.createElement('img'), `${out}/image`),
+      heard(document.createElement('script'), `${out}/script`),
+    ]).then((said) => {
+      setTimeout(() => (location.href = `${out}/location`), 50);
+      return said;
+    });
+  };
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const answers = {
+    '/fetch': ['text/plain', 'x'],
+    '/image': ['image/png', PNG],
+    '/script': ['text/javascript', ''],
+    '/location': ['text/html', '<!doctype html>'],
+  };
+  for (const [label, origin] of [
+    ['single-file', single.origin],
+    ['folder', folder.origin],
+  ]) {
+    const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 } });
+    const arrived = [];
+    await ctx.route(`${OUT}/**`, (route) => {
+      const path = new URL(route.request().url()).pathname;
+      arrived.push(path);
+      const [contentType, body] = answers[path];
+      return route.fulfill({
+        contentType,
+        body,
+        headers: { 'access-control-allow-origin': '*' },
+      });
+    });
+    const page = await ctx.newPage();
+    await page.goto(`${origin}/`);
+    const fig = page.locator('figure[data-widget="fig-demo"]');
+    await fig.scrollIntoViewIfNeeded();
+    const ready = await until(async () => (await fig.getAttribute('data-state')) === 'ready');
+    const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
+    const said = await frame.evaluate(tryAll, OUT);
+    await until(() => arrived.includes('/location'), 10_000);
+    check(
+      `${label}: a widget reaches the network four ways`,
+      !!ready &&
+        said.every((s) => s === 'loaded') &&
+        arrived.sort().join() === Object.keys(answers).sort().join(),
+      JSON.stringify([ready, said, arrived]),
+    );
+    await ctx.close();
+  }
+}
+
+// ---- a widget that saves a file ----
+// A click on a link to a data: or a blob: address saves the file, and the
+// widget runs on. No page at such an address has the paper's origin. One that a
+// widget puts in its own frame or in one inside it has none, and neither has a
+// data: page that a page framed over the widget goes to; a blob: page there has
+// its own site's.
+for (const [label, origin] of [
+  ['single-file', single.origin],
+  ['folder', folder.origin],
+]) {
+  const { ctx, page } = await opened('about:blank');
+  await ctx.addInitScript(() => {
+    window.__origins = [];
+    addEventListener('message', (e) => {
+      if (e.data?.says) window.__origins.push(`${e.data.says} ${e.data.origin}`);
+    });
+  });
+  const says = (what) =>
+    `<script>top.postMessage({ says: '${what}', origin: self.origin }, '*')</script>`;
+  const addresses = (what) => ({
+    data: `'data:text/html,' + ${JSON.stringify(encodeURIComponent(says(`${what} data`)))}`,
+    blob: `URL.createObjectURL(new Blob([decodeURIComponent(${JSON.stringify(encodeURIComponent(says(`${what} blob`)))})], { type: 'text/html' }))`,
+  });
+  await ctx.route('https://over.example/*', (route) => {
+    const kind = new URL(route.request().url()).pathname.slice(1);
+    return route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><script>location.href = ${addresses('over')[kind]}</script>`,
+    });
+  });
+  await page.goto(`${origin}/`);
+  const fig = page.locator('figure[data-widget="fig-demo"]');
+  await fig.scrollIntoViewIfNeeded();
+  const live = () => fig.evaluate((f) => f.classList.contains('live'));
+  const widget = async () => {
+    await until(live, 10_000);
+    return (await fig.locator('iframe').first().elementHandle()).contentFrame();
+  };
+  const saved = {};
+  for (const [kind, href] of [
+    ['data', `'data:text/csv,a,b'`],
+    ['blob', `URL.createObjectURL(new Blob(['a,b'], { type: 'text/csv' }))`],
+  ]) {
+    const frame = await widget();
+    await frame.evaluate(
+      `document.body.innerHTML = '<a download="${kind}.csv">save</a>';
+       void (document.querySelector('a').href = ${href})`,
+    );
+    const download = page.waitForEvent('download', { timeout: 5000 }).catch(() => null);
+    await clickOn(page, frame.locator('a'));
+    const path = await (await download)?.path();
+    saved[kind] = [path && readFileSync(path, 'utf8'), await live()];
+  }
   check(
-    expectNavLeak
-      ? `${label}: red control, without the reader CSP a widget navigates off-site`
-      : `${label}: the reader CSP stops a widget navigating its frame off-site`,
-    expectNavLeak ? leaked > 0 : leaked === 0,
-    `${leaked} requests`,
+    `${label}: a data: and a blob: download each save their file, and the widget runs on`,
+    JSON.stringify(saved) === JSON.stringify({ data: ['a,b', true], blob: ['a,b', true] }),
+    JSON.stringify(saved),
+  );
+  const seen = [];
+  for (const kind of ['data', 'blob']) {
+    await page.goto(`${origin}/`);
+    await fig.scrollIntoViewIfNeeded();
+    const frame = await widget();
+    const steps = {
+      over: `parent.postMessage({ mfw: 1, type: 'embed-open', url: 'https://over.example/${kind}', rect: [0, 0, 200, 100] }, '*')`,
+      inside: `document.body.append(document.createElement('iframe'));
+        document.querySelector('iframe').src = ${addresses('inside')[kind]}`,
+      // Last: the widget goes with it.
+      own: `setTimeout(() => { location.href = ${addresses('own')[kind]} }, 50)`,
+    };
+    for (const [what, step] of Object.entries(steps)) {
+      await frame.evaluate(`{ ${step} }; 0`);
+      const origins = () => page.evaluate(() => window.__origins);
+      await until(async () => (await origins()).some((o) => o.startsWith(what)), 5000);
+    }
+    seen.push(...(await page.evaluate(() => window.__origins)));
+  }
+  check(
+    `${label}: no data: or blob: page has the site's origin`,
+    seen.join() ===
+      ['data', 'blob']
+        .flatMap((kind) => [
+          `over ${kind} ${kind === 'data' ? 'null' : 'https://over.example'}`,
+          `inside ${kind} null`,
+          `own ${kind} null`,
+        ])
+        .join(),
+    seen.join(),
   );
   await ctx.close();
 }
-await probes(`${single.origin}/`, 'single-file', false);
-await probes(`${single.origin}/nocsp.html`, 'single-file without CSP', true);
-await probes(`${folder.origin}/`, 'folder', false);
-await probes(`${folder.origin}/nocsp.html`, 'folder without CSP', true);
 
-check(
-  'no request reached the egress listener from the readers or their widgets',
-  leaks.every((u) => u === '/nav'),
-  leaks.join(','),
-);
-
-// ---- declared origins: an embed variant with two html widgets ----
-if (embedSingle && embedFolder && embedPorts) {
-  const tls = { cert: readFileSync(arg('--cert')), key: readFileSync(arg('--key')) };
-  const [pa, pb, pu] = embedPorts.split(',').map(Number);
-  // Each listener records the paths it served; a page it serves loads one
-  // image from its own origin, so `<path>.rendered` proves the frame rendered.
-  const hits = { A: [], B: [], U: [] };
-  const origins = {};
-  const listeners = [];
-  for (const [name, port] of [
-    ['A', pa],
-    ['B', pb],
-    ['U', pu],
-  ]) {
-    const server = createHttpsServer(tls, (req, res) => {
-      const path = new URL(req.url, 'https://x').pathname;
-      hits[name].push(path);
-      if (path.endsWith('.rendered')) {
-        res.setHeader('content-type', 'image/png');
-        res.end(
-          Buffer.from(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==',
-            'base64',
-          ),
+// ---- the whole screen and the pointer ----
+// On a click a widget fills the screen, and its figure has its height back
+// after; a click also gives it the pointer. What the browser gives no plain
+// page here is left out: WebKit's pointer needs a window with focus.
+{
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 700 } });
+  const page = await ctx.newPage();
+  // Whether a click in `frame` got it; the drawing fills its frame.
+  const ask = async (frame, what) => {
+    await frame.evaluate((what) => {
+      document.body.style.margin = 0;
+      document.body.innerHTML = '<canvas style="display:block;width:100%;height:100vh"></canvas>';
+      const canvas = document.querySelector('canvas');
+      window.got = null;
+      for (const end of ['change', 'error'])
+        document.addEventListener(
+          what + end,
+          () => (window.got ??= !!(document.fullscreenElement ?? document.pointerLockElement)),
         );
-        return;
-      }
-      res.setHeader('content-type', 'text/html');
-      res.end(`<!doctype html><title>${name}</title><img src="${path}.rendered">`);
-    });
-    await new Promise((r) => server.listen(port, '127.0.0.1', r));
-    listeners.push(server);
-    origins[name] = `https://127.0.0.1:${port}`;
-  }
-
-  const CSP_META = /<meta http-equiv="Content-Security-Policy"[^>]*>/;
-  // The reader script's wrapper policy for a single-file widget; its
-  // directive name plus ` *` admits every origin.
-  const WRAPPER_POLICY = "var WRAP_DIRECTIVE = 'frame-src";
-  const noWrapper = (html) => html.replace(WRAPPER_POLICY, WRAPPER_POLICY + ' *');
-  const noReaderCsp = (html) => html.replace(CSP_META, '');
-  // Single-file: the widget documents ride in the mfw-widgets island.
-  const noWidgetCsp = (html) =>
-    html.replace(
-      /(<script type="application\/json" id="mfw-widgets">)(.*?)(<\/script>)/s,
-      (_, open, body, close) => {
-        const docs = JSON.parse(body);
-        for (const k of Object.keys(docs)) docs[k] = docs[k].replace(CSP_META, '');
-        return open + JSON.stringify(docs).replace(/</g, '\\u003c') + close;
-      },
-    );
-  const singleText = readFileSync(embedSingle, 'utf8');
-  const singleVariants = {
-    '/': singleText,
-    '/nowidgetcsp.html': noWidgetCsp(singleText),
-    '/noreadercsp.html': noReaderCsp(singleText),
-    '/nocsp.html': noReaderCsp(noWidgetCsp(noWrapper(singleText))),
-    // The reader policy without its frame-src: what a reader that ignored
-    // the declared origins would ship.
-    '/nounion.html': singleText.replace(/; frame-src [^"]*"/, '"'),
-    // Each widget's wrapper document without its own policy: what a reader
-    // that mounted widgets straight under the union would allow.
-    '/nowrapper.html': noWrapper(singleText),
+      canvas.onclick = () =>
+        (what === 'fullscreen'
+          ? document.documentElement.requestFullscreen()
+          : canvas.requestPointerLock()
+        )?.catch(() => (window.got ??= false));
+    }, what);
+    await clickOn(page, frame.locator('canvas'));
+    await until(() => frame.evaluate(() => window.got !== null), 5000);
+    return frame.evaluate(() => window.got);
   };
-  check(
-    'embed: the wrapper-policy red control changes the reader',
-    singleVariants['/nowrapper.html'] !== singleText,
-  );
-  const serve = (handler) => {
-    const server = createServer((req, res) => {
-      const r = handler(decodeURIComponent(new URL(req.url, 'http://x').pathname));
-      if (!r) {
-        res.statusCode = 404;
-        res.end();
-        return;
-      }
-      res.setHeader('content-type', r.type);
-      res.end(r.body);
-    });
-    return new Promise((r) =>
-      server.listen(0, '127.0.0.1', () =>
-        r({ server, origin: `http://127.0.0.1:${server.address().port}` }),
-      ),
-    );
-  };
-  const eSingle = await serve((p) =>
-    singleVariants[p] ? { type: 'text/html', body: singleVariants[p] } : null,
-  );
-  // Folder: under /nwc/ the same bundle is served with every widget
-  // document's own policy removed (the reader page keeps its own).
-  const eFolder = await serve((p) => {
-    const strip = p.startsWith('/nwc/');
-    let rel = strip ? p.slice(4) : p;
-    if (rel === '/') rel = '/index.html';
-    const file = join(embedFolder, normalize(rel));
-    if (!file.startsWith(embedFolder) || !existsSync(file) || !statSync(file).isFile()) return null;
-    const type = MIME[extname(file)] ?? 'application/octet-stream';
-    if (strip && /^\/widgets\//.test(rel)) {
-      return { type, body: readFileSync(file, 'utf8').replace(CSP_META, '') };
-    }
-    return { type, body: readFileSync(file) };
-  });
-
-  const seen = (o, path) => hits[o].includes(path);
-  async function cell(label, url, expect) {
-    for (const k of Object.keys(hits)) hits[k].length = 0;
-    const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
-    const page = await ctx.newPage();
-    await page.goto(url);
-    await scrollThrough(page);
-    const mounted = await until(async () => {
-      const n = await page.evaluate(
-        () =>
-          [...document.querySelectorAll('figure[data-widget] iframe')].filter(
-            (f) => f.srcdoc || f.getAttribute('src'),
-          ).length,
+  for (const what of ['fullscreen', 'pointerlock']) {
+    await page.goto('about:blank');
+    const plain = await ask(page, what);
+    if (!plain) {
+      console.log(
+        `SKIPPED: ${browser.browserType().name()}: the ${what} checks: a plain page does not get it (${plain})`,
       );
-      return n === 2;
-    });
-    check(`${label}: both embed widgets are mounted`, !!mounted);
-    // Wait for every frame that should load to render, then a quiet spell
-    // for any that should not.
-    const want = Object.entries(expect).filter(([, v]) => v);
-    await until(
-      async () => want.every(([k]) => seen(k.split(' ')[0], `${k.split(' ')[1]}.rendered`)),
-      15_000,
-    );
-    await new Promise((r) => setTimeout(r, 2000));
-    for (const [k, should] of Object.entries(expect)) {
-      const [o, path] = k.split(' ');
-      const got = seen(o, path);
-      const rendered = seen(o, `${path}.rendered`);
+      continue;
+    }
+    for (const [label, origin] of [
+      ['single-file', single.origin],
+      ['folder', folder.origin],
+    ]) {
+      await page.goto(`${origin}/`);
+      const fig = page.locator('figure[data-widget="fig-demo"]');
+      await fig.scrollIntoViewIfNeeded();
+      await until(async () => (await fig.getAttribute('data-state')) === 'ready');
+      const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
+      const height = () => fig.locator('.frame').evaluate((f) => f.offsetHeight);
+      const before = await height();
+      await page.evaluate(() => {
+        window.__tallest = 0;
+        addEventListener('message', (e) => {
+          if (e.data?.type === 'size') window.__tallest = Math.max(window.__tallest, e.data.height);
+        });
+      });
+      const got = await ask(frame, what);
+      let after = before;
+      if (got && what === 'fullscreen') {
+        // The reader has heard how tall the widget is on the whole screen.
+        await until(() => page.evaluate((h) => window.__tallest > h, before), 5000);
+        await frame.evaluate(() => document.exitFullscreen());
+        await until(() => frame.evaluate(() => !document.fullscreenElement), 5000);
+        await until(async () => (await height()) <= before, 5000);
+        after = await height();
+      }
       check(
-        `${label}: ${path} on ${o} ${should ? 'loads and renders' : 'is blocked (no request)'}`,
-        should ? got && rendered : !got && !rendered,
-        JSON.stringify(hits),
+        `${label}: a widget gets ${what}`,
+        got && after <= before,
+        JSON.stringify([got, before, after]),
       );
     }
-    await ctx.close();
   }
-  const GREEN = {
-    'A /w1-declared': true,
-    'U /w1-undeclared': false,
-    'B /w2-declared': true,
-    'A /w2-cross': false,
-    'A /w2-selfnav': false, // the wrapper's frame-src names fig-macro's origin only
-  };
-  await cell('embed single-file over http', `${eSingle.origin}/`, GREEN);
-  await cell('embed single-file from file://', pathToFileURL(embedSingle).href, GREEN);
-  await cell('embed folder over http', `${eFolder.origin}/`, GREEN); // frame-src 'self'
-  // Red controls: remove one policy at a time.
-  await cell('embed single-file without widget CSPs', `${eSingle.origin}/nowidgetcsp.html`, {
-    'A /w1-declared': true,
-    'U /w1-undeclared': false, // the reader's frame-src, inherited by the srcdoc widget
-    'B /w2-declared': true,
-    'A /w2-cross': false, // the wrapper's policy, inherited too
-    'A /w2-selfnav': false,
-  });
-  await cell('embed single-file without the reader CSP', `${eSingle.origin}/noreadercsp.html`, {
-    'A /w1-declared': true,
-    'U /w1-undeclared': false, // the widget's own policy and its wrapper's hold
-    'B /w2-declared': true,
-    'A /w2-cross': false,
-    'A /w2-selfnav': false, // the wrapper alone holds
-  });
-  await cell('embed single-file without the wrapper policy', `${eSingle.origin}/nowrapper.html`, {
-    'A /w1-declared': true,
-    'U /w1-undeclared': false,
-    'B /w2-declared': true,
-    'A /w2-cross': false, // fig-macro's own policy
-    'A /w2-selfnav': true, // red: the reader's union admits fig-embed's origin
-  });
-  await cell(
-    'embed single-file whose reader lacks the frame-src union',
-    `${eSingle.origin}/nounion.html`,
-    {
-      'A /w1-declared': false, // a srcdoc widget inherits the reader's policy
-      'U /w1-undeclared': false,
-      'B /w2-declared': false,
-      'A /w2-cross': false,
-      'A /w2-selfnav': false,
-    },
-  );
-  await cell('embed single-file with no CSP at all', `${eSingle.origin}/nocsp.html`, {
-    'A /w1-declared': true,
-    'U /w1-undeclared': true, // red: the undeclared origin loads
-    'B /w2-declared': true,
-    'A /w2-cross': true,
-    'A /w2-selfnav': true,
-  });
-  await cell('embed folder without widget CSPs', `${eFolder.origin}/nwc/`, {
-    'A /w1-declared': true,
-    'U /w1-undeclared': true, // red: a folder widget does not inherit the reader policy
-    'B /w2-declared': true,
-    'A /w2-cross': true,
-    'A /w2-selfnav': false, // the folder reader's frame-src 'self'
-  });
-  for (const s of listeners) s.close();
-  eSingle.server.close();
-  eFolder.server.close();
-} else if (embedSingle || embedFolder || embedPorts) {
-  check('embed cells need --embed-single, --embed-folder and --embed-ports together', false);
+  await ctx.close();
 }
 
+// ---- a widget's page opened at its own address ----
+// A widget may open it on a click, as a page of its own.
+{
+  const page = await browser.newPage();
+  const widgetPage = `${folder.origin}/widgets/demo/index.html`;
+  // A widget page's first script shows the page in a sandboxed frame of the
+  // same address instead, so the widget has no origin there either.
+  await page.goto(widgetPage);
+  const shown = await until(() =>
+    frameOf(page, () => self !== top && document.body?.innerText.includes('demo widget')),
+  );
+  const origin = await shown?.evaluate(() => self.origin);
+  const outer = await page.evaluate(() => ({
+    text: document.body.innerText.trim(),
+    sandbox: document.querySelector('iframe')?.getAttribute('sandbox'),
+  }));
+  check(
+    'a widget page at its own address runs with origin null, and nothing of it outside its frame',
+    origin === 'null' && outer.text === '' && outer.sandbox === WIDGET_SANDBOX,
+    JSON.stringify([origin, outer]),
+  );
+  // A host whose policy refuses the first script's write.
+  await page.route(widgetPage, async (route) => {
+    const response = await route.fetch();
+    const headers = {
+      ...response.headers(),
+      'content-security-policy': "require-trusted-types-for 'script'",
+    };
+    await route.fulfill({ response, headers });
+  });
+  // The page stops itself, so its load event may never come.
+  await page.goto(widgetPage, { waitUntil: 'commit' });
+  await sleep(500);
+  const stopped = await page.evaluate(() => ({
+    frames: document.querySelectorAll('iframe').length,
+    text: document.documentElement.textContent.includes('demo widget'),
+  }));
+  check(
+    'a widget page whose first script the host blocks shows nothing',
+    stopped.frames === 0 && !stopped.text,
+    JSON.stringify(stopped),
+  );
+  await page.close();
+}
 await browser.close();
 single.server.close();
 folder.server.close();
-leakServer.close();
-console.log(failed ? `${failed} check(s) failed` : `READER PROOFS COMPLETE (${engineName})`);
-process.exit(failed ? 1 : 0);
+finish('READER RUN');

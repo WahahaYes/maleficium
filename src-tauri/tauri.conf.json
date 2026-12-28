@@ -10,18 +10,11 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "title": "Maleficium",
-        "width": 800,
-        "height": 600,
-        "maximized": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": {
         "default-src": "'self' ipc: http://ipc.localhost",
-        "frame-src": "maleficium-article: http://maleficium-article.localhost",
+        "frame-src": "maleficium-article: http://maleficium-article.localhost data:",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
         "img-src": "'self' asset: blob: data:",
@@ -34,7 +27,7 @@
       },
       "devCsp": {
         "default-src": "'self' ipc: http://ipc.localhost",
-        "frame-src": "maleficium-article: http://maleficium-article.localhost",
+        "frame-src": "maleficium-article: http://maleficium-article.localhost data:",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
         "img-src": "'self' asset: blob: data:",
@@ -54,7 +47,7 @@
     "homepage": "https://github.com/wahahayes/maleficium",
     "category": "Productivity",
     "shortDescription": "Desktop-native LaTeX editor",
-    "longDescription": "Maleficium is a desktop-native LaTeX editor.\nIt bundles the Tectonic engine for fully offline compiles after the first bundle download.",
+    "longDescription": "Maleficium is a desktop-native LaTeX editor.\nIt bundles the Tectonic engine. The first compile downloads the TeX files, about 1.5 GB, and later ones work offline.",
     "copyright": "Copyright 2026 Ethan Wilson",
     "license": "AGPL-3.0-only",
     "externalBin": ["binaries/maleficium-engine"],
@@ -72,7 +65,13 @@
         "section": "editors"
       }
     },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
+    },
     "macOS": {
+      "minimumSystemVersion": "14.0",
       "signingIdentity": "-"
     }
   }

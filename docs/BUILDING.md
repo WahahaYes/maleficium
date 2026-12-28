@@ -1,16 +1,8 @@
 # Building Maleficium from source
 
-Release targets are Linux x86_64 (`.deb` and AppImage), macOS aarch64 and x86_64 (`.dmg`), and Windows x86_64 (NSIS installer). Every build needs network access (npm, crates.io). Run every command from the repo root.
+Release targets are Linux x86_64 (`.deb` and AppImage), macOS 14 or later on aarch64 and x86_64 (`.dmg`), and Windows x86_64 (NSIS installer). Every build needs network access (npm, crates.io). Run every command from the repo root.
 
 Every route ends in the same script, `scripts/package.sh`, which builds this host's packages into `out/`. Toolchain pins live in `rust-toolchain.toml` and `.nvmrc`.
-
-## Docker (reproducible Linux)
-
-```sh
-docker build --output type=local,dest=../maleficium-release .
-```
-
-This runs `package.sh` on Ubuntu 24.04 and writes the `.deb` and `.AppImage` into `../maleficium-release/`. Ubuntu 24.04 is the oldest base the packages support, because the bundled Tectonic needs glibc 2.39. Later builds reuse the dependency layers and a Cargo cache.
 
 ## On the host
 
@@ -22,17 +14,17 @@ This runs `package.sh` on Ubuntu 24.04 and writes the `.deb` and `.AppImage` int
 
 ### Linux
 
-On Ubuntu 24.04 or newer, or Debian 13 or newer, install the packages CI and the Dockerfile use:
+On Ubuntu 24.04 or newer, or Debian 13 or newer, install the packages CI uses: the app's in `scripts/linux-deps.txt`, the engine's in `scripts/linux-engine-deps.txt`.
 
 ```sh
-xargs -a scripts/linux-deps.txt sudo apt-get install -y --no-install-recommends
+cat scripts/linux-deps.txt scripts/linux-engine-deps.txt | xargs sudo apt-get install -y --no-install-recommends
 ```
 
-The engine links ICU, freetype, fontconfig, graphite2, libpng, libxml2 and libxslt statically (`scripts/engine-env.sh`). The `-dev` packages in that list are build inputs that supply the static archives; `scripts/build-engine.sh` builds the ones they lack (graphite2, libxml2, libxslt) from checksum-pinned releases. The `.deb` needs none of them at run time: it depends only on GTK, libstdc++ and WebKitGTK (`bundle.linux.deb.depends` in `src-tauri/tauri.conf.json`).
+The engine links ICU, freetype, fontconfig, graphite2, libpng, libxml2 and libxslt statically (`scripts/engine-env.sh`). The `-dev` packages in the engine's list are build inputs that supply the static archives; `scripts/build-engine.sh` builds the ones they lack (graphite2, libxml2, libxslt) from checksum-pinned releases. The `.deb` needs none of them at run time: it depends only on GTK, libstdc++ and WebKitGTK (`bundle.linux.deb.depends` in `src-tauri/tauri.conf.json`).
 
 On Fedora or Arch, install the [Tauri 2 Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux), plus git, python3, graphite2 and a static zlib (Fedora: `zlib-ng-compat-static`).
 
-A host build links against the host's glibc. For packages meant for other machines, use Docker or CI.
+A host build links against the host's glibc. For packages meant for other machines, use CI: it builds on Ubuntu 24.04, the oldest base the packages support, because the bundled Tectonic needs glibc 2.39.
 
 ### macOS
 
@@ -40,21 +32,21 @@ Install Xcode Command Line Tools (`xcode-select --install`) and git, plus the en
 
 ### Windows
 
-Install Rust's MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++") and Git Bash. The engine's C libraries come from vcpkg with the static triplet `x64-windows-static`, which links the C runtime in as well, so the engine needs no Visual C++ Redistributable. The ports are listed in `scripts/vcpkg-ports.txt`; the triplet and environment variables are wired in `.github/workflows/build.yml`.
+Install Rust's MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++") and Git Bash. The engine's C libraries come from vcpkg with the static triplet `x64-windows-static`, which links the C runtime in as well, so the engine needs no Visual C++ Redistributable. The ports and their versions are pinned by `src-tauri/engine/vcpkg.json`. Install them into vcpkg's own tree, where the engine's build scripts look (`VCPKG_ROOT` set to your vcpkg checkout): `vcpkg install --triplet x64-windows-static --x-manifest-root=src-tauri/engine --x-install-root=$VCPKG_ROOT/installed`. The build also needs `VCPKGRS_TRIPLET=x64-windows-static` and `TECTONIC_DEP_BACKEND=vcpkg`, as in `.github/actions/vcpkg/action.yml`. Git Bash has no `make`: where this page says `make fetch-engine` or `make build-engine`, run `sh scripts/fetch-engine.sh` or `sh scripts/build-engine.sh`.
 
 ### Build
 
 ```sh
 npm ci
-sh scripts/build-engine.sh
+make fetch-engine
 sh scripts/package.sh             # packages land in out/
 ```
 
-`build-engine.sh` builds `maleficium-engine` into `src-tauri/binaries/` and smoke-tests it. The engine holds Tectonic and latexml, pinned by `src-tauri/engine/Cargo.lock`, and a vendored SyncTeX parser. It is the app's only sidecar.
+`make fetch-engine` puts `maleficium-engine` in `src-tauri/binaries/` and latexml's format dumps in `src-tauri/resources/dumps/`, which the app bundles as resources. The engine holds Tectonic and latexml, pinned by `src-tauri/engine/Cargo.lock`, and a vendored SyncTeX parser. It is the app's only sidecar. CI builds both for every engine key (`scripts/engine-key.sh`) and dumps key (`scripts/dumps-key.sh`: one latexml version and the TeX files pinned in `pins.toml`) and publishes them on the `engine` release. `scripts/fetch-engine.sh` downloads this checkout's pair from there, checks their checksums, and keeps them in `~/.cache/maleficium/engines/`, which every checkout shares; a cached pair needs no network. When the release lacks the key, it takes the artifacts of the current branch's CI run if `gh` is signed in, else it exits 3.
 
-`build-engine.sh` then generates latexml's format dumps into `src-tauri/resources/dumps/`, which the app bundles as resources. The dumps come from the TeX bundle pinned in `src-tauri/core/src/engine.rs`, so the first run needs the network for a couple of minutes. They are valid for one latexml version and one bundle pin. `scripts/dumps-key.sh` names that pair, and an unchanged pair is not regenerated.
+`make build-engine` builds both from source instead (36-65 min, a few GB of RAM, the toolchain and libraries above) and smoke-tests the engine. It installs the TeX files it needs in the folder `scripts/tex-dir.sh` prints, a 1.5 GB download (3.1 GB on disk) that every checkout shares; `MFW_TEX` names another folder. An unchanged key is not rebuilt.
 
-`package.sh` refuses to run without the engine or the dumps. The installed engine finds the dumps in the app's resources; `--dumps` or `MALEFICIUM_DUMP_DIR` points it elsewhere.
+`package.sh` refuses to run without the engine or the dumps. The installed engine finds the dumps in the app's resources; `--dumps` points it elsewhere.
 
 ### Generated files
 
@@ -62,20 +54,21 @@ Every build output has a tier, a fresh size, and a command that removes it:
 
 | Path | Tier | Fresh size | Rebuild |
 | --- | --- | --- | --- |
-| `src-tauri/binaries/` | input, pinned by `scripts/engine-key.sh` | 114 MB | `sh scripts/build-engine.sh` (engine release build; tens of minutes) |
-| `src-tauri/resources/dumps/` | input, pinned by `scripts/dumps-key.sh` | 3 MB | dump step of `build-engine.sh` (~3 min, ~11 MB bundle download) |
-| `node_modules/` | cache | ~760 MB | `npm ci` (~15 s warm) |
-| `src-tauri/target/`, `src-tauri/engine/target/` | cache | ~1.6 GB after `cargo check` | rebuilt on demand |
-| `/var/tmp/maleficium-harness-target` (`HARNESS_TARGET_DIR`) | cache | grows like `src-tauri/target` | harness rebuilds |
-| `embed-runtime/built/` | result (committed) | 4 MB | `npm run build:runtimes` |
-| `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 5 MB | `git checkout` (media bits: `python3 e2e/fixtures/gen-media.py`) |
+| `src-tauri/binaries/` | input, pinned by `scripts/engine-key.sh` | 114 MB | `make fetch-engine` |
+| `src-tauri/resources/dumps/` | input, pinned by `scripts/dumps-key.sh` | 3 MB | `make fetch-engine` |
+| `~/.cache/maleficium/engines/` | cache, one directory per key | 114 MB per engine key | `make fetch-engine` |
+| `io.github.wahahayes.maleficium.dev/` in the system's cache folder | cache, one directory per checkout | ~25 MB each | the next debug compile |
+| `maleficium-tex/` in the system's local app-data folder | input, pinned by `pins.toml`, one directory per pin, shared by every checkout | 3.1 GB | the next compile (1.5 GB to download) |
+| `node_modules/` | cache | ~480 MB | `npm ci` (~15 s warm) |
+| `target/`, `src-tauri/engine/target/` | cache | ~1.6 GB after `cargo check` | rebuilt on demand |
+| `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 8 MB | `git checkout` (media bits: `python3 e2e/fixtures/gen-media.py`) |
 | `dist/` | intermediate | — | `npm run build` (before every `tauri build`) |
-| `out/` | intermediate | — | `sh scripts/package.sh` (CI package legs: ~11–32 min per OS) |
+| `out/` | intermediate | — | `sh scripts/package.sh` (CI app legs: ~11–32 min per OS) |
 | `coverage/` | intermediate | — | `npx vitest run --coverage` |
 
-`npm run clean` removes the intermediates; `npm run clean-cache` also removes the caches (`--all` removes the target dirs and `node_modules` outright; `--dry-run` sizes first). Neither touches the pinned inputs above.
+`npm run clean` removes the intermediates; `npm run clean-cache` also removes the caches (`--all` removes `target/` and `node_modules` outright; `--dry-run` sizes first). Neither touches the pinned inputs above.
 
-`maleficium-engine convert` needs no TeX installation: it resolves every file latexml asks for from the pinned bundle. `e2e/convert-run.sh` proves this with the host TeX hidden.
+`maleficium-engine convert` needs no TeX installation: it finds every file latexml asks for in the folder of TeX files.
 
 On Linux, `package.sh` repacks the AppImage without the `libwayland-*` libraries the bundler copies in. They clash with a newer host Mesa and leave the window blank.
 
@@ -86,15 +79,16 @@ npm run check                     # lint, format, types, vitest, cargo fmt/clipp
 python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
 ```
 
-`package-smoke.py` installs the packages the way a user would, compiles through the installed engine, and checks the first launch. On Linux it needs Docker. See [e2e/README.md](../e2e/README.md).
+`package-smoke.py` installs the packages the way a user would, compiles through the installed engine, and checks that the app starts and stays up. On Linux it installs them in a fresh container. See [e2e/README.md](../e2e/README.md).
 
 ## CI
 
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) runs on pull requests and on pushes to `main`. It skips the jobs a change cannot affect, based on the paths it touches.
 
-- Each release target builds on its own OS: `package.sh`, then `package-smoke.py`, then `npm run check:platform`. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch. (`check:platform` covers only what can differ per OS; lint, format, types and the full vitest run already ran once in the precommit and fast_check jobs.)
-- An e2e job runs the interactive-papers suites on Linux, the same way `scripts/ci-e2e.sh` runs them locally.
-- Changed vendored papers and examples are recompiled.
+- Every run: `lint` (every prek hook), `rust` (fmt, clippy, `make test-rust`, clippy for Windows), `native` (`make test-native`'s steps on Windows and macOS) and `web` (vitest). None but `lint` needs WebKit or the engine; `make test-rust` and `make test-native` run the same tests locally. `make test-rust` starts with `make crate-graph`: `scripts/crate-graph.sh` holds a row per crate with what it may depend on, and a new crate needs one.
+- `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint`, the app legs and the papers job fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS and runs the papers job.
+- Each release target builds on its own OS: `package.sh`, then `package-smoke.py`; the Linux leg also clippies the app crate and runs its tests (`cargo test -p maleficium`), which `make test-rust` leaves out. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch.
+- The papers job runs `make test-papers` when `embed-runtime/`, any crate, the fixtures, the examples or the papers' drivers change.
 - A final `ci` job passes only if every job the change needed passed.
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs when a `vX.Y.Z` tag is pushed. It checks that the tag is on `main` and that the manifests and `CHANGELOG.md` are at X.Y.Z, runs `build.yml` on the tagged commit, and publishes the GitHub release with every package attached and the CHANGELOG section as its notes. A failed run can be rerun from the Actions tab.
@@ -123,4 +117,4 @@ Options and behavior:
 - Rerunning resumes where a run stopped. On a failed check it prints the failing steps and says whether to rerun or fix.
 - It refuses a version number written into app source or docs (`scripts/release-meta.py stale`, also run in CI). The app reads its version from `package.json` at build time.
 
-`sh scripts/release.sh build [--host] [--out DIR]` builds this checkout's Linux packages, in Docker or with `--host` on this machine, to smoke with `e2e/package-smoke.py` before a release. It publishes nothing.
+`sh scripts/release.sh build [--out DIR]` builds this checkout's Linux packages on this machine, to smoke with `e2e/package-smoke.py` before a release. It publishes nothing.

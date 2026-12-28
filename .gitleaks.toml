@@ -4,13 +4,12 @@ title = "Gitleaks config for Maleficium"
 [extend]
 useDefault = true
 
-# Known false positives for the generic-api-key rule: a deliberate fake secret
-# in the agent-safety scenario, test function names and fixture keys, and keymap entries.
+# Known false positives for the generic-api-key rule: test function names and
+# fixture keys, and keymap entries.
 [[allowlists]]
 description = "generic-api-key false positives"
 targetRules = ["generic-api-key"]
 condition = "OR"
-paths = ['''^e2e/agent-scenarios/safety\.json$''']
 regexTarget = "line"
 regexes = [
   '''^\s*(pub(\([a-z]+\))? )?(async )?fn \w+\(''',

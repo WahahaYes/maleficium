@@ -1,0 +1,525 @@
+//! One compiled main file as a [`Paper`]: the sidecar
+//! `maleficium-interactive.sty` leaves in the outdir (each widget, the
+//! theme, the reader flags and head), parsed once.
+
+use mfw_project::{Project, outputs};
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// The sidecar's first line: the format and its version.
+const SIDECAR_HEADER: &str = "mfw 2";
+/// The first line an older package writes.
+const OLD_SIDECAR_HEADER: &str = "mfw 1";
+/// What a paper with an older package gets, once, instead of its widgets.
+pub(crate) const OLD_PACKAGE: &str =
+    "this paper's maleficium-interactive.sty is older than the app, replace it";
+/// Fields of one `widget|...` line, the tag included.
+const SIDECAR_FIELDS: usize = 8;
+
+/// An option as the document gave it: `width` and `height` in pt, and
+/// `options`, percent-encoded. Options left empty are not listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetOption {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Widget {
+    pub id: String,
+    /// Its folder, the page in it `index.html`: as the document names it, from
+    /// the main file's folder, until [`read`] makes it a path from the project
+    /// root.
+    pub folder: String,
+    /// LaTeX label of the enclosing float; absent when the macro sat before
+    /// the caption (recorded empty rather than guessed).
+    pub label: Option<String>,
+    /// The float's rendered number, absent with the label.
+    pub figure: Option<String>,
+    /// The `poster=` picture, relative to the main file's folder; absent when
+    /// the widget has none that can be shown.
+    pub poster: Option<String>,
+    pub options: Vec<WidgetOption>,
+    pub alt: String,
+    /// The typeset box in points: the poster or the placeholder.
+    pub width: f64,
+    pub height: f64,
+    /// The line the box sits in, in points (`\linewidth` where it was
+    /// placed): the reader gives an author's `width=` as this fraction of
+    /// its column.
+    pub line_width: f64,
+    /// Where its macro ends in the source.
+    pub at: Option<WidgetAt>,
+    /// The `poster=` it gave that cannot be shown.
+    pub lost_poster: Option<LostPoster>,
+}
+
+/// A `poster=` the package left out, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostPoster {
+    pub path: String,
+    pub why: PosterLoss,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PosterLoss {
+    /// No such file.
+    Missing,
+    /// Not a PDF, PNG or JPEG.
+    Format,
+}
+
+/// A widget's source position: the 1-based line where its macro ends, in
+/// `file`, a path from the main file's folder (`None`: the main file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetAt {
+    pub file: Option<Utf8UnixPathBuf>,
+    pub line: u32,
+}
+
+fn opt(s: &str) -> Option<String> {
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+fn valid_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    let edge = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    !b.is_empty()
+        && b.len() <= 63
+        && edge(b[0])
+        && edge(b[b.len() - 1])
+        && b.iter().all(|&c| edge(c) || c == b'-')
+}
+
+/// `k=v,k=v`: every entry must carry a `=`; entries with an empty value are
+/// left out. A segment without `=` is a malformed line, not something to
+/// skip (a value containing a comma lands here and says so).
+fn options(field: &str, id: &str) -> Result<Vec<WidgetOption>, String> {
+    let mut out = Vec::new();
+    if field.is_empty() {
+        return Ok(out);
+    }
+    for seg in field.split(',') {
+        let (k, v) = seg
+            .split_once('=')
+            .ok_or_else(|| format!("widget {id}: malformed option entry `{seg}` in the sidecar"))?;
+        if k.is_empty() {
+            return Err(format!("widget {id}: empty option key in the sidecar"));
+        }
+        if !v.is_empty() {
+            out.push(WidgetOption {
+                key: k.to_string(),
+                value: v.to_string(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Where the reader puts the contents list (`\maleficiumcontents`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Contents {
+    /// Beside the text when `<main>` has room, in the text after the
+    /// abstract otherwise.
+    #[default]
+    Left,
+    /// Like `Left`, but the text keeps the centre of `<main>` and the list
+    /// hangs in the margin to its left.
+    Margin,
+    /// In the text, under the title block and before the abstract.
+    Top,
+    /// In the text, after the abstract.
+    Inline,
+    /// No contents list: the nav is not emitted.
+    Off,
+}
+
+impl Contents {
+    /// The page's token for it, which is the sidecar's.
+    pub fn token(self) -> String {
+        to_token(self)
+    }
+}
+
+/// The article column width (`\maleficiummeasure`): closed tokens only,
+/// so no author string ever reaches CSS. `Default` is the theme's
+/// `--m-measure` (`68ch`) and needs no override.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Measure {
+    Narrow,
+    #[default]
+    Default,
+    Wide,
+    /// The whole window, less the page gutters.
+    Full,
+}
+
+impl Measure {
+    /// The page's token for it, which is the sidecar's.
+    pub fn token(self) -> String {
+        to_token(self)
+    }
+}
+
+/// Where the reader offers the PDF as a download (`\maleficiumpdflink`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PdfLink {
+    /// No link: a single-file page carries no PDF at all.
+    #[default]
+    Off,
+    /// Under the title block, before the abstract and a top contents list.
+    Top,
+    /// Ending the article, just before the colophon.
+    End,
+}
+
+/// The reader setting a sidecar token names, by its serde name.
+fn from_token<T: serde::de::DeserializeOwned>(token: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::String(token.to_string())).ok()
+}
+
+/// The sidecar token of a reader setting, its serde name.
+fn to_token(setting: impl Serialize) -> String {
+    match serde_json::to_value(setting) {
+        Ok(serde_json::Value::String(t)) => t,
+        _ => String::new(),
+    }
+}
+
+/// The document's reader settings, from its `reader|` lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReaderFlags {
+    pub contents: Contents,
+    pub measure: Measure,
+    pub pdf_link: PdfLink,
+}
+
+/// The reader page's head as the document gives it, from its `meta|`
+/// lines: the description as plain text, the others as TeX wrote them,
+/// each absent when not given.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Meta {
+    pub description: Option<String>,
+    pub language: Option<String>,
+    pub canonical: Option<String>,
+}
+
+/// One compiled paper: its sidecar, parsed once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paper {
+    /// In document order.
+    pub widgets: Vec<Widget>,
+    /// The recorded theme, or [`Theme::house`](crate::theme::Theme::house)
+    /// when the sidecar records none.
+    pub theme: crate::theme::Theme,
+    pub reader: ReaderFlags,
+    pub meta: Meta,
+    /// The `\graphicspath` directories in force at the end of the
+    /// document, as written, in order.
+    pub graphics_paths: Vec<String>,
+}
+
+impl Paper {
+    /// Parses a `<jobname>.mfw` sidecar.
+    pub fn parse(text: &str) -> Result<Paper, String> {
+        let mut lines = text.lines();
+        match lines.next() {
+            Some(SIDECAR_HEADER) => {}
+            Some(OLD_SIDECAR_HEADER) => return Err(OLD_PACKAGE.to_string()),
+            other => {
+                return Err(format!(
+                    "unsupported widget sidecar: expected `{SIDECAR_HEADER}`, found `{}`",
+                    other.unwrap_or("")
+                ));
+            }
+        }
+        let mut out: Vec<Widget> = Vec::new();
+        let mut theme = crate::theme::Lines::default();
+        let mut style: Option<String> = None;
+        let mut reader = ReaderFlags::default();
+        let mut meta = Meta::default();
+        let mut graphics_paths = Vec::new();
+        for (n, line) in lines.enumerate() {
+            let n = n + 2;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let f: Vec<&str> = line.split('|').collect();
+            if f[0] == "theme" {
+                theme.add(n, &f[1..])?;
+                continue;
+            }
+            if f[0] == "reader" {
+                // `reader|<contents|measure|pdflink>|<token>`.
+                let bad = || {
+                    format!(
+                        "widget sidecar line {n}: a reader record names contents, measure or pdflink and its value"
+                    )
+                };
+                let value = f.get(2).filter(|_| f.len() == 3).ok_or_else(bad)?;
+                match f[1] {
+                    "contents" => {
+                        reader.contents = from_token(value).ok_or_else(bad)?;
+                    }
+                    "measure" => {
+                        reader.measure = from_token(value).ok_or_else(bad)?;
+                    }
+                    "pdflink" => {
+                        reader.pdf_link = from_token(value).ok_or_else(bad)?;
+                    }
+                    _ => return Err(bad()),
+                }
+                continue;
+            }
+            if f[0] == "meta" {
+                // `meta|<key>|<value>`: the value as TeX wrote it, `|` and all;
+                // `\detokenize` doubles a `#`, so `##` reads as one.
+                let mut kv = line.splitn(3, '|').skip(1);
+                let slot = match kv.next() {
+                    Some("description") => &mut meta.description,
+                    Some("language") => &mut meta.language,
+                    Some("canonical") => &mut meta.canonical,
+                    _ => {
+                        return Err(format!(
+                            "widget sidecar line {n}: a meta record names description, language or canonical"
+                        ));
+                    }
+                };
+                *slot = kv.next().map(|v| v.replace("##", "#"));
+                continue;
+            }
+            if let Some(dir) = line.strip_prefix("graphics|") {
+                // `graphics|<dir>`: one `\graphicspath` entry, `|` and all.
+                graphics_paths.push(dir.to_string());
+                continue;
+            }
+            if f[0] == "size" {
+                // `size|<id>|<width>|<height>|<linewidth>`, each in pt: the typeset
+                // box and the line it sits in, after its widget line.
+                let pt = |i: usize| {
+                    f.get(i)
+                        .and_then(|v| v.strip_suffix("pt")?.parse::<f64>().ok())
+                        .filter(|v| v.is_finite() && *v >= 0.0)
+                };
+                let line_width = pt(4).filter(|v| *v > 0.0);
+                let (Some(width), Some(height), Some(line_width), 5) =
+                    (pt(2), pt(3), line_width, f.len())
+                else {
+                    return Err(format!(
+                        "widget sidecar line {n}: a size record names a widget and three lengths in pt"
+                    ));
+                };
+                let id = f[1];
+                let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                    format!("widget sidecar line {n}: size of unknown widget `{id}`")
+                })?;
+                (r.width, r.height, r.line_width) = (width, height, line_width);
+                continue;
+            }
+            if f[0] == "at" {
+                // `at|<id>|<line>|<file>`: where the widget's macro ends, after
+                // its widget line; the file is the rest of the record, empty for
+                // the main file.
+                let mut r = line.splitn(4, '|').skip(1);
+                let (Some(id), Some(at), Some(file)) = (r.next(), r.next(), r.next()) else {
+                    return Err(format!(
+                        "widget sidecar line {n}: an at record names a widget, a line and a file"
+                    ));
+                };
+                let Ok(at) = at.parse::<u32>() else {
+                    return Err(format!(
+                        "widget sidecar line {n}: `{at}` is not a line number"
+                    ));
+                };
+                let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                    format!("widget sidecar line {n}: position of unknown widget `{id}`")
+                })?;
+                r.at = Some(WidgetAt {
+                    file: opt(file).map(Utf8UnixPathBuf::from),
+                    line: at,
+                });
+                continue;
+            }
+            if f[0] == "noposter" {
+                // `noposter|<id>|<missing or format>|<path>`: a poster= left out,
+                // after its widget line; the path is the rest of the record.
+                let mut r = line.splitn(4, '|').skip(1);
+                let (Some(id), Some(why), Some(path)) = (r.next(), r.next(), r.next()) else {
+                    return Err(format!(
+                        "widget sidecar line {n}: a noposter record names a widget, a reason and a path"
+                    ));
+                };
+                let why = match why {
+                    "missing" => PosterLoss::Missing,
+                    "format" => PosterLoss::Format,
+                    _ => {
+                        return Err(format!(
+                            "widget sidecar line {n}: `{why}` is no reason a poster is left out"
+                        ));
+                    }
+                };
+                let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                    format!("widget sidecar line {n}: lost poster of unknown widget `{id}`")
+                })?;
+                r.lost_poster = Some(LostPoster {
+                    path: path.to_string(),
+                    why,
+                });
+                continue;
+            }
+            if f[0] == "float" {
+                // `float|<id>|<label>|<figure>`: the float's \label came after the
+                // widget (image, then caption), so its widget line recorded them
+                // empty. Fills only what is still empty.
+                let (Some(id), Some(label), Some(figure)) = (f.get(1), f.get(2), f.get(3)) else {
+                    return Err(format!(
+                        "widget sidecar line {n}: a float record names a widget, a label and a figure"
+                    ));
+                };
+                if f.len() != 4 {
+                    return Err(format!(
+                        "widget sidecar line {n}: a float record names a widget, a label and a figure"
+                    ));
+                }
+                let r = out.iter_mut().find(|r| r.id == *id).ok_or_else(|| {
+                    format!("widget sidecar line {n}: float for unknown widget `{id}`")
+                })?;
+                if r.label.is_none() {
+                    r.label = opt(label);
+                }
+                if r.figure.is_none() {
+                    r.figure = opt(figure);
+                }
+                continue;
+            }
+            if f[0] == "style" {
+                // `style|<path>`: the author's reader stylesheet. The path is
+                // only recorded here; the exporter checks the file.
+                let path = f.get(1).copied().unwrap_or("").trim();
+                if f.len() != 2 || path.is_empty() {
+                    return Err(format!(
+                        "widget sidecar line {n}: a style record names one file"
+                    ));
+                }
+                style = Some(path.to_string());
+                continue;
+            }
+            if f[0] != "widget" {
+                return Err(format!(
+                    "widget sidecar line {n}: unknown record `{}`",
+                    f[0]
+                ));
+            }
+            if f.len() != SIDECAR_FIELDS {
+                return Err(format!(
+                    "widget sidecar line {n}: {} fields, expected {SIDECAR_FIELDS}",
+                    f.len()
+                ));
+            }
+            let id = f[1];
+            if !valid_id(id) {
+                return Err(format!("widget sidecar line {n}: invalid id `{id}`"));
+            }
+            if out.iter().any(|r| r.id == id) {
+                return Err(format!("widget sidecar line {n}: duplicate id `{id}`"));
+            }
+            out.push(Widget {
+                id: id.to_string(),
+                folder: f[2].to_string(),
+                label: opt(f[3]),
+                figure: opt(f[4]),
+                poster: opt(f[5]),
+                options: options(f[6], id)?,
+                alt: f[7].to_string(),
+                // The size record that follows fills these.
+                width: 0.0,
+                height: 0.0,
+                line_width: 0.0,
+                at: None,
+                lost_poster: None,
+            });
+        }
+        if let Some(w) = out.iter().find(|w| w.line_width == 0.0) {
+            return Err(format!("widget {}: no size in the sidecar", w.id));
+        }
+        let mut theme = theme.finish()?.unwrap_or_else(crate::theme::Theme::house);
+        theme.style = style;
+        Ok(Paper {
+            widgets: out,
+            theme,
+            reader,
+            meta,
+            graphics_paths,
+        })
+    }
+}
+
+/// Where the package leaves the sidecar: `<jobname>.mfw` in the outdir.
+pub fn sidecar_file(o: &outputs::MainOutputs) -> std::path::PathBuf {
+    o.outdir.join(format!(
+        "{}.mfw",
+        o.main_file.strip_suffix(".tex").unwrap_or(&o.main_file)
+    ))
+}
+
+/// The paper as the sidecar in `o` records it; an empty one without a
+/// sidecar.
+pub fn recorded(o: &outputs::MainOutputs) -> Result<Paper, String> {
+    match std::fs::read_to_string(sidecar_file(o)) {
+        Ok(text) => Paper::parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Paper::parse(SIDECAR_HEADER),
+        Err(e) => Err(format!("cannot read the widget sidecar: {e}")),
+    }
+}
+
+/// The paper of `main_rel`'s last compile, its widget folders named from the
+/// project root. Fails when the document was never compiled and when the
+/// sidecar is unreadable or malformed. A compile of a document without the
+/// package leaves no sidecar: an empty paper.
+pub fn read(p: &Project, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
+    let o = outputs::outputs_of(p, main_rel)?;
+    if !o.outdir.join(&o.pdf_name).is_file() {
+        return Err(outputs::no_pdf(main_rel));
+    }
+    let mut paper = recorded(&o)?;
+    let main_dir_rel = mfw_project::fs::main_dir(main_rel);
+    for w in &mut paper.widgets {
+        w.folder = joined(main_dir_rel.as_str(), &w.folder);
+    }
+    Ok(paper)
+}
+
+/// `path`, named from the folder `dir`, with `.` and empty segments dropped and
+/// `..` taken back. One above the start of `dir` keeps its leading `..`, an
+/// absolute path stays one, and `dir`'s own start is `.`.
+pub(crate) fn joined(dir: &str, path: &str) -> String {
+    let rooted = |p: &str| std::path::Path::new(p).has_root();
+    let path = if dir.is_empty() || rooted(path) {
+        path.to_string()
+    } else {
+        format!("{dir}/{path}")
+    };
+    let mut out: Vec<&str> = Vec::new();
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." if out.last().is_some_and(|last| *last != "..") => {
+                out.pop();
+            }
+            ".." if rooted(&path) => {}
+            _ => out.push(seg),
+        }
+    }
+    match out.join("/") {
+        rest if path.starts_with('/') => format!("/{rest}"),
+        rest if rest.is_empty() => ".".to_string(),
+        rest => rest,
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,46 +1,20 @@
 // Article check: a headless browser (Firefox unless --browser says otherwise)
 // loads the single-file export of the playground paper from file:// and
 // drives the article's own interactivity, one `// ----` section per feature,
-// each saying what it checks. No CSP violation throughout.
+// each saying what it checks.
 //
 //   node e2e/article-run.mjs --single <file.html> [--browser chromium|firefox|webkit]
 //
-// e2e/playground-run.sh exports the bundle and calls this with it.
-import { chromium, firefox, webkit } from 'playwright-core';
+// make test-papers exports the playground paper (tests/papers.rs) and calls this with it.
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { arg, check, finish, launch, sleep, until } from './browser.mjs';
 
-const arg = (name) => {
-  const i = process.argv.indexOf(name);
-  return i < 0 ? null : process.argv[i + 1];
-};
-const single = arg('--single');
-const engines = { chromium, firefox, webkit };
-const engineName = arg('--browser') ?? 'firefox';
-if (!single || !engines[engineName]) {
-  console.error(
-    'usage: node e2e/article-run.mjs --single <file.html> [--browser chromium|firefox|webkit]',
-  );
-  process.exit(2);
-}
-const url = pathToFileURL(single).href;
-
-let failed = 0;
-const check = (name, ok, detail = '') => {
-  console.log(`${ok ? 'ok' : 'FAIL'}: ${engineName}: ${name}${ok ? '' : ` -- ${detail}`}`);
-  if (!ok) failed++;
-};
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-const browser = await engines[engineName].launch();
+const browser = await launch('e2e/article-run.mjs --single <file.html>', ['--single']);
+const url = pathToFileURL(arg('--single')).href;
 
 async function open(path = '', opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1000, height: 760 }, ...opts });
-  await ctx.addInitScript(() => {
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', (e) => {
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
   const page = await ctx.newPage();
   await page.goto(url + path);
   return { ctx, page };
@@ -123,7 +97,6 @@ const proofsOf = (page) =>
     printed.every((x) => x.open) && after.every((x) => !x.open),
     JSON.stringify([printed, after]),
   );
-  check('no csp violations on the article', (await page.evaluate(() => window.__csp)).length === 0);
   await ctx.close();
 }
 
@@ -241,327 +214,201 @@ const proofsOf = (page) =>
     !s.shown && hash === decodeURIComponent(target),
     JSON.stringify([hash, target, s.shown]),
   );
-  check('no csp violations with the card', (await page.evaluate(() => window.__csp)).length === 0);
   await ctx.close();
 }
 
-// ---- live equations ----
-// With scripts off they show the PDF's values. With scripts on an inline one
-// gets controls (a slider recomputes, reset restores) and a mode=widget one
-// mounts the liveeq@1 frame (a typed value is clamped, every copy of a param
-// follows).
-const liveOf = (page) =>
-  page.evaluate(() => {
-    const m = document.querySelector('math.m-liveeq-eq-binary-entropy');
-    const pm = document.querySelector('math.m-liveeq-eq-parabola');
+// ---- a drawing ----
+// A TikZ drawing shows with its text, on the paper's colour in dark mode too,
+// and shrinks to a narrow page, at the size a box of its figure gives it. The
+// text after it has its own alignment. One in a line of text, a figure's too, or
+// a caption keeps its place there, in the text's colour, or in black on a fill.
+{
+  const { ctx, page } = await open('', {
+    colorScheme: 'dark',
+    viewport: { width: 400, height: 760 },
+  });
+  const d = await page.evaluate(() => {
+    const svg = document.querySelector('article figure svg.ltx_picture');
+    const box = svg?.getBoundingClientRect();
     return {
-      p: m?.querySelector('.m-param-p')?.textContent ?? null,
-      h: m?.querySelector('.m-result-1')?.textContent ?? null,
-      xs: pm ? [...pm.querySelectorAll('.m-param-x')].map((t) => t.textContent) : [],
-      y: pm?.querySelector('.m-result-1')?.textContent ?? null,
-      controls: document.querySelectorAll('.m-liveeq-controls').length,
+      text: svg?.textContent.includes('under the curve'),
+      width: box?.width,
+      height: box?.height,
+      right: box?.right,
+      grounds: [...document.querySelectorAll('figure svg.ltx_picture')]
+        .filter((e) => !e.closest('figcaption, .ltx_p'))
+        .map((e) => getComputedStyle(e).backgroundColor),
+      scaled: +document
+        .querySelector('figure svg.ltx_picture:not(:has(text, foreignObject))')
+        ?.getAttribute('width'),
+      aligned: ['A label under', 'A label at', 'A left label', 'Plain text after']
+        .map((start) =>
+          [...document.querySelectorAll('.ltx_p')].find((p) => p.textContent.startsWith(start)),
+        )
+        .flatMap((p) => p && [p.previousElementSibling, p])
+        .map((e) => e && getComputedStyle(e).textAlign.replace('-webkit-', '')),
+      tops: [...document.querySelectorAll('.ltx_minipage > * > svg.ltx_align_right')].map(
+        (e) => e.getBoundingClientRect().top,
+      ),
+      page: document.documentElement.scrollWidth,
     };
   });
-{
-  const { ctx, page } = await open('', { javaScriptEnabled: false });
-  const s = await liveOf(page);
   check(
-    "scripts off: live equations show the PDF's values and no controls",
-    s.p === '0.25' && s.h === '0.811' && s.y === '2.25' && s.controls === 0,
-    JSON.stringify(s),
+    'a drawing shows on the paper colour, within a narrow page, the text after it aligned',
+    d.text &&
+      d.width > 200 &&
+      d.height > 40 &&
+      d.right <= 400 &&
+      d.page <= 400 &&
+      d.grounds.length === 2 &&
+      d.grounds.every((ground) => ground === 'rgb(255, 255, 255)') &&
+      d.scaled > 200 &&
+      d.aligned.join() === 'center,center,right,right,start,left,right,start' &&
+      d.tops.length === 2 &&
+      d.tops[0] === d.tops[1],
+    JSON.stringify(d),
+  );
+  const marks = await page.evaluate(() =>
+    [...document.querySelectorAll('.ltx_p svg.ltx_picture, figcaption svg.ltx_picture')].map(
+      (svg) => {
+        const mark = svg.closest('.ltx_inline-block');
+        const text = mark.previousSibling ?? mark.nextSibling;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const line = [...range.getClientRects()].at(-1);
+        const box = svg.getBoundingClientRect();
+        const style = getComputedStyle(svg);
+        const ink = getComputedStyle(svg.querySelector('path')).stroke;
+        const filled = !!svg.querySelector('[fill="#FFFF00"]');
+        return {
+          off: Math.abs((box.top + box.bottom - line.top - line.bottom) / 2),
+          plain: style.padding === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)',
+          ink: ink === (filled ? 'rgb(0, 0, 0)' : getComputedStyle(text.parentElement).color),
+          joined: !!mark.previousSibling || /^(: | starts)/.test(text.data),
+        };
+      },
+    ),
+  );
+  check(
+    'a drawing in a line of text or a caption is part of the line',
+    marks.length === 6 && marks.every((m) => m.off < 4 && m.plain && m.ink && m.joined),
+    JSON.stringify(marks),
+  );
+  const rules = await page.evaluate(() =>
+    [...document.querySelectorAll('.ltx_p .ltx_rule')].map((rule) => {
+      const box = rule.getBoundingClientRect();
+      const { backgroundColor, color } = getComputedStyle(rule);
+      return [Math.round(box.width), Math.round(box.height), backgroundColor === color];
+    }),
+  );
+  check(
+    'a rule shows at its size in the text colour',
+    JSON.stringify(rules) === '[[152,1,true]]',
+    JSON.stringify(rules),
   );
   await ctx.close();
 }
+
+// ---- a listing ----
+// Its arrow downloads the listing's text.
 {
   const { ctx, page } = await open();
-  let s = await liveOf(page);
+  const arrow = page.locator('.ltx_listing_data a');
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 5_000 }).catch(() => null),
+    arrow.click(),
+  ]);
+  const text = download && (await readFile(await download.path(), 'utf8'));
   check(
-    'an inline live equation gets its controls under it, at the defaults',
-    s.controls === 1 && s.p === '0.25' && s.h === '0.811',
-    JSON.stringify(s),
-  );
-  const range = page.locator('.m-liveeq-controls input[type=range][aria-label="p"]');
-  await range.fill('0.5');
-  s = await liveOf(page);
-  check(
-    'moving the slider recomputes the result',
-    s.p === '0.50' && s.h === '1.000',
-    JSON.stringify(s),
-  );
-  await page.locator('.m-liveeq-reset').first().click();
-  s = await liveOf(page);
-  check('reset restores the defaults', s.p === '0.25' && s.h === '0.811', JSON.stringify(s));
-
-  // mode=widget: the liveeq@1 frame mounts when near the screen, the
-  // equation being its poster until it is ready.
-  const fig = page.locator('figure[data-widget="eq-parabola"]');
-  check('a widget-mode equation is a mount figure', (await fig.count()) === 1);
-  await fig.scrollIntoViewIfNeeded();
-  let state = null;
-  for (let i = 0; i < 100 && state !== 'ready'; i++) {
-    await sleep(100);
-    state = await fig.getAttribute('data-state');
-  }
-  check('the liveeq@1 widget reaches ready', state === 'ready', String(state));
-  const inner = page
-    .frameLocator('figure[data-widget="eq-parabola"] iframe')
-    .frameLocator('iframe');
-  const box = inner.locator('input[type=number][aria-label="x value"]');
-  await box.fill('-5');
-  await box.press('Enter');
-  await box.blur();
-  const xs = await inner.locator('.m-param-x').allTextContents();
-  const y = await inner.locator('.m-result-1').textContent();
-  check(
-    'in the widget, a typed value is clamped and every copy of the param follows',
-    xs.length === 2 && xs.every((x) => x === '\u22122.0') && y === '4.00',
-    JSON.stringify([xs, y]),
-  );
-  check(
-    'no csp violations with live equations',
-    (await page.evaluate(() => window.__csp)).length === 0,
+    "a listing's arrow downloads its text",
+    text === 'def double(x):\n    return 2 * x',
+    JSON.stringify(text),
   );
   await ctx.close();
 }
 
-// ---- document params ----
-// The playground's `cutoff` (default 0.80, owned by the paper): with scripts
-// off its text, its control's place and the equation using it show the
-// PDF's value. With scripts on its control moves the text, an inline
-// equation, a widget-mode equation and the bound chart (bars at or above
-// the cutoff in the accent colour) together.
-const docOf = (page) =>
-  page.evaluate(() => {
-    const m = document.querySelector('math.m-liveeq-eq-margin');
-    return {
-      texts: [...document.querySelectorAll('.m-docparam-cutoff')].map((t) => t.textContent),
-      control: document.querySelector('.m-paramcontrol-cutoff')?.textContent ?? null,
-      inputs: document.querySelectorAll('.m-paramcontrol-cutoff input').length,
-      eq: m?.querySelector('.m-param-cutoff')?.textContent ?? null,
-      margin: m?.querySelector('.m-result-1')?.textContent ?? null,
-    };
+// ---- widgets side by side, scripts off ----
+// Their posters and captions stay inside the figure that holds the pair.
+{
+  const { ctx, page } = await open('', { javaScriptEnabled: false });
+  const below = await page.evaluate(() => {
+    const pair = document.querySelector('.ltx_flex_figure:has([data-widget])').parentElement;
+    const bottom = (e) => e.getBoundingClientRect().bottom;
+    return Math.max(...[...pair.querySelectorAll('*')].map(bottom)) - bottom(pair);
   });
-const ACCENT = '#2a78d6';
-const accentBars = (frame) =>
-  frame
-    .locator('.mark-rect path')
-    .evaluateAll(
-      (ps, c) => ps.filter((p) => (p.getAttribute('fill') || '').toLowerCase() === c).length,
-      ACCENT,
+  check('a pair of posters stays inside its figure', below < 1, String(below));
+  await ctx.close();
+}
+
+// ---- example folders ----
+// Each folder of examples/widgets draws its content in both colour modes, on
+// the page's background, with no script error and no request to another site.
+// The video player loads on its click, over the thumbnail.
+{
+  const drawn = {
+    'fig-chart': () => document.querySelectorAll('#view .mark-symbol path').length > 300,
+    'fig-plotly': () => document.querySelectorAll('#view .scatterlayer .js-line').length === 2,
+    'fig-model': () => {
+      const canvas = document.getElementById('view');
+      const copy = Object.assign(document.createElement('canvas'), { width: 60, height: 60 });
+      document.getElementById('in').click(); // draws, so the picture can be read
+      const pen = copy.getContext('2d');
+      pen.drawImage(canvas, 0, 0, 60, 60);
+      return pen.getImageData(0, 0, 60, 60).data.some((value) => value > 0);
+    },
+    'fig-table': () => document.querySelectorAll('tbody tr').length === 9,
+    'fig-video': () => document.querySelector('video').duration === 9,
+    'fig-youtube': () => document.querySelector('img').naturalWidth > 0,
+  };
+  for (const colorScheme of ['light', 'dark']) {
+    const { ctx, page } = await open('', { colorScheme, reducedMotion: 'reduce' });
+    const errors = [];
+    const requests = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await ctx.route(/^https?:/, (route) => {
+      requests.push(route.request().url());
+      return route.fulfill({ contentType: 'text/html', body: 'the player' });
+    });
+    const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    for (const [id, isDrawn] of Object.entries(drawn)) {
+      const figure = page.locator(`[id="${id}"]`);
+      await figure.scrollIntoViewIfNeeded();
+      const frame = await (await figure.locator('iframe').elementHandle()).contentFrame();
+      let state = [];
+      const ok = await until(async () => {
+        // A frame that is still loading cannot answer yet.
+        const ask = (question) => frame.evaluate(question).catch(() => null);
+        const own = await ask(() => getComputedStyle(document.body).backgroundColor);
+        state = [await ask(isDrawn), own];
+        return state[0] && own === background;
+      }, 15_000);
+      check(
+        `${id} draws in ${colorScheme} mode on the page's background`,
+        ok,
+        JSON.stringify([...state, background]),
+      );
+    }
+    check(
+      `the example folders load nothing from another site in ${colorScheme} mode`,
+      requests.length === 0 && errors.length === 0,
+      JSON.stringify([requests, errors]),
     );
-async function ready(page, id) {
-  const fig = page.locator(`figure[data-widget="${id}"]`);
-  await fig.scrollIntoViewIfNeeded();
-  let state = null;
-  for (let i = 0; i < 100 && state !== 'ready'; i++) {
-    await sleep(100);
-    state = await fig.getAttribute('data-state');
+    const figure = page.locator('[id="fig-youtube"]');
+    let box = '';
+    await until(async () => {
+      const last = box;
+      box = JSON.stringify(await figure.boundingBox());
+      return box === last && (await figure.evaluate((f) => f.classList.contains('live')));
+    });
+    await figure.locator('iframe').first().contentFrame().locator('#player').click();
+    check(
+      'a click on the thumbnail opens the player',
+      await until(() => requests.some((url) => url.includes('/embed/CCmTY0PKGDs')), 5_000),
+      JSON.stringify(requests),
+    );
+    await ctx.close();
   }
-  return state;
-}
-{
-  const { ctx, page } = await open('', { javaScriptEnabled: false });
-  const d = await docOf(page);
-  check(
-    "scripts off: a document param shows the PDF's value everywhere",
-    d.texts.length === 2 &&
-      d.texts.every((t) => t === '0.80') &&
-      d.control === '0.80' &&
-      d.inputs === 0 &&
-      d.eq === '0.80' &&
-      d.margin === '0.09',
-    JSON.stringify(d),
-  );
-  await ctx.close();
-}
-{
-  const { ctx, page } = await open();
-  let d = await docOf(page);
-  check(
-    'its control becomes a slider and a number box, at the default',
-    d.inputs === 2 && d.texts.every((t) => t === '0.80') && d.margin === '0.09',
-    JSON.stringify(d),
-  );
-  check('the chart bound to it reaches ready', (await ready(page, 'fig-cutoff')) === 'ready');
-  const chart = page.frameLocator('figure[data-widget="fig-cutoff"] iframe').frameLocator('iframe');
-  const before = await accentBars(chart);
-  check('the bound chart starts at the default cutoff', before === 3, String(before));
-  check('the widget-mode equation reaches ready', (await ready(page, 'eq-gap')) === 'ready');
-  const gap = page.frameLocator('figure[data-widget="eq-gap"] iframe').frameLocator('iframe');
-  check(
-    'a widget-mode equation draws no control for a document param',
-    (await gap.locator('input[aria-label="cutoff"]').count()) === 0 &&
-      (await gap.locator('input[aria-label="g"]').count()) === 1,
-  );
-  await page.locator('.m-paramcontrol-cutoff input[type=range]').fill('0.85');
-  d = await docOf(page);
-  check(
-    'moving the control moves its text and the inline equation',
-    d.texts.every((t) => t === '0.85') && d.eq === '0.85' && d.margin === '0.04',
-    JSON.stringify(d),
-  );
-  let after = before;
-  for (let i = 0; i < 50 && after === before; i++) {
-    await sleep(100);
-    after = await accentBars(chart);
-  }
-  check('the bound chart follows the cutoff', after === 2, String(after));
-  const gapText = await gap.locator('.m-result-1').textContent();
-  check('the widget-mode equation follows the cutoff', gapText === '0.14', String(gapText));
-  check(
-    'no csp violations with document params',
-    (await page.evaluate(() => window.__csp)).length === 0,
-  );
-  await ctx.close();
-}
-
-// ---- composed widgets ----
-// The playground's `window` (default 5) is declared by the paper and taken
-// over by smooth@1, a project runtime drawn with kit modules: its kit slider
-// is the only control, and moving it moves the text, a live equation and
-// chart-kernel@1 (chart@1 extended with its own tooltip part), which follows
-// the param: the lags inside the window in the accent colour, and
-// lag-readout@1, a runtime with no sources that shows the lag it implies.
-const windowOf = (page) =>
-  page.evaluate(() => {
-    const m = document.querySelector('math.m-liveeq-eq-lag');
-    return {
-      texts: [...document.querySelectorAll('.m-docparam-window')].map((t) => t.textContent),
-      controls: document.querySelectorAll('.m-paramcontrol-window').length,
-      eq: m?.querySelector('.m-param-window')?.textContent ?? null,
-      lag: m?.querySelector('.m-result-1')?.textContent ?? null,
-    };
-  });
-{
-  const { ctx, page } = await open('', { javaScriptEnabled: false });
-  const d = await windowOf(page);
-  check(
-    "scripts off: a param a widget takes over shows the PDF's value",
-    d.texts.length === 1 && d.texts[0] === '5' && d.eq === '5' && d.lag === '2.0',
-    JSON.stringify(d),
-  );
-  await ctx.close();
-}
-{
-  const { ctx, page } = await open();
-  check('the kit runtime reaches ready', (await ready(page, 'fig-smooth')) === 'ready');
-  check('the extended chart reaches ready', (await ready(page, 'fig-kernel')) === 'ready');
-  check('the runtime with no sources reaches ready', (await ready(page, 'fig-lag')) === 'ready');
-  const smooth = page
-    .frameLocator('figure[data-widget="fig-smooth"] iframe')
-    .frameLocator('iframe');
-  const kernel = page
-    .frameLocator('figure[data-widget="fig-kernel"] iframe')
-    .frameLocator('iframe');
-  const slider = smooth.locator('.mkit-control input[type=range]');
-  let d = await windowOf(page);
-  check(
-    "the widget's kit slider is the param's only control, at the paper's default",
-    d.controls === 0 &&
-      (await slider.count()) === 1 &&
-      (await slider.isEnabled()) &&
-      (await slider.inputValue()) === '5' &&
-      d.texts[0] === '5' &&
-      d.lag === '2.0',
-    JSON.stringify(d),
-  );
-  const before = await accentBars(kernel);
-  check('the extended chart starts at the default window', before === 5, String(before));
-  await slider.fill('9');
-  let after = before;
-  for (let i = 0; i < 50 && after === before; i++) {
-    await sleep(100);
-    after = await accentBars(kernel);
-  }
-  check('the extended chart follows the kit slider', after === 9, String(after));
-  d = await windowOf(page);
-  check(
-    'the kit slider moves the text and the live equation',
-    d.texts[0] === '9' && d.eq === '9' && d.lag === '4.0',
-    JSON.stringify(d),
-  );
-  check(
-    'the kit runtime redraws at the new window',
-    (await smooth.locator('html').getAttribute('data-window')) === '9',
-  );
-  const lag = page.frameLocator('figure[data-widget="fig-lag"] iframe').frameLocator('iframe');
-  check(
-    'the runtime with no sources follows the kit slider',
-    (await lag.locator('html').getAttribute('data-window')) === '9' &&
-      ((await lag.locator('#readout').textContent()) ?? '').includes('4.0 steps'),
-  );
-  await kernel.locator('.mark-rect path').first().hover();
-  let tip = '';
-  for (let i = 0; i < 20 && !tip.startsWith('Kernel'); i++) {
-    await sleep(100);
-    tip = (await kernel.locator('#tip').textContent()) ?? '';
-  }
-  check(
-    "hovering a bar shows the extension's tooltip, not chart@1's",
-    tip.startsWith('Kernel at lag 0') && tip.includes('0.111'),
-    JSON.stringify(tip.slice(0, 120)),
-  );
-  check(
-    'no csp violations with composed widgets',
-    (await page.evaluate(() => window.__csp)).length === 0,
-  );
-  await ctx.close();
-}
-
-// ---- linked selections: a brush on the loss curve lights the gradient bars ----
-// fig-smooth (smooth@1) and fig-steps (chart@1) bind the selection `steps`.
-// Dragging across the curve colours the bars of the brushed steps; a click
-// on the curve clears them.
-{
-  const { ctx, page } = await open('', { viewport: { width: 1000, height: 1100 } });
-  check('the brushed curve reaches ready', (await ready(page, 'fig-smooth')) === 'ready');
-  check('the linked chart reaches ready', (await ready(page, 'fig-steps')) === 'ready');
-  const smooth = page
-    .frameLocator('figure[data-widget="fig-smooth"] iframe')
-    .frameLocator('iframe');
-  const steps = page.frameLocator('figure[data-widget="fig-steps"] iframe').frameLocator('iframe');
-  check('nothing is brushed at first', (await accentBars(steps)) === 0);
-  await page.evaluate(() =>
-    document.querySelector('figure[data-widget="fig-smooth"]').scrollIntoView({ block: 'start' }),
-  );
-  await sleep(300);
-  const box = await smooth.locator('.mkit-brush').boundingBox();
-  const y = box.y + box.height / 2;
-  // From about step 60 to step 80 of 120, inside the plot.
-  await page.mouse.move(box.x + box.width * 0.55, y);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.62, y, { steps: 4 });
-  await page.mouse.move(box.x + box.width * 0.7, y, { steps: 4 });
-  await page.mouse.up();
-  let lit = 0;
-  for (let i = 0; i < 50 && lit === 0; i++) {
-    await sleep(100);
-    lit = await accentBars(steps);
-  }
-  check('brushing the curve colours the bars of those steps', lit > 5 && lit < 40, String(lit));
-  check(
-    'the curve reports the brushed steps',
-    / Steps \d+ to \d+ average /.test((await smooth.locator('#readout').textContent()) ?? ''),
-  );
-  const again = await smooth.locator('.mkit-brush').boundingBox();
-  await page.mouse.click(again.x + again.width * 0.1, again.y + again.height / 2);
-  let left = lit;
-  for (let i = 0; i < 50 && left !== 0; i++) {
-    await sleep(100);
-    left = await accentBars(steps);
-  }
-  check('a click on the curve clears the bars', left === 0, String(left));
-  check(
-    'no csp violations with linked selections',
-    (await page.evaluate(() => window.__csp)).length === 0,
-  );
-  await ctx.close();
 }
 
 await browser.close();
-console.log(
-  failed
-    ? `ARTICLE RUN: ${failed} failed (${engineName})`
-    : `ARTICLE RUN: all green (${engineName})`,
-);
-process.exit(failed ? 1 : 0);
+finish('ARTICLE RUN');

@@ -1,8 +1,9 @@
-//! `convert <input.tex> --out <file.html> --bundle URL [--cache D] [--dumps D]
-//! [--log F] [-C]`: latexml turns the paper into one HTML5 document.
+//! `convert <input.tex> --out <file.html> --tex D --binding-dir D --scratch D
+//! [--dumps D] [--log F]`: latexml turns the paper into one HTML5 document.
 //!
 //! No TeX distribution is needed: `session::prepare` makes the engine answer
-//! latexml's `kpsewhich` calls from the pinned bundle. The process runs in the
+//! latexml's `kpsewhich` calls from `--binding-dir` (the app's `.rhai`
+//! bindings), then the folder of TeX files. The process runs in the
 //! input's directory so `\input` and relative figure paths resolve. Beside the
 //! source nothing is written: latexml's post-processing copies its stylesheets
 //! (`LaTeXML.css`, `ltx-article.css`, ...) into the destination's directory,
@@ -39,6 +40,7 @@ struct Args {
     out: PathBuf,
     log: Option<PathBuf>,
     dumps: Option<PathBuf>,
+    bindings: PathBuf,
     session: Options,
 }
 
@@ -57,11 +59,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
             Some("--out") => out = Some(PathBuf::from(value(&mut it, "--out")?)),
             Some("--log") => log = Some(PathBuf::from(value(&mut it, "--log")?)),
             Some("--dumps") => dumps = Some(PathBuf::from(value(&mut it, "--dumps")?)),
-            Some("--cache") => session.cache = Some(PathBuf::from(value(&mut it, "--cache")?)),
-            Some("-b") | Some("--bundle") => {
-                session.bundle = Some(value(&mut it, "--bundle")?.to_string_lossy().into_owned())
+            Some("--tex") => session.tex = Some(PathBuf::from(value(&mut it, "--tex")?)),
+            Some("--scratch") => {
+                session.scratch = Some(PathBuf::from(value(&mut it, "--scratch")?))
             }
-            Some("-C") | Some("--only-cached") => session.cached_only = true,
+            Some("--binding-dir") => {
+                session.bindings = Some(PathBuf::from(value(&mut it, "--binding-dir")?))
+            }
             Some(flag) if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
             _ if input.is_none() => input = Some(PathBuf::from(a)),
             _ => return Err(String::from("exactly one input file")),
@@ -72,6 +76,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
         out: out.ok_or("no --out file")?,
         log,
         dumps,
+        bindings: session.bindings.clone().ok_or("no --binding-dir")?,
         session,
     })
 }
@@ -108,6 +113,8 @@ fn execute(args: Vec<OsString>) -> Result<(), String> {
         .map(std::path::absolute)
         .transpose()
         .map_err(|e| format!("bad --log: {e}"))?;
+    let bindings =
+        std::path::absolute(&a.bindings).map_err(|e| format!("bad --binding-dir: {e}"))?;
     let dumps = session::dump_dir(a.dumps.clone())?;
     let source_dir = std::path::absolute(&a.input)
         .ok()
@@ -120,7 +127,7 @@ fn execute(args: Vec<OsString>) -> Result<(), String> {
         }
     }
 
-    let _session = session::prepare(&a.session)?;
+    session::prepare(&a.session)?;
     // SAFETY: set before the conversion worker thread spawns, so nothing else touches the environment concurrently.
     unsafe {
         std::env::set_var("LATEXML_DUMP_DIR", &dumps);
@@ -128,7 +135,7 @@ fn execute(args: Vec<OsString>) -> Result<(), String> {
     std::env::set_current_dir(&source_dir)
         .map_err(|e| format!("cannot enter {}: {e}", source_dir.display()))?;
 
-    let done = convert(source, &out, &source_dir);
+    let done = convert(source, &out, &source_dir, &bindings);
     let log_text = format!("{}\n{}", done.status, done.log);
     if let Some(path) = &log_path {
         std::fs::write(path, &log_text)
@@ -182,8 +189,9 @@ fn summary(done: &Converted) -> String {
 /// Runs the whole pipeline on latexml's 256 MiB-stack worker thread (the
 /// engine is a thread-local singleton; deeply nested math overflows the
 /// default stack) and frees the thread's engine before it exits.
-fn convert(source: String, out: &Path, source_dir: &Path) -> Converted {
+fn convert(source: String, out: &Path, source_dir: &Path, bindings: &Path) -> Converted {
     let out = out.to_string_lossy().into_owned();
+    let bindings = bindings.to_string_lossy().into_owned();
     let source_dir = source_dir.to_string_lossy().into_owned();
     let work = move || {
         let opts = Config {
@@ -202,6 +210,8 @@ fn convert(source: String, out: &Path, source_dir: &Path) -> Converted {
             // on the TeX tree outside the project resolves through the
             // chain's last tier already).
             include_styles: Some(true),
+            // The app's binding of a package wins over latexml's own.
+            search_paths: Some(vec![bindings]),
             ..Config::default()
         };
         let mut converter = Converter::from_config(opts.clone());
@@ -310,15 +320,16 @@ mod tests {
 
     #[test]
     fn options_parse() {
-        let args = [
-            "p.tex", "--out", "o.html", "-b", "u", "--cache", "c", "-C", "--log", "l",
-        ]
-        .map(OsString::from)
-        .to_vec();
+        let args = "p.tex --out o.html --tex t --scratch s --log l --binding-dir d"
+            .split(' ')
+            .map(OsString::from)
+            .collect();
         let a = parse(args).unwrap();
         assert_eq!(a.input, PathBuf::from("p.tex"));
-        assert_eq!(a.session.bundle.as_deref(), Some("u"));
-        assert!(a.session.cached_only);
+        assert_eq!(a.session.tex, Some(PathBuf::from("t")));
+        assert_eq!(a.session.scratch, Some(PathBuf::from("s")));
+        assert_eq!(a.session.bindings, Some(PathBuf::from("d")));
+        assert!(parse(["p", "--out", "o"].map(OsString::from).to_vec()).is_err());
         assert_eq!(a.log, Some(PathBuf::from("l")));
         assert!(parse(vec!["a".into(), "b".into(), "--out".into(), "o".into()]).is_err());
         assert!(parse(vec!["a".into()]).is_err());

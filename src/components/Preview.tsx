@@ -15,7 +15,7 @@
 import { Box, Typography, useTheme } from '@mui/material';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useLatest } from '../hooks/useLatest';
-import { DEVICE_PREF_KEYS, store } from '../lib/app-store';
+import { readPref, writePref } from '../lib/prefs';
 import {
   applyZoom,
   pageWidth,
@@ -31,13 +31,15 @@ import { clampPage } from '../lib/previewNav';
 import { usePdfDocument } from '../hooks/usePdfDocument';
 import type { DocLike, TextLayerCtor } from '../hooks/usePdfDocument';
 import { useBitmapWindow } from '../hooks/useBitmapWindow';
-import { useExternalRefresh } from '../hooks/useExternalRefresh';
-import { onZoomRequest, type PreviewSource } from '../lib/preview-bus';
+import { onZoomRequest } from '../lib/preview-bus';
+import type { ProjectFile } from '../lib/projectFile';
 import { useSyncLock } from '../hooks/useSyncLock';
 
 export interface PreviewProps {
-  pdfUrl: string | null;
-  stamp: number;
+  /** The main file whose pdf this is, or a pdf of the project itself; null shows none. */
+  source: ProjectFile | null;
+  /** Which writing of a main file's pdf it is: another one opens it again. Null for a pdf of the project. */
+  stamp: string | null;
   pageNumber?: number;
   onPage?: (p: number) => void;
   onSync?: () => void;
@@ -46,24 +48,13 @@ export interface PreviewProps {
   syncDisabled?: boolean;
   /** The zoom changed: the mode and the percent a page now shows at. */
   onZoom?: (mode: ZoomMode, percent: number) => void;
-  /** The open project's main file: watched for an outside compile while no pdf is shown. */
-  mainSource?: PreviewSource | null;
 }
 
 /** Page size (PDF points) assumed before a page is probed: A4. */
 const UNPROBED: Size = { width: 595, height: 842 };
 
-function loadZoom(): ZoomMode {
-  try {
-    return parseZoom(store().get(DEVICE_PREF_KEYS.previewZoom));
-  } catch {
-    // No app store configured (tests, storage off): the default zoom.
-    return parseZoom(null);
-  }
-}
-
 export default function Preview({
-  pdfUrl,
+  source,
   stamp,
   pageNumber = 1,
   onPage,
@@ -71,7 +62,6 @@ export default function Preview({
   onInverse,
   syncDisabled,
   onZoom,
-  mainSource = null,
 }: PreviewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const shellsRef = useRef(new Map<number, HTMLDivElement>());
@@ -94,7 +84,7 @@ export default function Preview({
   // copy, read back synchronously while it runs; bumpDims publishes it here.
   const [dims, setDims] = useState<ReadonlyMap<number, { w: number; h: number }>>(() => new Map());
   const page = clampPage(pageNumber, numPages);
-  // Open pdf.js document ONCE per pdfUrl+stamp: renders serve from the
+  // Open pdf.js document ONCE per source+stamp: renders serve from the
   // cached handle instead of re-opening the whole document per page.
   const docRef = useRef<{ key: string; pdf: DocLike } | null>(null);
   const visibleRef = useRef(1);
@@ -110,10 +100,9 @@ export default function Preview({
 
   const bumpDims = useCallback(() => setDims(new Map(dimsRef.current)), []);
   const pageFilterCss = useTheme().preview.pageFilter;
-  useExternalRefresh(mainSource);
 
   // Zoom: the mode is a device pref; the pane size drives the fit modes.
-  const [zoom, setZoom] = useState<ZoomMode>(loadZoom);
+  const [zoom, setZoom] = useState<ZoomMode>(() => parseZoom(readPref('previewZoom')));
   const [pane, setPane] = useState<Size>({ width: 836, height: 600 });
   const anchorRef = useRef<{ page: number; frac: number } | null>(null);
   // Measured before paint, so the first layout already uses the real pane.
@@ -125,7 +114,7 @@ export default function Preview({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [pdfUrl]);
+  }, [source]);
   const pageSize = (n: number): Size => {
     const d = dims.get(n);
     return d ? { width: d.w, height: d.h } : UNPROBED;
@@ -143,11 +132,7 @@ export default function Preview({
       };
     }
     setZoom(next);
-    try {
-      store().set(DEVICE_PREF_KEYS.previewZoom, JSON.stringify(next));
-    } catch {
-      // No app store configured: the zoom lasts for this session only.
-    }
+    writePref('previewZoom', JSON.stringify(next));
     const size = pageSize(visibleRef.current);
     onZoom?.(next, percentOf(pageWidth(next, pane, size), size));
   };
@@ -179,7 +164,7 @@ export default function Preview({
   });
 
   const { error } = usePdfDocument({
-    pdfUrl,
+    source,
     stamp,
     scrollRef,
     shellsRef,
@@ -281,7 +266,7 @@ export default function Preview({
   const allPages: number[] = [];
   for (let n = 1; n <= numPages; n++) allPages.push(n);
 
-  if (!pdfUrl)
+  if (!source)
     return (
       <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Typography variant="body1" color="text.secondary" align="center">

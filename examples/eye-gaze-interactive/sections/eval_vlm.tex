@@ -1,8 +1,8 @@
 \begin{figure*}[t]
     \centering
-    \interactiveruntime[runtime=gaze-curves@1, poster=figures/e1e2.png, width=\linewidth, height=0.56\linewidth,
-      id=fig-e1e2, view=context, pick=6,
-      alt={VLM accuracy against the number of prior fixations given as context, with greedy and random baselines; E1 rises from 10.3 percent with the image only to 24.8 percent at 6 fixations, E2 peaks at 49.5 percent}]{data/e1e2.csv}
+    \interactive[poster=figures/e1e2.png, width=\linewidth, height=0.56\linewidth,
+      id=fig-e1e2, options={data=e1e2, view=context, pick=6},
+      alt={VLM accuracy against the number of prior fixations given as context, with greedy and random baselines; E1 rises from 10.3 percent with the image only to 24.8 percent at 6 fixations, E2 peaks at 49.5 percent}]{widgets/gaze-curves/}
     \caption{Experiments where prior gaze fixation contents are supplied to a VLM along with egocentric images.  When many fixations are given as context, the model can synthesize image + gaze information to outperform a greedy baseline that only considers contents from the prompt. The error surfaces in light blue represent 95\% confidence intervals.}
     \label{fig:e1e2}
 \end{figure*}
@@ -39,11 +39,10 @@ E2 sees similar trends to E1; however, the more contextually-grounded task of ac
 
 \begin{figure*}[t]
     \centering
-    \interactiveruntime[runtime=gaze-timeline@1, poster=figures/query_example.png,
+    \interactive[poster=figures/query_example.png,
       width=0.9\linewidth, height=0.55\linewidth, id=fig-query-example,
-      sources={trace=scanpath/sample.json, curve=data/e1e2.csv},
-      experiment=E1, context=8,
-      alt={The E1 example query: the egocentric frame with the scanpath of the last fixations, the prompt they build, and VLM accuracy by number of fixations}]{scanpath/frame.jpg}
+      options={experiment=E1, context=8},
+      alt={The E1 example query: the egocentric frame with the scanpath of the last fixations, the prompt they build, and VLM accuracy by number of fixations}]{widgets/gaze-timeline/}
     \caption{An example query to the VLM for E1.  The additional context from fixation history is highlighted in red; We vary the amount of context given to the model to measure how this context influences model understanding.}
     \label{fig:query_example}
 \end{figure*}

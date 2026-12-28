@@ -17,7 +17,8 @@ import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import CloseIcon from '@mui/icons-material/Close';
 import type { CheckKind } from '../lib/generated/structure';
-import type { PrecheckFindings } from '../hooks/useCompileRunner';
+import type { PrecheckFindings } from '../lib/precheckPanel';
+import { fileIn, partsOf, type ProjectFile } from '../lib/projectFile';
 import { canAddPackage } from '../lib/compile';
 
 const KIND_LABEL: Record<CheckKind, string> = {
@@ -37,9 +38,9 @@ export default function PrecheckPanel({
   precheck: PrecheckFindings;
   /** Whether the panel opens on its own; the checkbox shows only then. */
   popupEnabled: boolean;
-  onJump: (rootPath: string, rel: string, line: number) => void;
+  onJump: (file: ProjectFile, line: number) => void;
   /** Adds the missing interactive package beside the compiled main file. */
-  onAddPackage: (target: string) => void;
+  onAddPackage: (target: ProjectFile) => void;
   onClose: (dontShowAgain: boolean) => void;
 }) {
   const [dontShow, setDontShow] = useState(false);
@@ -54,6 +55,7 @@ export default function PrecheckPanel({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   const n = precheck.findings.length;
+  const { rootId } = partsOf(precheck.target);
   return (
     <Paper
       role="dialog"
@@ -89,7 +91,7 @@ export default function PrecheckPanel({
         {precheck.findings.map((f) => (
           <Box key={`${f.kind}|${f.name}|${f.path}|${f.line}`}>
             <ButtonBase
-              onClick={() => onJump(precheck.rootPath, f.path, f.line)}
+              onClick={() => onJump(fileIn(rootId, f.path), f.line)}
               title={`Go to ${f.path}:${f.line}`}
               sx={{
                 display: 'block',

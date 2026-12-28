@@ -2,115 +2,72 @@
 % Copyright 2026 Ethan Wilson. Licensed under MIT-0 (MIT No Attribution):
 % see LICENSE in the embed-runtime folder of the Maleficium sources.
 %
-% Each macro typesets a poster at the requested size, emits a named PDF
-% annotation (/NM (mfw:<id>)) over the poster box, and records the widget in the \jobname.mfw sidecar the compile leaves in
-% the outdir. Needs the XeTeX engine (xdvipdfmx specials).
+% \interactive typesets a widget's poster at the requested size and records
+% the widget in the \jobname.mfw sidecar the compile leaves in the outdir.
 %
-% Posters: poster= is the document's own and always wins, so it stands in
-% for the widget: leave it out for a model, chart, html or custom-runtime
-% widget, whose real render the pdf then shows, and keep it for a figure
-% you drew by hand. A video needs poster= or at= (the frame at that many
-% seconds is its poster). Model, chart, html and at= video widgets may
-% leave it out: Maleficium then renders one (an html
-% widget's only once the user approved its folder, a custom-runtime widget's
-% only once the user allowed its runtime, from the runtime's own proposal)
-% into the project's .maleficium/posters/ folder and lists it in
-% .maleficium/posters/ \jobname.map, which this package reads. A widget uses
-% its listed poster only while its recorded runtime, sources and options
-% match the list; otherwise, or with no list (another LaTeX setup), it
-% shows a placeholder box of the same size. A box without width= is 4:3,
-% or a model's size= aspect, so the poster replacing it keeps the layout.
+% Posters: poster= names a PDF, PNG or JPEG file. It is the
+% widget in the PDF, and in the reader until the widget runs. Without one, or
+% when the file is missing or in another format, a placeholder box of the
+% same size stands in and the app warns on the widget's line. A box without
+% width= is 4:3.
 %
 % Usage:
-%   \maleficiumtheme{house}                    % optional; house is default
 %   \maleficiumcontents{top}                   % optional: left (default), margin, top, inline or off
-%   \maleficiumreaderpdfnote{off}              % optional; on is default
 %   \maleficiummeasure{wide}                   % optional: narrow, default, wide or full
+%   \maleficiumpdflink{top}                    % optional: off (default), top or end
 %   \maleficiumdescription{...}               % optional: the reader page's description;
 %                                              %   the abstract by default
 %   \maleficiumlanguage{en}                    % optional: the reader page's language tag
 %   \maleficiumcanonical{https://...}          % optional: the reader page's canonical url
-%   \interactiveruntime[runtime=model@1, poster=figures/mesh.png, height=6cm]{models/mesh.glb}
-%   \interactiveruntime[runtime=model@1, height=6cm, alt={...}]{models/mesh.glb}  % auto-poster
-%   \interactiveruntime[runtime=model@1, poster=figures/mesh.png, size=800x600,
-%     background=ffffff, camera={pos=0,1,3 target=0,0,0 up=0,1,0}]{models/mesh.glb}
-%   \interactiveruntime[runtime=video@1, poster=figures/clip.png,
-%     remote=https://cdn.example.org/clip.mp4, sha256=<hex>]{media/clip.mp4}
-%   \interactiveruntime[runtime=video@1, poster=figures/clip.png, loop=true, muted=true]{media/clip.mp4}
-%   \interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}  % frame at 2.5 s
-%   \interactiveruntime[runtime=table@1, pdfrows=10]{data/results.csv}
-%   \interactiveruntime[runtime=table@1, sort={score desc}, columns={name;score}, maxrows=20]{data/results.csv}
-%   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf, scale=2]{charts/ablation.vl.json}
-%   \interactiveruntime[runtime=chart@1, alt={...},
-%     sources={data=data/a.csv, data=data/b.csv}]{charts/ablation.vl.json}
-%   \interactive[poster=figures/demo.png, height=8cm]{widgets/demo/}
-%   \interactive[height=6cm, alt={...},
-%     framedomains=https://www.youtube-nocookie.com]{widgets/talk/}
-%   \interactiveruntime[runtime=stl-viewer@1, poster=figures/part.png,
-%     alt={...}, sources={texture=img/steel.png}, color=accent]{models/part.stl}
-%   \interactiveruntime[runtime=stl-viewer@1,  % no poster=: the runtime proposes one
-%     alt={...}]{models/part.stl}
-%   \interactiveruntime[runtime=lag-readout@1,  % a runtime with no sources
-%     alt={...}, bind={window=window}]{}
+%   \interactive[poster=figures/demo.png, height=8cm, alt={...}]{widgets/demo/}  % a folder with an index.html
+%   \interactive[poster=figures/b.png, alt={...}, options={sheet=goap, title={R\&D, 2026}}]{widgets/demo/}
 %
 % Sidecar line (pipe-separated, one per widget):
-%   widget|<id>|<type>|<runtime>|<label>|<figure>|<theme>|<poster>|<sources>|<options>|<alt>
-% sources is role=path,... and options is k=v,...; empty fields are empty.
-% A built-in runtime (model@1, video@1, table@1, chart@1) records its name
-% as the type and its own source roles. A custom runtime's widget has type
-% custom, runtime <name>@<major> and its
-% main argument under the reserved role primary (the runtime names the role
-% when the exporter binds it; this package needs no runtime installed). An
-% empty main argument, {}, records no primary: a runtime with no sources.
-% Recorded values never contain |, # or braces; dimensions ride as pt.
+%   widget|<id>|<folder>|<label>|<figure>|<poster>|<options>|<alt>
+% The folder is as written, and the options are k=v,...: height=, width= and
+% options=<name>=<value>&..., each name and value percent-encoded. A | in a
+% recorded value is an error; dimensions ride as pt.
+%
+% After each widget line, more about that widget:
+%   size|<id>|<width>|<height>|<linewidth>   the typeset box, and the line it sits in
+%   at|<id>|<line>|<file>                    where its macro ends
+%   noposter|<id>|<missing|format>|<path>    a poster= that cannot be shown, and why
+%   float|<id>|<label>|<figure>              its float's \label, when it came later
 %
 % Theme lines (written at the end of the document, see "theme" below):
-%   theme|light|<token>|<value>   every token of the reader and the widgets
+%   theme|light|<token>|<value>   every token of the reader
 %   theme|dark|<token>|<value>    the tokens that change in dark mode
-% The values are CSS (a #rrggbb colour, a font-family list, a length);
-% the exporter, the reader and the poster renderer read them from here.
-% Every widget declares its text alternative with alt= (used as the HTML
-% img alt); there is no caption fallback because the exporter cannot read
-% caption text back.
+% The values are CSS (a #rrggbb colour, a font-family list, a length); the
+% exporter writes the page's stylesheet from them.
 %
-% Poster parameters say what the app's rendered poster shows and where a
-% live view starts: camera= (braced: 16 numbers of a column-major
-% camera-to-world matrix, or pos=x,y,z target=x,y,z up=x,y,z), size=WxH in
-% pixels, background= (transparent or a hex colour without #, e.g. ffffff).
-% scale= (poster pixels per CSS pixel). They mean the same for every runtime
-% that declares them (model takes the first three, chart and plotly scale).
-% Video: at= (seconds into the video: the live view starts there and the
-% poster is that frame).
+% Reader and head lines (also written at the end of the document):
+%   reader|contents|<left|margin|top|inline|off>
+%   reader|measure|<narrow|default|wide|full>
+%   reader|pdflink|<off|top|end>
+%   meta|description|<text>       each only when the document gives it:
+%   meta|language|<tag>           the description as plain text, the others
+%   meta|canonical|<url>          detokenized; in every meta line a # comes
+%                                 out doubled and the parser halves it
+%   graphics|<dir>                each \graphicspath entry, in order
+% Every widget should declare its text alternative with alt= (used as the
+% HTML img alt); a widget without one compiles with a warning and an empty
+% alt, as the exporter cannot read caption text back.
 %
-% Runtime options: each built-in runtime also takes the options it
-% declares in runtime.json beyond the keys above, recorded as written for the
-% app to check and type (see \mfw@bi@options). Video: loop= and muted= (true
-% or false). Table: sort= (a column, then asc or desc), filter=, columns= and
-% format= (lists separated by ;, since a recorded value holds no comma) and
-% maxrows=. Any other key is an error.
-%
-% Origins (html only): framedomains= and resourcedomains= name the https
-% origins the widget may frame or load from, separated by spaces (commas are
-% recorded as spaces), as its folder's widget.json csp.frameDomains and
-% csp.resourceDomains do; the two are joined. They go into that widget's
-% policy only, and the user approves them with the widget. The camera's commas are recorded as spaces; the app checks
-% the numbers. The float's \caption\label may come before or after the
-% widget (image then caption is the usual order): a widget placed first gets
-% its label and figure number when the \label arrives. Outside any float they
-% stay empty rather than stale.
+% The float's \caption\label may come before or after the widget (image then
+% caption is the usual order): a widget placed first gets its label and figure
+% number when the \label arrives. Outside any float they stay empty rather
+% than stale.
 
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{maleficium-interactive}[2026/10/01 Maleficium interactive widgets]
 
 \RequirePackage{keyval}
-% Unknown options name their family (`zoom' undefined in families `mfw'):
-% xkeyval used to arrive with qrcode, which is gone, so it is asked for
-% directly.
+% An unknown option is an error that names it (`zoom' undefined in families
+% `mfwi').
 \RequirePackage{xkeyval}
 \RequirePackage{graphicx}
 \RequirePackage{xcolor}
 \RequirePackage{tikz}
-\RequirePackage{pgfplotstable}
 \RequirePackage{etoolbox}
 \@ifpackageloaded{hyperref}{}{\RequirePackage[hidelinks]{hyperref}}
 
@@ -133,94 +90,30 @@
 \newlength{\mfw@dim}
 \newlength{\mfw@dimw}
 \newif\ifmfw@ok
-\def\mfw@theme{house}
 \def\mfw@contents{left}
-\def\mfw@pdfnote{on}
 \def\mfw@measure{default}
+\def\mfw@pdflink{off}
 \def\mfw@floatlabel{}
 \newwrite\mfw@sidecar
 \newif\ifmfw@sidecar@open
 \newsavebox{\mfw@box}
 
-% -- poster map ----------------------------------------------------------------
-% Written by the app: \mfw@postermap{<id>}{<runtime>|<sources>|<options>}{<sha256>}
-% per widget whose rendered poster exists. The record is kept as a string
-% with space runs folded, the same form \mfw@makekey gives the widget's own.
-\newcommand{\mfw@postermap}[3]{%
-  \mfw@foldspaces{#2}%
-  \expandafter\xdef\csname mfw@pm@r@#1\endcsname{\mfw@folded}%
-  \expandafter\xdef\csname mfw@pm@k@#1\endcsname{\detokenize{#3}}%
-}
-
 % -- keys --------------------------------------------------------------------
-\define@key{mfw}{poster}{\def\mfw@poster{#1}}
-\define@key{mfw}{height}{\def\mfw@height{#1}}
-\define@key{mfw}{width}{\def\mfw@width{#1}}
-\define@key{mfw}{id}{\def\mfw@id{#1}}
-\define@key{mfw}{runtime}{\def\mfw@runtime{#1}}
-\define@key{mfw}{pdfrows}{\def\mfw@pdfrows{#1}}
-\define@key{mfw}{remote}{\def\mfw@remote{#1}}
-\define@key{mfw}{sha256}{\def\mfw@sha{#1}}
-\define@key{mfw}{data}{\def\mfw@data{#1}}
-\define@key{mfw}{alt}{\def\mfw@alt{#1}}
-\define@key{mfw}{camera}{\def\mfw@p@camera{#1}}
-\define@key{mfw}{size}{\def\mfw@p@size{#1}}
-\define@key{mfw}{background}{\def\mfw@p@background{#1}}
-\define@key{mfw}{scale}{\def\mfw@p@scale{#1}}
-\define@key{mfw}{at}{\def\mfw@p@at{#1}}
-\define@key{mfw}{framedomains}{\def\mfw@p@framedomains{#1}}
-\define@key{mfw}{resourcedomains}{\def\mfw@p@resourcedomains{#1}}
-% plate=<hex>: this widget's own backdrop (its poster and its live frame, in
-% both modes) instead of the page colour. Six hex digits.
-\define@key{mfw}{plate}{\def\mfw@wplate{#1}}
-% \interactiveruntime takes its own key family: the keys it shares with the
-% others fill the same macros, and every other key is an author option for the
-% runtime (see \mfw@rt@option).
-\define@key{mfwrt}{runtime}{\def\mfw@runtime{#1}}
-\define@key{mfwrt}{poster}{\def\mfw@poster{#1}}
-\define@key{mfwrt}{alt}{\def\mfw@alt{#1}}
-\define@key{mfwrt}{height}{\def\mfw@height{#1}}
-\define@key{mfwrt}{width}{\def\mfw@width{#1}}
-\define@key{mfwrt}{id}{\def\mfw@id{#1}}
-\define@key{mfwrt}{sources}{\def\mfw@rt@sources{#1}}
-\define@key{mfwrt}{plate}{\def\mfw@wplate{#1}}
-% bind={<local>=<name>,...}: document params and selections the widget
-% binds ("document params" below). The built-in kinds and \interactive read
-% the mfw family, so it is there too; author html only reads params.
-\define@key{mfwrt}{bind}{\def\mfw@rt@binds{#1}}
-\define@key{mfw}{bind}{\def\mfw@rt@binds{#1}}
+% \interactive takes these keys and no other.
+\define@key{mfwi}{poster}{\def\mfw@poster{#1}}
+\define@key{mfwi}{width}{\def\mfw@width{#1}}
+\define@key{mfwi}{height}{\def\mfw@height{#1}}
+\define@key{mfwi}{id}{\def\mfw@id{#1}}
+\define@key{mfwi}{alt}{\def\mfw@alt{#1}}
+\define@key{mfwi}{options}{\mfw@encode{#1}}
 \newcommand{\mfw@resetkeys}{%
   \def\mfw@poster{}\def\mfw@height{6cm}\def\mfw@width{}%
-  \def\mfw@id{}\def\mfw@runtime{}\def\mfw@pdfrows{10}%
-  \def\mfw@remote{}\def\mfw@sha{}\def\mfw@data{}\def\mfw@alt{}%
-  \def\mfw@p@camera{}\def\mfw@p@size{}\def\mfw@p@background{}\def\mfw@p@scale{}%
-  \def\mfw@p@at{}%
-  \def\mfw@p@framedomains{}\def\mfw@p@resourcedomains{}\def\mfw@wplate{}%
-  \def\mfw@rt@binds{}%
-}
-% The text alternative is required: it becomes the HTML img alt.
-\newcommand{\mfw@needalt}{%
-  \ifx\mfw@alt\empty
-    \PackageError{maleficium-interactive}%
-      {alt= is required: describe the widget in one line}%
-      {Pass alt={What a reader gets from this widget}.}%
-  \fi
-}
-
-% The theme id rides into the sidecar; an unknown id never affects the PDF.
-\newcommand{\maleficiumtheme}[1]{%
-  \mfw@valid@theme{#1}%
-  \ifmfw@ok\else
-    \PackageError{maleficium-interactive}%
-      {Theme id `#1' must be lowercase letters, digits and dashes}%
-      {Use \protect\maleficiumtheme{house} or another id matching [a-z0-9-]+.}%
-  \fi
-  \gdef\mfw@theme{#1}%
+  \def\mfw@id{}\def\mfw@alt{}\def\mfw@encoded{}\def\mfw@lostposter{}%
 }
 
 % Reader flags: document-level reader settings. They change nothing in the
-% PDF (no output, no sidecar line); the HTML conversion carries each call as
-% a marker. Closed sets only: anything else fails the compile like a bad id.
+% PDF; the last call of each is recorded as a reader line. Closed sets only:
+% anything else fails the compile like a bad id.
 \newcommand{\maleficiumcontents}[1]{%
   \def\mfw@flag{#1}%
   \mfw@ifin{\mfw@flag}{left,margin,top,inline,off}{%
@@ -229,16 +122,6 @@
     \PackageError{maleficium-interactive}%
       {Contents flag `#1' must be left, margin, top, inline or off}%
       {Pass \protect\maleficiumcontents{left}, \protect\maleficiumcontents{margin}, \protect\maleficiumcontents{top}, \protect\maleficiumcontents{inline} or \protect\maleficiumcontents{off}.}%
-  }%
-}
-\newcommand{\maleficiumreaderpdfnote}[1]{%
-  \def\mfw@flag{#1}%
-  \mfw@ifin{\mfw@flag}{on,off}{%
-    \gdef\mfw@pdfnote{#1}%
-  }{%
-    \PackageError{maleficium-interactive}%
-      {Reader pdf note flag `#1' must be on or off}%
-      {Pass \protect\maleficiumreaderpdfnote{on} or \protect\maleficiumreaderpdfnote{off}.}%
   }%
 }
 \newcommand{\maleficiummeasure}[1]{%
@@ -251,12 +134,25 @@
       {Pass \protect\maleficiummeasure{narrow}, \protect\maleficiummeasure{default}, \protect\maleficiummeasure{wide} or \protect\maleficiummeasure{full}.}%
   }%
 }
+\newcommand{\maleficiumpdflink}[1]{%
+  \def\mfw@flag{#1}%
+  \mfw@ifin{\mfw@flag}{off,top,end}{%
+    \gdef\mfw@pdflink{#1}%
+  }{%
+    \PackageError{maleficium-interactive}%
+      {PDF link flag `#1' must be off, top or end}%
+      {Pass \protect\maleficiumpdflink{off}, \protect\maleficiumpdflink{top} or \protect\maleficiumpdflink{end}.}%
+  }%
+}
 
-% The reader page's head defaults: read from the source by the exporter, so
-% the PDF ignores them.
-\newcommand{\maleficiumdescription}[1]{}
-\newcommand{\maleficiumlanguage}[1]{}
-\newcommand{\maleficiumcanonical}[1]{}
+% The reader page's head: recorded as meta lines, ignored by the PDF. The
+% description is defined with the string layer below.
+\def\mfw@m@description{}\def\mfw@m@language{}\def\mfw@m@canonical{}
+\newcommand{\maleficiumlanguage}[1]{\xdef\mfw@m@language{\detokenize{#1}}}
+\newcommand{\maleficiumcanonical}[1]{\xdef\mfw@m@canonical{\detokenize{#1}}}
+% #1 key, #2 the macro holding its value: a meta line unless it is empty.
+\newcommand{\mfw@meta}[2]{%
+  \ifx#2\empty\else\immediate\write\mfw@sidecar{meta|#1|#2}\fi}
 
 % -- strings -------------------------------------------------------------------
 % Id validation and slugifying run on the LaTeX3 string layer: hand-rolled
@@ -286,121 +182,89 @@
     { \bool_set_false:N \l_mfw_ok_bool }
   \mfw_syncok:
 }
-\cs_new_protected:Npn \mfw_valid_theme:n #1 {
-  \regex_match:nnTF { \A[a-z0-9-]+\Z } {#1}
-    { \bool_set_true:N \l_mfw_ok_bool }
-    { \bool_set_false:N \l_mfw_ok_bool }
-  \mfw_syncok:
-}
-\cs_new_protected:Npn \mfw_valid_digits:n #1 {
-  \regex_match:nnTF { \A[0-9]+\Z } {#1}
-    { \bool_set_true:N \l_mfw_ok_bool }
-    { \bool_set_false:N \l_mfw_ok_bool }
-  \mfw_syncok:
-}
 \cs_new_protected:Npn \mfw_nobar:n #1 {
   \str_if_in:nnTF {#1} {|}
     { \bool_set_false:N \l_mfw_ok_bool }
     { \bool_set_true:N \l_mfw_ok_bool }
   \mfw_syncok:
 }
-\str_new:N \l_mfw_cam_str
-\cs_new_protected:Npn \mfw_match:Nn #1 #2 {
-  \exp_args:NnV \regex_match:nnTF {#2} #1
-    { \bool_set_true:N \l_mfw_ok_bool }
-    { \bool_set_false:N \l_mfw_ok_bool }
-  \mfw_syncok:
+\str_new:N \l_mfw_work_str
+% Sets \interactive's keys, every bare # in them a plain character, which the
+% definitions a key's value goes through can hold.
+\tl_new:N \l_mfw_keys_tl
+\cs_new_protected:Npn \mfw@interactivekeys #1 {
+  \tl_set:Nn \l_mfw_keys_tl {#1}
+  \regex_replace_all:nnN { \cP\# } { \cO\# } \l_mfw_keys_tl
+  \exp_args:NnV \setkeys { mfwi } \l_mfw_keys_tl
 }
-% Poster parameter shapes; the app parses the values themselves.
-\cs_new_protected:Npn \mfw@check@camera {
-  \str_set:Nx \l_mfw_cam_str { \mfw@p@camera }
-  \str_replace_all:Nnn \l_mfw_cam_str { , } { ~ }
-  \tl_set:Nx \mfw@p@camera { \l_mfw_cam_str }
-  \mfw_match:Nn \mfw@p@camera { \A(?:[0-9eE.+\-\s]|pos=|target=|up=)+\Z }
+% #2 as plain text into the string #1: an accent makes its letter, an escaped
+% character is the character, a symbol is its character in the text encoding,
+% and any other command leaves its text.
+\cs_new_protected:Npn \mfw@text #1#2 {
+  \group_begin:
+    \text_declare_purify_equivalent:Nn \& { \c_ampersand_str }
+    \text_declare_purify_equivalent:Nn \TeX { TeX }
+    \text_declare_purify_equivalent:Nn \LaTeX { LaTeX }
+    % The symbols LaTeX defines for both text and math, and babel's quotes.
+    \keyval_parse:NNn \use_none:n \text_declare_purify_equivalent:Nn
+      {
+        \dots = \textellipsis, \ldots = \textellipsis,
+        \copyright = \textcopyright, \pounds = \textsterling,
+        \S = \textsection, \P = \textparagraph,
+        \dag = \textdagger, \ddag = \textdaggerdbl,
+        \glqq = \quotedblbase, \grqq = \textquotedblleft,
+        \glq = \quotesinglbase, \grq = \textquoteleft,
+        \flqq = \guillemotleft, \frqq = \guillemotright,
+        \flq = \guilsinglleft, \frq = \guilsinglright
+      }
+  \exp_args:NNNx \group_end:
+  \str_set:Nn #1 { \text_purify:n {#2} }
+  \regex_replace_all:nnN { \\([A-Za-z]+)\  }
+    { \c{mfw_symbol:n} \cB\{ \1 \cE\} } #1
+  \str_set:Nx #1 {#1}
 }
-\cs_new_protected:Npn \mfw@check@size
-  { \mfw_match:Nn \mfw@p@size { \A[0-9]+x[0-9]+\Z } }
-\cs_new_protected:Npn \mfw@check@background
-  { \mfw_match:Nn \mfw@p@background { \A(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|transparent)\Z } }
-\cs_new_protected:Npn \mfw@check@scale
-  { \mfw_match:Nn \mfw@p@scale { \A[0-9]*\.?[0-9]+\Z } }
-\cs_new_protected:Npn \mfw@check@at
-  { \mfw_match:Nn \mfw@p@at { \A[0-9]*\.?[0-9]+\Z } }
-% Origins: commas become spaces (the sidecar splits options on commas);
-% the shape is checked here, every origin itself by the app.
-\cs_new_protected:Npn \mfw_origins:N #1 {
-  \str_set:Nx \l_mfw_cam_str { #1 }
-  \str_replace_all:Nnn \l_mfw_cam_str { , } { ~ }
-  \tl_set:Nx #1 { \l_mfw_cam_str }
-  \mfw_match:Nn #1 { \A\s*https://[a-z0-9.:\-]+(?:\s+https://[a-z0-9.:\-]+)*\s*\Z }
+% The character of the symbol named #1, or the name as it was.
+\cs_new:Npn \mfw_symbol:n #1 {
+  \exp_args:Nc \token_if_chardef:NTF { TU \c_backslash_str #1 }
+    { \char_generate:nn { \use:c { TU \c_backslash_str #1 } } { 12 } }
+    { \c_backslash_str #1 ~ }
 }
-\cs_new_protected:Npn \mfw@check@framedomains { \mfw_origins:N \mfw@p@framedomains }
-\cs_new_protected:Npn \mfw@check@resourcedomains { \mfw_origins:N \mfw@p@resourcedomains }
-% Custom runtimes: shapes of the ref, a source role and an option key (the
-% app checks the same ones again). The reserved names are the two kinds no
-% runtime backs and the package's own prefixes (a built-in's name never gets
-% here: \interactiveruntime hands it to its \mfw@kind@<name>); the reserved
-% keys are the macro's own arguments and the sidecar's sources and primary. Each takes
-% the macro holding the text and sets \ifmfw@ok.
-\cs_new_protected:Npn \mfw@rt@isref #1
-  { \mfw_match:Nn #1 { \A[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}\Z } }
-\cs_new_protected:Npn \mfw@rt@isreservedname #1
-  { \mfw_match:Nn #1 { \A(?:html|custom)\Z|\Am-|\Amaleficium } }
-% The name of a ref (up to the @) into \mfw@rt@n. Not a delimited macro: the
-% @ in the document is not a letter, as it is here.
-\cs_new_protected:Npn \mfw@rt@setname #1
-  {
-    \tl_set_eq:NN \mfw@rt@n #1
-    \regex_replace_once:nnN { @.*\Z } { } \mfw@rt@n
-  }
-\cs_new_protected:Npn \mfw@rt@iskey #1
-  { \mfw_match:Nn #1 { \A[a-z][a-z0-9]{0,23}\Z } }
-\cs_new_protected:Npn \mfw@rt@isreservedkey #1
-  { \mfw_match:Nn #1
-    { \A(?:runtime|poster|height|width|id|alt|sources|primary|inline|plate|bind)\Z } }
-% A role is a plain word and never the reserved primary.
-\cs_new_protected:Npn \mfw@rt@isrole #1
-  {
-    \mfw_match:Nn #1 { \A[a-z][a-z0-9]{0,15}\Z }
-    \ifmfw@ok
-      \mfw_match:Nn #1 { \Aprimary\Z }
-      \ifmfw@ok \mfw@okfalse \else \mfw@oktrue \fi
-    \fi
-  }
-% Recorded options and sources are split on commas by the app, so no value
-% may hold one (\mfw@ok is true when it does not).
-\cs_new_protected:Npn \mfw@rt@nocomma #1
-  {
-    \tl_if_in:NnTF #1 { , }
-      { \bool_set_false:N \l_mfw_ok_bool }
-      { \bool_set_true:N \l_mfw_ok_bool }
-    \mfw_syncok:
-  }
-% Trim the spaces round a key or a value held in a macro.
-\cs_new_protected:Npn \mfw@rt@trim #1 { \tl_trim_spaces:N #1 }
-% Append ,<key>=<value> (macros \mfw@rt@k and \mfw@rt@v, kept verbatim) to #1.
-\cs_new_protected:Npn \mfw@rt@add #1
-  { \tl_put_right:Nx #1 { , \exp_not:V \mfw@rt@k = \exp_not:V \mfw@rt@v } }
-% Drop the leading comma \mfw@rt@add leaves on a list that started empty.
-\cs_new_protected:Npn \mfw@rt@nolead #1
-  { \regex_replace_once:nnN { \A , } { } #1 }
-% Run \mfw@rt@... item handler #1 on every entry of the comma list in macro #2
-% (spaces round an entry are trimmed, empty entries skipped).
-\cs_new_protected:Npn \mfw@rt@map #1 #2
-  { \exp_args:NV \clist_map_inline:nn #2 { #1 {##1} } }
-% Record strings as the poster map holds them: detokenized, every run of
-% white space one space (TeX folds them when it reads the map back).
-\str_new:N \l_mfw_fold_str
-\cs_new_protected:Npn \mfw@foldspaces #1 {
-  \str_set:Nn \l_mfw_fold_str {#1}
-  \regex_replace_all:nnN { \s+ } { \  } \l_mfw_fold_str
-  \tl_set:Nx \mfw@folded { \l_mfw_fold_str }
+% The options= list as <name>=<value>&..., both percent-encoded UTF-8, into
+% \mfw@encoded. A ~ is a tilde here.
+\tl_new:N \l_mfw_options_tl
+\str_new:N \l_mfw_name_str
+\cs_new_protected:Npn \mfw@encode #1 {
+  \tl_set:Nn \l_mfw_options_tl {#1}
+  \regex_replace_all:nnN { \cA\~ } { \cO\~ } \l_mfw_options_tl
+  \exp_args:NNNV \keyval_parse:NNn
+    \mfw_option:n \mfw_option:nn \l_mfw_options_tl
 }
-\cs_new_protected:Npn \mfw@foldspaces@x #1 {
-  \str_set:Nx \l_mfw_fold_str {#1}
-  \regex_replace_all:nnN { \s+ } { \  } \l_mfw_fold_str
-  \tl_set:Nx \mfw@folded { \l_mfw_fold_str }
+\cs_new_protected:Npn \mfw_percent:Nn #1#2 {
+  \mfw@text #1 {#2}
+  \str_set_convert:NVnn #1 #1 { } { utf8 }
+  \regex_replace_all:nnN { [^\w.\-] }
+    { \% \c{int_to_Hex:n} \cB\{ ` \0 \cE\} } #1
+  \str_set:Nx #1 {#1}
 }
+\cs_new_protected:Npn \mfw_option:nn #1#2 {
+  \mfw_percent:Nn \l_mfw_name_str {#1}
+  \mfw_percent:Nn \l_mfw_work_str {#2}
+  \exp_args:NnV \regex_match:nnTF { (?:\A|&) \u{l_mfw_name_str} = } \mfw@encoded
+    {
+      \PackageError{maleficium-interactive}
+        {options=~gives~`\tl_to_str:n {#1}'~twice}{Give~each~option~once.}
+    }
+    {
+      \tl_put_right:Nx \mfw@encoded
+        { \tl_if_empty:NF \mfw@encoded { & } \l_mfw_name_str = \l_mfw_work_str }
+    }
+}
+\cs_new_protected:Npn \mfw_option:n #1 {
+  \PackageError{maleficium-interactive}
+    {option~`\tl_to_str:n {#1}'~needs~a~value:~write~\tl_to_str:n {#1}=...}
+    {A~value~with~a~comma~goes~in~braces.}
+}
+\cs_generate_variant:Nn \str_set_convert:Nnnn { NV }
 % A font family's key for the theme's font table: lowercase letters and
 % digits of the NFSS family (lmr) or the fontspec one (LibertinusSerif(0),
 % LibertinusSerif-Regular.otf(0)), without the instance number, the file
@@ -415,706 +279,54 @@
   \regex_replace_all:nnN { [^a-z0-9] } {} \l_mfw_font_str
   \tl_set:Nx \mfw@key { \l_mfw_font_str }
 }
+% Whether file #1 is a picture XeTeX loads: a pdf, png, jpg or jpeg, its
+% extension all lower or all upper case (.Png would stop the compile), whose
+% first bytes say so too (a WebP named .png would as well).
+\cs_new_protected:Npn \mfw@isposter #1 {
+  \bool_set_false:N \l_mfw_ok_bool
+  \exp_args:NV \file_get_hex_dump:nnnNT #1 { 1 } { 8 } \l_tmpa_tl {
+    \str_set:Nx \l_mfw_work_str { #1 = \l_tmpa_tl }
+    \exp_args:NnV \regex_match:nnT
+      { \.(?:(?:pdf|PDF)=25504446
+        |(?:png|PNG|jpe?g|JPE?G)=(?:89504E470D0A1A0A|FFD8FF))[0-9A-F]*\Z }
+      \l_mfw_work_str { \bool_set_true:N \l_mfw_ok_bool }
+  }
+  \mfw_syncok:
+}
 % Plain-name entry points for the LaTeX2e body below.
 \cs_new_protected:Npn \mfw@slugify { \mfw_slugify: }
 \cs_new_protected:Npn \mfw@valid@id { \exp_args:NV \mfw_valid:n \mfw@id }
 \cs_new_protected:Npn \mfw@valid@slug { \exp_args:NV \mfw_valid:n \g_mfw_slug_str }
-\cs_new_protected:Npn \mfw@valid@theme #1 { \mfw_valid_theme:n {#1} }
-% A widget's plate is six hex digits; a reader stylesheet a plain .css path.
-\cs_new_protected:Npn \mfw@valid@hex #1 {
-  \regex_match:nnTF { \A[0-9A-Fa-f]{6}\Z } {#1}
+% Whether \mfw@css is the path of a .css file: no quote, no |, which parts the
+% sidecar's fields, and no character TeX reads as more than itself.
+\cs_new_protected:Npn \mfw@valid@css {
+  \exp_args:NnV \regex_match:nnTF
+    { \A [^\"\'\`\|\\\{\}\#\$\%\&\^\~]+ \.[cC][sS][sS] \Z } \mfw@css
     { \bool_set_true:N \l_mfw_ok_bool }
     { \bool_set_false:N \l_mfw_ok_bool }
   \mfw_syncok:
 }
-\cs_new_protected:Npn \mfw@valid@css #1 {
-  \regex_match:nnTF { \A[A-Za-z0-9._/-]+\.[cC][sS][sS]\Z } {#1}
-    { \bool_set_true:N \l_mfw_ok_bool }
-    { \bool_set_false:N \l_mfw_ok_bool }
-  \mfw_syncok:
-}
-\cs_new_protected:Npn \mfw@valid@digits { \exp_args:NV \mfw_valid_digits:n \mfw@pdfrows }
 \cs_new_protected:Npn \mfw@check@nobar #1 { \exp_args:NV \mfw_nobar:n #1 }
 
-% -- live equations: the formula language --------------------------------------
-% The PDF side of the reader's interpreter (embed-runtime/src/expr.ts, which
-% holds the grammar): the same formulas, evaluated by l3fp in this compile, so
-% any LaTeX setup typesets the static values. l3fp reads more than the
-% language allows (2pi, spaces inside numbers, **, a single =) and an unknown
-% name is a cryptic l3fp error, so \mfw_leq_check:nn refuses those first.
-% Structure l3fp reads anyway (arity, chained comparisons) is the app's check.
-% The shared cases (embed-runtime/src/expr.vectors.json) run here through
-% e2e/liveeq-vectors.py.
-\str_new:N \l_mfw_leq_err_str
-\str_new:N \l_mfw_leq_shape_str
-\seq_new:N \l_mfw_leq_names_seq
-\tl_new:N \l_mfw_leq_expr_tl
-\tl_new:N \l_mfw_leq_out_tl
-\tl_new:N \l_mfw_leq_value_tl
-\tl_new:N \g_mfw_leq_tl_tl
-\tl_new:N \g_mfw_leq_dec_tl
-\tl_new:N \g_mfw_leq_raw_tl
-\tl_new:N \l_mfw_leq_int_tl
-\tl_new:N \l_mfw_leq_frac_tl
-\clist_const:Nn \c_mfw_leq_fns_clist
-  { abs, exp, ln, sqrt, sin, cos, tan, asin, acos, atan, floor, ceil, trunc, sign, round, min, max }
-\cs_new_protected:Npn \mfw_leq_fail:n #1
-  { \str_if_empty:NT \l_mfw_leq_err_str { \str_set:Nn \l_mfw_leq_err_str {#1} } }
-\str_new:N \l_mfw_leq_allowed_str
-\prg_generate_conditional_variant:Nnn \regex_match:nn { nV } { T, F, TF }
-\cs_generate_variant:Nn \regex_extract_all:nnN { nV }
-% #1 the formula, #2 the comma list of its equation's param names. Sets
-% \l_mfw_leq_err_str to why the formula is refused, empty when it is not.
-% Names compare as strings: the formula may arrive as a string (other
-% catcodes), the lists as letters.
-\cs_new_protected:Npn \mfw_leq_check:nn #1 #2 {
-  \str_clear:N \l_mfw_leq_err_str
-  \str_set:Nn \l_mfw_leq_shape_str {#1}
-  \regex_match:nVF { \S } \l_mfw_leq_shape_str { \mfw_leq_fail:n { formula~is~empty } }
-  \regex_match:nVF { \A[0-9A-Za-z.+\-*/^<>=!&|?:(),\s]*\Z } \l_mfw_leq_shape_str
-    { \mfw_leq_fail:n { unexpected~character } }
-  \regex_match:nVT { \*\* } \l_mfw_leq_shape_str
-    { \mfw_leq_fail:n { use~^~for~powers,~not~** } }
-  \regex_replace_all:nnN { [<>=!]= } { < } \l_mfw_leq_shape_str
-  \regex_match:nVT { = } \l_mfw_leq_shape_str
-    { \mfw_leq_fail:n { use~==~to~compare,~not~= } }
-  % Numbers become @, so an exponent's e is not read as a name.
-  \regex_replace_all:nnN
-    { (?:\b[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+\-]?[0-9]+)? } { @ } \l_mfw_leq_shape_str
-  \seq_set_from_clist:Nn \l_mfw_leq_names_seq {#2}
-  \str_set:Nx \l_mfw_leq_allowed_str
-    { , \clist_use:Nn \c_mfw_leq_fns_clist { , } , pi , \seq_use:Nn \l_mfw_leq_names_seq { , } , }
-  \regex_extract_all:nVN { [A-Za-z][A-Za-z0-9]* } \l_mfw_leq_shape_str \l_tmpa_seq
-  \seq_map_inline:Nn \l_tmpa_seq {
-    \exp_args:NV \str_if_in:nnF \l_mfw_leq_allowed_str { ,##1, }
-      { \mfw_leq_fail:n { unknown~name~'##1' } }
-  }
-  % The shape: 1 a function, v any other name or number. Two operands side by
-  % side are an implicit product (or spaces inside a number).
-  \regex_replace_all:nnN
-    { \b(?:abs|exp|ln|sqrt|sin|cos|tan|asin|acos|atan|floor|ceil|trunc|sign|round|min|max)\b }
-    { 1 } \l_mfw_leq_shape_str
-  \regex_replace_all:nnN { [A-Za-z][A-Za-z0-9]* | @ } { v } \l_mfw_leq_shape_str
-  \regex_replace_all:nnN { \s+ } { } \l_mfw_leq_shape_str
-  \regex_match:nVT { [v)][v1(] } \l_mfw_leq_shape_str
-    { \mfw_leq_fail:n { write~*~between~factors;~implicit~multiplication~is~not~allowed } }
-  \regex_replace_all:nnN { [^()] } { } \l_mfw_leq_shape_str
-  \mfw_leq_pairs:
-  \str_if_empty:NF \l_mfw_leq_shape_str { \mfw_leq_fail:n { unbalanced~parentheses } }
-}
-% Drop matched () pairs until none is left: what remains is unbalanced.
-\cs_new_protected:Npn \mfw_leq_pairs: {
-  \regex_replace_all:nnNT { \(\) } { } \l_mfw_leq_shape_str { \mfw_leq_pairs: }
-}
-% #1 a formula \mfw_leq_check:nn accepted, #2 its params as k=v,..., #3 the
-% decimal places shown. Sets \l_mfw_leq_out_tl to the value with exactly #3
-% decimals, ties to even (l3fp's round), or empty when it is undefined (NaN
-% or infinite), and \g_mfw_leq_raw_tl to the unrounded value. l3fp's traps
-% are off only inside the group.
-\cs_new_protected:Npn \mfw_leq_eval:nnn #1 #2 #3 {
-  % Rescanned, so names in the formula and in #2 are letters alike.
-  \tl_set_rescan:Nnn \l_mfw_leq_expr_tl { } {#1}
-  \tl_set_rescan:Nnn \l_tmpb_tl { } {#2}
-  \exp_args:NV \clist_map_inline:nn \l_tmpb_tl { \mfw_leq_subst:w ##1 \q_stop }
+% The description as plain text: notes and labels dropped, other commands
+% reduced to their text.
+\newcommand{\maleficiumdescription}[1]{
   \group_begin:
-    \fp_trap:nn { invalid_operation } { none }
-    \fp_trap:nn { division_by_zero } { none }
-    \fp_trap:nn { overflow } { none }
-    \fp_trap:nn { underflow } { none }
-    \tl_gset:Nx \g_mfw_leq_tl_tl { \fp_to_tl:n { round( ( \l_mfw_leq_expr_tl ) , #3 ) } }
-    \tl_gset:Nx \g_mfw_leq_dec_tl { \fp_to_decimal:n { round( ( \l_mfw_leq_expr_tl ) , #3 ) } }
-    \tl_gset:Nx \g_mfw_leq_raw_tl { \fp_to_tl:n { \l_mfw_leq_expr_tl } }
+    \text_declare_expand_equivalent:Nn \footnote { \use_none:n }
+    \text_declare_purify_equivalent:Nn \thanks { \use_none:n }
+    \text_declare_purify_equivalent:Nn \label { \use_none:n }
+    \text_declare_purify_equivalent:Nn \# { \c_hash_str \c_hash_str }
+    \str_gset:Nx \mfw@m@description { \text_purify:n {#1} }
   \group_end:
-  \regex_match:nVTF { nan|inf } \g_mfw_leq_tl_tl
-    { \tl_clear:N \l_mfw_leq_out_tl }
-    { \mfw_leq_pad:n {#3} }
 }
-\cs_new_protected:Npn \mfw_leq_subst:w #1 = #2 \q_stop {
-  \tl_set:Nx \l_mfw_leq_value_tl { \tl_trim_spaces:n {#2} }
-  \tl_set:Nx \l_tmpa_tl { \tl_trim_spaces:n {#1} }
-  \regex_replace_all:nnN { \b\u{l_tmpa_tl}\b } { \( \u{l_mfw_leq_value_tl} \) }
-    \l_mfw_leq_expr_tl
-}
-% Zero-pad \g_mfw_leq_dec_tl to #1 decimals; -0 shows as 0.
-\cs_new_protected:Npn \mfw_leq_pad:n #1 {
-  \tl_set_eq:NN \l_mfw_leq_int_tl \g_mfw_leq_dec_tl
-  \tl_clear:N \l_mfw_leq_frac_tl
-  \regex_extract_once:nVNT { \A([^.]*)\.(.*)\Z } \g_mfw_leq_dec_tl \l_tmpa_seq
+% One graphics line per \graphicspath entry in force at the end.
+\cs_new_protected:Npn \mfw@write@graphics {
+  \cs_if_exist:NT \Ginput@path
     {
-      \tl_set:Nx \l_mfw_leq_int_tl { \seq_item:Nn \l_tmpa_seq { 2 } }
-      \tl_set:Nx \l_mfw_leq_frac_tl { \seq_item:Nn \l_tmpa_seq { 3 } }
-    }
-  \tl_put_right:Nx \l_mfw_leq_frac_tl
-    { \prg_replicate:nn { \int_max:nn { 0 } { #1 - \tl_count:N \l_mfw_leq_frac_tl } } { 0 } }
-  \tl_set:Nx \l_mfw_leq_out_tl
-    { \l_mfw_leq_int_tl \int_compare:nNnT {#1} > { 0 } { . \l_mfw_leq_frac_tl } }
-  \regex_replace_once:nnN { \A-(0*(?:\.0*)?)\Z } { \1 } \l_mfw_leq_out_tl
-}
-\prg_generate_conditional_variant:Nnn \regex_extract_once:nnN { nV } { T }
-
-% -- live equations: the macros --------------------------------------------------
-%   \begin{liveequation}[id=<id>, alt={<text>}, mode=inline|widget] ... \end{liveequation}
-% (liveequation* is unnumbered): a display equation whose params the reader
-% can change and whose results it recomputes. The PDF shows the values at
-% the defaults. Inside it:
-%   \maleficiumparam{<name>}{<default>}[<min>,<max>,<step>]
-%                                  declare a param and typeset its default
-%   \maleficiumparam{<name>}       typeset it again
-%   \liveresult[digits=<n>]{<formula>}
-%                                  typeset the formula's value
-% docs/INTERACTIVE-PAPERS.md has a worked example and the formula language.
-% Numbers in a declaration are plain decimals. A param shows as many
-% decimals as its default or its step has, whichever is more; a result
-% shows digits= decimals (2 when not given). id= defaults to eq-<n>.
-% mode=inline (the default) has the reader update the article's equation in
-% place; mode=widget runs it as the liveeq@1 widget. The body runs twice: in
-% a box to collect the params (so a result may come before a param it uses),
-% then as the equation. Sidecar lines, after the equation (shown is the text
-% the PDF typeset; the formula comes last, as it may hold |):
-%   liveeq|<id>|<label>|<number>|<mode>|<alt>
-%   param|<id>|<name>|<default>|<min>|<max>|<step>|<places>|<shown>
-%   result|<id>|<n>|<places>|<shown>|<formula>
-% The compile warns when a result is undefined somewhere in a param's range,
-% or needs more room there than its static value (more characters, a sign,
-% or 0 for a value that is not 0). Each param sweeps its range, at most
-% \c_mfw_leq_samples_int points, with the others at their defaults.
-\int_const:Nn \c_mfw_leq_samples_int { 101 }
-\bool_new:N \l_mfw_leq_in_bool
-\bool_new:N \l_mfw_leq_scan_bool
-\tl_new:N \l_mfw_leq_id_tl
-\tl_new:N \l_mfw_leq_alt_tl
-\tl_new:N \l_mfw_leq_mode_tl
-\tl_new:N \l_mfw_leq_digits_tl
-\tl_new:N \g_mfw_leq_label_tl
-\int_new:N \g_mfw_leq_count_int
-\int_new:N \g_mfw_leq_result_int
-\int_new:N \l_mfw_leq_places_int
-\seq_new:N \g_mfw_leq_params_seq
-\seq_new:N \g_mfw_leq_results_seq
-\tl_new:N \l_mfw_leq_defaults_tl
-\tl_new:N \l_mfw_leq_assign_tl
-\tl_new:N \l_mfw_leq_at_tl
-\str_new:N \l_mfw_leq_name_str
-\str_new:N \l_mfw_leq_formula_str
-\bool_new:N \l_mfw_leq_undef_bool
-\bool_new:N \l_mfw_leq_room_bool
-\bool_new:N \l_mfw_leq_grows_bool
-% Each param's fields, keyed by its name: an equation's (scope leq) and the
-% document's (scope doc). An equation that uses a document param copies its
-% fields in and lists its name in \g_mfw_leq_docrefs_seq.
-\clist_map_inline:nn { default, min, max, step, places, shown }
-  {
-    \prop_new:c { g_mfw_leq_#1_prop }
-    \prop_new:c { g_mfw_doc_#1_prop }
-  }
-\seq_new:N \g_mfw_doc_params_seq
-\seq_new:N \g_mfw_leq_docrefs_seq
-\tl_new:N \l_mfw_scope_tl
-\tl_new:N \l_mfw_scope_where_tl
-\cs_new:Npn \mfw_leq_field:nn #1 #2 { \prop_item:cn { g_mfw_leq_#2_prop } {#1} }
-\cs_generate_variant:Nn \mfw_leq_field:nn { V }
-\cs_new:Npn \mfw_doc_field:nn #1 #2 { \prop_item:cn { g_mfw_doc_#2_prop } {#1} }
-\cs_generate_variant:Nn \mfw_doc_field:nn { V }
-\keys_define:nn { mfw/liveequation } {
-  id .tl_set:N = \l_mfw_leq_id_tl,
-  alt .tl_set:N = \l_mfw_leq_alt_tl,
-  mode .choices:nn = { inline, widget } { \tl_set_eq:NN \l_mfw_leq_mode_tl \l_keys_choice_tl },
-}
-\keys_define:nn { mfw/liveresult } { digits .tl_set:N = \l_mfw_leq_digits_tl }
-\cs_new_protected:Npn \mfw_leq_error:n #1
-  { \PackageError { maleficium-interactive } {#1} { See~the~live~equations~section~of~the~package. } }
-\cs_new_protected:Npn \mfw_leq_warning:n #1
-  { \PackageWarning { maleficium-interactive } {#1} }
-\prg_generate_conditional_variant:Nnn \prop_if_in:Nn { cV } { T, F, TF }
-\cs_generate_variant:Nn \prop_gput:Nnn { cVx }
-\cs_generate_variant:Nn \mfw_leq_eval:nnn { VVn, nVn }
-\cs_generate_variant:Nn \mfw_leq_check:nn { Vx }
-
-\NewDocumentEnvironment { liveequation } { O{} +b } { \mfw_leq:nnn {#1} {#2} { equation } } { }
-% The kernel's displaymath, not amsmath's equation*: the package does not load
-% amsmath.
-\NewDocumentEnvironment { liveequation* } { O{} +b } { \mfw_leq:nnn {#1} {#2} { displaymath } } { }
-
-% #1 the options, #2 the body, #3 the environment it typesets as.
-\cs_new_protected:Npn \mfw_leq:nnn #1 #2 #3 {
-  \int_gincr:N \g_mfw_leq_count_int
-  \tl_clear:N \l_mfw_leq_id_tl
-  \tl_clear:N \l_mfw_leq_alt_tl
-  \tl_set:Nn \l_mfw_leq_mode_tl { inline }
-  \keys_set:nn { mfw/liveequation } {#1}
-  \tl_if_empty:NT \l_mfw_leq_id_tl
-    { \tl_set:Nx \l_mfw_leq_id_tl { eq- \int_use:N \g_mfw_leq_count_int } }
-  \exp_args:NV \mfw_valid:n \l_mfw_leq_id_tl
-  \ifmfw@ok \else
-    \mfw_leq_error:n { liveequation~id~`\l_mfw_leq_id_tl'~is~not~a~lowercase~slug }
-  \fi
-  \exp_args:NV \tl_if_in:nnT \l_mfw_leq_alt_tl { | }
-    { \mfw_leq_error:n { character~`|'~is~not~allowed~in~alt } }
-  % Pass 1: collect the params and the label.
-  \seq_gclear:N \g_mfw_leq_params_seq
-  \seq_gclear:N \g_mfw_leq_docrefs_seq
-  \clist_map_inline:nn { default, min, max, step, places, shown }
-    { \prop_gclear:c { g_mfw_leq_##1_prop } }
-  \tl_gclear:N \g_mfw_leq_label_tl
-  \bool_set_true:N \l_mfw_leq_in_bool
-  \bool_set_true:N \l_mfw_leq_scan_bool
-  \hbox_set:Nn \l_tmpa_box {
-    \cs_set:Npn \label ##1 { \tl_gset:Nn \g_mfw_leq_label_tl {##1} }
-    $ \displaystyle #2 $
-  }
-  \seq_if_empty:NT \g_mfw_leq_params_seq
-    {
-      \mfw_leq_error:n
-        {
-          liveequation~\l_mfw_leq_id_tl \space declares~or~uses~no~param:~give~one~as~
-          \token_to_str:N \maleficiumparam {name}{default}[min,max,step],~or~use~a~
-          document~param~as~\token_to_str:N \maleficiumparam {name}
-        }
-    }
-  \tl_clear:N \l_mfw_leq_defaults_tl
-  \seq_map_inline:Nn \g_mfw_leq_params_seq
-    { \tl_put_right:Nx \l_mfw_leq_defaults_tl { ##1 = \mfw_leq_field:nn {##1} { default } , } }
-  % Pass 2: the equation itself.
-  \bool_set_false:N \l_mfw_leq_scan_bool
-  \int_gzero:N \g_mfw_leq_result_int
-  \seq_gclear:N \g_mfw_leq_results_seq
-  \use:c {#3} #2 \use:c { end#3 }
-  \bool_set_false:N \l_mfw_leq_in_bool
-  \mfw_leq_record:n {#3}
-  \seq_map_inline:Nn \g_mfw_leq_results_seq { \mfw_leq_sweep_result:nnnn ##1 }
-}
-
-% \maleficiumparam{name} then, only when a brace group follows at once, the
-% default and the optional range.
-% Inside a liveequation it is the equation's param, or a document param the
-% equation uses; outside one it is a document param, in text.
-\NewDocumentCommand \maleficiumparam { m } {
-  \str_set:Nx \l_mfw_leq_name_str { \tl_trim_spaces:n {#1} }
-  \bool_if:NTF \l_mfw_leq_in_bool
-    {
-      \peek_catcode:NTF \c_group_begin_token
-        { \mfw_leq_param_declared:wn } { \mfw_leq_param:nn { } { } }
-    }
-    {
-      \peek_catcode:NTF \c_group_begin_token
-        { \mfw_doc_param_declared:wn } { \mfw_doc_param:nn { } { } }
+      \tl_map_inline:Nn \Ginput@path
+        { \iow_now:Nx \mfw@sidecar { graphics | \tl_to_str:n {##1} } }
     }
 }
-\NewDocumentCommand \mfw_leq_param_declared:wn { m o } { \mfw_leq_param:nn { {#1} } { {#2} } }
-\NewDocumentCommand \mfw_doc_param_declared:wn { m o } { \mfw_doc_param:nn { {#1} } { {#2} } }
-% #1 empty or {default}, #2 empty or {range} (that range -NoValue- when not given).
-\cs_new_protected:Npn \mfw_leq_param:nn #1 #2 {
-  \bool_if:NTF \l_mfw_leq_scan_bool
-    {
-      \tl_if_empty:nTF {#1}
-        { \mfw_leq_use_doc: }
-        {
-          \tl_set:Nn \l_mfw_scope_tl { leq }
-          \tl_set:Nn \l_mfw_scope_where_tl { this~equation }
-          \prop_if_in:cVT { g_mfw_doc_default_prop } \l_mfw_leq_name_str
-            {
-              \mfw_leq_error:n
-                {
-                  param~`\l_mfw_leq_name_str'~is~a~document~param:~write~
-                  \token_to_str:N \maleficiumparam {\l_mfw_leq_name_str}~to~use~it~here
-                }
-            }
-          \mfw_leq_declare:nn #1 #2
-        }
-    }
-    {
-      \prop_if_in:cVTF { g_mfw_leq_shown_prop } \l_mfw_leq_name_str
-        { \mfw_leq_typeset:x { \mfw_leq_field:Vn \l_mfw_leq_name_str { shown } } }
-        {
-          \mfw_leq_error:n
-            {
-              param~`\l_mfw_leq_name_str'~has~no~default~in~this~equation~and~is~not~a~
-              document~param:~give~it~once~as~
-              \token_to_str:N \maleficiumparam {\l_mfw_leq_name_str}{default}[min,max,step]
-            }
-        }
-    }
-}
-% While scanning an equation: \l_mfw_leq_name_str written without a default
-% names a document param when the equation declares none of that name; copy
-% its fields in, once.
-\cs_new_protected:Npn \mfw_leq_use_doc: {
-  \prop_if_in:cVF { g_mfw_leq_default_prop } \l_mfw_leq_name_str
-    {
-      \prop_if_in:cVT { g_mfw_doc_default_prop } \l_mfw_leq_name_str
-        {
-          \seq_gput_right:NV \g_mfw_leq_params_seq \l_mfw_leq_name_str
-          \seq_gput_right:NV \g_mfw_leq_docrefs_seq \l_mfw_leq_name_str
-          \clist_map_inline:nn { default, min, max, step, places, shown }
-            {
-              \prop_gput:cVx { g_mfw_leq_##1_prop } \l_mfw_leq_name_str
-                { \mfw_doc_field:Vn \l_mfw_leq_name_str {##1} }
-            }
-        }
-    }
-}
-% Declare param \l_mfw_leq_name_str in scope \l_mfw_scope_tl (leq or doc)
-% with default #1 and range #2 (or -NoValue-).
-\cs_new_protected:Npn \mfw_leq_declare:nn #1 #2 {
-  \regex_match:nVF { \A[A-Za-z][A-Za-z0-9]*\Z } \l_mfw_leq_name_str
-    { \mfw_leq_error:n { param~name~`\l_mfw_leq_name_str'~is~not~letters,~then~letters~or~digits } }
-  \exp_args:Nxx \str_if_in:nnT { , \clist_use:Nn \c_mfw_leq_fns_clist { , } , pi , }
-    { , \l_mfw_leq_name_str , }
-    { \mfw_leq_error:n { param~name~`\l_mfw_leq_name_str'~is~a~function~or~pi } }
-  \str_if_eq:VnT \l_mfw_scope_tl { doc }
-    {
-      \regex_match:nVF { \A[a-z][a-z0-9]{0,23}\Z } \l_mfw_leq_name_str
-        {
-          \mfw_leq_error:n
-            {
-              document~param~name~`\l_mfw_leq_name_str'~is~not~a~lowercase~letter~then~
-              up~to~23~lowercase~letters~or~digits
-            }
-        }
-    }
-  \prop_if_in:cVT { g_mfw_ \l_mfw_scope_tl _default_prop } \l_mfw_leq_name_str
-    {
-      \mfw_leq_error:n
-        { param~`\l_mfw_leq_name_str'~is~declared~twice~in~\l_mfw_scope_where_tl }
-    }
-  \IfNoValueTF {#2}
-    { \mfw_leq_error:n { param~`\l_mfw_leq_name_str'~needs~its~range:~[min,max,step] } }
-    {
-      \seq_set_from_clist:Nn \l_tmpa_seq {#2}
-      \int_compare:nNnTF { \seq_count:N \l_tmpa_seq } = { 3 }
-        {
-          \use:x
-            {
-              \exp_not:N \mfw_leq_range:nnnn { \tl_trim_spaces:n {#1} }
-                { \seq_item:Nn \l_tmpa_seq { 1 } } { \seq_item:Nn \l_tmpa_seq { 2 } }
-                { \seq_item:Nn \l_tmpa_seq { 3 } }
-            }
-        }
-        { \mfw_leq_error:n { param~`\l_mfw_leq_name_str'~range~is~[min,max,step],~three~numbers } }
-    }
-}
-% #1 default, #2 min, #3 max, #4 step, as written.
-\cs_new_protected:Npn \mfw_leq_range:nnnn #1 #2 #3 #4 {
-  \bool_set_true:N \l_tmpa_bool
-  \tl_map_inline:nn { {#1} {#2} {#3} {#4} }
-    {
-      \regex_match:nnF { \A[+\-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z } {##1}
-        { \bool_set_false:N \l_tmpa_bool }
-    }
-  \bool_if:NTF \l_tmpa_bool
-    {
-      \fp_compare:nNnF {#2} < {#3}
-        { \mfw_leq_error:n { param~`\l_mfw_leq_name_str':~min~#2~is~not~below~max~#3 } }
-      \fp_compare:nNnF {#4} > { 0 }
-        { \mfw_leq_error:n { param~`\l_mfw_leq_name_str':~step~#4~is~not~positive } }
-      \fp_compare:nF { #2 <= #1 <= #3 }
-        { \mfw_leq_error:n { param~`\l_mfw_leq_name_str':~default~#1~is~outside~[#2,#3] } }
-      \mfw_leq_places:nN {#1} \l_tmpa_int
-      \mfw_leq_places:nN {#4} \l_tmpb_int
-      \int_set:Nn \l_mfw_leq_places_int { \int_max:nn { \l_tmpa_int } { \l_tmpb_int } }
-      \mfw_leq_eval:nnn {#1} { } { \int_use:N \l_mfw_leq_places_int }
-      \seq_gput_right:cV { g_mfw_ \l_mfw_scope_tl _params_seq } \l_mfw_leq_name_str
-      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _default_prop } \l_mfw_leq_name_str {#1}
-      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _min_prop } \l_mfw_leq_name_str {#2}
-      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _max_prop } \l_mfw_leq_name_str {#3}
-      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _step_prop } \l_mfw_leq_name_str {#4}
-      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _places_prop } \l_mfw_leq_name_str
-        { \int_use:N \l_mfw_leq_places_int }
-      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _shown_prop } \l_mfw_leq_name_str
-        { \l_mfw_leq_out_tl }
-      \str_if_eq:VnT \l_mfw_scope_tl { doc } { \mfw_doc_record: }
-    }
-    {
-      \mfw_leq_error:n
-        { param~`\l_mfw_leq_name_str':~default,~min,~max~and~step~must~be~plain~decimals }
-    }
-}
-% The digits after the point of plain decimal #1, into #2.
-\cs_new_protected:Npn \mfw_leq_places:nN #1 #2 {
-  \int_zero:N #2
-  \regex_extract_once:nnNT { \.([0-9]*) } {#1} \l_tmpb_seq
-    { \int_set:Nn #2 { \str_count:e { \seq_item:Nn \l_tmpb_seq { 2 } } } }
-}
-\cs_generate_variant:Nn \str_count:n { e }
-
-\NewDocumentCommand \liveresult { O{} m } {
-  \bool_if:NF \l_mfw_leq_in_bool
-    { \mfw_leq_error:n { \token_to_str:N \liveresult \space is~only~allowed~inside~liveequation } }
-  \bool_if:NF \l_mfw_leq_scan_bool
-    {
-      \tl_set:Nn \l_mfw_leq_digits_tl { 2 }
-      \keys_set:nn { mfw/liveresult } {#1}
-      \regex_match:nVF { \A[0-9]{1,2}\Z } \l_mfw_leq_digits_tl
-        {
-          \mfw_leq_error:n { digits=\l_mfw_leq_digits_tl \space is~not~a~whole~number~up~to~99 }
-          \tl_set:Nn \l_mfw_leq_digits_tl { 2 }
-        }
-      \int_gincr:N \g_mfw_leq_result_int
-      \str_set:Nn \l_mfw_leq_formula_str {#2}
-      \regex_replace_all:nnN { \s+ } { \  } \l_mfw_leq_formula_str
-      \mfw_leq_check:Vx \l_mfw_leq_formula_str { \seq_use:Nn \g_mfw_leq_params_seq { , } }
-      \str_if_empty:NTF \l_mfw_leq_err_str
-        {
-          \mfw_leq_eval:VVn \l_mfw_leq_formula_str \l_mfw_leq_defaults_tl
-            { \l_mfw_leq_digits_tl }
-          \tl_if_empty:NT \l_mfw_leq_out_tl
-            {
-              \mfw_leq_error:n
-                {
-                  result~\int_use:N \g_mfw_leq_result_int \space of~\l_mfw_leq_id_tl \space
-                  is~undefined~at~the~defaults:~`\l_mfw_leq_formula_str'
-                }
-            }
-        }
-        {
-          \mfw_leq_error:n
-            {
-              result~\int_use:N \g_mfw_leq_result_int \space of~\l_mfw_leq_id_tl :~
-              \l_mfw_leq_err_str \space in~`\l_mfw_leq_formula_str'
-            }
-          \tl_clear:N \l_mfw_leq_out_tl
-        }
-      \mfw_leq_typeset:x { \l_mfw_leq_out_tl }
-      \seq_gput_right:Nx \g_mfw_leq_results_seq
-        {
-          { \int_use:N \g_mfw_leq_result_int } { \l_mfw_leq_digits_tl } { \l_mfw_leq_out_tl }
-          { \l_mfw_leq_formula_str }
-        }
-    }
-}
-% A value in the equation: upright digits after a math minus, ? for none.
-\cs_new_protected:Npn \mfw_leq_typeset:n #1 {
-  \tl_if_empty:nTF {#1} { \mathrm { ? } }
-    {
-      \tl_if_head_eq_charcode:nNTF {#1} -
-        { - \mathrm { \tl_tail:n {#1} } }
-        { \mathrm {#1} }
-    }
-}
-\cs_generate_variant:Nn \mfw_leq_typeset:n { x }
-
-% #1 the environment the body typeset as.
-\cs_new_protected:Npn \mfw_leq_record:n #1 {
-  \mfw@open@sidecar
-  \str_set:Nx \l_tmpa_str { \tl_to_str:N \l_mfw_leq_alt_tl }
-  \regex_replace_all:nnN { \s+ } { \  } \l_tmpa_str
-  \iow_now:Nx \mfw@sidecar
-    {
-      liveeq | \l_mfw_leq_id_tl | \tl_to_str:N \g_mfw_leq_label_tl |
-      \str_if_eq:nnF {#1} { displaymath } { \theequation } | \l_mfw_leq_mode_tl | \l_tmpa_str
-    }
-  \seq_map_inline:Nn \g_mfw_leq_params_seq
-    {
-      \seq_if_in:NnTF \g_mfw_leq_docrefs_seq {##1}
-        { \iow_now:Nx \mfw@sidecar { docref | \l_mfw_leq_id_tl | ##1 } }
-        {
-          \iow_now:Nx \mfw@sidecar
-            {
-              param | \l_mfw_leq_id_tl | ##1
-              | \mfw_leq_field:nn {##1} { default } | \mfw_leq_field:nn {##1} { min }
-              | \mfw_leq_field:nn {##1} { max } | \mfw_leq_field:nn {##1} { step }
-              | \mfw_leq_field:nn {##1} { places } | \mfw_leq_field:nn {##1} { shown }
-            }
-        }
-    }
-  \seq_map_inline:Nn \g_mfw_leq_results_seq { \mfw_leq_record_result:nnnn ##1 }
-}
-\cs_new_protected:Npn \mfw_leq_record_result:nnnn #1 #2 #3 #4
-  { \iow_now:Nx \mfw@sidecar { result | \l_mfw_leq_id_tl | #1 | #2 | #3 | #4 } }
-
-% -- document params ------------------------------------------------------------
-%   \maleficiumparam{<name>}{<default>}[<min>,<max>,<step>]
-%                     outside a liveequation: declare a document param and
-%                     typeset its default, in text
-%   \maleficiumparam{<name>}   typeset it again; inside a liveequation, the
-%                     equation uses it as one of its params
-%   \paramcontrol{<name>}      where the article places its control; the PDF
-%                     typesets the default
-%   \interactiveruntime[bind={<local>=<name>, ...}]
-%                     the widget follows the param under its own local name,
-%                     exports its runtime's param <local> as <name>, or
-%                     shares its runtime's selection <local> as <name>
-%   \interactive[bind={<local>=<name>, ...}]
-%                     author html reads the param under its local name
-% A document param is declared before any use, and its name is a lowercase
-% letter then up to 23 lowercase letters or digits. Its numbers follow the
-% equation rules above. Sidecar lines (docparam when declared, bind after
-% its widget's line; an equation records a document param it uses as docref):
-%   docparam|<name>|<default>|<min>|<max>|<step>|<places>|<shown>
-%   paramcontrol|<name>               (each \paramcontrol, after its docparam)
-%   bind|<widget id>|<local>|<name>
-%   docref|<equation id>|<name>
-\cs_new_protected:Npn \mfw_doc_param:nn #1 #2 {
-  \mode_if_math:T
-    {
-      \mfw_leq_error:n
-        {
-          \token_to_str:N \maleficiumparam \space outside~a~liveequation~is~for~text:~
-          use~it~outside~math,~or~inside~a~liveequation
-        }
-    }
-  \tl_if_empty:nTF {#1}
-    {
-      \mfw_doc_if_declared:VTF \l_mfw_leq_name_str
-        { \mfw_doc_typeset:x { \mfw_doc_field:Vn \l_mfw_leq_name_str { shown } } }
-        { }
-    }
-    {
-      \tl_set:Nn \l_mfw_scope_tl { doc }
-      \tl_set:Nn \l_mfw_scope_where_tl { this~document }
-      \mfw_leq_declare:nn #1 #2
-      \prop_if_in:cVT { g_mfw_doc_shown_prop } \l_mfw_leq_name_str
-        { \mfw_doc_typeset:x { \mfw_doc_field:Vn \l_mfw_leq_name_str { shown } } }
-    }
-}
-% Whether document param #1 is declared; when not, an error says how.
-\prg_new_protected_conditional:Npnn \mfw_doc_if_declared:n #1 { TF } {
-  \prop_if_in:cnTF { g_mfw_doc_default_prop } {#1}
-    { \prg_return_true: }
-    {
-      \mfw_leq_error:n
-        {
-          document~param~`#1'~is~not~declared~yet:~declare~it~first~as~
-          \token_to_str:N \maleficiumparam {#1}{default}[min,max,step]
-        }
-      \prg_return_false:
-    }
-}
-\prg_generate_conditional_variant:Nnn \mfw_doc_if_declared:n { V } { TF }
-\cs_new_protected:Npn \mfw_doc_record: {
-  \mfw@open@sidecar
-  \iow_now:Nx \mfw@sidecar
-    {
-      docparam | \l_mfw_leq_name_str
-      | \mfw_doc_field:Vn \l_mfw_leq_name_str { default }
-      | \mfw_doc_field:Vn \l_mfw_leq_name_str { min }
-      | \mfw_doc_field:Vn \l_mfw_leq_name_str { max }
-      | \mfw_doc_field:Vn \l_mfw_leq_name_str { step }
-      | \mfw_doc_field:Vn \l_mfw_leq_name_str { places }
-      | \mfw_doc_field:Vn \l_mfw_leq_name_str { shown }
-    }
-}
-% A value in text: a math minus for the sign.
-\cs_new_protected:Npn \mfw_doc_typeset:n #1 {
-  \tl_if_head_eq_charcode:nNTF {#1} - { \ensuremath{-} \tl_tail:n {#1} } {#1}
-}
-\cs_generate_variant:Nn \mfw_doc_typeset:n { x }
-\NewDocumentCommand \paramcontrol { m } {
-  \bool_if:NT \l_mfw_leq_in_bool
-    {
-      \mfw_leq_error:n
-        { \token_to_str:N \paramcontrol \space goes~outside~a~liveequation }
-    }
-  \str_set:Nx \l_mfw_leq_name_str { \tl_trim_spaces:n {#1} }
-  \mfw_doc_if_declared:VTF \l_mfw_leq_name_str
-    {
-      \mfw@open@sidecar
-      \iow_now:Nx \mfw@sidecar { paramcontrol | \l_mfw_leq_name_str }
-      \mfw_doc_typeset:x { \mfw_doc_field:Vn \l_mfw_leq_name_str { shown } }
-    }
-    { }
-}
-% One bind= entry of widget \mfw@s@id: local=name, local an option-shaped
-% key, name a document param name. The paper may not have declared it: a
-% widget may export one of its runtime's params under it, or follow another
-% widget's export, which only the exporter can tell (it reads runtime.json).
-\cs_new_protected:Npn \mfw@rt@bind #1 {
-  \mfw@rt@kv {#1}
-  \bool_lazy_and:nnTF { \legacy_if_p:n { mfw@rt@eq } } { ! \tl_if_empty_p:N \mfw@rt@v }
-    {
-      \mfw@rt@iskey \mfw@rt@k
-      \legacy_if:nF { mfw@ok }
-        {
-          \mfw_leq_error:n
-            {
-              bind=~local~name~`\mfw@rt@k'~must~be~a~lowercase~letter~then~up~to~23~
-              letters~or~digits
-            }
-        }
-      \str_set:Nx \l_tmpa_str { \mfw@rt@v }
-      \regex_match:nVTF { \A[a-z][a-z0-9]{0,23}\Z } \l_tmpa_str
-        { \iow_now:Nx \mfw@sidecar { bind | \mfw@s@id | \mfw@rt@k | \l_tmpa_str } }
-        {
-          \mfw_leq_error:n
-            {
-              bind=~name~`\l_tmpa_str'~must~be~a~lowercase~letter~then~up~to~23~
-              letters~or~digits
-            }
-        }
-    }
-    { \mfw_leq_error:n { bind=~entry~`#1'~must~be~local=name } }
-}
-
-% Result #1 (places #2, static text #3, formula #4) over each param's range.
-\cs_new_protected:Npn \mfw_leq_sweep_result:nnnn #1 #2 #3 #4 {
-  \seq_map_inline:Nn \g_mfw_leq_params_seq { \mfw_leq_sweep:nnnnn {#1} {#2} {#3} {#4} {##1} }
-}
-% ... over param #5's range: warn once per kind.
-\cs_new_protected:Npn \mfw_leq_sweep:nnnnn #1 #2 #3 #4 #5 {
-  \bool_set_false:N \l_mfw_leq_undef_bool
-  \bool_set_false:N \l_mfw_leq_room_bool
-  \fp_set:Nn \l_tmpa_fp { \mfw_leq_field:nn {#5} { min } }
-  \fp_set:Nn \l_tmpb_fp { \mfw_leq_field:nn {#5} { max } }
-  \int_set:Nn \l_tmpa_int
-    {
-      \fp_eval:n
-        {
-          min ( floor ( ( \l_tmpb_fp - \l_tmpa_fp ) / ( \mfw_leq_field:nn {#5} { step } ) + 1e-9 ) + 1 ,
-            \c_mfw_leq_samples_int )
-        }
-    }
-  \int_step_inline:nn { \l_tmpa_int }
-    {
-      \tl_set:Nx \l_mfw_leq_at_tl
-        {
-          \fp_eval:n
-            {
-              \l_tmpa_fp + ( ##1 - 1 ) *
-                ( \int_compare:nNnTF { \l_tmpa_int } = { \c_mfw_leq_samples_int }
-                  { ( \l_tmpb_fp - \l_tmpa_fp ) / ( \c_mfw_leq_samples_int - 1 ) }
-                  { ( \mfw_leq_field:nn {#5} { step } ) } )
-            }
-        }
-      \tl_clear:N \l_mfw_leq_assign_tl
-      \seq_map_inline:Nn \g_mfw_leq_params_seq
-        {
-          \tl_put_right:Nx \l_mfw_leq_assign_tl
-            {
-              ####1 =
-              \str_if_eq:nnTF {####1} {#5} { \l_mfw_leq_at_tl } { \mfw_leq_field:nn {####1} { default } } ,
-            }
-        }
-      \mfw_leq_eval:nVn {#4} \l_mfw_leq_assign_tl {#2}
-      \tl_if_empty:NTF \l_mfw_leq_out_tl
-        {
-          \bool_if:NF \l_mfw_leq_undef_bool
-            {
-              \bool_set_true:N \l_mfw_leq_undef_bool
-              \mfw_leq_warning:n
-                { result~#1~of~\l_mfw_leq_id_tl \space is~undefined~at~#5~=~\l_mfw_leq_at_tl :~`#4' }
-            }
-        }
-        {
-          \bool_set_false:N \l_mfw_leq_grows_bool
-          \int_compare:nNnT { \tl_count:N \l_mfw_leq_out_tl } > { \tl_count:n {#3} }
-            { \bool_set_true:N \l_mfw_leq_grows_bool }
-          \tl_if_head_eq_charcode:VNT \l_mfw_leq_out_tl -
-            { \tl_if_head_eq_charcode:nNF {#3} - { \bool_set_true:N \l_mfw_leq_grows_bool } }
-          \fp_compare:nT { \l_mfw_leq_out_tl = 0 && abs ( \g_mfw_leq_raw_tl ) > 0 }
-            { \bool_set_true:N \l_mfw_leq_grows_bool }
-          \bool_lazy_and:nnT { \l_mfw_leq_grows_bool } { ! \l_mfw_leq_room_bool }
-            {
-              \bool_set_true:N \l_mfw_leq_room_bool
-              \mfw_leq_warning:n
-                {
-                  result~#1~of~\l_mfw_leq_id_tl \space shows~\l_mfw_leq_out_tl \space at~#5~=~
-                  \l_mfw_leq_at_tl ,~more~room~than~its~static~#3 ;~raise~digits=~or~narrow~the~range
-                }
-            }
-        }
-    }
-}
-\prg_generate_conditional_variant:Nnn \tl_if_head_eq_charcode:nN { VN } { T }
 \ExplSyntaxOff
 
 % The float's own label, and only that: entering a float clears it, labels
@@ -1166,7 +378,8 @@
 }
 
 % Resolve the widget id: pinned, slugified, or w-<n>. Duplicates fail naming
-% both lines; an unusable slug falls back to w-<n> with a warning.
+% both lines; an unusable slug falls back to w-<n> with a warning. Then warn
+% of a missing alt= by that id.
 \newcommand{\mfw@resolve@id}{%
   \ifx\mfw@id\empty
     \ifx\mfw@floatlabel\empty
@@ -1193,6 +406,10 @@
       {Duplicate widget id `\mfw@id' (first used on line
         \csname mfw@seen@\mfw@id\endcsname)}%
       {Pass a unique id=... to one of the two widgets.}%
+  \fi
+  \ifx\mfw@alt\empty
+    \PackageWarning{maleficium-interactive}%
+      {widget \mfw@id\space has no alt=: describe it in one line}%
   \fi
 }
 \newcommand{\mfw@take@counter}{%
@@ -1225,63 +442,58 @@
 \newcommand{\mfw@open@sidecar}{%
   \ifmfw@sidecar@open\else
     \immediate\openout\mfw@sidecar=\jobname.mfw
-    \immediate\write\mfw@sidecar{mfw 1}%
+    \immediate\write\mfw@sidecar{mfw 2}%
     \global\mfw@sidecar@opentrue
   \fi
 }
-% #1 type, #2 runtime, #3 label, #4 figure, #5 poster, #6 sources, #7 options.
-% Alt rides separately: it is recorded verbatim for the HTML img alt.
-\newcommand{\mfw@record}[7]{%
+% #1 the folder, #2 the options.
+% Alt rides separately: it is recorded as plain text for the HTML img alt.
+\newcommand{\mfw@record}[2]{%
   \mfw@open@sidecar
   \mfw@safe{\mfw@id}{mfw@s@id}%
-  \mfw@safe{#1}{mfw@s@type}%
-  \mfw@safe{#2}{mfw@s@rt}%
-  \mfw@safe{#3}{mfw@s@label}%
-  \mfw@safe{#4}{mfw@s@fig}%
-  \mfw@safe{\mfw@theme}{mfw@s@theme}%
-  \mfw@safe{#5}{mfw@s@poster}%
-  \mfw@safe{#6}{mfw@s@src}%
-  \mfw@safe{#7}{mfw@s@opt}%
-  \mfw@safe{\mfw@alt}{mfw@s@alt}%
-  \immediate\write\mfw@sidecar{widget|\mfw@s@id|\mfw@s@type|\mfw@s@rt|%
-    \mfw@s@label|\mfw@s@fig|\mfw@s@theme|\mfw@s@poster|\mfw@s@src|\mfw@s@opt|\mfw@s@alt}%
-  % The line the widget sits in: the reader gives the author's width= as
-  % this fraction of its column.
-  \immediate\write\mfw@sidecar{line|\mfw@s@id|\the\linewidth}%
-  \ifx\mfw@rt@binds\empty\else
-    \mfw@rt@map\mfw@rt@bind\mfw@rt@binds
+  \mfw@safe{#1}{mfw@s@folder}%
+  \mfw@safe{\mfw@floatlabel}{mfw@s@label}%
+  \mfw@safe{\mfw@figno}{mfw@s@fig}%
+  \mfw@safe{\mfw@poster}{mfw@s@poster}%
+  \mfw@safe{#2}{mfw@s@opt}%
+  \mfw@text\mfw@s@alt{\mfw@alt}\mfw@nobar{mfw@s@alt}%
+  \immediate\write\mfw@sidecar{widget|\mfw@s@id|\mfw@s@folder|%
+    \mfw@s@label|\mfw@s@fig|\mfw@s@poster|\mfw@s@opt|\mfw@s@alt}%
+  % The box as typeset and the line it sits in: the reader keeps the box's
+  % shape and gives an author's width= as this fraction of its column.
+  \immediate\write\mfw@sidecar{size|\mfw@s@id|\the\wd\mfw@box|%
+    \the\dimexpr\ht\mfw@box+\dp\mfw@box\relax|\the\linewidth}%
+  % Where its macro ends: the input line, and the file \input from the main
+  % file's folder (empty for the main file itself).
+  \immediate\write\mfw@sidecar{at|\mfw@s@id|\the\inputlineno|%
+    \detokenize\expandafter{\CurrentFilePath}%
+    \ifx\CurrentFilePath\empty\else/\fi
+    \detokenize\expandafter{\CurrentFile}}%
+  % A poster= that cannot be shown, which the app reports on the widget.
+  \ifx\mfw@lostposter\empty\else
+    \immediate\write\mfw@sidecar{noposter|\mfw@s@id|\mfw@lostwhy|%
+      \detokenize\expandafter{\mfw@lostposter}}%
   \fi
   % In a float whose \label has not come yet: wait for it.
   \ifmfw@infloat\ifx\mfw@floatlabel\empty
     \xdef\mfw@pending{\mfw@pending,\mfw@s@id}%
   \fi\fi
-  \ifx\mfw@wplate\empty\else
-    \expandafter\mfw@valid@hex\expandafter{\mfw@wplate}%
-    \ifmfw@ok\else
-      \PackageError{maleficium-interactive}%
-        {plate=\mfw@wplate\space is not a colour}%
-        {Give six hex digits, like plate=FFFFFF.}%
-    \fi
-    \immediate\write\mfw@sidecar{plate|\mfw@s@id|\mfw@hash\mfw@wplate}%
-  \fi
 }
 
 % -- theme -------------------------------------------------------------------
-% The token set of the reader and the widgets, with the house values. What
-% follows the document: the figure plate (--m-figure-bg, behind every
-% widget) is the page colour (\pagecolor; white when none is set) in light
-% mode and its dark counterpart in dark mode, and the ink, surface, accent
-% and data colours on the plate are chosen to read on it. The fonts follow
-% the document's \rmdefault, \sfdefault and \ttdefault when they are a
-% family this table knows; otherwise the house stack stands. Every value
-% written comes from the tables below, never from the document's text.
+% The token set of the reader and the widgets, with the house values. Two
+% things follow the document: --m-paper, behind the page's graphics and
+% posters in both modes, is the page colour (\pagecolor; white when none is
+% set), and the fonts follow the document's \rmdefault, \sfdefault and
+% \ttdefault when they are a family this table knows; otherwise the house
+% stack stands. Every value written comes from the tables below or from
+% xcolor's own hex digits, never from the document's text.
 \begingroup
 \catcode`\#=12 \catcode`\%=12
 \gdef\mfw@hash{#}\gdef\mfw@pct{%}
 \endgroup
 \def\mfw@names@shared{}
 \def\mfw@names@moded{}
-\def\mfw@names@fig{}
 \newcommand{\mfw@addto}[2]{%
   \ifx#1\empty\xdef#1{#2}\else\xdef#1{#1,#2}\fi}
 % \mfw@tok{name}{value}: one value in both modes.
@@ -1297,11 +509,6 @@
   \expandafter\gdef\csname mfw@l@#1\endcsname{#2}%
   \expandafter\gdef\csname mfw@d@#1\endcsname{#3}%
   \mfw@addto\mfw@names@moded{#1}}
-% \mfw@fig{name}{on a light plate}{on a dark plate}: a colour on the plate.
-\newcommand{\mfw@fig}[3]{%
-  \expandafter\gdef\csname mfw@fl@#1\endcsname{\mfw@hash#2}%
-  \expandafter\gdef\csname mfw@fd@#1\endcsname{\mfw@hash#3}%
-  \mfw@addto\mfw@names@fig{#1}}
 % Fonts: the house stack's first names, replaced by the document's family.
 \def\mfw@font@body{"Libertinus Serif"}
 \def\mfw@font@heading{"Libertinus Sans"}
@@ -1335,28 +542,6 @@
 \mfw@col{--m-tooltip-fg}{1E1B24}{DFE1E6}
 \mfw@col{--m-tooltip-border}{D9D5E0}{434957}
 \mfw@mtok{--m-shadow}{0 2px 8px rgba(30, 27, 36, 0.16)}{0 2px 10px rgba(0, 0, 0, 0.5)}
-% On the plate. The categorical, sequential and diverging colours are the
-% validated reference palette, stepped for each kind of plate.
-\mfw@fig{--m-figure-ink}{1E1B24}{DFE1E6}
-\mfw@fig{--m-figure-accent}{5B2A86}{B79AD4}
-\mfw@fig{--m-cat-1}{2A78D6}{3987E5}
-\mfw@fig{--m-cat-2}{EB6834}{D95926}
-\mfw@fig{--m-cat-3}{1BAF7A}{199E70}
-\mfw@fig{--m-cat-4}{EDA100}{C98500}
-\mfw@fig{--m-cat-5}{E87BA4}{D55181}
-\mfw@fig{--m-cat-6}{008300}{008300}
-\mfw@fig{--m-cat-7}{4A3AA7}{9085E9}
-\mfw@fig{--m-cat-8}{E34948}{E66767}
-\mfw@fig{--m-seq-1}{CDE2FB}{0D366B}
-\mfw@fig{--m-seq-2}{86B6EF}{1C5CAB}
-\mfw@fig{--m-seq-3}{3987E5}{3987E5}
-\mfw@fig{--m-seq-4}{1C5CAB}{86B6EF}
-\mfw@fig{--m-seq-5}{0D366B}{CDE2FB}
-\mfw@fig{--m-div-low}{256ABF}{3987E5}
-\mfw@fig{--m-div-mid}{F0EFEC}{383835}
-\mfw@fig{--m-div-high}{E34948}{E66767}
-% The plate's dark counterpart, unless the page itself is dark.
-\definecolor{mfwdarkplate}{HTML}{1C1F25}
 % The page colour: \pagecolor and \nopagecolor are followed from here on
 % (a \pagecolor before this package loads is not seen).
 \colorlet{mfwpage}{white}
@@ -1398,45 +583,39 @@
   \ifcsname mfw@fm@\mfw@key\endcsname
     \expandafter\let\expandafter#2\csname mfw@fm@\mfw@key\endcsname
   \fi}
-% \ifmfw@darkplate: whether colour #1 is dark (xcolor's gray below 0.45,
-% where light ink reads better than dark).
-\newif\ifmfw@darkplate
-\newcommand{\mfw@isdark}[1]{%
-  \extractcolorspecs{#1}\mfw@cm\mfw@cs
-  \convertcolorspec{\mfw@cm}{\mfw@cs}{gray}\mfw@gray
-  \ifdim\mfw@gray pt<0.45pt\relax\mfw@darkplatetrue\else\mfw@darkplatefalse\fi}
-\newcommand{\mfw@hexof}[2]{%
-  \extractcolorspecs{#1}\mfw@cm\mfw@cs
-  \convertcolorspec{\mfw@cm}{\mfw@cs}{HTML}#2}
 \newcommand{\mfw@line}[3]{\immediate\write\mfw@sidecar{theme|#1|#2|#3}}
-% #1 mode, #2 the plate's colour name: the plate and what sits on it.
-\newcommand{\mfw@plate}[2]{%
-  \mfw@isdark{#2}%
-  \mfw@hexof{#2}\mfw@platehex
-  \mfw@line{#1}{--m-figure-bg}{\mfw@hash\mfw@platehex}%
-  \ifmfw@darkplate\colorlet{mfw@fs}{#2!94!white}\else\colorlet{mfw@fs}{#2!94!black}\fi
-  \mfw@hexof{mfw@fs}\mfw@fshex
-  \mfw@line{#1}{--m-figure-surface}{\mfw@hash\mfw@fshex}%
-  \@for\mfw@n:=\mfw@names@fig\do{%
-    \mfw@line{#1}{\mfw@n}{\csname mfw@\ifmfw@darkplate fd\else fl\fi @\mfw@n\endcsname}}%
-}
+% The page colour as a token.
+\newcommand{\mfw@paper}{%
+  \extractcolorspecs{mfwpage}\mfw@cm\mfw@cs
+  \convertcolorspec{\mfw@cm}{\mfw@cs}{HTML}\mfw@hex
+  \mfw@line{light}{--m-paper}{\mfw@hash\mfw@hex}}
 % -- reader styling ----------------------------------------------------------
-% \maleficiumreaderstyle{reader.css}: a stylesheet in the project that the
+% \maleficiumreaderstyle{reader.css}: a stylesheet that the
 % reflowed reader applies after its own rules, in light and dark mode alike
 % (the PDF never changes). See docs/INTERACTIVE-PAPERS.md for what it
 % may hold; the exporter checks it.
 \def\mfw@r@style{}
 \newcommand{\maleficiumreaderstyle}[1]{%
-  \mfw@valid@css{#1}%
-  \ifmfw@ok\else
+  \edef\mfw@css{\detokenize{#1}}%
+  \mfw@valid@css
+  \ifmfw@ok
+    \expandafter\mfw@needfile\expandafter{\mfw@css}%
+    \global\let\mfw@r@style\mfw@css
+  \else
     \PackageError{maleficium-interactive}%
-      {\protect\maleficiumreaderstyle{#1}: not a plain .css path}%
-      {Name a .css file in the project: letters, digits, . _ - and /.}%
-  \fi
-  \mfw@needfile{#1}%
-  \gdef\mfw@r@style{#1}}
-\newcommand{\mfw@write@theme}{%
+      {Reader style `\mfw@css' is not the path of a .css file}%
+      {Write folders with /, and use no quotes and none of | \@backslashchar\space
+       \@charlb\space \@charrb\space \string## $ \@percentchar\space & \string^ \string~}%
+  \fi}
+\newcommand{\mfw@write@paper}{%
   \mfw@open@sidecar
+  \immediate\write\mfw@sidecar{reader|contents|\mfw@contents}%
+  \immediate\write\mfw@sidecar{reader|measure|\mfw@measure}%
+  \immediate\write\mfw@sidecar{reader|pdflink|\mfw@pdflink}%
+  \mfw@meta{description}\mfw@m@description
+  \mfw@meta{language}\mfw@m@language
+  \mfw@meta{canonical}\mfw@m@canonical
+  \mfw@write@graphics
   \ifx\mfw@r@style\empty\else
     \immediate\write\mfw@sidecar{style|\mfw@r@style}\fi
   \mfw@usefont{\rmdefault}{\mfw@font@body}%
@@ -1447,43 +626,36 @@
   \mfw@line{light}{--m-font-mono}{\mfw@font@mono, ui-monospace, monospace}%
   \@for\mfw@n:=\mfw@names@shared\do{%
     \mfw@line{light}{\mfw@n}{\csname mfw@v@\mfw@n\endcsname}}%
+  \mfw@paper
   \@for\mfw@n:=\mfw@names@moded\do{%
     \mfw@line{light}{\mfw@n}{\csname mfw@l@\mfw@n\endcsname}}%
-  \mfw@plate{light}{mfwpage}%
   \@for\mfw@n:=\mfw@names@moded\do{%
     \mfw@line{dark}{\mfw@n}{\csname mfw@d@\mfw@n\endcsname}}%
-  \mfw@isdark{mfwpage}%
-  \ifmfw@darkplate\mfw@plate{dark}{mfwpage}\else\mfw@plate{dark}{mfwdarkplate}\fi
 }
-\AtEndDocument{\mfw@write@theme}
+\AtEndDocument{\mfw@write@paper}
 
-% -- annotation and placement ------------------------------------------------
-% The special must sit inline with the poster box: bare in vertical mode the
-% driver drops it. Dims come from the set box, so the rect matches the poster.
-\newcommand{\mfw@dospec}{%
-  \edef\mfw@spec{pdf: ann @mfw@\mfw@id\space
-    width \the\wd\mfw@box\space height \the\ht\mfw@box\space
-    depth \the\dp\mfw@box\space
-    << /Type /Annot /Subtype /Link /Border [0 0 0]
-    /Contents (Maleficium interactive widget \mfw@id) /NM (mfw:\mfw@id) >>}%
-  \expandafter\special\expandafter{\mfw@spec}%
-}
-% The poster box goes down first (visible, zero advance), the annotation
-% lands on its origin, then the line advances past it. The advance is a
-% kern, not glue: \par drops trailing glue, which left the line zero wide so
-% \centering put the poster's left edge at the centre of the column.
-\newcommand{\mfw@emit}{%
-  \leavevmode\rlap{\usebox{\mfw@box}}\mfw@dospec\kern\wd\mfw@box\par
-}
+% -- placement ---------------------------------------------------------------
+\newcommand{\mfw@emit}{\leavevmode\usebox{\mfw@box}\par}
 
 % -- shared checks -----------------------------------------------------------
 \newcommand{\mfw@needfile}[1]{%
   \IfFileExists{#1}{}{\PackageError{maleficium-interactive}%
     {File `#1' not found}{Put it in the project or fix the path.}}%
 }
-% A poster= given must exist; model, chart and html widgets may leave it out
-% (an html widget's auto-poster exists only once the user approved it).
-\newcommand{\mfw@needposter}{\ifx\mfw@poster\empty\else\mfw@needfile{\mfw@poster}\fi}
+% A poster= that names no file, or no PDF, PNG or JPEG, is left out and the
+% compile goes on; a damaged file that starts like one of them still stops it.
+% \mfw@lostposter and \mfw@lostwhy keep the path of the one left out and the
+% reason (missing or format) for the sidecar.
+\newcommand{\mfw@needposter}{%
+  \ifx\mfw@poster\empty\else
+    \IfFileExists{\mfw@poster}%
+      {\mfw@isposter\mfw@poster\ifmfw@ok\else\mfw@loseposter{format}\fi}%
+      {\mfw@loseposter{missing}}%
+  \fi}
+\newcommand{\mfw@loseposter}[1]{%
+  \PackageWarning{maleficium-interactive}%
+    {Poster `\mfw@poster' left out (#1): give a PDF, PNG or JPEG file}%
+  \def\mfw@lostwhy{#1}\let\mfw@lostposter\mfw@poster\def\mfw@poster{}}
 % Canonicalize height/width through a length: \linewidth resolves, garbage
 % fails here, and the sidecar records unambiguous pt.
 \newcommand{\mfw@sizecanon}{%
@@ -1512,35 +684,16 @@
 }
 
 % -- posters ------------------------------------------------------------------
-% #1 runtime, #2 sources, #3 options, exactly as \mfw@record gets them. Sets
-% \mfw@box: the document's poster=, else the mapped auto-poster when the
-% widget's record still matches and the file is there, else a placeholder.
-\newcommand{\mfw@posterbox}[3]{%
-  \ifx\mfw@poster\empty
-    \def\mfw@auto{}%
-    \ifcsname mfw@pm@r@\mfw@id\endcsname
-      \mfw@safe{#1}{mfw@k@rt}\mfw@safe{#2}{mfw@k@src}\mfw@safe{#3}{mfw@k@opt}%
-      \mfw@foldspaces@x{\mfw@k@rt|\mfw@k@src|\mfw@k@opt}%
-      \expandafter\ifx\csname mfw@pm@r@\mfw@id\endcsname\mfw@folded
-        \edef\mfw@auto{.maleficium/posters/\csname mfw@pm@k@\mfw@id\endcsname.png}%
-        \IfFileExists{\mfw@auto}{}{\def\mfw@auto{}}%
-      \fi
-    \fi
-    \ifx\mfw@auto\empty\mfw@placeholder\else\mfw@sbox@graphic{\mfw@auto}\fi
-  \else
-    \mfw@sbox@graphic{\mfw@poster}%
-  \fi
+% Sets \mfw@box: the document's poster=, else a placeholder of the size asked
+% for.
+\newcommand{\mfw@posterbox}{%
+  \ifx\mfw@poster\empty\mfw@placeholder\else\mfw@sbox@graphic{\mfw@poster}\fi
 }
-% The placeholder: height=, by width= or else 4:3 (a model's size= aspect).
-\def\mfw@aspect#1x#2\@nil{\setlength{\mfw@dimw}{\dimexpr\mfw@dim*#1/#2\relax}}
+% The placeholder: height=, by width= or else 4:3.
 \newcommand{\mfw@placeholder}{%
   \setlength{\mfw@dim}{\mfw@height}%
   \ifx\mfw@width\empty
-    \ifx\mfw@p@size\empty
-      \setlength{\mfw@dimw}{\dimexpr\mfw@dim*4/3\relax}%
-    \else
-      \expandafter\mfw@aspect\mfw@p@size\@nil
-    \fi
+    \setlength{\mfw@dimw}{\dimexpr\mfw@dim*4/3\relax}%
   \else
     \setlength{\mfw@dimw}{\mfw@width}%
   \fi
@@ -1553,37 +706,10 @@
       \node[align=center, font=\sffamily\scriptsize,
           text width=\the\dimexpr\mfw@dimw-8pt\relax]
         at (\the\dimexpr\mfw@dimw/2\relax,\the\dimexpr\mfw@dim/2\relax)
-        {\textcolor{mfwaccent}{\bfseries Interactive \mfw@type}\\
-         \textcolor{mfwmuted}{poster pending}};
+        {\textcolor{mfwaccent}{\bfseries Interactive figure}};
     \end{tikzpicture}}%
 }
 
-% -- poster parameters ---------------------------------------------------------
-% #1 the keys this widget type takes (the rest must stay empty), #2 the type.
-\newcommand{\mfw@params}[2]{%
-  \@for\mfw@k:={camera,size,background,scale,at,framedomains,resourcedomains}\do{%
-    \expandafter\ifx\csname mfw@p@\mfw@k\endcsname\empty\else
-      \mfw@ifin{\mfw@k}{#1}{%
-        \csname mfw@check@\mfw@k\endcsname
-        \ifmfw@ok\else
-          \PackageError{maleficium-interactive}%
-            {\mfw@k= `\csname mfw@p@\mfw@k\endcsname' is malformed}%
-            {\mfw@paramhelp}%
-        \fi
-      }{%
-        \PackageError{maleficium-interactive}%
-          {\mfw@k= does not apply to #2 widgets}%
-          {Remove it. \mfw@paramhelp}%
-      }%
-    \fi
-  }%
-}
-\def\mfw@paramhelp{camera={16 numbers} or
-  camera={pos=x,y,z target=x,y,z up=x,y,z}, size=800x600,
-  background=ffffff or transparent and scale=2 mean the same for every
-  runtime that takes them; video widgets take at=2.5 (seconds); html
-  widgets take framedomains= and resourcedomains= (https origins
-  separated by spaces).}
 % \mfw@ifin{<key macro>}{<comma list>}{<yes>}{<no>}
 \newcommand{\mfw@ifin}[4]{%
   \def\mfw@found{0}%
@@ -1591,296 +717,20 @@
   \if1\mfw@found #3\else #4\fi
 }
 
-% -- runtime options ------------------------------------------------------------
-% A built-in macro reads its keys with \setkeys*, which leaves every other key
-% in \XKV@rm. \mfw@bi@options{<declared>}{<type>} records each of those that
-% the type's runtime.json declares (its options without a format or pdf flag,
-% which have keys above) into \mfw@xopts as ,key=value, as
-% \interactiveruntime records an author option; any other key is an error.
-% The app checks and types the values against the runtime.
-\newcommand{\mfw@bi@options}[2]{%
-  \def\mfw@xopts{}\def\mfw@bi@declared{#1}%
-  \mfw@rt@map\mfw@bi@option\XKV@rm
-}
-\newcommand{\mfw@bi@option}[1]{%
-  \mfw@rt@kv{#1}%
-  \mfw@ifin{\mfw@rt@k}{\mfw@bi@declared}{%
-    \ifmfw@rt@eq
-      \mfw@rt@checkcomma{\mfw@rt@k}%
-      \mfw@rt@add\mfw@xopts
-    \else
-      \PackageError{maleficium-interactive}%
-        {option `\mfw@rt@k' needs a value: write \mfw@rt@k=...}%
-        {An option is written key=value; key= alone uses the runtime's default.}%
-    \fi
-  }{%
-    \PackageError{maleficium-interactive}%
-      {\mfw@type\space widgets take no option `\mfw@rt@k'}%
-      {Remove it, or use an option the \mfw@type\space runtime declares.}%
-  }%
-}
-
-% -- the built-in runtimes ---------------------------------------------------
-% \interactiveruntime hands runtime=<name>@<major> to \mfw@kind@<name> when the
-% package has one: a built-in whose keys mean TeX work (table rows, video
-% fallbacks). Every other runtime takes the generic path; the app checks it.
-\newcommand{\mfw@kind@video}[2][]{%
-  \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#1}%
-  \mfw@needalt%
-  \def\mfw@type{video}\ifx\mfw@runtime\empty\def\mfw@runtime{video@1}\fi
-  \mfw@params{at}{video}%
-  \mfw@bi@options{loop,muted}{video}%
-  % Without at= the poster is the document's; with it, poster= is optional.
-  \ifx\mfw@p@at\empty\mfw@needfile{\mfw@poster}\else\mfw@needposter\fi
-  \IfFileExists{#2}{%
-    \def\mfw@vidsrc{#2}%
-    \ifx\mfw@sha\empty\else\fi
-  }{%
-    \ifx\mfw@remote\empty
-      \PackageError{maleficium-interactive}{File `#2' not found}%
-        {Give remote=... with a sha256=... when no local copy exists.}%
-    \else
-      \PackageWarning{maleficium-interactive}%
-        {File `#2' missing; recording the remote URL only}%
-      \def\mfw@vidsrc{}%
-    \fi
-  }%
-  \mfw@resolve@id\mfw@sizecanon
-  \mfw@snap@fig%
-  \def\mfw@opts{\mfw@dims@opt,remote=\mfw@remote,sha256=\mfw@sha\mfw@xopts}%
-  \ifx\mfw@p@at\empty\else
-    \expandafter\def\expandafter\mfw@opts\expandafter{\mfw@opts,at=\mfw@p@at}%
-  \fi
-  \mfw@posterbox{\mfw@runtime}{video=\mfw@vidsrc}{\mfw@opts}%
-  \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
-    {\mfw@poster}{video=\mfw@vidsrc}{\mfw@opts}%
-  \mfw@emit
-}
-
-% The poster is the typeset rows; the exporter crops it from the PDF.
-\newcommand{\mfw@kind@table}[2][]{%
-  \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#1}%
-  \mfw@needalt%
-  \def\mfw@type{table}\ifx\mfw@runtime\empty\def\mfw@runtime{table@1}\fi
-  \mfw@params{}{table}%
-  \mfw@bi@options{sort,filter,columns,format,maxrows}{table}%
-  \ifx\mfw@poster\empty\else
-    \PackageWarning{maleficium-interactive}%
-      {poster= is ignored for tables; the typeset rows are the poster}%
-  \fi
-  \mfw@needfile{#2}%
-  \ifx\mfw@pdfrows\empty
-    \PackageError{maleficium-interactive}%
-      {pdfrows must be a non-negative integer, not empty}%
-      {Pass pdfrows=10 or similar.}%
-  \else
-    \mfw@valid@digits
-    \ifmfw@ok\else
-      \PackageError{maleficium-interactive}%
-        {pdfrows must be a non-negative integer, not `\mfw@pdfrows'}%
-        {Pass pdfrows=10 or similar.}%
-    \fi
-  \fi
-  \mfw@resolve@id
-  \mfw@snap@fig%
-  \sbox{\mfw@box}{\pgfplotstabletypeset[
-    col sep=comma, header=true, string type,
-    skip rows between index={\mfw@pdfrows}{1000000},
-    every head row/.style={before row=\hline, after row=\hline},
-    every last row/.style={after row=\hline}]%
-    {#2}}%
-  \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
-    {}{data=#2}{pdfrows=\mfw@pdfrows\mfw@xopts}%
-  \mfw@emit
-}
-
+% -- the widget ---------------------------------------------------------------
+% \interactive: a folder whose index.html is the widget. The
+% app checks the folder, so a missing one is an error on the widget's line and
+% the PDF still shows the poster.
 \newcommand{\interactive}[2][]{%
-  \mfw@resetkeys\setkeys{mfw}{#1}%
-  \mfw@needalt%
-  \def\mfw@type{html}%
-  \mfw@params{framedomains,resourcedomains}{html}%
-  \mfw@needposter\mfw@needfile{#2/index.html}%
-  \mfw@resolve@id\mfw@sizecanon
-  \mfw@snap@fig%
-  \def\mfw@opts{\mfw@dims@opt}%
-  \ifx\mfw@p@framedomains\empty\else
-    \expandafter\def\expandafter\mfw@opts\expandafter{%
-      \mfw@opts,framedomains=\mfw@p@framedomains}%
-  \fi
-  \ifx\mfw@p@resourcedomains\empty\else
-    \expandafter\def\expandafter\mfw@opts\expandafter{%
-      \mfw@opts,resourcedomains=\mfw@p@resourcedomains}%
-  \fi
-  \mfw@posterbox{}{bundle=#2}{\mfw@opts}%
-  \mfw@record{\mfw@type}{}{\mfw@floatlabel}{\mfw@figno}%
-    {\mfw@poster}{bundle=#2}{\mfw@opts}%
-  \mfw@emit
-}
-
-% \interactiveruntime: a widget run by the runtime named by runtime=
-% <name>@<major>. A built-in goes to its \mfw@kind@<name> above; the rest of
-% this section is a custom runtime's path. The package cannot know the runtime's roles or options
-% (it must compile with none installed), so the main argument is recorded
-% under the reserved role primary and every key that is not the macro's own
-% rides to the app as an option, verbatim. xkeyval's \setkeys* leaves such
-% keys untouched in \XKV@rm, braces and = inside values included. What is
-% checked here needs no runtime: shapes, reserved names, files, commas.
-\newif\ifmfw@rt@eq
-% Split an entry at its first top-level =, into \mfw@rt@k and \mfw@rt@v;
-% \ifmfw@rt@eq tells whether there was one.
-\def\mfw@rt@split#1=#2\@nil{\def\mfw@rt@k{#1}\def\mfw@rt@v{#2}}
-\newcommand{\mfw@rt@kv}[1]{%
-  \in@{=}{#1}%
-  \ifin@
-    \mfw@rt@eqtrue\mfw@rt@split#1\@nil
-  \else
-    \mfw@rt@eqfalse\def\mfw@rt@k{#1}\def\mfw@rt@v{}%
-  \fi
-  \mfw@rt@trim\mfw@rt@k\mfw@rt@trim\mfw@rt@v
-}
-\newcommand{\mfw@rt@checkcomma}[1]{%
-  \mfw@rt@nocomma\mfw@rt@v
-  \ifmfw@ok\else
-    \PackageError{maleficium-interactive}%
-      {character `,' is not allowed in #1}%
-      {Recorded values are split on commas; remove it from the value or path.}%
-  \fi
-}
-\newcommand{\mfw@rt@checkref}{%
-  \ifx\mfw@runtime\empty
-    \PackageError{maleficium-interactive}%
-      {\string\interactiveruntime\space needs runtime=<name>@<major>}%
-      {Pass runtime=stl-viewer@1.}%
-  \else
-    \mfw@rt@isref\mfw@runtime
-    \ifmfw@ok
-      \mfw@rt@setname\mfw@runtime
-      \mfw@rt@isreservedname\mfw@rt@n
-      \ifmfw@ok
-        \PackageError{maleficium-interactive}%
-          {runtime name `\mfw@rt@n' is reserved}%
-          {html, custom, m-... and maleficium... are taken; name your runtime otherwise.}%
-      \fi
-    \else
-      \PackageError{maleficium-interactive}%
-        {runtime= `\mfw@runtime' must be <name>@<major>: a lowercase letter,
-          1 to 39 letters, digits or dashes, then @ and a major version 1 to 9999}%
-        {Pass runtime=stl-viewer@1.}%
-    \fi
-  \fi
-}
-% poster= is optional for \interactiveruntime: with none, the pdf shows
-% the runtime's proposed poster (once allowed and rendered) or a
-% placeholder. A given poster must exist.
-\newcommand{\mfw@rt@needposter}{%
-  \ifx\mfw@poster\empty\else
-    \mfw@needfile{\mfw@poster}%
-  \fi
-}
-% A vocabulary option: kept in \mfw@p@<key> (where the placeholder reads
-% size), checked, and recorded in the checked form.
-\newcommand{\mfw@rt@vocab}{%
-  \expandafter\let\csname mfw@p@\mfw@rt@k\endcsname\mfw@rt@v
-  \csname mfw@check@\mfw@rt@k\endcsname
-  \ifmfw@ok\else
-    \PackageError{maleficium-interactive}%
-      {\mfw@rt@k= `\mfw@rt@v' is malformed}%
-      {\mfw@paramhelp}%
-  \fi
-  \expandafter\let\expandafter\mfw@rt@v\csname mfw@p@\mfw@rt@k\endcsname
-}
-% One sources= entry: role=path, the role a plain word and not primary, the
-% file there. A role may repeat (chart data=); the app checks that against
-% the runtime.
-\newcommand{\mfw@rt@source}[1]{%
-  \mfw@rt@kv{#1}%
-  \ifmfw@rt@eq\ifx\mfw@rt@v\empty\mfw@rt@eqfalse\fi\fi
-  \ifmfw@rt@eq
-    \mfw@rt@isrole\mfw@rt@k
-    \ifmfw@ok\else
-      \PackageError{maleficium-interactive}%
-        {source role `\mfw@rt@k' must be a lowercase letter then up to 15
-          letters or digits, and not primary}%
-        {Write sources={texture=img/steel.png, labels=data/labels.csv}.}%
-    \fi
-    \mfw@rt@checkcomma{\mfw@rt@k}%
-    \mfw@needfile{\mfw@rt@v}%
-    \mfw@rt@add\mfw@srcs
-  \else
-    \PackageError{maleficium-interactive}%
-      {sources= entry `#1' must be role=path}%
-      {Write sources={texture=img/steel.png, labels=data/labels.csv}.}%
-  \fi
-}
-% One leftover key: an author option. It needs a value (an empty one means
-% the runtime's default), is a plain word and none of the macro's own
-% arguments. A vocabulary key (camera, size, background, scale) has its shape
-% checked; camera's commas become spaces and size= shapes the placeholder.
-\newcommand{\mfw@rt@option}[1]{%
-  \mfw@rt@kv{#1}%
-  \ifmfw@rt@eq
-    \mfw@ifin{\mfw@rt@k}{camera,size,background,scale}{\mfw@rt@vocab}{}%
-    \mfw@rt@isreservedkey\mfw@rt@k
-    \ifmfw@ok
-      \PackageError{maleficium-interactive}%
-        {option key `\mfw@rt@k' is an argument of \string\interactiveruntime, not a runtime option}%
-        {Rename the runtime's option.}%
-    \else
-      \mfw@rt@iskey\mfw@rt@k
-      \ifmfw@ok\else
-        \PackageError{maleficium-interactive}%
-          {option key `\mfw@rt@k' must be a lowercase letter then up to 23
-            letters or digits}%
-          {Option keys are the runtime's own names, such as color or autorotate.}%
-      \fi
-    \fi
-    \mfw@rt@checkcomma{\mfw@rt@k}%
-    \mfw@rt@add\mfw@opts
-  \else
-    \PackageError{maleficium-interactive}%
-      {option `\mfw@rt@k' needs a value: write \mfw@rt@k=...}%
-      {An option is written key=value; key= alone uses the runtime's default.}%
-  \fi
-}
-\newcommand{\interactiveruntime}[2][]{%
-  \mfw@resetkeys\def\mfw@rt@sources{}\def\XKV@rm{}%
-  \setkeys*{mfwrt}{#1}%
-  \mfw@rt@setname\mfw@runtime
-  \ifcsname mfw@kind@\mfw@rt@n\endcsname
-    \expandafter\@firstoftwo
-  \else
-    \expandafter\@secondoftwo
-  \fi
-  {\csname mfw@kind@\mfw@rt@n\endcsname[#1]{#2}}%
-  {\mfw@rt@custom{#2}}%
-}
-% An empty main argument is a runtime that takes no sources.
-\newcommand{\mfw@rt@custom}[1]{%
-  \def\mfw@type{custom}%
-  \mfw@rt@checkref
-  \mfw@needalt
-  \mfw@rt@needposter
-  \def\mfw@rt@v{#1}\mfw@rt@trim\mfw@rt@v
-  \ifx\mfw@rt@v\empty
-    \def\mfw@srcs{}%
-  \else
-    \mfw@needfile{#1}%
-    \mfw@rt@checkcomma{primary}%
-    \def\mfw@srcs{primary=#1}%
-  \fi
+  \mfw@resetkeys
+  \mfw@interactivekeys{#1}%
+  \mfw@needposter
   \mfw@resolve@id\mfw@sizecanon
   \mfw@snap@fig
-  \mfw@rt@map\mfw@rt@source\mfw@rt@sources
-  \mfw@rt@nolead\mfw@srcs
-  \def\mfw@opts{\mfw@dims@opt}%
-  \mfw@rt@map\mfw@rt@option\XKV@rm
-  \mfw@posterbox{\mfw@runtime}{\mfw@srcs}{\mfw@opts}%
-  \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
-    {\mfw@poster}{\mfw@srcs}{\mfw@opts}%
+  \mfw@posterbox
+  \mfw@record{#2}%
+    {\mfw@dims@opt\ifx\mfw@encoded\empty\else,options=\mfw@encoded\fi}%
   \mfw@emit
 }
-
-% The app's poster map for this job, when there is one.
-\InputIfFileExists{.maleficium/posters/\jobname.map}{}{}
 
 \endinput

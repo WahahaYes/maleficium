@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hitParts, replaceParts, replaceSummary, searchSummary } from './search.view';
+import { hitParts, replaceSummary, searchSummary } from './search.view';
 import type { SearchResult } from './generated/index';
 
 const result = (over: Partial<SearchResult> = {}): SearchResult => ({
@@ -25,7 +25,7 @@ describe('search view', () => {
 
   it('summarizes counts, the cap, and unsearchable files honestly', () => {
     expect(searchSummary(result())).toBe('No results');
-    const file = { rel: 'a.tex', source: 'disk' as const, revision: 'r', hits: [] };
+    const file = { rel: 'a.tex', source: 'disk' as const, hits: [] };
     expect(searchSummary(result({ hits: 1, files: [file] }))).toBe('1 result in 1 file');
     expect(
       searchSummary(result({ hits: 1000, truncated: 20, unsearched: 2, files: [file, file] })),
@@ -36,24 +36,6 @@ describe('search view', () => {
 });
 
 describe('replace view', () => {
-  it('splits a hunk into context, old text, and new text', () => {
-    expect(
-      replaceParts({
-        line: 3,
-        col: 4,
-        len: 11,
-        before: 'See \\ref{sec:a}.',
-        after: 'See \\cref{sec:a}.',
-      }),
-    ).toEqual({ pre: 'See ', old: '\\ref{sec:a}', new: '\\cref{sec:a}', post: '.' });
-    expect(replaceParts({ line: 1, col: 0, len: 1, before: 'x', after: '' })).toEqual({
-      pre: '',
-      old: 'x',
-      new: '',
-      post: '',
-    });
-  });
-
   it('summarizes what Replace All will do', () => {
     const p = { token: 't', files: [], replacements: 0, hunksTruncated: 0 };
     expect(replaceSummary(p)).toBe('Nothing to replace');

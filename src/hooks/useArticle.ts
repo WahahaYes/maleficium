@@ -1,62 +1,69 @@
 // useArticle.ts — the Article tab's page.
 //
 // Loads the reader bundle for the open main file on demand, as the URL of
-// the page the core shelved (a fresh one per load). The approve
-// round-trip reloads through the same loader: every export re-judges the
-// approval gate, so an approval settled in the Widgets panel shows on the
-// next load. A finished compile auto-refreshes through the preview stamp.
+// the page the app shelved (a fresh one per load).
 
 import { useCallback, useRef, useState } from 'react';
-import { articleSrc, fetchArticle } from '../lib/article.tauri';
-import { emit } from '../lib/events';
+import { openArticle } from '../lib/article.tauri';
 import type { ArticleAnchor } from '../lib/generated/api';
+import { mainOf, type ProjectFile } from '../lib/projectFile';
+import { needsTexFiles } from '../lib/texFiles';
+import { workspace } from '../lib/workspace';
 
-export function useArticle() {
+export function useArticle(projectId: string | null) {
   const [src, setSrc] = useState<string | null>(null);
   const [anchors, setAnchors] = useState<ArticleAnchor[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** The preview stamp the shown page was exported from (0: never loaded). */
-  const [stamp, setStamp] = useState(0);
-  const argsRef = useRef<{ rootId: string; mainRel: string; stamp: number } | null>(null);
+  /** The pdf's stamp when a load last began, whatever came of it. */
+  const [stamp, setStamp] = useState<string | null>(null);
 
-  const load = useCallback(async (rootId: string, mainRel: string, atStamp = 0) => {
-    argsRef.current = { rootId, mainRel, stamp: atStamp };
+  // Another project starts with no page.
+  const [ofProject, setOfProject] = useState(projectId);
+  if (projectId !== ofProject) {
+    setOfProject(projectId);
+    setSrc(null);
+    setAnchors([]);
+    setLoading(false);
+    setError(null);
+    setStamp(null);
+  }
+
+  /** The load begun last: what comes of an earlier one is dropped. */
+  const latest = useRef(0);
+  /** The end of each project's last build: two at once would share their files. */
+  const builds = useRef(new Map<string, Promise<void>>());
+  const load = useCallback(async (main: ProjectFile, atStamp: string | null) => {
+    const { rootId } = mainOf(main);
     setStamp(atStamp);
     setLoading(true);
     setError(null);
+    const own = ++latest.current;
+    const left = () => own !== latest.current || rootId !== workspace.get().project?.rootId;
     try {
-      const view = await fetchArticle(rootId, mainRel);
-      setSrc(articleSrc(view.token));
+      const missing = await needsTexFiles();
+      if (left()) return;
+      if (missing) {
+        setError(missing);
+        return;
+      }
+      await builds.current.get(rootId);
+      if (left()) return;
+      const build = openArticle(mainOf(main));
+      const ended = () => {};
+      builds.current.set(rootId, build.then(ended, ended));
+      const view = await build;
+      if (left()) return;
+      setSrc(view.src);
       setAnchors(view.anchors);
-      emit({
-        scope: 'preview',
-        kind: 'success',
-        actor: 'user',
-        message: `article loaded (${view.anchors.length} sections)`,
-        event: { action: 'article.load', anchors: view.anchors.length },
-      });
     } catch (e) {
+      if (left()) return;
       const failure = String(e);
       setError(failure);
-      emit({
-        scope: 'preview',
-        kind: 'error',
-        actor: 'user',
-        message: `article failed to load (${failure.slice(0, 120)})`,
-        event: { action: 'article.load-failed', error: failure.slice(0, 200) },
-      });
     } finally {
-      setLoading(false);
+      if (!left()) setLoading(false);
     }
   }, []);
 
-  // Re-export + re-render after an approval settles: a no-op until the
-  // first load names its project and main file.
-  const reload = useCallback(() => {
-    const a = argsRef.current;
-    if (a) void load(a.rootId, a.mainRel, a.stamp);
-  }, [load]);
-
-  return { src, anchors, loading, error, stamp, load, reload };
+  return { src, anchors, loading, error, stamp, load };
 }

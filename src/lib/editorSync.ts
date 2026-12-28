@@ -1,10 +1,9 @@
 import { Annotation, type Transaction } from '@codemirror/state';
 
 /**
- * Marks a transaction that loads text the app already holds (a file switch, a
- * reload, a jump). The editor must not report it back as an edit: the echo
- * reached the buffer map before the freshly opened file's buffer existed and
- * marked it dirty, so every open autosaved and recompiled.
+ * Marks a transaction that loads text the app already holds (a reload, a
+ * restored revision, a replace). The editor must not report it back as an
+ * edit: the echo would mark the buffer dirty, then autosave and recompile.
  */
 export const externalSync = Annotation.define<boolean>();
 

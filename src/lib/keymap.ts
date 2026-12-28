@@ -24,7 +24,26 @@ function inEditor(t: EventTarget | null): boolean {
 /** Whether the key event comes from inside a modal dialog, which owns the keyboard while it is up. */
 export function inModal(t: EventTarget | null): boolean {
   const el = t as { closest?: (selector: string) => unknown } | null;
-  return !!el?.closest?.('[role="dialog"][aria-modal="true"]');
+  return !!el?.closest?.('.MuiDialog-root');
+}
+
+/**
+ * A capture-phase keydown listener that keeps a held key to the dialog or menu
+ * it was pressed in, or to the window outside them: its repeats reach nothing
+ * else once one opens or closes.
+ */
+export function containHeldKey(): (e: KeyboardEvent) => void {
+  let pressedIn: unknown = null;
+  return (e) => {
+    const el = e.target as { closest?: (selector: string) => unknown } | null;
+    const modal = el?.closest?.('.MuiModal-root') ?? null;
+    if (!e.repeat) {
+      pressedIn = modal;
+    } else if (modal !== pressedIn) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
 }
 
 function inScope(scope: ChordScope, t: EventTarget | null): boolean {

@@ -1,10 +1,11 @@
 // FileTree.tsx — project tree: 1-level root, expand-on-demand, search, CRUD.
 //
-// Folders load on expand; long listings page in 200 rows at a time ("show
-// more"). Build artifacts, .git and the trash are hidden. Search filters the
-// loaded rows by substring.
+// Folders load on expand, and open ones again when the tree reloads; long
+// listings page in 200 rows at a time ("show more"). Build artifacts, .git and
+// the trash are hidden. A filter cuts the tree down to the files of the whole
+// project whose name contains it, inside their folders.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -26,28 +27,44 @@ import SearchIcon from '@mui/icons-material/Search';
 import DescriptionIcon from '@mui/icons-material/Description';
 import FolderIcon from '@mui/icons-material/Folder';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
-import { TreeEntry } from '../lib/files';
+import { matchNames, TreeEntry, treeOf } from '../lib/files';
+import type { ProjectFile } from '../lib/projectFile';
+import { FieldDialog } from './SimpleDialogs';
 
 export interface FileTreeProps {
   tree: TreeEntry[];
-  selected: string | null;
-  onSelect: (path: string) => void;
-  onDoubleClick?: (path: string) => void;
-  onDelete?: (path: string) => void;
-  onSetMain?: (path: string) => void;
-  onCompileFile?: (path: string) => void;
-  onCreate?: (dirPath: string, name: string) => void;
-  onRename?: (path: string, newName: string) => void;
-  onExpandDir?: (dirPath: string) => Promise<TreeEntry[]>;
-  /** Project root dir (enables root-level New when tree is empty/filtered). */
-  rootDir?: string | null;
-  mainFile?: string | null;
-  lazy?: boolean;
-  maxDepth?: number;
-  filterHidden?: boolean;
+  selected: ProjectFile | null;
+  onSelect: (path: ProjectFile) => void;
+  onDoubleClick?: (path: ProjectFile) => void;
+  onDelete?: (path: ProjectFile) => void;
+  onSetMain?: (path: ProjectFile) => void;
+  onCompileFile?: (path: ProjectFile) => void;
+  onCreate?: (dirPath: ProjectFile, name: string) => void;
+  onRename?: (path: ProjectFile, newName: string) => void;
+  onExpandDir?: (dirPath: ProjectFile, asked: boolean) => Promise<TreeEntry[]>;
+  /** The files the project index knows, root-relative, for the filter. */
+  listFiles: () => Promise<string[]>;
+  /** The paths of the open folders. */
+  openDirs: ReadonlySet<ProjectFile>;
+  onOpenDirs: (paths: ReadonlySet<ProjectFile>) => void;
+  /** The project's own folder (enables root-level New when tree is empty/filtered). */
+  rootDir?: ProjectFile | null;
+  mainFile?: ProjectFile | null;
 }
 
 const ROW_PAGE = 200;
+
+/** `paths` with `path` in it, or without it. */
+function toggled(
+  paths: ReadonlySet<ProjectFile>,
+  path: ProjectFile,
+  on: boolean,
+): ReadonlySet<ProjectFile> {
+  const next = new Set(paths);
+  if (on) next.add(path);
+  else next.delete(path);
+  return next;
+}
 
 function FileNode({
   node,
@@ -61,29 +78,48 @@ function FileNode({
   onCreate,
   onRename,
   onExpandDir,
+  isOpen,
+  setOpen,
   mainFile,
-  maxDepth,
 }: {
   node: TreeEntry;
   depth: number;
-  selected: string | null;
-  onSelect: (path: string) => void;
-  onDoubleClick?: (path: string) => void;
-  onDelete?: (path: string) => void;
-  onSetMain?: (path: string) => void;
-  onCompileFile?: (path: string) => void;
-  onCreate?: (dirPath: string, name: string) => void;
-  onRename?: (path: string, newName: string) => void;
-  onExpandDir?: (dirPath: string) => Promise<TreeEntry[]>;
-  mainFile?: string | null;
-  maxDepth: number;
+  selected: ProjectFile | null;
+  onSelect: (path: ProjectFile) => void;
+  onDoubleClick?: (path: ProjectFile) => void;
+  onDelete?: (path: ProjectFile) => void;
+  onSetMain?: (path: ProjectFile) => void;
+  onCompileFile?: (path: ProjectFile) => void;
+  onCreate?: (dirPath: ProjectFile, name: string) => void;
+  onRename?: (path: ProjectFile, newName: string) => void;
+  onExpandDir?: (dirPath: ProjectFile, asked: boolean) => Promise<TreeEntry[]>;
+  isOpen: (dir: TreeEntry) => boolean;
+  setOpen: (dir: TreeEntry, open: boolean) => void;
+  mainFile?: ProjectFile | null;
 }) {
-  const [open, setOpen] = useState(depth === 0 && depth < maxDepth);
-  const [lazyChildren, setLazyChildren] = useState<TreeEntry[] | null>(null);
-  const [loading, setLoading] = useState(false);
+  const open = isOpen(node);
+  const [listed, setListed] = useState<TreeEntry[] | null>(null);
+  const children = node.children ?? listed;
+  // Set by a click that opens the folder, until its listing starts.
+  const asked = useRef(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [naming, setNaming] = useState(false);
+
+  // Each listing of the folder around it makes a new `node`, so an open folder
+  // is listed again after every change.
+  useEffect(() => {
+    if (!open || node.children || !onExpandDir) return;
+    let stale = false;
+    const listing = onExpandDir(node.path, asked.current);
+    asked.current = false;
+    void listing.then((kids) => {
+      if (!stale) setListed(kids);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [open, node, onExpandDir]);
 
   if (node.type === 'file') {
     const isMain = mainFile != null && node.path === mainFile;
@@ -120,7 +156,7 @@ function FileNode({
             <MenuItem
               onClick={() => {
                 setMenu(null);
-                setNameDraft(node.name);
+                setNaming(true);
               }}
             >
               Rename
@@ -157,30 +193,15 @@ function FileNode({
             </MenuItem>
           ) : null}
         </Menu>
-        <Dialog open={nameDraft != null} onClose={() => setNameDraft(null)} maxWidth="xs" fullWidth>
-          <DialogTitle>Rename {node.name}</DialogTitle>
-          <DialogContent>
-            <TextField
-              autoFocus
-              fullWidth
-              size="small"
-              value={nameDraft ?? ''}
-              onChange={(e) => setNameDraft(e.target.value)}
-            />
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setNameDraft(null)}>Cancel</Button>
-            <Button
-              variant="contained"
-              onClick={() => {
-                if (nameDraft?.trim()) onRename?.(node.path, nameDraft.trim());
-                setNameDraft(null);
-              }}
-            >
-              Rename
-            </Button>
-          </DialogActions>
-        </Dialog>
+        <FieldDialog
+          open={naming}
+          title={`Rename ${node.name}`}
+          label="New file name"
+          initial={() => node.name}
+          action="Rename"
+          onClose={() => setNaming(false)}
+          onSubmit={(name) => onRename?.(node.path, name)}
+        />
         <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)} maxWidth="xs">
           <DialogTitle>Delete {node.name}?</DialogTitle>
           <DialogContent>
@@ -204,32 +225,13 @@ function FileNode({
     );
   }
 
-  const preloaded = node.children ?? lazyChildren;
-  const expandable = depth < maxDepth;
-  const toggle = async () => {
-    if (open) {
-      setOpen(false);
-      return;
-    }
-    if (!preloaded && onExpandDir) {
-      setLoading(true);
-      try {
-        const kids = await onExpandDir(node.path);
-        setLazyChildren(kids);
-      } finally {
-        setLoading(false);
-      }
-    }
-    setOpen(true);
-  };
-
   return (
     <>
       <ListItemButton
         data-path={node.path}
-        onClick={() => void toggle()}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') void toggle();
+        onClick={() => {
+          asked.current = !open;
+          setOpen(node, !open);
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -247,11 +249,10 @@ function FileNode({
         <Typography variant="body2" noWrap sx={{ flex: 1 }}>
           {node.name}
         </Typography>
-        {loading ? <Typography variant="caption">…</Typography> : null}
+        {open && !children ? <Typography variant="caption">…</Typography> : null}
       </ListItemButton>
       {open &&
-        expandable &&
-        (preloaded ?? []).map((child) => (
+        children?.map((child) => (
           <FileNode
             key={child.path}
             node={child}
@@ -265,8 +266,9 @@ function FileNode({
             onCreate={onCreate}
             onRename={onRename}
             onExpandDir={onExpandDir}
+            isOpen={isOpen}
+            setOpen={setOpen}
             mainFile={mainFile}
-            maxDepth={maxDepth}
           />
         ))}
       <Menu
@@ -279,43 +281,26 @@ function FileNode({
           <MenuItem
             onClick={() => {
               setMenu(null);
-              setNameDraft('');
+              setNaming(true);
             }}
           >
             New file here
           </MenuItem>
         ) : null}
       </Menu>
-      <Dialog
-        open={nameDraft != null && node.type === 'dir'}
-        onClose={() => setNameDraft(null)}
-        maxWidth="xs"
-        fullWidth
-      >
-        <DialogTitle>New file in {node.name}</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            size="small"
-            placeholder="name.tex"
-            value={nameDraft ?? ''}
-            onChange={(e) => setNameDraft(e.target.value)}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setNameDraft(null)}>Cancel</Button>
-          <Button
-            variant="contained"
-            onClick={() => {
-              if (nameDraft?.trim()) onCreate?.(node.path, nameDraft.trim());
-              setNameDraft(null);
-            }}
-          >
-            Create
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <FieldDialog
+        open={naming}
+        title={`New file in ${node.name}`}
+        label="File name"
+        placeholder="name.tex"
+        initial={() => ''}
+        action="Create"
+        onClose={() => setNaming(false)}
+        onSubmit={(name) => {
+          setOpen(node, true);
+          onCreate?.(node.path, name);
+        }}
+      />
     </>
   );
 }
@@ -331,56 +316,64 @@ export default function FileTree({
   onCreate,
   onRename,
   onExpandDir,
+  listFiles,
+  openDirs,
+  onOpenDirs,
   rootDir,
   mainFile,
-  lazy = true,
-  maxDepth = 2,
-  filterHidden = true,
 }: FileTreeProps) {
-  // `lazy`/`filterHidden` are honored by the data layer: 1-level root,
-  // expand-on-demand, filtering at read time.
-  void lazy;
-  void filterHidden;
   const [limit, setLimit] = useState(ROW_PAGE);
   const [focusIdx, setFocusIdx] = useState(0);
   const [query, setQuery] = useState('');
-  const [rootDraft, setRootDraft] = useState<string | null>(null);
+  const [naming, setNaming] = useState(false);
   const rootCreate = onCreate && rootDir ? rootDir : null;
 
-  const topLevel = useMemo(() => tree.slice(0, limit), [tree, limit]);
-
-  // Substring search over loaded rows.
-  const searched = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return topLevel;
-    const match = (n: TreeEntry): TreeEntry | null => {
-      if (n.name.toLowerCase().includes(q)) return n;
-      if (n.type === 'dir' && n.children) {
-        const kids = n.children.map(match).filter((k): k is TreeEntry => k != null);
-        if (kids.length > 0) return { ...n, children: kids };
-      }
-      return null;
+  // Each reload makes a new `tree`: the project's files may be others too.
+  const filtering = query.trim() !== '';
+  const [files, setFiles] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!filtering) return;
+    let stale = false;
+    void listFiles().then((all) => {
+      if (!stale) setFiles(all);
+    });
+    return () => {
+      stale = true;
     };
-    return topLevel.map(match).filter((n): n is TreeEntry => n != null);
-  }, [topLevel, query]);
+  }, [filtering, tree, listFiles]);
 
-  // Flat file list for keyboard nav - pure derivation, no render side effects.
-  // Walks rendered rows (incl. lazily expanded); collapsed subtrees excluded.
-  const navPaths = useMemo(() => {
-    const out: string[] = [];
-    const walk = (nodes: TreeEntry[], depth: number) => {
-      for (const n of nodes) {
-        if (n.type === 'file') out.push(n.path);
-        else if (depth < maxDepth && n.children) walk(n.children, depth + 1);
-      }
-    };
-    walk(searched, 0);
-    return out;
-  }, [searched, maxDepth]);
+  // The files that match, or null for the whole tree.
+  const matches = useMemo(
+    () => (filtering && files ? matchNames(files, query) : null),
+    [filtering, files, query],
+  );
+  const total = (matches ?? tree).length;
+  const rows = useMemo(
+    () => (matches && rootDir ? treeOf(rootDir, matches.slice(0, limit)) : tree.slice(0, limit)),
+    [matches, tree, limit, rootDir],
+  );
+
+  // A filtered tree opens every folder; those closed in it are closed there alone.
+  const [shut, setShut] = useState<ReadonlySet<ProjectFile>>(new Set());
+  const isOpen = (dir: TreeEntry) => (dir.children ? !shut.has(dir.path) : openDirs.has(dir.path));
+  const setOpen = (dir: TreeEntry, open: boolean) => {
+    if (dir.children) setShut(toggled(shut, dir.path, !open));
+    else onOpenDirs(toggled(openDirs, dir.path, open));
+  };
+
+  // The files the arrow keys go through: those of the project folder itself,
+  // or all that a filtered tree shows.
+  const filePaths = (entries: TreeEntry[]): ProjectFile[] =>
+    entries.flatMap((n) => {
+      if (n.type === 'file') return [n.path];
+      return n.children && isOpen(n) ? filePaths(n.children) : [];
+    });
+  const navPaths = filePaths(rows);
   return (
     <Box
       onKeyDown={(e) => {
-        if (navPaths.length === 0) return;
+        // A row's menu and dialogs send their keys here too, from outside the tree's element.
+        if (navPaths.length === 0 || !e.currentTarget.contains(e.target as Node)) return;
         if (e.key === 'ArrowDown') {
           e.preventDefault();
           const n = Math.min(focusIdx + 1, navPaths.length - 1);
@@ -391,8 +384,6 @@ export default function FileTree({
           const n = Math.max(focusIdx - 1, 0);
           setFocusIdx(n);
           document.querySelector<HTMLElement>(`[data-path="${CSS.escape(navPaths[n])}"]`)?.focus();
-        } else if (e.key === 'Enter' && navPaths[focusIdx]) {
-          onSelect(navPaths[focusIdx]);
         }
       }}
     >
@@ -404,13 +395,21 @@ export default function FileTree({
           placeholder="Filter files"
           aria-label="Filter files"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setShut(new Set());
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || !matches || navPaths.length === 0) return;
+            e.preventDefault();
+            onSelect(navPaths[0]);
+          }}
         />
         {rootCreate ? (
           <Button
             size="small"
             aria-label="New file in project root"
-            onClick={() => setRootDraft('')}
+            onClick={() => setNaming(true)}
             sx={{ minWidth: 0, px: 1 }}
           >
             <AddIcon fontSize="small" />
@@ -418,7 +417,7 @@ export default function FileTree({
         ) : null}
       </Box>
       <List dense>
-        {searched.map((node) => (
+        {rows.map((node) => (
           <FileNode
             key={node.path}
             node={node}
@@ -432,44 +431,27 @@ export default function FileTree({
             onCreate={onCreate}
             onRename={onRename}
             onExpandDir={onExpandDir}
+            isOpen={isOpen}
+            setOpen={setOpen}
             mainFile={mainFile}
-            maxDepth={maxDepth}
           />
         ))}
       </List>
-      <Dialog
-        open={rootDraft != null && !!rootCreate}
-        onClose={() => setRootDraft(null)}
-        maxWidth="xs"
-        fullWidth
-      >
-        <DialogTitle>New file in project</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            size="small"
-            placeholder="name.tex"
-            value={rootDraft ?? ''}
-            onChange={(e) => setRootDraft(e.target.value)}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRootDraft(null)}>Cancel</Button>
-          <Button
-            variant="contained"
-            onClick={() => {
-              if (rootDraft?.trim() && rootCreate) onCreate?.(rootCreate, rootDraft.trim());
-              setRootDraft(null);
-            }}
-          >
-            Create
-          </Button>
-        </DialogActions>
-      </Dialog>
-      {tree.length > limit ? (
+      {rootCreate ? (
+        <FieldDialog
+          open={naming}
+          title="New file in project"
+          label="File name"
+          placeholder="name.tex"
+          initial={() => ''}
+          action="Create"
+          onClose={() => setNaming(false)}
+          onSubmit={(name) => onCreate?.(rootCreate, name)}
+        />
+      ) : null}
+      {total > limit ? (
         <Button size="small" onClick={() => setLimit((l) => l + ROW_PAGE)}>
-          Show more ({Math.min(limit, tree.length)}/{tree.length})
+          Show more ({limit}/{total})
         </Button>
       ) : null}
     </Box>

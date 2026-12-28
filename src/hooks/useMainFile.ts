@@ -1,91 +1,37 @@
-import { useCallback, useState } from 'react';
-import { emit } from '../lib/events';
-import { hasDir } from '../lib/paths';
-import { resolveMainFileTauri, setMainFile } from '../lib/mainFile.tauri';
-import { workspace } from '../lib/workspace';
+import { errorText } from '../lib/errorText';
+import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
+import { request } from '../lib/service.tauri';
+import { inOpenProject, workspace } from '../lib/workspace';
+import { heardMain, useSession } from './useSession';
+import { useWorkspace } from './useWorkspace';
 
-// The open project's main file: what resolved it, the tie-break candidates,
-// and the commands that change it.
+/** Choose `file` as the main file of its project. Returns why it could not be recorded, or null. */
+export async function setMainFile(file: ProjectFile): Promise<string | null> {
+  try {
+    heardMain(partsOf(file).rootId, await request('mainSet', partsOf(file)));
+    return null;
+  } catch (e) {
+    return `main file not recorded: ${relOf(file)} (${errorText(e, 120)})`;
+  }
+}
+
+/** Choose `file` as the open project's main file, and say so. */
+async function chooseMain(file: ProjectFile) {
+  // Another project was opened since the file was picked.
+  if (!inOpenProject(file)) return;
+  const failure = await setMainFile(file);
+  workspace.setStatus(failure ?? 'main file: ' + relOf(file));
+}
+
+// The open project's main file, as the session has it, what resolved it and
+// the tie-break candidates, and the command that chooses another.
 export function useMainFile() {
-  const [mainFile, setMainFileState] = useState<string | null>(null);
-  const [mainSource, setMainSource] = useState('');
-  const [mainCandidates, setMainCandidates] = useState<string[]>([]);
-
-  const clearMain = useCallback(() => {
-    setMainFileState(null);
-    setMainSource('');
-    setMainCandidates([]);
-  }, []);
-
-  const resolveMain = useCallback(async (r: string, rootId: string, opened: string | null) => {
-    const res = await resolveMainFileTauri(rootId, opened);
-    // A resolve for a root that is no longer open never touches the open
-    // project's main file.
-    if (r !== workspace.get().project?.root) return null;
-    setMainFileState(res.mainFile);
-    setMainSource(res.source);
-    setMainCandidates(res.candidates);
-    return res.mainFile;
-  }, []);
-
-  /** Make the open file the main file. */
-  async function setMainToOpenFile(fileName: string) {
-    const { project } = workspace.get();
-    if (!project || !hasDir(fileName)) return;
-    await setMainFile(project.rootId, project.root, fileName);
-    const m = await resolveMain(project.root, project.rootId, fileName);
-    workspace.setStatus('main file: ' + (m ?? '(none)'));
-    emit({
-      scope: 'fs',
-      kind: 'success',
-      actor: 'user',
-      message: 'main file set: ' + (m ?? '(none)'),
-      event: { action: 'main.set', mainFile: m },
-    });
-  }
-
-  /** Make `path` the main file (tree double-click or context menu). */
-  async function setMainToPath(path: string) {
-    const { project } = workspace.get();
-    if (!project) return;
-    await setMainFile(project.rootId, project.root, path);
-    const m = await resolveMain(project.root, project.rootId, path);
-    workspace.setStatus('main file: ' + (m ?? '(none)'));
-    emit({
-      scope: 'fs',
-      kind: 'success',
-      actor: 'user',
-      message: 'main file set: ' + (m ?? '(none)'),
-      event: { action: 'main.set', mainFile: m },
-    });
-  }
-
-  // Main-file tie-break: the scan found >1 `\documentclass` and picked the
-  // first. Choosing here writes the explicit association, so the tie never
-  // reappears for this project.
-  async function pickMain(path: string) {
-    const { project } = workspace.get();
-    if (!project) return;
-    await setMainFile(project.rootId, project.root, path);
-    await resolveMain(project.root, project.rootId, path);
-    emit({
-      scope: 'fs',
-      kind: 'success',
-      actor: 'user',
-      message: 'main file set: ' + path,
-      event: { action: 'main.set', mainFile: path },
-    });
-  }
-
+  const rootId = useWorkspace((w) => w.project?.rootId);
+  const main = useSession((s) => (rootId ? s.get(rootId)?.main : undefined));
   return {
-    mainFile,
-    mainSource,
-    mainCandidates,
-    setMainFileState,
-    clearMain,
-    resolveMain,
-    setMainToOpenFile,
-    setMainToPath,
-    pickMain,
+    mainFile: rootId && main?.rel ? fileIn(rootId, main.rel) : null,
+    mainSource: main?.source ?? 'none',
+    mainCandidates: rootId ? (main?.candidates ?? []).map((rel) => fileIn(rootId, rel)) : [],
+    chooseMain,
   };
 }

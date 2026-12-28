@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Spots that divide</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <video
+      src="spots.mp4"
+      poster="spots.jpg"
+      controls
+      muted
+      loop
+      playsinline
+      aria-label="A simulation of spots that grow and divide until they fill the plane"
+    ></video>
+    <!-- Each button jumps to a time in seconds. -->
+    <div class="controls" role="group" aria-label="Jump to">
+      <button type="button" data-time="0">Seven seeds</button>
+      <button type="button" data-time="1">First divisions</button>
+      <button type="button" data-time="5">Colonies meet</button>
+      <button type="button" data-time="8">Plane filled</button>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>

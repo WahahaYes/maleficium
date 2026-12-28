@@ -3,6 +3,7 @@
 
 import { vi } from 'vitest';
 import type { ActionGroups } from './actionGroups';
+import { fileIn } from './projectFile';
 
 export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
   const viewport = {
@@ -12,7 +13,8 @@ export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
     shrinkSelection: vi.fn(),
   };
   const g = {
-    active: { path: '/p/a.tex', inProject: true, root: '/p', ...over },
+    app: { quit: vi.fn() },
+    active: { path: fileIn('p', 'a.tex'), root: fileIn('p', ''), ...over },
     shell: {
       setPreset: vi.fn(),
       toggleTree: vi.fn(),
@@ -48,21 +50,22 @@ export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
     },
     compile: {
       compile: vi.fn(),
+      cancel: vi.fn(() => Promise.resolve()),
       handleCompileFile: vi.fn(),
-      makeOffline: vi.fn(),
       openPrecheck: vi.fn(),
       autoCompile: true,
       setAutoCompile: vi.fn(),
       forwardSync: vi.fn(),
       zoom: vi.fn(),
     },
+    texFiles: { remove: vi.fn() },
     exporter: {
       exportPdfAs: vi.fn(),
       exportZipAs: vi.fn(),
       exportBundleAs: vi.fn(),
       previewBundle: vi.fn(),
     },
-    dialogs: { show: vi.fn(), palette: vi.fn(), template: vi.fn(), widgets: vi.fn() },
+    dialogs: { show: vi.fn(), palette: vi.fn(), template: vi.fn() },
   };
   return { g, viewport };
 }

@@ -8,6 +8,9 @@ body.m-reader {
   font: var(--m-size-base)/var(--m-leading) var(--m-font-body);
   color-scheme: light dark;
 }
+.m-reader[data-theme='light'] {
+  color-scheme: light;
+}
 .m-reader[data-theme='dark'] {
   color-scheme: dark;
 }
@@ -64,30 +67,37 @@ body.m-reader {
   width: max(calc(var(--fw, 1) * 100%), min(100%, 20rem));
   margin-inline: auto;
   aspect-ratio: var(--ar, 4/3);
-  background: var(--m-figure-bg);
+  background: var(--m-color-bg);
   border: 1px solid var(--m-color-rule);
   border-radius: var(--m-radius);
+  /* clip: nothing in the frame, a framed page's focus included, scrolls it. */
   overflow: hidden;
+  overflow: clip;
 }
 .m-reader :where(main) .frame iframe,
-.m-reader :where(main) .frame img {
+.m-reader :where(main) .frame .poster {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   border: 0;
 }
-.m-reader :where(main) .frame img {
-  object-fit: contain;
-}
 .m-reader :where(main) .frame.sized {
   aspect-ratio: auto;
 }
-/* Posters are pictures of the page, light in both modes, like graphics:
-  they keep the paper's light plate. The live widget is on the mode's
-  plate, --m-figure-bg. */
+/* A poster is a picture made for the paper, like a graphic: it sits on the
+  paper's own colour in both modes. */
 .m-reader :where(main) .frame .poster {
+  object-fit: contain;
   background: var(--m-paper);
+}
+/* The box of a widget with no poster to show follows the mode. */
+.m-reader :where(main) .frame .m-no-poster {
+  display: grid;
+  place-items: center;
+  font-size: var(--m-size-small);
+  color: var(--m-color-muted);
+  background: var(--m-color-surface);
 }
 .m-reader :where(main) .frame iframe {
   opacity: 0;
@@ -97,12 +107,15 @@ body.m-reader {
   opacity: 1;
   pointer-events: auto;
 }
-.m-reader :where(main) figure.live .poster {
-  display: none;
+/* On screen the live widget takes its poster's place; print keeps the poster. */
+@media screen {
+  .m-reader :where(main) figure.live .poster {
+    display: none;
+  }
 }
-/* A video player the page frames over its widget, at the rect the widget
-  asked for (reader.js, player-open). */
-.m-reader :where(main) .frame iframe.m-player {
+/* A page the reader frames over a widget, at the rect the widget asked for
+  (reader.js, embed-open). */
+.m-reader :where(main) .frame iframe.m-over {
   inset: auto;
   opacity: 1;
   pointer-events: auto;
@@ -113,54 +126,11 @@ body.m-reader {
   margin-top: var(--m-space-2);
   font-size: var(--m-size-small);
 }
-.m-reader :where(main) figure[data-state='error'] iframe {
-  opacity: 0;
-  pointer-events: none;
-}
-.m-reader :where(main) figure[data-state='error'] .poster {
-  display: block;
-}
-.m-reader :where(main) figure[data-state='error']::after {
-  content: 'The interactive view failed; the poster is shown.';
-  display: block;
-  margin-top: var(--m-space-2);
-  font-size: var(--m-size-small);
-  color: var(--m-color-muted);
-}
-/* A widget this copy cannot run (a custom runtime left out, or one this
-  reader does not know) keeps its poster, with a short note why. */
-.m-reader :where(main) figure[data-state='poster-only'] iframe {
-  display: none;
-}
-.m-reader :where(main) figure[data-state='poster-only'] .poster {
-  display: block;
-}
+/* The line under a figure whose widget is not in the page (reader.js, posterOnly). */
 .m-reader .m-widget-note {
   margin: var(--m-space-1) 0 0;
   font-size: var(--m-size-small);
   color: var(--m-color-muted);
-}
-/* The in-app article's approval offer under a held-back widget's poster:
-   a plain button in the theme's accent, keyboard-visible. */
-.m-reader .m-approve {
-  margin: var(--m-space-1) 0 0;
-  font: inherit;
-  font-size: var(--m-size-small);
-  padding: var(--m-space-1) var(--m-space-2);
-  color: var(--m-color-background);
-  background: var(--m-color-accent);
-  border: 1px solid transparent;
-  border-radius: var(--m-radius);
-  cursor: pointer;
-}
-.m-reader .m-approve:focus-visible {
-  outline: 2px solid var(--m-color-accent);
-  outline-offset: 2px;
-}
-.m-reader :where(main) .unsupported {
-  padding: var(--m-space-3);
-  background: var(--m-color-target);
-  border-radius: var(--m-radius);
 }
 
 /* ---- The article: latexml's ltx_* classes are the hooks (reader contract). ---- */
@@ -180,7 +150,7 @@ body.m-reader {
   hyphens: auto;
   overflow-wrap: break-word;
 }
-/* Reader flags (paper.reader.measure): closed tokens only, overriding the
+/* The measure (`\maleficiummeasure`): closed tokens only, overriding the
    theme's --m-measure for the article column. `default` is the theme's
    68ch and needs no rule. */
 .m-reader[data-measure='narrow'] {
@@ -401,7 +371,7 @@ body.m-reader {
   color: var(--m-color-accent);
 }
 .m-reader :where(main) .ltx_abstract {
-  margin: var(--m-space-4) auto;
+  margin: var(--m-space-4) 0;
   padding: var(--m-space-2) var(--m-space-3);
   background: var(--m-color-surface);
   border-left: 3px solid var(--m-color-accent);
@@ -519,6 +489,27 @@ body.m-reader {
   vertical-align: super;
   font-size: 0.75em;
 }
+/* A \rule stands on the baseline in the text's colour, in print too. */
+.m-reader :where(main) .ltx_rule {
+  max-width: 100%;
+  overflow: hidden;
+  background: currentColor;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+/* A \vrule has TeX's own width. */
+.m-reader :where(main) .ltx_rule:not([style*='width:']) {
+  width: 0.4pt;
+}
+/* A hairline is a pixel thick; one with no width or no height is a strut. */
+.m-reader :where(main) .ltx_rule:not([style*='width:0.0pt']):not([style*='height:0.0pt']) {
+  min-width: 1px;
+  min-height: 1px;
+}
+.m-reader :where(main) .ltx_rule.ltx_align_center {
+  display: block !important;
+  margin-inline: auto;
+}
 
 /* Figures, captions, tables */
 .m-reader :where(main) figure.ltx_figure,
@@ -564,8 +555,84 @@ body.m-reader {
 .m-reader :where(main) img.ltx_graphics {
   display: block;
   margin: 0 auto;
+}
+/* A picture sits on the paper's own colour in both modes. */
+.m-reader :where(main) img.ltx_graphics,
+.m-reader :where(main) .m-drawing {
   background: var(--m-paper);
+}
+.m-reader :where(main) .ltx_picture {
+  max-width: 100%;
+  height: auto;
+  line-height: 1.2;
+}
+.m-reader :where(main) img.ltx_graphics {
   border-radius: 2px;
+}
+/* A drawing's labels may stand outside its box. No round corners: WebKit cuts
+   the drawing's edges to them. */
+.m-reader :where(main) .m-drawing {
+  box-sizing: content-box;
+  max-width: calc(100% - 1.2em);
+  padding: 0.6em;
+  vertical-align: top;
+}
+.m-reader :where(main) figure > .ltx_inline-block,
+.m-reader :where(main) .ltx_flex_cell > .ltx_inline-block,
+.m-reader :where(main) .ltx_minipage:has(> .ltx_inline-block > .ltx_centering),
+.m-reader :where(main) .ltx_para:has(> .ltx_inline-block > .ltx_centering) {
+  text-align: center;
+}
+/* A drawing at the right takes its block there, but for what has no alignment. */
+.m-reader :where(main) .ltx_para:has(> .ltx_inline-block > .ltx_picture.ltx_align_right),
+.m-reader :where(main) .ltx_minipage:has(> .ltx_inline-block > .ltx_picture.ltx_align_right) {
+  text-align: right;
+}
+.m-reader
+  :where(main)
+  :where(
+    .ltx_para:has(> .ltx_inline-block > .ltx_picture.ltx_align_right) > :not(.ltx_inline-block)
+  ),
+.m-reader
+  :where(main)
+  :where(
+    .ltx_minipage:has(> .ltx_inline-block > .ltx_picture.ltx_align_right) > :not(.ltx_inline-block)
+  ) {
+  text-align: start;
+}
+.m-reader
+  :where(main)
+  .ltx_minipage:has(> .ltx_inline-block > .ltx_picture.ltx_centering)
+  > .ltx_p:not(.ltx_align_center):not(.ltx_align_right),
+.m-reader
+  :where(main)
+  .ltx_para:has(> .ltx_inline-block > .ltx_centering)
+  > .ltx_p:not(.ltx_align_center):not(.ltx_align_right) {
+  text-align: start;
+}
+/* Its text is centred on the height TeX gave it, with room for a wider font. */
+.m-reader :where(main) .ltx_foreignobject_container {
+  display: flex;
+  align-items: center;
+  width: calc(1.2 * var(--ltx-fo-width));
+  height: 100%;
+}
+.m-reader :where(main) .ltx_title .ltx_picture {
+  display: none;
+}
+/* Headings and captions keep the reader's size over the author's. */
+.m-reader :where(main) .ltx_title .ltx_text[style*='font-size'],
+.m-reader :where(main) .ltx_caption .ltx_text[style*='font-size'] {
+  font-size: inherit !important;
+}
+/* The TeX and LaTeX logos space their letters alike. */
+.m-reader :where(main) .ltx_TeX_logo,
+.m-reader :where(main) .ltx_LaTeX_logo {
+  letter-spacing: -0.1em !important;
+}
+/* A box latexml could not measure takes its text's width. */
+.m-reader :where(main) .ltx_parbox[style*='width:0.0pt'] {
+  width: auto !important;
 }
 /* A figure's image fills its float: latexml drops the author's
    \includegraphics size (no image tools run), so raw pixels would show a
@@ -585,11 +652,9 @@ body.m-reader {
 }
 .m-reader :where(main) .ltx_flex_cell {
   flex: 1 1 14rem;
-  flex-direction: column;
+  flex-flow: column nowrap;
 }
-.m-reader :where(main) .ltx_missing_image,
-.m-reader :where(main) .ltx_missing_figure,
-.m-reader .m-missing {
+.m-reader :where(main) .ltx_missing_figure {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -894,32 +959,14 @@ body.m-reader {
 .m-reader .m-widget:empty::before {
   content: 'Interactive figure';
 }
-.m-reader .m-widget-model:empty::before {
-  content: 'Interactive 3D model';
-}
-.m-reader .m-widget-video:empty::before {
-  content: 'Video';
-}
-.m-reader .m-widget-table:empty::before {
-  content: 'Interactive table';
-}
-.m-reader .m-widget-chart:empty::before {
-  content: 'Interactive chart';
-}
-.m-reader .m-widget-html:empty::before {
-  content: 'Interactive figure';
-}
 
-/* Contents: the article's own nav; reader.js adds the collapse and the marker */
-.m-reader .m-version {
-  margin: 0 auto var(--m-space-3);
-  text-align: center;
+/* The PDF download link (\maleficiumpdflink): under the title, or ending the
+   article. */
+.m-reader .m-pdf-link {
+  margin: var(--m-space-3) 0;
+  text-align: start;
   font-family: var(--m-font-heading);
   font-size: var(--m-size-small);
-  color: var(--m-color-muted);
-}
-.m-reader .m-version a {
-  color: var(--m-color-link);
 }
 .m-reader .m-colophon {
   margin: var(--m-space-5) auto 0;
@@ -941,6 +988,7 @@ body.m-reader {
   height: 1.4em;
   width: auto;
 }
+/* Contents: the article's own nav; reader.js adds the collapse and the marker */
 .m-reader .m-contents {
   margin: 0 0 var(--m-space-4);
   padding: 0 0 0 var(--m-space-3);
@@ -1030,12 +1078,14 @@ body.m-reader {
 /* Contents in the margin: the text keeps the centre of main, so it lines up
    with what a host centres around the paper, and the list hangs in the
    margin to its left. That takes room for a list on both sides, from 74rem
-   of main; below it the list stays in the text. The reader's own width for
-   main grows to make that room; a host's rule on main still wins. */
+   of main; below it the list stays in the text, as it does with a full
+   measure, which leaves no margin (reader.js). The reader's own width for
+   main grows to make that room, whatever the font; a host's rule on main
+   still wins. */
 :where(.m-reader.m-contents-margin) main {
   max-width: min(
     100%,
-    calc(var(--m-measure) + 2 * (15rem + var(--m-space-5)) + 2 * var(--m-space-3))
+    max(74rem, var(--m-measure) + 2 * (15rem + var(--m-space-5))) + 2 * var(--m-space-3)
   );
 }
 @container m-main (width >= 74rem) {
@@ -1138,7 +1188,6 @@ body.m-reader {
     --m-color-link: #000;
     --m-color-accent: #000;
     --m-color-target: transparent;
-    --m-figure-bg: #fff;
     --m-paper: #fff;
     --m-color-error: #b3261e;
   }
@@ -1166,9 +1215,6 @@ body.m-reader {
     height: auto !important;
     aspect-ratio: var(--ar, 4/3);
   }
-  .m-reader :where(main) figure.live .poster {
-    display: block;
-  }
   .m-reader :where(main) a {
     color: inherit;
     text-decoration: none;
@@ -1188,80 +1234,6 @@ body.m-reader {
   }
   .m-reader .m-cite-card,
   .m-reader :where(main) details.ltx_proof > summary::before {
-    display: none;
-  }
-}
-
-/* Live equations: the controls under an inline one (reader.js), and the
-   frame of a mode=widget one, whose poster is the equation itself: the
-   frame takes the equation's height until the widget reports its own. */
-.m-reader :where(main) figure.m-liveeq-widget {
-  margin: var(--m-space-3) 0;
-}
-.m-reader :where(main) figure.m-liveeq-widget .frame {
-  width: 100%;
-  aspect-ratio: auto;
-}
-.m-reader :where(main) figure.m-liveeq-widget .frame .poster {
-  background: none;
-}
-.m-liveeq-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--m-space-2) var(--m-space-3);
-  margin: calc(-1 * var(--m-space-2)) 0 var(--m-space-3);
-  padding: var(--m-space-2) var(--m-space-3);
-  background: var(--m-color-surface);
-  border-radius: var(--m-radius);
-  font-size: var(--m-size-small);
-}
-.m-liveeq-param {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--m-space-2);
-}
-.m-liveeq-name {
-  font-family: var(--m-font-math);
-  font-style: italic;
-}
-.m-liveeq-param input[type='range'] {
-  accent-color: var(--m-color-accent);
-  width: min(12rem, 40vw);
-}
-.m-liveeq-param input[type='number'] {
-  width: 5.5em;
-  font: inherit;
-  color: var(--m-color-text);
-  background: var(--m-color-bg);
-  border: 1px solid var(--m-color-rule);
-  border-radius: var(--m-radius);
-  padding: 0 var(--m-space-1);
-}
-.m-liveeq-reset {
-  font: inherit;
-  color: var(--m-color-link);
-  background: none;
-  border: 1px solid var(--m-color-rule);
-  border-radius: var(--m-radius);
-  padding: 0 var(--m-space-2);
-  cursor: pointer;
-}
-.m-liveeq-reset:focus-visible,
-.m-liveeq-param input:focus-visible {
-  outline: 2px solid var(--m-color-accent);
-  outline-offset: 2px;
-}
-.m-liveeq-live {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-@media print {
-  .m-liveeq-controls {
     display: none;
   }
 }

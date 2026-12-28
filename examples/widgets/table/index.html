@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>The planets and Pluto</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="data" id="rows" href="planets.csv" />
+  </head>
+  <body>
+    <div class="controls">
+      <label>Filter <input id="filter" type="search" placeholder="A name or a kind" /></label>
+      <span id="count" role="status"></span>
+    </div>
+    <div class="scroll" tabindex="0" role="region" aria-label="The planets and Pluto">
+      <table>
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>

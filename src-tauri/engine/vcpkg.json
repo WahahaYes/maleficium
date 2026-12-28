@@ -1,0 +1,16 @@
+{
+  "dependencies": [
+    "freetype",
+    "graphite2",
+    {
+      "name": "harfbuzz",
+      "features": ["graphite2"]
+    },
+    "icu",
+    "libpng",
+    "fontconfig",
+    "libxml2",
+    "libxslt"
+  ],
+  "builtin-baseline": "828c4e248a7f60233c957a81b24559d30b2235dc"
+}

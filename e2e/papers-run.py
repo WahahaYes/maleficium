@@ -13,14 +13,15 @@ the run is a ratchet:
   - an expected fail that passes is progress: the run also fails, so the
     expectation gets flipped to "pass" and the gain is locked in.
 
-Each paper is copied to a scratch dir and compiled over the MCP sidecar, the
-same path an agent takes. The engine cache persists across runs (PAPERS_CACHE,
-default /var/tmp/maleficium-papers-cache-<uid>), so only the first run
-downloads TeX support files. Needs network on a cold cache.
+Each paper is copied to a scratch dir and compiled over MCP (`--mcp`), the
+same path an agent takes. The builds and the LaTeX format go in PAPERS_CACHE,
+default /var/tmp/maleficium-papers-cache-<uid>, and persist across runs. The
+TeX files are the app's, or MFW_TEX's; the first compile installs them when
+they are not there.
 
 Usage:
   python3 e2e/papers-run.py [--bin PATH] [--paper NAME ...] [--json OUT]
-Without --bin it builds and uses the maleficium-mcp sidecar.
+Without --bin it builds and uses maleficium-cli.
 """
 import argparse, json, os, shutil, subprocess, sys, tempfile, time
 
@@ -37,12 +38,12 @@ def say(msg):
     print("papers: " + msg, flush=True)
 
 
-def build_sidecar():
-    target = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "src-tauri", "target"))
+def build_cli():
+    target = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target"))
     env = dict(os.environ, PATH=os.path.expanduser("~/.cargo/bin") + os.pathsep + os.environ.get("PATH", ""))
-    subprocess.run(["cargo", "build", "-q", "--manifest-path", os.path.join(ROOT, "src-tauri", "Cargo.toml"),
-                    "--bin", "maleficium-mcp"], check=True, env=env)
-    return os.path.join(target, "debug", "maleficium-mcp" + (".exe" if os.name == "nt" else ""))
+    subprocess.run(["cargo", "build", "-q", "--manifest-path", os.path.join(ROOT, "Cargo.toml"),
+                    "-p", "mfw-cli", "--bin", "maleficium-cli"], check=True, env=env)
+    return os.path.join(target, "debug", "maleficium-cli" + (".exe" if os.name == "nt" else ""))
 
 
 def load_papers(names):
@@ -67,56 +68,51 @@ def load_papers(names):
     return papers
 
 
-def blocker(rec, diags):
+def blocker(rec, outcome):
     """The first thing standing between this paper and a clean build."""
-    missing = rec.get("missing") or diags.get("missing")
+    missing = outcome.get("missing")
     if missing:
         return "missing %s (%s)" % (missing.get("file"), missing.get("reason"))
-    for d in diags.get("diagnostics", []):
+    for d in outcome.get("diagnostics", []):
         if d.get("severity") == "error":
-            where = "%s:%s: " % (d.get("file"), d.get("line")) if d.get("file") else ""
+            where = "%s:%s: " % (d.get("path"), d.get("line")) if d.get("path") else ""
             return (where + (d.get("message") or "")).strip()[:160]
-    if rec.get("status") != "success":
+    if outcome.get("status") != "success":
         for line in rec.get("lines") or []:
             if line.startswith("error:"):
                 return line[:160]
-        return "compile " + str(rec.get("status"))
+        return "compile " + str(outcome.get("status"))
     return ""
 
 
 def run_paper(mcp, paper, scratch):
     proj = os.path.join(scratch, paper["name"])
     shutil.copytree(paper["dir"], proj)
-    ok, g = mcp.tool("session", {"root_id": paper["name"], "action": "grant", "root": proj})
+    ok, g = mcp.tool("session", {"action": "grant", "path": proj})
     if not ok:
         return {"status": "grant-failed", "blocker": g}
-    ok, pre = mcp.tool("paper", {"action": "prechecks", "root_id": paper["name"], "main_rel": paper["main"]})
-    findings = pre.get("findings", []) if ok else []
     t0 = time.time()
-    ok, job = mcp.tool("paper", {"action": "start", "root_id": paper["name"], "main_rel": paper["main"]})
+    ok, job = mcp.tool("paper", {"action": "start", "rootId": g["rootId"], "mainRel": paper["main"]})
     if not ok:
         return {"status": "refused", "blocker": job}
-    rec, deadline = {"status": "running"}, t0 + COMPILE_TIMEOUT
-    while rec.get("status") == "running" and time.time() < deadline:
-        ok, rec = mcp.tool("paper", {"action": "poll", "job_id": job["job_id"], "tail_lines": 40, "wait_ms": 30000})
+    rec, deadline = {}, t0 + COMPILE_TIMEOUT
+    while not rec.get("outcome") and time.time() < deadline:
+        ok, rec = mcp.tool("paper", {"action": "poll", "job": job["job"], "tail": 40, "waitMs": 30000})
         if not ok:
             return {"status": "poll-failed", "blocker": rec}
-    if rec.get("status") == "running":
-        mcp.tool("paper", {"action": "cancel", "job_id": job["job_id"]})
-        rec["status"] = "timeout"
-    ok, diags = mcp.tool("paper", {"action": "diagnostics", "root_id": paper["name"], "main_rel": paper["main"]})
-    diags = diags if ok else {}
-    found = diags.get("diagnostics", [])
+    if not rec.get("outcome"):
+        mcp.tool("paper", {"action": "cancel", "job": job["job"]})
+    outcome = rec.get("outcome") or {"status": "timeout"}
+    found = outcome.get("diagnostics", [])
     sev = [d.get("severity") for d in found]
     return {
-        "status": rec.get("status"),
+        "status": outcome["status"],
         "seconds": round(time.time() - t0, 1),
         "errors": sev.count("error"),
         "warnings": sev.count("warning"),
-        "precheck": ["%s %s" % (f.get("kind"), f.get("name")) for f in findings],
+        "precheck": ["%s %s" % (f.get("kind"), f.get("name")) for f in job["prechecks"]],
         "diagnostics": [{k: d.get(k) for k in ("severity", "path", "line", "message")} for d in found],
-        "truncated": diags.get("truncated", 0),
-        "blocker": blocker(rec, diags),
+        "blocker": blocker(rec, outcome),
     }
 
 
@@ -129,13 +125,11 @@ def print_diagnostics(r):
         counts[key] = counts.get(key, 0) + 1
     for (sev, where, msg), n in counts.items():
         print("%-28s %-7s %-14s %s%s" % ("", sev, where, msg[:100], " (%dx)" % n if n > 1 else ""))
-    if r.get("truncated"):
-        print("%-28s the app truncated %s more" % ("", r["truncated"]))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--bin", help="MCP server to drive (default: build maleficium-mcp)")
+    ap.add_argument("--bin", help="maleficium binary to drive with --mcp (default: build maleficium-cli)")
     ap.add_argument("--paper", action="append", default=[], help="only this paper (repeatable)")
     ap.add_argument("--json", help="also write the results, every diagnostic included, here")
     ap.add_argument("--brief", action="store_true", help="scoreboard only, without each paper's diagnostics")
@@ -144,15 +138,17 @@ def main():
     papers = load_papers(a.paper)
     if not papers:
         sys.exit("papers: no fixture.json under %s or %s" % (VENDORED, EXAMPLES))
-    argv = [os.path.abspath(a.bin)] if a.bin else [build_sidecar()]
-    if a.bin and os.path.basename(a.bin).startswith("maleficium") and not a.bin.endswith("-mcp"):
-        argv.append("--mcp")
+    argv = [os.path.abspath(a.bin) if a.bin else build_cli(), "--mcp"]
     uid = os.getuid() if hasattr(os, "getuid") else 0
     cache = os.environ.get("PAPERS_CACHE", "/var/tmp/maleficium-papers-cache-%d" % uid)
     os.makedirs(cache, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="maleficium-papers-")
-    env = dict(os.environ, XDG_CACHE_HOME=cache, XDG_DATA_HOME=os.path.join(scratch, ".data"))
-    say("%d papers, engine cache %s" % (len(papers), cache))
+    # On Linux, --mcp of the app itself starts no app when it has no display.
+    env = dict(os.environ, DISPLAY="", WAYLAND_DISPLAY="", MFW_DATA_DIR=os.path.join(scratch, ".data"),
+               MFW_CACHE_DIR=os.path.join(cache, "io.github.wahahayes.maleficium"))
+    env["MFW_ENGINE"] = os.environ.get("MFW_ENGINE") or subprocess.run(
+        ["sh", os.path.join(ROOT, "scripts", "engine-path.sh")], check=True, capture_output=True, text=True).stdout.strip()
+    say("%d papers, cache %s" % (len(papers), cache))
 
     mcp = McpClient(argv, "papers-run", env=env)
     results = []

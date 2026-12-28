@@ -1,23 +1,35 @@
-# Release packages for every platform, built, smoked, and tested the same way
-# on each OS's own runner. Every job runs the same three commands:
-#   sh scripts/package.sh --out out      build this host's packages
-#   python e2e/package-smoke.py out      install them, compile through the
-#                                        installed engine, check the first
-#                                        launch
-#   npm run check:platform               path tests, clippy, cargo test (lint,
-#                                        format, types and vitest run once, in
-#                                        the precommit and fast_check jobs)
+# The always-on checks, then release packages for every platform, built and
+# smoked the same way on each OS's own runner.
+#   lint     every prek hook (formatters, clippy, necro), gitleaks, commit
+#            messages, hardcoded versions
+#   rust     fmt, clippy, the fake engine, cargo test (default members: no
+#            app, no engine), clippy for Windows
+#   native   cargo test -p mfw-project -p mfw-papers -p mfw-service
+#            -p mfw-cli on Windows and macOS; no system libraries, no
+#            engine
+#   web      vitest
+#   engine   engine.yml: the engine and format dumps from the engine release,
+#            or built in this run; lint, app and papers fetch them
+#            (scripts/fetch-engine.sh)
+#   papers   make test-papers: the fixture papers through the engine, their
+#            bundles read in three browsers, the real papers scored
+#   app      sh scripts/package.sh --out out, then
+#            python e2e/package-smoke.py out (install, compile through the
+#            installed engine, check the app stays up); Linux also clippies
+#            and tests the app crate
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
-# Unsigned apart from macOS ad-hoc signing. Runs on pull requests;
-# release.yml calls it and attaches the package artifacts.
+# Unsigned apart from macOS ad-hoc signing. Runs on pull requests, on pushes
+# to main and by hand; release.yml calls it and attaches the app job's package
+# artifacts.
 name: build
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
   workflow_call:
     inputs:
       skip_tests:
@@ -38,92 +50,127 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       src: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.src }}
-      fixtures: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.fixtures }}
-      e2e: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.e2e }}
-      fixtures_files: ${{ steps.filter.outputs.fixtures_files }}
+      papers: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.papers }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      matrix_all: ${{ steps.matrix.outputs.all }}
+      # Whether this run may save caches: every cache save in this workflow
+      # and its actions reads it. Only main seeds caches; other refs restore
+      # what it saved.
+      save: ${{ github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: filter
         uses: dorny/paths-filter@v4
         with:
-          list-files: csv
           filters: |
             src:
               - 'src/**'
+              - 'crates/**'
               - 'src-tauri/**'
-              - 'embed-runtime/**'
+              - 'clippy.toml'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'pins.toml'
               - 'scripts/**'
               - 'e2e/**/*.py'
               - 'package.json'
               - 'package-lock.json'
               - '.github/workflows/**'
               - '.github/actions/**'
-            # What can differ by platform: the app and engine builds, packaging,
-            # the install smoke, the toolchain pins, and the TS path layer.
+            # What can differ by platform in the packages: the app and engine
+            # builds, packaging, the install smoke and the toolchain pins (the
+            # native job covers mfw-service on every PR).
             platform:
+              - 'crates/**'
               - 'src-tauri/**'
+              - 'clippy.toml'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'pins.toml'
               - 'scripts/package.sh'
               - 'scripts/build-engine.sh'
               - 'scripts/engine-key.sh'
               - 'scripts/engine-env.sh'
-              - 'scripts/vcpkg-ports.txt'
               - 'scripts/linux-deps.txt'
+              - 'scripts/linux-engine-deps.txt'
               - 'e2e/package-smoke.py'
-              - 'src/lib/paths.ts'
-              - 'src/lib/fs-provider*'
+              - 'e2e/mcp_client.py'
               - 'rust-toolchain.toml'
               - 'package-lock.json'
               - '.github/workflows/**'
               - '.github/actions/**'
-            fixtures:
+            # make test-papers: its papers and drivers.
+            papers:
+              - 'embed-runtime/**'
+              - 'crates/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'pins.toml'
+              - 'scripts/fetch-engine.sh'
+              - 'scripts/engine-key.sh'
+              - 'scripts/dumps-key.sh'
+              - 'scripts/engine-path.sh'
+              - 'scripts/pins.sh'
               - 'e2e/fixtures/**'
+              - '.github/workflows/build.yml'
+              - '.github/actions/**'
+              - 'src-tauri/tauri.conf.json'
+              - 'package-lock.json'
+              - 'Makefile'
               - 'examples/**'
               - 'e2e/papers-run.py'
               - 'e2e/mcp_client.py'
-            # The interactive-papers suites: everything src covers, plus the
-            # suites themselves, their fixture and the browser driver's pin.
-            e2e:
-              - 'src/**'
-              - 'src-tauri/**'
-              - 'embed-runtime/**'
-              - 'scripts/**'
-              - 'e2e/**'
-              - 'package.json'
-              - 'package-lock.json'
-              - '.github/workflows/**'
-              - '.github/actions/**'
+              - 'e2e/browser.mjs'
+              - 'e2e/reader-run.mjs'
+              - 'e2e/article-run.mjs'
+              - 'e2e/article-frame-run.mjs'
 
-      # Pull requests get the Linux package job always, and macOS and Windows
-      # only when the PR touches a platform-sensitive path or carries the
-      # full-ci label (read when a push or reopen starts the run; adding the
-      # label alone starts nothing). Pushes to main, releases and the like get
-      # all four.
+      # Pull requests get the Linux app leg, and macOS and Windows only when
+      # the PR touches a platform-sensitive path, carries the full-ci label
+      # (read when a push or reopen starts the run; adding the label alone
+      # starts nothing), comes from a release-* branch or builds the engine
+      # (app picks matrix_all when engine.yml's source is built). Pushes,
+      # tags and runs by hand get all four.
       - id: matrix
         env:
           EVENT: ${{ github.event_name }}
           PLATFORM: ${{ steps.filter.outputs.platform }}
           LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          RELEASE: ${{ startsWith(github.head_ref, 'release-') }}
         run: |
-          m='{"runner":"ubuntu-24.04","artifact":"linux-x86_64"}'
-          if [ "$EVENT" != pull_request ] || [ "$PLATFORM" = true ] || [ "$LABELED" = true ]; then
-            m="$m"',{"runner":"macos-15","artifact":"macos-aarch64"},{"runner":"macos-15-intel","artifact":"macos-x86_64"},{"runner":"windows-2025","artifact":"windows-x86_64"}'
+          linux='{"runner":"ubuntu-24.04","artifact":"linux-x86_64","triple":"x86_64-unknown-linux-gnu"}'
+          all="$linux"',{"runner":"macos-15","artifact":"macos-aarch64","triple":"aarch64-apple-darwin"},{"runner":"macos-15-intel","artifact":"macos-x86_64","triple":"x86_64-apple-darwin"},{"runner":"windows-2025","artifact":"windows-x86_64","triple":"x86_64-pc-windows-msvc"}'
+          m=$linux
+          if [ "$EVENT" != pull_request ] || [ "$PLATFORM" = true ] || [ "$LABELED" = true ] || [ "$RELEASE" = true ]; then
+            m=$all
           fi
           echo "matrix={\"include\":[$m]}" >> "$GITHUB_OUTPUT"
+          echo "all={\"include\":[$all]}" >> "$GITHUB_OUTPUT"
 
-  # Every hook except clippy (heavy; the package jobs run it in
-  # npm run check), as the first and cheapest gate: the other jobs wait for
-  # it. Formatters rewrite files, so a hook that changes anything fails here.
-  precommit:
+  # The engine artifact (engine.yml): resolved from the engine release, or
+  # built and, on pushes to main, published; consumers fetch it through
+  # actions/fetch-engine. It needs contents: write for its publish job, granted
+  # here even where that job is skipped; the rest of the workflow stays
+  # read-only.
+  engine:
+    uses: ./.github/workflows/engine.yml
+    permissions:
+      contents: write
+      actions: read
+
+  # Every hook. Formatters rewrite files, so a hook that changes anything
+  # fails here.
+  lint:
+    needs: [changes, engine]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       GITLEAKS_VERSION: 8.30.1
-      # The necro rust/* checks clippy the engine workspace too, whose
+      # necro's rust/* checks clippy the engine workspace too, whose
       # kpathsea crate needs libkpathsea or a kpsewhich at build time. The
       # product ships no TeX distribution, so build without either, as
-      # scripts/build-engine.sh does; the package jobs never clippy the
-      # engine, which is why linux-deps.txt needs no TeX in it.
+      # scripts/build-engine.sh does.
       KPATHSEA_SKIP_TOOLCHAIN_CHECK: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,14 +181,22 @@ jobs:
           enable-cache: false
       - name: Install prek (the hook runner; the pin lives here)
         run: uv tool install "prek==0.5.10"
-      # Toolchains, system libraries, npm and the engine in one step. The
-      # necro rust/* checks link through pkg-config (gio-2.0/glib-2.0), so
-      # the runner needs the same system libraries as the build; clippy's
-      # tauri build script needs the bundled engine binary, restored here
-      # before prek runs. fast_check needs neither.
+      # The cargo-clippy hook builds the default members only, but necro's
+      # rust/* checks run `cargo clippy --workspace` in every Cargo workspace
+      # the repo tracks: the root one with the app crate (WebKit through
+      # pkg-config, and tauri-build's externalBin needs the engine binary in
+      # src-tauri/binaries) and src-tauri/engine (the engine's C libraries and
+      # nightly). So this job keeps the system libraries, the engine's, and
+      # fetches the engine.
       - uses: ./.github/actions/setup
         with:
-          rust-save: ${{ github.ref == 'refs/heads/main' }}
+          engine-deps: 'true'
+          engine-toolchain: 'true'
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
+      - uses: ./.github/actions/fetch-engine
+        with:
+          engine: ${{ toJSON(needs.engine.outputs) }}
       # A version written into the app or docs goes stale at the next bump.
       - name: No hardcoded versions
         run: uv run --no-project scripts/release-meta.py stale
@@ -155,10 +210,10 @@ jobs:
         # gitleaks scans staged changes, which CI has none of; it runs below
         # over the pushed commits instead.
         env:
-          SKIP: gitleaks,cargo-clippy
+          SKIP: gitleaks
         run: prek run --all-files --show-diff-on-failure
       - name: Prek cache save
-        if: github.ref == 'refs/heads/main' && steps.prek-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.save == 'true' && steps.prek-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/prek
@@ -186,13 +241,94 @@ jobs:
             prek run no-ai-attribution --hook-stage commit-msg --commit-msg-filename "$RUNNER_TEMP/msg" || { echo "bad message in $sha"; exit 1; }
           done
 
-  package:
-    needs: [changes, precommit]
-    if: needs.changes.outputs.src == 'true'
+  # The Rust gate on Linux, at the root's default members: no app crate, so
+  # no WebKit and no engine.
+  rust:
+    needs: [changes]
+    if: ${{ !inputs.skip_tests }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # No debug info: most of the cache entry, and no test needs it.
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Windows target is for the cross-clippy below; this job's rust
+      # cache entry is its own.
+      - uses: ./.github/actions/setup
+        with:
+          with-system-deps: 'false'
+          with-npm: 'false'
+          rust-targets: x86_64-pc-windows-gnu
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests (make test-rust)
+        run: make test-rust
+      # The default members linted as Windows code on every PR, so Unix-only
+      # path code fails here as well as in native. None has a C build script,
+      # so all of them cross-check from Linux.
+      - name: Clippy for Windows (default members)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
+
+  # What can differ by OS without the app or the engine: mfw-project's process,
+  # file and endpoint code, the paths of mfw-papers and mfw-service, and
+  # mfw-cli's hosting and hand-off. The steps are make test-native's (Windows
+  # runners have no make). Only the app's Rust toolchain.
+  native:
+    needs: [changes]
+    if: ${{ !inputs.skip_tests }}
+    name: native-${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          with-system-deps: 'false'
+          with-npm: 'false'
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
+      - name: Fake engine
+        run: cargo build -p mfw-project --bin fake-engine
+      - name: Rust tests
+        run: cargo test --no-fail-fast -p mfw-project -p mfw-papers -p mfw-service -p mfw-cli --features mfw-project/endpoint
+
+  web:
+    needs: [changes]
+    if: ${{ !inputs.skip_tests }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          with-system-deps: 'false'
+          with-rust: 'false'
+          save: ${{ needs.changes.outputs.save }}
+      - name: Unit tests
+        run: npx vitest run
+
+  app:
+    needs: [changes, engine]
+    if: needs.changes.outputs.src == 'true' || needs.engine.outputs.source == 'built'
     name: ${{ matrix.artifact }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.engine.outputs.source == 'built' && needs.changes.outputs.matrix_all || needs.changes.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 100
     # Full LTO costs minutes per OS, so only v* tags (releases) pay for it.
@@ -200,64 +336,28 @@ jobs:
     # rebuild every dependency, so they cannot share a cache.
     env:
       MALEFICIUM_LTO: ${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'thin' }}
-      # No debug info in the platform checks' debug build, as in e2e: it is
-      # most of each package cache.
+      # No debug info in the Linux leg's clippy: it is most of the package
+      # cache.
       CARGO_PROFILE_DEV_DEBUG: '0'
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Toolchains: the only per-OS part.
-      # Windows: the engine's C libraries come from vcpkg, statically linked
-      # (tectonic's TECTONIC_DEP_BACKEND=vcpkg; latexml's libxml2 and libxslt
-      # find the same triplet through VCPKGRS_TRIPLET). The triplet links the
-      # C runtime statically too, matching the engine's +crt-static
-      # (src-tauri/engine/.cargo/config.toml), so no VC++ runtime is needed.
-      # The installed tree is cached: a cold vcpkg build of ICU is slow.
-      - name: Windows engine libraries (vcpkg)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          VCPKG_TRIPLET: x64-windows-static
-        run: |
-          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
-          "VCPKGRS_TRIPLET=$env:VCPKG_TRIPLET" >> $env:GITHUB_ENV
-          "TECTONIC_DEP_BACKEND=vcpkg" >> $env:GITHUB_ENV
-      - name: Windows vcpkg cache
-        id: vcpkg-cache
-        if: runner.os == 'Windows'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.VCPKG_ROOT }}\installed
-          key: vcpkg-x64-windows-static-engine-v3-${{ hashFiles('scripts/vcpkg-ports.txt') }}
-          restore-keys: vcpkg-x64-windows-static-engine-v3-
-      - name: Windows vcpkg install
-        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $t = "x64-windows-static"
-          $ports = Get-Content scripts/vcpkg-ports.txt | Where-Object { $_ } | ForEach-Object { "${_}:$t" }
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg" install @ports
-      - name: Windows vcpkg cache save
-        if: runner.os == 'Windows' && github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.VCPKG_ROOT }}\installed
-          key: vcpkg-x64-windows-static-engine-v3-${{ hashFiles('scripts/vcpkg-ports.txt') }}
-      # Everything else (apt/brew, Python, Rust, npm, the engine) in one
-      # step. The engine links ICU, freetype, graphite2, libpng and
-      # fontconfig from their static .a files, so nothing from Homebrew
-      # ships. The rust cache stays keyed on the LTO mode: thin and full
-      # rebuild every dependency, so they cannot share a cache. Only main
-      # saves, so tag builds (full LTO) always build cold.
+      # Toolchains (apt on Linux, Python, Rust, npm), then the engine, fetched
+      # and never built here. The rust cache stays keyed on the LTO mode: thin
+      # and full rebuild every dependency, so they cannot share a cache. Only
+      # pushes to main save, so tag builds (full LTO) always build cold.
       - uses: ./.github/actions/setup
         with:
           with-python: 'true'
-          engine-logs-dir: ${{ runner.temp }}/engine-logs
           rust-shared-key: lto-${{ env.MALEFICIUM_LTO }}-package
-          rust-save: ${{ github.ref == 'refs/heads/main' }}
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
+      - uses: ./.github/actions/fetch-engine
+        with:
+          engine: ${{ toJSON(needs.engine.outputs) }}
+          triple: ${{ matrix.triple }}
 
       # The same on every OS from here.
       - name: Package
@@ -276,204 +376,61 @@ jobs:
           # the image's archive and security hosts (ignored elsewhere).
           APT_MIRROR: http://azure.archive.ubuntu.com/ubuntu
         run: python e2e/package-smoke.py out
-      # Lint, format, types and vitest run once, in precommit and fast_check;
-      # here only what can differ by platform: path handling and the Rust crates.
-      - name: Platform checks (path tests, clippy, cargo test)
-        if: ${{ !cancelled() }}
-        run: npm run check:platform
-      - name: Upload smoke and engine logs
+      # The app crate, left out of the default members that lint and rust
+      # check: only here are WebKit and the engine already in place.
+      - name: Clippy (app crate)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo clippy -p maleficium --all-targets -- -D warnings
+      - name: Test (app crate)
+        if: ${{ !cancelled() && runner.os == 'Linux' && !inputs.skip_tests }}
+        run: cargo test -p maleficium
+      - name: Upload smoke logs
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: smoke-logs-${{ matrix.artifact }}
-          path: |
-            ${{ runner.temp }}/engine-logs/*.log
-            ${{ runner.temp }}/smoke-logs/*.log
+          path: ${{ runner.temp }}/smoke-logs/*.log
           if-no-files-found: ignore
 
-  fast_check:
-    needs: [changes, precommit]
-    if: needs.changes.outputs.src == 'true' && !inputs.skip_tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      # No debug info, as in the package job: clippy only type-checks, and
-      # the build scripts' debug info is most of the cache entry.
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # npm, and Rust with the Windows target for the clippy step below. No
-      # system libraries or engine: neither the cross check nor vitest links
-      # anything. The rust cache is this job's own entry (its artifacts are
-      # for the Windows target, which no other job builds), seeded by main.
-      - uses: ./.github/actions/setup
-        with:
-          with-system-deps: 'false'
-          with-engine: 'false'
-          rust-targets: x86_64-pc-windows-gnu
-          rust-save: ${{ github.ref == 'refs/heads/main' }}
-      - name: Unit tests
-        run: npx vitest run --coverage
-      # The platform-neutral crates, linted as Windows code on every PR, so
-      # Unix-only path code fails here before the windows-x86_64 package job
-      # (which a PR runs only when it touches a platform path). The app crate
-      # is left out: its tauri build script needs the bundled engine. Every
-      # crate listed cross-checks from Linux; none has a C build script.
-      - name: Clippy for Windows (platform-neutral crates)
-        if: ${{ !cancelled() }}
-        working-directory: src-tauri
-        run: >-
-          cargo clippy --target x86_64-pc-windows-gnu -p maleficium-core -p maleficium-mcp -p maleficium-structure -p maleficium-events -p maleficium-index -- -D warnings
-      # Coverage is a signal, not a gate: a failed upload never fails the job.
-      - name: Upload coverage to Codecov
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
-        with:
-          files: ./coverage/lcov.info
-          fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}
-
-  fixture_papers:
-    needs: [changes, precommit]
-    if: needs.changes.outputs.fixtures == 'true' && !inputs.skip_tests
+  # make test-papers (e2e/README.md). No app build.
+  papers:
+    needs: [changes, engine]
+    if: (needs.changes.outputs.papers == 'true' || needs.engine.outputs.source == 'built') && !inputs.skip_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      # As in the package job, whose rust cache entry this job restores: the
-      # profile is part of the entry's key.
       CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      # The sidecar links system libraries. No npm here: this job only
-      # runs papers-run.py. Its debug build restores the Linux package job's
-      # rust cache entry (that job's platform checks build the same
-      # dependencies) and never saves.
+      # The service and the CLI link no system libraries.
       - uses: ./.github/actions/setup
         with:
+          with-system-deps: 'false'
           with-python: 'true'
-          with-npm: 'false'
-          rust-shared-key: lto-thin-package
-          rust-save: 'false'
-      - name: Changed vendored papers and examples
-        id: papers
-        run: |
-          FILES="${{ needs.changes.outputs.fixtures_files }}"
-          ARGS=""
-          for f in $(echo "$FILES" | tr ',' ' '); do
-            case "$f" in
-              e2e/fixtures/vendored/*/* | examples/*/*)
-                case "$f" in
-                  examples/*) paper=$(echo "$f" | cut -d/ -f2) ;;
-                  *) paper=$(echo "$f" | cut -d/ -f4) ;;
-                esac
-                case " $ARGS " in
-                  *" --paper $paper "*) ;;
-                  *) ARGS="$ARGS --paper $paper" ;;
-                esac
-                ;;
-            esac
-          done
-          echo "papers:$ARGS"
-          echo "args=$ARGS" >> "$GITHUB_OUTPUT"
-      - name: Papers run (changed fixtures)
-        run: python3 e2e/papers-run.py --brief ${{ steps.papers.outputs.args }}
-
-  # The interactive-papers suites (e2e/README.md), as scripts/ci-e2e.sh lists
-  # and runs them, locally too. Linux only, in a debug build (the poster run
-  # needs the debug-only hanging runtime).
-  e2e:
-    needs: [changes, precommit]
-    if: needs.changes.outputs.e2e == 'true' && !inputs.skip_tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      # No debug info: the debug build is only run, and it is large.
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The engine, a debug app build and three browsers outgrow the
-      # runner's free disk; drop toolchains this job never uses.
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-      # Ubuntu 24.04's AppArmor denies unprivileged user namespaces, so the
-      # export run's offline cells (unshare -rn) would print skip:.
-      - name: Allow unprivileged user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-      # Xvfb for the virtual displays, Mesa's software GL for the posters
-      # WebKitGTK renders (only recommended by it), and mutool for the
-      # interactive run's table row check. Before any cargo build the engine
-      # must be in place: tauri-build copies it into target/debug, and
-      # ci-e2e.sh checks the copy matches.
-      - uses: ./.github/actions/setup
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
+      - uses: ./.github/actions/fetch-engine
         with:
-          with-python: 'true'
-          python-packages: 'jsonschema'
-          # The Linux package job's entry, restore-only: its platform checks
-          # build the same debug dependencies, so e2e needs no entry of its own.
-          rust-shared-key: lto-thin-package
-          rust-save: 'false'
-      # The three display/PDF helpers install uncached: routing them through
-      # the setup action's cached apt install would mint a second full apt
-      # cache copy keyed on the longer package list. The setup step above
-      # already ran apt-get update, so this resolves without another one.
-      - name: E2E-only system packages (uncached)
-        run: sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri mupdf-tools
+          engine: ${{ toJSON(needs.engine.outputs) }}
       # Uncached: a fresh download takes 25-40s against ~20s for a restore
       # plus the system libraries, which install either way, and the three
       # browsers would hold 495 MiB of the repo's 10 GiB cache.
       - name: Playwright browsers and their system libraries
         run: npx playwright-core install --with-deps chromium firefox webkit
-      # The TeX bundle the suites compile against, fetched on first use and
-      # content-addressed by the pinned digest. The key carries the tectonic
-      # version too, so a toolchain bump starts a new entry instead of
-      # reusing a stale one; the prefix fallbacks let a bumped key still
-      # reuse the same bytes (a prefix hit saves under the new exact key,
-      # so the cache grows forward). A restored older bundle is safe: the
-      # engine records the digest it resolved and refetches on mismatch.
-      - name: TeX bundle key
-        id: bundle-key
-        run: |
-          d=$(sed -n 's/^pub const BUNDLE_DIGEST: &str = "\([0-9a-f]*\)";/\1/p' src-tauri/core/src/engine.rs)
-          [ -n "$d" ] || { echo "BUNDLE_DIGEST not found in src-tauri/core/src/engine.rs"; exit 1; }
-          t=$(sed -n 's/^tectonic = "=\(.*\)"$/\1/p' src-tauri/engine/Cargo.toml)
-          [ -n "$t" ] || { echo "tectonic pin not found in src-tauri/engine/Cargo.toml"; exit 1; }
-          echo "digest=$d" >> "$GITHUB_OUTPUT"
-          echo "tectonic=$t" >> "$GITHUB_OUTPUT"
-      - name: TeX bundle cache
-        id: tex-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
-          key: tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-${{ steps.bundle-key.outputs.digest }}
-          restore-keys: |
-            tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-
-            tex-bundle-
-      - name: Interactive-papers suites
-        env:
-          CI_E2E_LOGS: ${{ runner.temp }}/e2e-logs
-        run: sh scripts/ci-e2e.sh
-      - name: TeX bundle cache save
-        if: github.ref == 'refs/heads/main' && steps.tex-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
-          key: tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-${{ steps.bundle-key.outputs.digest }}
-      - name: Upload suite logs
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: e2e-logs
-          path: ${{ runner.temp }}/e2e-logs/*.log
-          if-no-files-found: ignore
+      # mutool reads main.tex's pdf as text; Xvfb gives headless Firefox
+      # WebGL. Playwright's install above ran apt-get update.
+      - name: Papers-only system packages (uncached)
+        run: sudo apt-get install -y --no-install-recommends mupdf-tools xvfb
+      # The first compile installs the TeX files, as on a user's computer. They
+      # are not cached: the runners download them as fast as they restore a cache.
+      - name: Papers
+        run: xvfb-run -a make test-papers
 
   purge_caches:
     runs-on: ubuntu-24.04
     # After every job that restores or saves a cache, and only when they all
     # passed: a job that failed early may not have touched the caches it uses.
-    needs: [precommit, package, fast_check, e2e, fixture_papers]
+    needs: [lint, rust, native, web, app, papers]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       actions: write
@@ -487,20 +444,30 @@ jobs:
           # (gh shells out to git; without -R the list comes back empty and
           # this job silently prunes zero entries).
           gh cache list -R "$GITHUB_REPOSITORY" --limit 100 || true
-          # Only main saves caches, so keep main's entries this build restored
-          # or saved and prune everything else: other refs' entries, and main's
-          # superseded keys. The run's creation time, not this attempt's, so a
-          # rerun of failed jobs keeps what the first attempt used.
+          # Only main saves caches. Keep its entries that this build restored or
+          # saved, and prune everything else: other refs' entries, and main's
+          # unused and superseded keys. The run's creation time, not this
+          # attempt's, so a rerun of failed jobs keeps what the first attempt
+          # used.
           # If the lookup fails, `since` is empty and only superseded entries go.
           # A lockfile change restores the old entry as a fallback before
-          # saving a new one, so both count as used: of the entries keyed on a
-          # lockfile hash (rust, npm), keep only the newest of each key minus
-          # that hash.
+          # saving a new one, so both count as used: of the entries
+          # keyed on a lockfile hash (rust, npm), keep only the newest of each
+          # key minus that hash. The engine's libraries (vcpkg's binary cache,
+          # and the apt and Homebrew lists engine.yml installs) are used only
+          # when a run builds the engine, so they are kept unused too, newest
+          # of each family: vcpkg-bin's triplet, brew-install's cache paths
+          # (one per macOS arch), apt-install's package list.
           since=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at || true)
           gh cache list -R "$GITHUB_REPOSITORY" --json id,key,ref,lastAccessedAt,createdAt --limit 100 \
-            --jq "([.[] | select(.ref == \"refs/heads/main\" and (.key | test(\"^(v0-rust-|npm-)\")))]
-                    | group_by(.key | sub(\"-[^-]*\$\"; \"\")) | map(sort_by(.createdAt) | .[:-1][] | .id)) as \$superseded
-                  | .[] | select(.ref != \"refs/heads/main\" or .lastAccessedAt < \"$since\"
+            --jq "def lib: test(\"^(vcpkg-bin|brew-install|apt-install)-\");
+                  def family: if test(\"^vcpkg-bin-\") then sub(\"-[^-]*-[^-]*\$\"; \"\")
+                    elif test(\"^brew-install-\") then sub(\"^brew-install-[^-]*-\"; \"brew-install-\")
+                    else sub(\"-[^-]*\$\"; \"\") end;
+                  ([.[] | select(.ref == \"refs/heads/main\" and (.key | test(\"^(v0-rust-|npm-)\") or lib))]
+                    | group_by(.key | family) | map(sort_by(.createdAt) | .[:-1][] | .id)) as \$superseded
+                  | .[] | select(.ref != \"refs/heads/main\"
+                      or (.lastAccessedAt < \"$since\" and (.key | lib | not))
                       or (.id as \$i | any(\$superseded[]; . == \$i)))
                   | \"\(.id) \(.key)\"" |
             while read -r id key; do
@@ -513,54 +480,52 @@ jobs:
           echo "cache use: $((used / 1048576)) MiB of 10240 MiB"
           if [ "$used" -gt 7516192768 ]; then echo "::warning::repo cache use is above 7 GiB (cap is 10 GiB)"; fi
 
+  # The required check. changes, lint, rust, native, web and engine must
+  # pass. app and papers are needed when their filter matched or the
+  # engine was built in this run: needed, they must pass; not needed,
+  # they must be skipped. A release caller's skip_tests lets the test jobs
+  # skip.
   ci:
     runs-on: ubuntu-24.04
-    needs: [changes, precommit, package, fast_check, e2e, fixture_papers, purge_caches]
+    needs: [changes, engine, lint, rust, native, web, app, papers, purge_caches]
     if: always()
     steps:
-      - name: Gate on source and fixture changes
+      - name: Gate
         env:
           SKIP_TESTS: ${{ inputs.skip_tests }}
+          BUILT: ${{ needs.engine.outputs.source == 'built' }}
         run: |
-          SRC="${{ needs.changes.outputs.src }}"
-          E2E="${{ needs.changes.outputs.e2e }}"
-          FIX="${{ needs.changes.outputs.fixtures }}"
-          PURGE="${{ needs.purge_caches.result }}"
           FAIL=0
-          # A test suite skipped by the caller (a release tag on a commit
-          # main already built) passes here; any other skip is a failure.
-          suite() {
+          # job result [test]: must succeed; a test job may skip under skip_tests.
+          must() {
+            echo "$1: $2"
             case "$2" in
-              success) echo "$1: $2" ;;
-              skipped)
-                if [ "$SKIP_TESTS" = true ]; then
-                  echo "$1: skipped, already passed on main"
-                else
-                  echo "$1: skipped unexpectedly"
-                  FAIL=1
-                fi ;;
-              *) echo "$1: $2"; FAIL=1 ;;
+              success) ;;
+              skipped) if [ "$3" != test ] || [ "$SKIP_TESTS" != true ]; then FAIL=1; fi ;;
+              *) FAIL=1 ;;
             esac
           }
-          echo "precommit: ${{ needs.precommit.result }}"
-          if [ "${{ needs.precommit.result }}" != "success" ]; then FAIL=1; fi
-          if [ "$SRC" != "true" ] && [ "$E2E" != "true" ] && [ "$FIX" != "true" ]; then
-            echo "No source or fixture changes; CI passes by skip."
-            exit $FAIL
-          fi
-          if [ "$SRC" = "true" ]; then
-            echo "package: ${{ needs.package.result }} fast_check: ${{ needs.fast_check.result }}"
-            if [ "${{ needs.package.result }}" = "cancelled" ]; then echo "package was cancelled: a job hit its timeout-minutes, not a test failure"; fi
-            if [ "${{ needs.package.result }}" != "success" ]; then FAIL=1; fi
-            suite fast_check "${{ needs.fast_check.result }}"
-          fi
-          if [ "$E2E" = "true" ]; then
-            suite e2e "${{ needs.e2e.result }}"
-          fi
-          if [ "$FIX" = "true" ]; then
-            suite fixture_papers "${{ needs.fixture_papers.result }}"
-          fi
-          if [ "$PURGE" != "skipped" ] && [ "$PURGE" != "success" ]; then
+          # job result filter [test]: needed when the filter matched or the
+          # engine was built here.
+          filtered() {
+            if [ "$3" = true ] || [ "$BUILT" = true ]; then
+              if [ "$2" = cancelled ]; then echo "$1 was cancelled: a job hit its timeout-minutes, not a test failure"; fi
+              must "$1" "$2" "$4"
+            else
+              echo "$1: $2 (not needed)"
+              if [ "$2" != skipped ]; then FAIL=1; fi
+            fi
+          }
+          must changes "${{ needs.changes.result }}"
+          must engine "${{ needs.engine.result }}"
+          must lint "${{ needs.lint.result }}"
+          must rust "${{ needs.rust.result }}" test
+          must native "${{ needs.native.result }}" test
+          must web "${{ needs.web.result }}" test
+          filtered app "${{ needs.app.result }}" "${{ needs.changes.outputs.src }}"
+          filtered papers "${{ needs.papers.result }}" "${{ needs.changes.outputs.papers }}" test
+          PURGE="${{ needs.purge_caches.result }}"
+          if [ "$PURGE" != skipped ] && [ "$PURGE" != success ]; then
             echo "purge_caches: $PURGE"
             FAIL=1
           fi

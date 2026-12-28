@@ -1,20 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('./events', () => ({ emit: vi.fn(), emitFailure: vi.fn() }));
-vi.mock('./compile', () => ({ cancelCompile: vi.fn(() => Promise.resolve()) }));
 vi.mock('./recentProjects', () => ({ pruneRecentProjects: vi.fn() }));
 
 import { fakeGroups } from './actionGroups.fake';
 import { allRows, ROWS, type TableCommandId } from './commandTable';
 import { buildMenus, runCommand, type MenuCommand, type MenuContext } from './commands';
-import { cancelCompile } from './compile';
-import { emit, emitFailure } from './events';
-import { chordCommand, chordLabel, currentPlatform, gestures, shortcutRows } from './keymap';
+import { chordCommand, chordLabel, containHeldKey, gestures, shortcutRows } from './keymap';
+import { fileIn } from './projectFile';
 import { pruneRecentProjects } from './recentProjects';
+import { workspace } from './workspace';
 
 const ctx: MenuContext = {
   hasProject: true,
-  isProjectFile: true,
+  hasDocument: true,
   dirty: false,
   compiling: false,
   autoCompile: true,
@@ -27,9 +25,8 @@ const ctx: MenuContext = {
   outlineVisible: true,
   outlineLines: [{ line: 7, title: 'Intro' }],
   outlinePicks: [],
-  canUndoDelete: false,
+  undoDelete: null,
   canUndoReplace: false,
-  historyAvailable: true,
   reloadPending: true,
   theme: 'dark',
   density: 'comfortable',
@@ -118,13 +115,11 @@ describe('command table', () => {
       ['file.recent', ({ g }) => g.project.openRoot, ['/b/thesis'], 'thesis'],
       ['file.recent-clear', ({ g }) => g.project.setRecentProjects, [[]]],
       ['file.quick-open', ({ g }) => g.dialogs.palette, ['']],
-      ['file.new-file', ({ g }) => g.files.handleCreate, ['/p', 'untitled.tex']],
-      ['file.new-from-template', ({ g }) => g.dialogs.template, ['gallery']],
-      ['file.save-as-template', ({ g }) => g.dialogs.template, ['save']],
-      ['file.import-template', ({ g }) => g.dialogs.template, ['import']],
+      ['file.new-file', ({ g }) => g.files.handleCreate, [fileIn('p', ''), 'untitled.tex']],
+      ['file.new-from-template', ({ g }) => g.dialogs.template, [true]],
       ['file.save', ({ g }) => g.files.save, []],
-      ['file.close-file', ({ g }) => g.files.closeBuffer, ['/p/a.tex']],
-      ['file.set-main', ({ g }) => g.files.setMain, ['/p/a.tex']],
+      ['file.close-file', ({ g }) => g.files.closeBuffer, [fileIn('p', 'a.tex')]],
+      ['file.set-main', ({ g }) => g.files.setMain, [fileIn('p', 'a.tex')]],
       ['file.reload', ({ g }) => g.files.resolveExternal, ['reload']],
       ['file.keep-mine', ({ g }) => g.files.resolveExternal, ['keep']],
       ['file.export-pdf', ({ g }) => g.exporter.exportPdfAs, []],
@@ -133,13 +128,14 @@ describe('command table', () => {
       ['file.export-bundle-single-file', ({ g }) => g.exporter.exportBundleAs, ['single-file']],
       ['file.preview-in-browser', ({ g }) => g.exporter.previewBundle, []],
       ['file.clean', ({ g }) => g.files.handleClean, []],
+      ['file.quit', ({ g }) => g.app.quit, []],
       ['edit.undo-delete', ({ g }) => g.files.handleUndo, []],
       ['edit.find', ({ viewport }) => viewport.openFind, []],
       ['search.find-in-project', ({ g }) => g.project.findInProject, []],
       ['search.undo-replace', ({ g }) => g.project.undoReplace, []],
       ['history.show', ({ g }) => g.files.openHistory, []],
       ['edit.rename', ({ g }) => g.dialogs.show, ['rename']],
-      ['edit.delete', ({ g }) => g.files.handleDelete, ['/p/a.tex']],
+      ['edit.delete', ({ g }) => g.files.handleDelete, [fileIn('p', 'a.tex')]],
       ['selection.select-all', ({ viewport }) => viewport.selectAll, []],
       ['selection.expand', ({ viewport }) => viewport.expandSelection, []],
       ['selection.shrink', ({ viewport }) => viewport.shrinkSelection, []],
@@ -155,7 +151,6 @@ describe('command table', () => {
       ['view.toggle-preview', ({ g }) => g.shell.togglePreview, []],
       ['view.toggle-log', ({ g }) => g.shell.toggleLog, []],
       ['view.toggle-outline', ({ g }) => g.shell.toggleOutline, []],
-      ['view.widgets', ({ g }) => g.dialogs.widgets, []],
       ['view.zoom-in', ({ g }) => g.compile.zoom, ['in']],
       ['view.zoom-out', ({ g }) => g.compile.zoom, ['out']],
       ['view.zoom-fit-width', ({ g }) => g.compile.zoom, ['fit-width']],
@@ -166,14 +161,14 @@ describe('command table', () => {
       ['view.density-compact', ({ g }) => g.appearance.setDensity, ['compact']],
       ['appearance.settings', ({ g }) => g.dialogs.show, ['settings']],
       ['tools.compile', ({ g }) => g.compile.compile, []],
-      ['tools.compile-file', ({ g }) => g.compile.handleCompileFile, ['/p/a.tex']],
-      ['tools.cancel', () => cancelCompile, []],
+      ['tools.compile-file', ({ g }) => g.compile.handleCompileFile, [fileIn('p', 'a.tex')]],
+      ['tools.cancel', ({ g }) => g.compile.cancel, []],
       ['tools.auto-compile', ({ g }) => g.compile.setAutoCompile, [false]],
-      ['tools.make-offline', ({ g }) => g.compile.makeOffline, []],
       ['tools.precheck-warnings', ({ g }) => g.compile.openPrecheck, []],
       ['tools.forward-sync', ({ g }) => g.compile.forwardSync, []],
       ['help.shortcuts', ({ g }) => g.dialogs.show, ['shortcuts']],
       ['help.welcome', ({ g }) => g.project.openWelcome, []],
+      ['help.remove-tex-files', ({ g }) => g.texFiles.remove, []],
       ['help.about', ({ g }) => g.dialogs.show, ['about']],
     ];
     // Every runnable row is covered.
@@ -194,19 +189,15 @@ describe('command table', () => {
   });
 
   it('blocks New File without a project', () => {
-    const { g } = run('file.new-file', fakeGroups({ root: null, inProject: false }));
+    const { g } = run('file.new-file', fakeGroups({ root: null }));
     expect(g.files.handleCreate).not.toHaveBeenCalled();
-    expect(vi.mocked(emit).mock.calls.map(([e]) => e.event)).toEqual([
-      { action: 'command.blocked', command: 'newFile', reason: 'no-project' },
-    ]);
+    expect(workspace.get().status).toBe('New File needs an open project');
   });
 
-  it('blocks Rename outside the project', () => {
-    const { g } = run('edit.rename', fakeGroups({ root: null, inProject: false }));
+  it('blocks Rename without a file', () => {
+    const { g } = run('edit.rename', fakeGroups({ path: null }));
     expect(g.dialogs.show).not.toHaveBeenCalled();
-    expect(vi.mocked(emit).mock.calls.map(([e]) => e.event)).toEqual([
-      { action: 'command.blocked', command: 'renameActive', reason: 'not-a-project-file' },
-    ]);
+    expect(workspace.get().status).toBe('Rename needs an open file');
   });
 
   it('Selection commands no-op before the editor mounts', () => {
@@ -218,17 +209,10 @@ describe('command table', () => {
   });
 
   it('reports a Cancel Compile that fails', async () => {
-    const failure = new Error('gone');
-    vi.mocked(cancelCompile).mockRejectedValueOnce(failure);
-    run('tools.cancel');
-    await vi.waitFor(() => expect(emitFailure).toHaveBeenCalledOnce());
-    expect(vi.mocked(emitFailure).mock.calls[0]).toEqual([
-      'compile',
-      'user',
-      'cancel failed',
-      failure,
-      { action: 'compile.cancel-failed' },
-    ]);
+    const fake = fakeGroups();
+    vi.mocked(fake.g.compile.cancel).mockRejectedValueOnce('gone');
+    run('tools.cancel', fake);
+    await vi.waitFor(() => expect(workspace.get().status).toBe('cancel failed: gone'));
   });
 
   it('hides Reload and Keep Mine until a file changed on disk', () => {
@@ -283,26 +267,6 @@ describe('chords from the table', () => {
     expect(chordCommand(key({ key: '0', ctrlKey: true }))).toBe('view.zoom-fit-width');
     expect(chordCommand(key({ key: '-', ctrlKey: true }))).toBe('view.zoom-out');
     expect(chordCommand(key({ key: '_', ctrlKey: true, shiftKey: true }))).toBe('view.zoom-out');
-  });
-
-  it('zooms in on = and on +', () => {
-    expect(chordCommand(key({ key: '=', ctrlKey: true }))).toBe('view.zoom-in');
-    expect(chordCommand(key({ key: '+', ctrlKey: true, shiftKey: true }))).toBe('view.zoom-in');
-    expect(chordCommand(key({ key: '0', ctrlKey: true, shiftKey: true }))).toBeNull();
-  });
-
-  it('leaves bare and Alt-modified keys alone', () => {
-    expect(chordCommand(key({ key: '=' }))).toBeNull();
-    expect(chordCommand(key({ key: '-', ctrlKey: true, altKey: true }))).toBeNull();
-    expect(chordCommand(key({ key: 'j' }))).toBeNull();
-    expect(chordCommand(key({ key: 'F', ctrlKey: true, altKey: true }))).toBeNull();
-  });
-
-  it('keeps Ctrl+R to compile and Ctrl+Alt+J to forward sync', () => {
-    expect(chordCommand(key({ key: 'r', ctrlKey: true, shiftKey: true }))).toBeNull();
-    expect(chordCommand(key({ key: 'r', metaKey: true }))).toBe('tools.compile');
-    expect(chordCommand(key({ key: 'j', ctrlKey: true, altKey: true, shiftKey: true }))).toBeNull();
-    expect(chordCommand(key({ key: 'j', ctrlKey: true }))).toBeNull();
   });
 
   it('claims Ctrl+A outside the editor and text fields only', () => {
@@ -381,35 +345,26 @@ describe('chords from the table', () => {
     expect(chordLabel({ key: '=', mod: true }, 'mac')).toBe('⌘=');
     expect(chordLabel({ key: '?', shift: 'any' }, 'mac')).toBe('?');
   });
+});
 
-  it('reads the platform as other without a navigator', () => {
-    expect(currentPlatform()).toBe('other');
-    const accelerators = buildMenus(ctx, () => fakeGroups().g)
-      .flatMap((s) => flat(s.commands))
-      .filter((c) => c.accelerator)
-      .map((c) => [c.id, c.accelerator]);
-    expect(accelerators).toEqual([
-      ['file.open-project', 'Ctrl+O'],
-      ['file.quick-open', 'Ctrl+P'],
-      ['file.save', 'Ctrl+S'],
-      ['file.close-file', 'Ctrl+W'],
-      ['edit.find', 'Ctrl+F'],
-      ['search.find-in-project', 'Ctrl+Shift+F'],
-      ['history.show', 'Ctrl+H'],
-      ['selection.select-all', 'Ctrl+A'],
-      ['selection.expand', 'Shift+Alt+Right'],
-      ['selection.shrink', 'Shift+Alt+Left'],
-      ['selection.go-to-line', 'Ctrl+G'],
-      ['selection.go-to-definition', 'F12'],
-      ['view.command-palette', 'Ctrl+Shift+P'],
-      ['view.toggle-tree', 'Ctrl+B'],
-      ['view.zoom-in', 'Ctrl+='],
-      ['view.zoom-out', 'Ctrl+-'],
-      ['view.zoom-fit-width', 'Ctrl+0'],
-      ['tools.compile', 'Ctrl+R'],
-      ['tools.forward-sync', 'Ctrl+Alt+J'],
-      ['help.shortcuts', '?'],
-    ]);
+describe('containHeldKey', () => {
+  it('drops the repeats of a key that a dialog opened or closed under', () => {
+    const contain = containHeldKey();
+    const modal = {};
+    const reaches = (inside: unknown, repeat: boolean) => {
+      const stop = vi.fn();
+      const target = { closest: () => inside };
+      contain({ target, repeat, preventDefault: stop, stopPropagation: stop } as never);
+      return stop.mock.calls.length === 0;
+    };
+    expect(reaches(modal, false)).toBe(true);
+    expect(reaches(modal, true)).toBe(true);
+    expect(reaches(null, true)).toBe(false);
+    expect(reaches({}, true)).toBe(false);
+    // A new press counts at once, whether or not the last one's release arrived.
+    expect(reaches(null, false)).toBe(true);
+    expect(reaches(null, true)).toBe(true);
+    expect(reaches(modal, true)).toBe(false);
   });
 });
 

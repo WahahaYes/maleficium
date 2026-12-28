@@ -16,48 +16,58 @@ export function PaneSplitter({
   onDrag,
   onKeyResize,
   label,
+  horizontal = false,
 }: {
-  onDrag: (dx: number) => void;
+  /** Moved right, or down for a horizontal one. */
+  onDrag: (by: number) => void;
   onKeyResize?: (dir: 1 | -1) => void;
   label?: string;
+  /** Lies between a pane and the one below it. */
+  horizontal?: boolean;
 }) {
-  const startX = useRef(0);
+  const start = useRef(0);
+  const orientation = horizontal ? 'horizontal' : 'vertical';
+  const [back, on] = horizontal ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+  const at = (e: { clientX: number; clientY: number }) => (horizontal ? e.clientY : e.clientX);
   return (
     <Divider
-      orientation="vertical"
+      orientation={orientation}
       flexItem
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={orientation}
       aria-label={label ?? 'Resize panes'}
       tabIndex={0}
       onKeyDown={(e) => {
         if (!onKeyResize) return;
-        if (e.key === 'ArrowLeft') {
+        if (e.key === back) {
           e.preventDefault();
           onKeyResize(-1);
-        } else if (e.key === 'ArrowRight') {
+        } else if (e.key === on) {
           e.preventDefault();
           onKeyResize(1);
         }
       }}
       sx={{
-        cursor: 'col-resize',
-        width: 8,
+        ...(horizontal
+          ? { cursor: 'row-resize', height: 8, flexShrink: 0 }
+          : { cursor: 'col-resize', width: 8 }),
         '&:hover': { backgroundColor: 'action.hover' },
         '&:focus-visible': { backgroundColor: 'action.selected' },
       }}
       onMouseDown={(e) => {
-        startX.current = e.clientX;
-        const move = (m: MouseEvent) => {
-          onDrag(m.clientX - startX.current);
-          startX.current = m.clientX;
-        };
-        const up = () => {
-          window.removeEventListener('mousemove', move);
-          window.removeEventListener('mouseup', up);
-        };
-        window.addEventListener('mousemove', move);
-        window.addEventListener('mouseup', up);
+        // A drag selects no text; the splitter still takes the focus.
+        e.preventDefault();
+        e.currentTarget.focus();
+      }}
+      onPointerDown={(e) => {
+        // Captured, the drag goes on over an iframe and ends with the button.
+        e.currentTarget.setPointerCapture(e.pointerId);
+        start.current = at(e);
+      }}
+      onPointerMove={(e) => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        onDrag(at(e) - start.current);
+        start.current = at(e);
       }}
     />
   );

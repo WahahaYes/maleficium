@@ -1,16 +1,38 @@
-//! One generic command over the core operation contract. Every JSON
-//! operation runs through `dispatch`; the adapter adds nothing core cannot
-//! own. All file IO, the index feed, and the file watcher live in core, so
-//! no fs-scope grant is minted anymore (the plugin-fs watcher was its last
-//! consumer). Streaming compiles and raw history bytes stay dedicated until
-//! their services move into core.
+//! The operation contract over Tauri: `call` carries every JSON operation,
+//! `blob` the raw-bytes ones, and `subscribe` streams the session's events.
+//! The window is one attached client.
 
-use maleficium_core::Core;
-use maleficium_core::api::{Request, Response};
+use mfw_service::api::{BlobRequest, Request, Response};
+use mfw_service::session::SessionEvent;
 use tauri::State;
+use tauri::ipc::Channel;
 
-/// Run one core operation.
+use crate::window::Main;
+
+/// Run one operation.
 #[tauri::command(async)]
-pub async fn core_request(cx: State<'_, Core>, req: Request) -> Result<Response, String> {
-    maleficium_core::api::dispatch(&cx, req)
+pub async fn call(main: State<'_, Main>, req: Request) -> Result<Response, String> {
+    main.run(|client| client.call(req)).await
+}
+
+/// Run one raw-bytes operation: its bytes come back raw, not as JSON.
+#[tauri::command(async)]
+pub async fn blob(main: State<'_, Main>, req: BlobRequest) -> Result<tauri::ipc::Response, String> {
+    let bytes = main.run(|client| client.blob(req)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Send every later session event down `channel`, until it closes or the
+/// window closes or subscribes again (after a reload).
+#[tauri::command]
+pub fn subscribe(main: State<'_, Main>, channel: Channel<SessionEvent>) -> Result<(), String> {
+    let events = main.client()?.subscribe();
+    std::thread::spawn(move || {
+        for e in events {
+            if channel.send(e).is_err() {
+                break;
+            }
+        }
+    });
+    Ok(())
 }

@@ -1,0 +1,10 @@
+libicu-dev
+libfreetype-dev
+libfontconfig-dev
+libpng-dev
+libxml2-dev
+libxslt1-dev
+libgraphite2-dev
+clang
+libclang-dev
+cmake

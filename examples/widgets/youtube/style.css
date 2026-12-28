@@ -1,0 +1,79 @@
+/* The paper's colours. The ones after the commas are for this page on its own. */
+:root {
+  color-scheme: light dark;
+  --bg: var(--m-color-bg, #fff);
+  --ink: var(--m-color-text, #1e1b24);
+  --muted: var(--m-color-muted, #6b6676);
+  --rule: var(--m-color-rule, #d9d5e0);
+  --accent: var(--m-color-accent, #5b2a86);
+}
+/* Dark mode, on its own. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #1b1a1f;
+    --ink: #eceaf0;
+    --muted: #a5a0b0;
+    --rule: #45414e;
+    --accent: #c4a3e6;
+  }
+}
+body {
+  margin: 0;
+  padding: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px / 1.4 var(--m-font-heading, system-ui, sans-serif);
+}
+a {
+  color: var(--m-color-link, var(--accent));
+}
+#player {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--m-radius, 6px);
+  overflow: hidden;
+  background: #000;
+  cursor: pointer;
+}
+#player img,
+iframe {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+}
+/* The play mark: a dark disc and a white triangle. */
+#player::before,
+#player::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+}
+#player::before {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.7);
+  transform: translate(-50%, -50%);
+}
+#player::after {
+  width: 24px;
+  height: 28px;
+  background: #fff;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  transform: translate(-38%, -50%);
+}
+#player:hover::before {
+  background: rgb(0 0 0 / 0.85);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+p {
+  margin: 8px 0 0;
+}

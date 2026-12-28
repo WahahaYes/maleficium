@@ -1,153 +1,215 @@
-use tauri::Manager;
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+use closing::Next;
+use mfw_cli::host::{Host, Hosting};
+use mfw_cli::life::{Life, WAIT};
+use mfw_project::lock;
+use mfw_service::{Service, ServiceConfig};
+use std::ffi::OsString;
+use std::io::{IsTerminal, Write};
+use std::sync::{Arc, Mutex, MutexGuard};
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager, RunEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 mod article;
+mod closing;
 mod commands;
-mod poster;
-mod speculative;
+#[cfg(target_os = "macos")]
+mod menu;
+mod window;
 
-/// The app's one context: assets and config are embedded once.
+/// Runs the app on `config`, at first with its window or without one, until it
+/// quits or nobody uses it. Agents share its session through `host`, and
+/// another launch shows the window. `args` start the app again on the same
+/// folders and engine. Without a host, a data folder it can use, or the window
+/// it is started with, it says why and does not run.
+pub fn run(
+    config: ServiceConfig,
+    host: std::io::Result<Host>,
+    window: bool,
+    args: Vec<OsString>,
+) -> anyhow::Result<()> {
+    // A host without a data folder ends here: the dialog may stay up for long,
+    // and the next launch gets the endpoint now.
+    let host = host
+        .map_err(|e| e.to_string())
+        .and_then(|host| config.dirs.make_data().map(|()| host));
+    let host = match host {
+        Ok(host) => host,
+        // A dialog would come up on a desktop where nobody asked for the app.
+        Err(why) if !window || std::io::stderr().is_terminal() => anyhow::bail!(why),
+        Err(why) => {
+            let app = tauri::Builder::default()
+                .plugin(tauri_plugin_dialog::init())
+                .setup(move |app| {
+                    refuse(app.handle(), why);
+                    Ok(())
+                })
+                .build(context())?;
+            app.run(|_, _| {});
+            return Ok(());
+        }
+    };
+    // GTK says why it cannot start, where the event loop would panic.
+    #[cfg(target_os = "linux")]
+    gtk::init().context("cannot open the display")?;
+    let service = Service::new(config);
+    let life = Life::new(WAIT);
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(no_reload())
+        .manage(window::Main::new(service.clone(), life.clone()))
+        .manage(article::Shelf::default())
+        .register_uri_scheme_protocol(article::SCHEME, article::protocol)
+        .invoke_handler(tauri::generate_handler![
+            commands::api::call,
+            commands::api::blob,
+            commands::api::subscribe,
+            article::article_open,
+            closing::close_heard,
+            closing::close_kept,
+            closing::quit,
+            closing::restart
+        ])
+        .on_window_event(closing::on_window_event);
+    #[cfg(target_os = "macos")]
+    let builder = menu::with_quit(builder);
+    // An app without a window leaves the focus where it is.
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(window);
+    // macOS may end the page's process, and the app loads the page again.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        *page() = None;
+        // It fails only once the app ends.
+        let _ = webview.reload();
+    });
+    let app = builder.build(context())?;
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        if !window {
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+        app
+    };
+    let mut host = Some(host);
+    let hosting = Arc::new(Mutex::new(None));
+    let mut restarts = false;
+    app.run(move |app, event| match event {
+        RunEvent::Ready => {
+            let Some(host) = host.take() else { return };
+            let (shows, exits) = (app.clone(), app.clone());
+            *lock(&hosting) = Some(host.serve(
+                service.clone(),
+                life.clone(),
+                move |asked| window::show(&shows, asked.token),
+                move || exits.exit(0),
+            ));
+            if window {
+                let (app, hosting) = (app.clone(), hosting.clone());
+                std::thread::spawn(move || {
+                    if let Err(why) = window::start(&app) {
+                        // The dialog may stay up for long, and the next launch
+                        // gets the endpoint now.
+                        quit(&hosting);
+                        refuse(&app, why);
+                    }
+                });
+            }
+        }
+        // The Dock and Finder focus the app, but leave a minimized window so.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => {
+            let (app, service) = (app.clone(), service.clone());
+            std::thread::spawn(move || {
+                if let Err(e) = window::show(&app, None) {
+                    service.problem(None, e);
+                }
+            });
+        }
+        // The window is gone. An exit that was asked for has a code.
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => match window::closed(app) {
+            Next::RunOn => api.prevent_exit(),
+            Next::Quit => {}
+            Next::Restart => restarts = true,
+        },
+        RunEvent::Exit => {
+            quit(&hosting);
+            if restarts {
+                restart(app, &args);
+            }
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+/// Ends the session, or waits until the one who ends it already is done.
+fn quit(hosting: &Mutex<Option<Hosting>>) {
+    let mut hosting = lock(hosting);
+    if let Some(hosting) = hosting.take() {
+        hosting.quit();
+    }
+}
+
+/// Starts the app that is installed now with `args`.
+fn restart(app: &AppHandle, args: &[OsString]) -> ! {
+    app.cleanup_before_exit();
+    let mut env = app.env();
+    env.args_os.truncate(1);
+    env.args_os.extend_from_slice(args);
+    // Without the paths of the AppImage's mount, which the new app would pass on.
+    #[cfg(target_os = "linux")]
+    if let Ok(exe) = tauri::process::current_binary(&env) {
+        let mut next = mfw_project::proc::ChildSpec::new(exe, ".");
+        next.args = args.to_vec();
+        if mfw_project::proc::spawn_detached(&next).is_ok() {
+            std::process::exit(0);
+        }
+    }
+    tauri::process::restart(&env)
+}
+
 fn context() -> tauri::Context {
     tauri::generate_context!()
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() -> tauri::Result<()> {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_dialog::init())
-        .manage(maleficium_core::Core::default())
-        .manage(poster::Renders::default())
-        .register_asynchronous_uri_scheme_protocol(poster::SCHEME, poster::protocol)
-        .register_uri_scheme_protocol(article::SCHEME, article::protocol)
-        .setup(|app| {
-            // The editor window from the config: it loads no widget or
-            // author content before setup, so the flags are set first.
-            for win in app.webview_windows().values() {
-                speculative::off(win);
-            }
-            // Compiles render missing auto-posters in this process.
-            let renderer = commands::poster::AppRenderer(app.handle().clone());
-            app.state::<maleficium_core::Core>()
-                .set_poster_renderer(std::sync::Arc::new(renderer));
-            // What this window has open, kept fresh for the MCP server's
-            // read view (the frontend publishes it; this keeps it alive).
-            std::thread::spawn(|| {
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(
-                        maleficium_core::presence::HEARTBEAT_MS,
-                    ));
-                    maleficium_core::presence::heartbeat();
-                }
-            });
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            commands::api::core_request,
-            commands::compile::compile_tex,
-            commands::compile::cancel_compile,
-            commands::history::history_get,
-            commands::history::history_restore,
-            commands::preview::preview_in_browser,
-            commands::preview::article_bundle,
-            commands::poster::render_poster,
-            commands::widget_approval::widget_approve,
-            commands::widget_approval::widget_revoke,
-            commands::widget_approval::widget_auto_approve,
-            commands::widget_approval::runtime_decide,
-            commands::widget_approval::runtime_review,
-            commands::widget_approval::runtime_install
-        ])
-        .build(context())?
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                maleficium_core::presence::withdraw();
-                if let Some(cx) = app.try_state::<maleficium_core::Core>() {
-                    maleficium_core::compile::shutdown(&cx);
-                    maleficium_core::reflow::convert::shutdown(&cx);
-                }
-            }
-        });
-    Ok(())
+/// Says on stderr and in a dialog why the window cannot open, and exits with 1
+/// once the dialog is closed.
+fn refuse(app: &AppHandle, why: String) {
+    // The dialog says it too.
+    let _ = writeln!(std::io::stderr(), "Error: {why}");
+    let handle = app.clone();
+    app.dialog()
+        .message(why)
+        .title("Maleficium Cannot Start")
+        .kind(MessageDialogKind::Error)
+        .show(move |_| handle.exit(1));
 }
 
-/// `maleficium --render-posters <project root>`: renders posters with no
-/// editor window. Reads one JSON request per stdin line (`mainRel`,
-/// `widgetId`, `outPath`, optional `timeoutMs` and `digest`, against the
-/// given root; or a runtime render naming its `package` folder, which the
-/// root is then), writes one JSON result per stdout line (`{"ok":true,
-/// "result":...}` with the outcome: `status` `rendered` and the written
-/// poster, or `approval_required` for an html widget the user has not
-/// approved, which ran nothing; or `{"ok":false,"error":...}`), and exits
-/// at end of input: 0 when every request rendered, 1 otherwise.
-pub fn render_posters(root: &str) -> anyhow::Result<i32> {
-    use maleficium_core::widgets::poster::{PosterOutcome, PosterRequest, RuntimeRenderRequest};
-    use std::io::{BufRead, Write};
-    const ROOT_ID: &str = "project";
-    let cx = maleficium_core::Core::default();
-    maleficium_core::fs::grant_root(&cx, ROOT_ID, root).map_err(anyhow::Error::msg)?;
-    let mut ctx = context();
-    // No editor window: every window here is a poster render.
-    ctx.config_mut().app.windows.clear();
-    let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let seen = failed.clone();
-    let app = tauri::Builder::default()
-        .manage(cx.clone())
-        .manage(poster::Renders::default())
-        .register_asynchronous_uri_scheme_protocol(poster::SCHEME, poster::protocol)
-        .setup(move |app| {
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                let stdin = std::io::stdin();
-                for line in stdin.lock().lines() {
-                    let Ok(line) = line else { break };
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-                    let res = serde_json::from_str::<serde_json::Value>(&line)
-                        .map_err(|e| format!("bad request line: {e}"))
-                        .and_then(|mut v| {
-                            // A runtime render names its package; a poster, its widget.
-                            if v.get("package").is_some() {
-                                let req = serde_json::from_value::<RuntimeRenderRequest>(v)
-                                    .map_err(|e| format!("bad request: {e}"))?;
-                                return maleficium_core::widgets::poster::run_runtime(
-                                    &req,
-                                    |job| poster::render(&handle, job),
-                                )
-                                .map(PosterOutcome::Rendered);
-                            }
-                            v["rootId"] = ROOT_ID.into();
-                            let req = serde_json::from_value::<PosterRequest>(v)
-                                .map_err(|e| format!("bad request: {e}"))?;
-                            commands::poster::run_here(&handle, &cx, &req)
-                        });
-                    if !matches!(res, Ok(PosterOutcome::Rendered(_))) {
-                        failed.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    let out = match res {
-                        Ok(r) => serde_json::json!({ "ok": true, "result": r }),
-                        Err(e) => serde_json::json!({ "ok": false, "error": e }),
-                    };
-                    let mut o = std::io::stdout().lock();
-                    let _ = writeln!(o, "{out}");
-                    // necro-allow rust/swallowed-error: stdout is the parent's pipe; a failed flush means the parent stopped reading and no longer waits for this answer
-                    let _ = o.flush();
-                }
-                handle.exit(0);
-            });
-            Ok(())
+/// The page of the window that is open, once it has loaded.
+static PAGE: Mutex<Option<tauri::Url>> = Mutex::new(None);
+
+fn page() -> MutexGuard<'static, Option<tauri::Url>> {
+    lock(&PAGE)
+}
+
+/// Refuses to load the window's page a second time, since a reload drops
+/// unsaved text. `tauri dev` reloads it to show a change.
+fn no_reload<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("no-reload")
+        .on_page_load(|_, load| {
+            if load.event() == PageLoadEvent::Finished {
+                page().get_or_insert_with(|| load.url().clone());
+            }
         })
-        .build(ctx)?;
-    // run_return, not run: run never returns (it exits the process itself).
-    app.run_return(|_, event| {
-        // A destroyed render window is often the last one; only the end of
-        // input (an explicit exit) ends the run.
-        if let tauri::RunEvent::ExitRequested {
-            code: None, api, ..
-        } = event
-        {
-            api.prevent_exit();
-        }
-    });
-    Ok(i32::from(seen.load(std::sync::atomic::Ordering::Relaxed)))
+        .on_navigation(|_, url| tauri::is_dev() || page().as_ref() != Some(url))
+        .build()
 }

@@ -1,32 +1,29 @@
-import { request } from './core-request.tauri';
-import { hasDir, joinPath, relUnder } from './paths';
+import { request } from './service.tauri';
+import { mainOf, relOf, type ProjectFile } from './projectFile';
 
 /**
- * SyncTeX via the bundled sidecar, addressed by session root and
- * root-relative paths. The backend derives the pdf from the main file and
+ * SyncTeX via the bundled sidecar, by files of one project. The backend derives the pdf from the main file and
  * parses the tool's output. `{ok:false}` means a genuine query failure
  * (no compiled output, missing `.synctex.gz`, refused path).
  */
 export type ForwardResult = { ok: boolean; page: number | null; error: string | null };
 export type InverseResult = {
   ok: boolean;
-  relPath: string | null;
+  rel: string | null;
   line: number | null;
   error: string | null;
 };
 
-/** Forward SyncTeX (editor → PDF): the page showing `line` of `texRel`. */
+/** Forward SyncTeX (editor → PDF): the page of `main` showing `line` of `tex`. */
 export async function forward_sync(
-  rootId: string,
-  mainRel: string,
-  texRel: string,
+  main: ProjectFile,
+  tex: ProjectFile,
   line: number,
 ): Promise<ForwardResult> {
   try {
-    const hit = await request('forwardSync', {
-      rootId,
-      mainRel,
-      texRel,
+    const hit = await request('syncForward', {
+      ...mainOf(main),
+      texRel: relOf(tex),
       line,
     });
     return { ok: true, page: hit.page, error: null };
@@ -37,43 +34,30 @@ export async function forward_sync(
 
 /** Inverse SyncTeX (PDF → editor): the root-relative file and line at a point. */
 export async function inverse_sync(
-  rootId: string,
-  mainRel: string,
+  main: ProjectFile,
   page: number,
   x = 0,
   y = 0,
 ): Promise<InverseResult> {
   try {
-    const hit = await request('inverseSync', {
-      rootId,
-      mainRel,
+    const hit = await request('syncInverse', {
+      ...mainOf(main),
       page,
       x,
       y,
     });
-    return { ok: true, relPath: hit.relPath, line: hit.line, error: null };
+    return { ok: true, rel: hit.rel, line: hit.line, error: null };
   } catch (e) {
-    return { ok: false, relPath: null, line: null, error: String(e) };
+    return { ok: false, rel: null, line: null, error: String(e) };
   }
 }
 
-/** Root-relative path of `abs`, or null when it lies outside `rootPath`. */
-export function relTo(rootPath: string, abs: string): string | null {
-  return relUnder(rootPath, abs);
-}
-
 /**
- * SyncTeX is unavailable without a rendered pdf, and while a compile runs:
- * the `.synctex.gz` is being rewritten, so any answer would describe the
- * previous document.
+ * SyncTeX is unavailable without a rendered pdf, and while a compile runs: an
+ * answer would describe the document before it.
  */
-export function syncAvailable(pdfUrl: string | null, compiling: boolean): boolean {
-  return pdfUrl != null && pdfUrl !== '' && !compiling;
-}
-
-/** Absolute source path for a query: bare names resolve against the workdir. */
-export function texPathFor(file: string, workdirHint: string): string {
-  return hasDir(file) ? file : joinPath(workdirHint, file);
+export function syncAvailable(source: ProjectFile | null, compiling: boolean): boolean {
+  return source !== null && !compiling;
 }
 
 /**
@@ -90,6 +74,9 @@ export function shouldTurnPage(target: number | null, current: number): target i
  * SyncTeX names the owning file in multi-file projects; a null or matching
  * name means reveal the line in the current buffer.
  */
-export function isCrossFileHit(hitFile: string | null, openFile: string): hitFile is string {
-  return hitFile != null && hitFile !== '' && hitFile !== openFile;
+export function isCrossFileHit(
+  hitFile: ProjectFile | null,
+  openFile: ProjectFile | null,
+): hitFile is ProjectFile {
+  return hitFile !== null && hitFile !== openFile;
 }

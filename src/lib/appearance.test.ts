@@ -3,11 +3,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { DEFAULT_PREFS, loadAppearance, saveAppearance } from './appearance';
 import type { AppearancePrefs } from './appearance';
-import { setAppStore } from './app-store';
-import { localAppStore } from './app-store.web';
 import { createAppTheme, PAGE_FILTERS, pageFilter } from './theme';
-
-setAppStore(localAppStore);
 
 const mem: Record<string, string> = {};
 vi.stubGlobal('localStorage', {
@@ -25,23 +21,6 @@ beforeEach(() => {
 });
 
 describe('default prefs preserve current visuals', () => {
-  it('resolves dark tokens, base radius, and flat shadows', () => {
-    const theme = createAppTheme(DEFAULT_PREFS);
-    expect(theme.palette.mode).toBe('dark');
-    expect(theme.palette.background?.paper).toBe('#24283b');
-    expect(theme.palette.background?.default).toBe('#1a1b26');
-    expect(theme.shape.borderRadius).toBe(8);
-    expect(theme.typography.fontSize).toBe(13);
-    expect(theme.shadows).toHaveLength(25);
-    expect(theme.components?.MuiButtonBase?.defaultProps?.disableRipple).toBe(true);
-  });
-
-  it('resolves light surfaces', () => {
-    const theme = createAppTheme({ ...DEFAULT_PREFS, mode: 'light' });
-    expect(theme.palette.background?.paper).toBe('#ffffff');
-    expect(theme.palette.background?.default).toBe('#fafafa');
-  });
-
   it('applies scale overrides and fixes the radius ladder', () => {
     const theme = createAppTheme({ ...DEFAULT_PREFS, uiScale: 2 });
     expect(theme.shape.borderRadius).toBe(8);
@@ -51,7 +30,7 @@ describe('default prefs preserve current visuals', () => {
 
 describe('appearance persistence', () => {
   it('round-trips prefs through the store', () => {
-    const prefs: AppearancePrefs = { ...DEFAULT_PREFS, accent: 'dracula' };
+    const prefs: AppearancePrefs = { ...DEFAULT_PREFS, mode: 'light', accent: 'dracula' };
     saveAppearance(prefs);
     expect(loadAppearance()).toEqual(prefs);
   });

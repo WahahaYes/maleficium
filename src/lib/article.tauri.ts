@@ -1,25 +1,24 @@
-// article.tauri.ts — desktop transport for the in-app article.
+// article.tauri.ts — the in-app article over Tauri.
 //
-// The webview names a project and a main file only; the core exports the
-// article and shelves the page under a token, served by the
-// `maleficium-article` scheme. The frame loads that URL rather than a
-// srcdoc, so the page runs under its own CSP meta, not the window's. A web
-// build serves the same token over an HTTP route. Failures are plain strings
-// from the core (an unknown root is refused without naming a path; a main
-// file with no compiled pdf says to compile first).
+// The `article_open` command builds the page and shelves it under a token,
+// served by the `maleficium-article` scheme. The frame loads that URL rather
+// than a srcdoc, which would run the page under the window's CSP.
 
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import type { ArticleServed } from './generated/api';
+import type { ArticleAnchor, ArticleBuildParams } from './generated/api';
 
 /** The scheme `src-tauri/src/article.rs` registers. */
-export const ARTICLE_SCHEME = 'maleficium-article';
+const ARTICLE_SCHEME = 'maleficium-article';
 
-/** Shelves the reader page and returns its token with the heading anchors. */
-export function fetchArticle(rootId: string, mainRel: string): Promise<ArticleServed> {
-  return invoke<ArticleServed>('article_bundle', { rootId, mainRel });
-}
-
-/** The frame URL of a shelved page (`http://<scheme>.localhost/` on Windows). */
-export function articleSrc(token: string): string {
-  return convertFileSrc(token, ARTICLE_SCHEME);
+/**
+ * Build a project's article: the frame URL of its page
+ * (`http://<scheme>.localhost/<token>` on Windows) and its heading anchors.
+ */
+export async function openArticle(
+  params: ArticleBuildParams,
+): Promise<{ src: string; anchors: ArticleAnchor[] }> {
+  const opened = await invoke<{ token: string; anchors: ArticleAnchor[] }>('article_open', {
+    params,
+  });
+  return { src: convertFileSrc(opened.token, ARTICLE_SCHEME), anchors: opened.anchors };
 }

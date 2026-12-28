@@ -1,0 +1,32 @@
+[workspace]
+# Explicit: a virtual root has no edition, and resolver 1 would unify
+# dev-dependency features (test-support) into release builds.
+resolver = "3"
+members = [
+    "src-tauri",
+    "crates/mfw-cli",
+    "crates/mfw-papers",
+    "crates/mfw-project",
+    "crates/mfw-service",
+    "crates/mfw-structure",
+]
+# The app (src-tauri) needs Tauri, WebKit and the engine sidecar: build it
+# with -p maleficium or --workspace.
+default-members = [
+    "crates/mfw-cli",
+    "crates/mfw-papers",
+    "crates/mfw-project",
+    "crates/mfw-service",
+    "crates/mfw-structure",
+]
+
+# The app version; the MCP server reports it too.
+[workspace.package]
+version = "0.5.0"
+rust-version = "1.100"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

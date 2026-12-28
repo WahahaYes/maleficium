@@ -1,13 +1,13 @@
 #!/bin/sh
 # package.sh — build this host's release packages into one directory.
 #
-# The one build path: CI runs it on every OS, the Dockerfile runs it inside
-# Ubuntu 24.04, and release.sh build --host runs it on a release-ready host.
+# The one build path: CI runs it on every OS, and release.sh build runs it on
+# a release-ready host.
 #   Linux:   .deb + AppImage (the AppImage repacked without libwayland)
 #   macOS:   .dmg (ad-hoc signed; the host's own architecture)
 #   Windows: NSIS setup .exe (run from Git Bash or MSYS2)
 # Expects the toolchains (rust-toolchain.toml, .nvmrc), `npm ci`, and the
-# engine (scripts/build-engine.sh) to be in place already.
+# engine (make fetch-engine) to be in place already.
 #
 # Usage: sh scripts/package.sh [--out DIR]   (default: out/)
 # POSIX sh.
@@ -24,10 +24,10 @@ done
 
 die() { printf 'package: %s\n' "$1" >&2; exit 1; }
 [ -n "$(ls -A "$ROOT/src-tauri/binaries" 2>/dev/null)" ] \
-    || die "no sidecars in src-tauri/binaries; run sh scripts/build-engine.sh first"
+    || die "no sidecars in src-tauri/binaries; run make fetch-engine first"
 
 ls "$ROOT"/src-tauri/resources/dumps/latex.*.dump.txt >/dev/null 2>&1 \
-    || die "no latexml format dumps in src-tauri/resources/dumps; run sh scripts/build-engine.sh first"
+    || die "no latexml format dumps in src-tauri/resources/dumps; run make fetch-engine first"
 
 case "$(uname -s)" in
     Linux) BUNDLES=deb,appimage ;;
@@ -48,11 +48,11 @@ case "$LTO" in
 esac
 echo "package: $LTO LTO"
 
-BUNDLE="$ROOT/src-tauri/target/release/bundle"
+BUNDLE="$ROOT/target/release/bundle"
 # A reused target dir still holds packages from earlier versions.
 rm -rf "$BUNDLE"
 # linuxdeploy and appimagetool are AppImages; hosts and containers without
-# FUSE (CI runners, Docker) must extract and run them instead of mounting.
+# FUSE (CI runners, containers) must extract and run them instead of mounting.
 export APPIMAGE_EXTRACT_AND_RUN=1
 # The AppImage packs with a pinned linuxdeploy plugin, not the one Tauri would
 # fetch from a moving release (scripts/appimage-plugin.sh).

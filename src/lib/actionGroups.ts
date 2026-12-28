@@ -1,13 +1,12 @@
 // actionGroups.ts — what the command table's rows run against: the app's
 // actions in groups. Each group is a slice App already holds (mostly a hook's
 // return value, passed whole), so a command reaches its group, not a flat deps
-// list. Also the dialog names and the `blocked` event for refused commands.
+// list. Also the dialog names.
 
 import type { ViewPreset } from './commands';
+import type { ProjectFile } from './projectFile';
 import type { Density } from './theme';
 import type { ZoomAction } from './zoom';
-import { emit } from './events';
-import type { CommandBlockedReason } from './generated/events';
 
 /** Modal dialogs the menus open; one shows at a time. */
 export type AppDialog = 'shortcuts' | 'settings' | 'about' | 'goToLine' | 'rename';
@@ -23,8 +22,9 @@ interface Viewport {
 type Run = () => unknown;
 
 export interface ActionGroups {
-  /** The active file, and whether it lives inside the open project. */
-  active: { path: string; inProject: boolean; root: string | null };
+  app: { quit: Run };
+  /** The active file (null when none is open), and the open project's folder. */
+  active: { path: ProjectFile | null; root: ProjectFile | null };
   /** useShellLayout. */
   shell: {
     setPreset: (p: Exclude<ViewPreset, 'custom'>) => void;
@@ -45,13 +45,13 @@ export interface ActionGroups {
   };
   /** Buffers, save, file ops (useFileOps), main file, history. */
   files: {
-    handleCreate: (dir: string, name: string) => unknown;
-    handleDelete: (path: string) => unknown;
+    handleCreate: (dir: ProjectFile, name: string) => unknown;
+    handleDelete: (path: ProjectFile) => unknown;
     handleClean: Run;
     handleUndo: Run;
-    closeBuffer: (path: string) => unknown;
+    closeBuffer: (path: ProjectFile) => unknown;
     save: Run;
-    setMain: (path: string) => unknown;
+    setMain: (path: ProjectFile) => unknown;
     resolveExternal: (choice: 'reload' | 'keep') => unknown;
     openHistory: Run;
   };
@@ -62,17 +62,19 @@ export interface ActionGroups {
     pickSection: (line: number) => void;
     togglePick: (line: number) => void;
   };
-  /** useCompileRunner plus the preview's SyncTeX and zoom. */
+  /** useCompile plus the preview's SyncTeX and zoom. */
   compile: {
     compile: Run;
-    handleCompileFile: (path: string) => unknown;
-    makeOffline: Run;
+    cancel: () => Promise<void>;
+    handleCompileFile: (path: ProjectFile) => unknown;
     openPrecheck: Run;
     autoCompile: boolean;
     setAutoCompile: (on: boolean) => void;
     forwardSync: Run;
     zoom: (a: ZoomAction) => void;
   };
+  /** useTexFiles. */
+  texFiles: { remove: Run };
   /** useExport. */
   exporter: {
     exportPdfAs: Run;
@@ -80,21 +82,10 @@ export interface ActionGroups {
     exportBundleAs: (kind: 'folder' | 'single-file') => unknown;
     previewBundle: Run;
   };
-  /** Dialogs and panels: one modal, the palette (by prefix), templates, widgets. */
+  /** Dialogs: one modal, the palette (by prefix), templates. */
   dialogs: {
     show: (d: AppDialog) => void;
     palette: (prefix: '' | '>') => void;
-    template: (mode: 'gallery' | 'save' | 'import') => void;
-    widgets: Run;
+    template: (open: boolean) => void;
   };
-}
-
-export function blocked(command: string, message: string, reason: CommandBlockedReason) {
-  emit({
-    scope: 'fs',
-    kind: 'warn',
-    actor: 'user',
-    message,
-    event: { action: 'command.blocked', command, reason },
-  });
 }

@@ -1,8 +1,8 @@
-# The full local gate: every prek hook on every file, then the full npm
-# check (lint, format, types, vitest, cargo fmt/clippy/test). CI runs the
-# same commands directly — the precommit job's `prek run --all-files` plus
-# `npm run check` in the fast_check and package legs — so this target
-# documents that equivalence without rewiring any job (CI cost unchanged).
+# Local equivalents of the CI checks. `make check` is the full local gate:
+# every prek hook on every file, then the full npm check (lint, format, types,
+# vitest, cargo fmt/clippy/test over the whole workspace, app included).
+# test-rust and test-native run what build.yml's rust and native jobs run;
+# neither needs WebKit or the engine.
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
@@ -12,6 +12,48 @@ SHELL := /bin/bash
 check: ## Run prek on all files, then the full npm check gate
 	prek run --all-files --show-diff-on-failure
 	npm run check
+
+.PHONY: crate-graph
+crate-graph: ## Check what each crate depends on
+	sh scripts/crate-graph.sh
+
+.PHONY: test-rust
+test-rust: crate-graph ## Check the crate graph, build the fake engine, then cargo test the default members
+	cargo build -p mfw-project --bin fake-engine
+	cargo test
+
+.PHONY: test-native
+test-native: ## The per-OS tests: cargo test of mfw-project, mfw-papers, mfw-service and mfw-cli
+	cargo build -p mfw-project --bin fake-engine
+	cargo test -p mfw-project -p mfw-papers -p mfw-service -p mfw-cli --features mfw-project/endpoint
+
+# Where the papers' builds go, with the LaTeX format they share.
+PAPERS_CACHE ?= /var/tmp/maleficium-papers-cache-$(shell id -u)
+BUNDLES := $${CARGO_TARGET_DIR:-target}/papers-bundles
+# The reader run: main's bundles, then the folders paper's.
+READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
+	--folders $(BUNDLES)/folders
+
+.PHONY: test-papers
+test-papers: fetch-engine ## Compile, check and export the fixture papers with the engine, read the bundles and articles, score the real papers
+	SOURCE_DATE_EPOCH=1764000000 MFW_ENGINE=$$(sh scripts/engine-path.sh) MFW_CACHE_DIR=$(PAPERS_CACHE)/io.github.wahahayes.maleficium \
+		cargo test -p mfw-service --test papers -- --ignored
+	for b in chromium firefox webkit; do \
+		timeout 600 node e2e/reader-run.mjs $(READER) --browser $$b || exit 1; \
+		timeout 300 node e2e/article-run.mjs --single $(BUNDLES)/playground/single.html --browser $$b || exit 1; \
+		timeout 300 node e2e/article-frame-run.mjs --single $(BUNDLES)/playground/single.html --browser $$b || exit 1; \
+	done
+	MFW_ENGINE=$$(sh scripts/engine-path.sh) PAPERS_CACHE=$(PAPERS_CACHE) python3 e2e/papers-run.py --brief
+
+##@ Engine
+
+.PHONY: fetch-engine
+fetch-engine: ## Put the engine and format dumps in place from the engine release (no build)
+	sh scripts/fetch-engine.sh
+
+.PHONY: build-engine
+build-engine: ## Build the engine and format dumps from source (36-65 min, a few GB of RAM)
+	sh scripts/build-engine.sh
 
 ##@ Help
 

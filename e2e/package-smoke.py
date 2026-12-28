@@ -17,36 +17,39 @@ The one smoke path for every OS. Only installing is per OS:
            install (no Visual C++ runtime), and run the probes with only
            System32 on PATH and the runner's Visual C++ runtime renamed aside
 Then the same checks everywhere:
-  1. the installed MCP server, as maleficium-mcp and as the app's --mcp,
-     names itself, compiles a page with its bundled engine, and answers a
-     SyncTeX lookup (sidecar lookup, the engine, app dirs, and native paths
-     all work)
-  2. the app's first launch opens the welcome project, read from its own
-     event log: the webview ran the UI, IPC reached Rust, project files
-     resolved through the fs scope; any error event fails
-  3. the app is still running afterwards (plus the AppImage on Linux)
-What it does NOT cover: how anything looks or behaves under input.
+  1. shared_session, on Linux for the .deb and the AppImage: an agent, the app's
+     --mcp, starts the app, which ends after the agent; it compiles a page with
+     the bundled engine, the first one after installing the TeX files, and jumps
+     from its text to the PDF and back, there and then in the open window's
+     session; the first launch opens the
+     welcome project; the app outlives a killed agent, a second launch leaves
+     it to the open app, which outlives its window until the agent leaves; a
+     launch opens the window of an app that an agent started, whose compile
+     goes on when the window closes; that app, once updated, makes way for the
+     new one; an engine in the middle of a compile ends with the server or the
+     app that is killed
+  2. every run was given a data dir, and none made the app's default folders
+What it does NOT cover: how anything looks or behaves under input, and which
+window has the focus after the second launch.
 
 Usage: python3 e2e/package-smoke.py <artifact-dir> [--image IMAGE | --in-container]
-Needs: python3 3.9+; Linux: docker. A first launch needs no recent
-projects, so macOS and Windows expect a fresh user (CI runners are).
+Needs: python3 3.9+; Linux: docker. On macOS and Windows it installs the app
+for the user who runs it, and fails where that user already has app data, so run
+it there as a user made for it (CI runners are).
 APT_MIRROR=<url> (an Ubuntu archive, e.g. http://azure.archive.ubuntu.com/ubuntu)
 points the Linux containers' apt there instead of the image's own hosts; CI
 sets it to the runner's mirror. Container apt retries a failed download and
 gives up on an unresponsive mirror after 20 s.
 """
-import argparse, atexit, contextlib, glob, json, os, platform, plistlib, shutil, signal, subprocess, sys, tempfile, time
+import argparse, atexit, contextlib, glob, os, platform, plistlib, shutil, signal, subprocess, sys, tempfile, threading, time
 
 from mcp_client import McpClient
 
 IDENT = "io.github.wahahayes.maleficium"
-REQUIRED = ["log.open", "template.welcome", "project.open", "index.open", "file.open"]
-EVENTS_WAIT = 60  # seconds for the first launch to log REQUIRED
-ALIVE = 20  # seconds a launch must survive
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# CI_SMOKE_LOGS=<dir> keeps each probe's full output as <target>.log (default: a
-# temp dir, removed on exit); failures still print only the tail, like ci-e2e.sh.
+# CI_SMOKE_LOGS=<dir> keeps what each scenario's processes print and the app's own log
+# as session-*.log (default: a temp dir, removed on exit).
 SMOKE_LOGS = os.environ.get("CI_SMOKE_LOGS")
 if SMOKE_LOGS:
     os.makedirs(SMOKE_LOGS, exist_ok=True)
@@ -77,112 +80,359 @@ def one(dir, pattern):
 # ---- shared checks ---------------------------------------------------------
 
 
-def compile_probe(cmd, scratch, env=None):
-    """initialize -> session grant -> paper start -> paper poll -> sync_view forward over
-    the stdio of an installed MCP server, started as `cmd` (a list)."""
-    os.makedirs(scratch, exist_ok=True)
-    with open(os.path.join(scratch, "main.tex"), "w") as f:
-        f.write("\\documentclass{article}\n\\begin{document}\nSmoke.\n\\end{document}\n")
-    mcp = McpClient(cmd, "smoke", env=env)
-
-    def call(name, args):
-        ok, r = mcp.tool(name, args)
-        if not ok:
-            fail("%s: %s" % (name, r))
-        return r
-
-    who = mcp.server_info
-    if who["name"] != "maleficium":
-        fail("%s: serverInfo is %s" % (" ".join(cmd), who))
-    call("session", {"root_id": "smoke", "action": "grant", "root": scratch})
-    job = call("paper", {"action": "start", "root_id": "smoke", "main_rel": "main.tex"})["job_id"]
-    deadline = time.time() + 300
-    rec = {"status": "running"}
-    while rec["status"] == "running" and time.time() < deadline:
-        rec = call("paper", {"action": "poll", "job_id": job, "tail_lines": 5, "wait_ms": 30000})
-    if rec["status"] != "success":
-        path = os.path.join(SMOKE_LOGS, "compile-%s.log" % os.path.basename(cmd[0]))
-        with open(path, "w") as f:
-            f.write(str(rec))
-        fail("compile %s: %s (log %s)" % (rec["status"], str(rec)[:300], path))
-    hit = call("sync_view", {"root_id": "smoke", "action": "forward", "main_rel": "main.tex", "tex_rel": "main.tex", "line": 3})
-    mcp.close()
-    if hit.get("page") != 1:
-        fail("sync_view forward: %s" % hit)
-    say("%s: %s %s, compile + sync ok" % (" ".join([os.path.basename(cmd[0])] + cmd[1:]), who["name"], who["version"]))
+def expect(ok, what):
+    if not ok:
+        raise RuntimeError(what)
 
 
-def read_events(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = [l for l in f.read().splitlines() if l.strip()]
-    except FileNotFoundError:
-        return []
-    out = []
-    for l in lines:
-        try:
-            out.append(json.loads(l))
-        except ValueError:
-            pass  # a line mid-write; the next poll sees it whole
-    return out
+def tool(mcp, name, **args):
+    ok, r = mcp.tool(name, args)
+    expect(ok, "%s: %s" % (name, r))
+    return r
 
 
-def wait_for_welcome(path):
-    """None when the first launch logged REQUIRED and no error, else why not."""
-    deadline = time.time() + EVENTS_WAIT
-    while True:
-        events = read_events(path)
-        actions = [e["event"].get("action") for e in events if isinstance(e.get("event"), dict)]
-        errors = [e.get("message", "") for e in events if e.get("kind") == "error"]
-        missing = [a for a in REQUIRED if a not in actions]
-        if errors or not missing or time.time() > deadline:
-            break
-        time.sleep(1)
-    for e in events:
-        if e.get("kind") == "warn":
-            say("app warn: %s" % e.get("message", "")[:200])
-    if not events:
-        return "no event log at %s (the UI never started recording)" % path
-    if errors:
-        path = os.path.join(SMOKE_LOGS, "welcome-errors.log")
-        with open(path, "w") as f:
-            f.write("\n".join(errors))
-        return "error events: %s (log %s)" % ("; ".join(m[:200] for m in errors), path)
-    if missing:
-        return "event log lacks %s (has %s)" % (missing, sorted(set(actions)))
-    say("launch events ok: %d events, %s" % (len(events), ",".join(REQUIRED)))
-    return None
+def compile_page(mcp, paper):
+    """session grant -> paper start -> paper poll -> sync forward -> sync inverse: the project's id."""
+    root = tool(mcp, "session", action="grant", path=paper)["rootId"]
+    job = tool(mcp, "paper", action="start", rootId=root, mainRel="main.tex")["job"]
+    rec = {"outcome": None}
+    while not rec["outcome"]:
+        rec = tool(mcp, "paper", action="poll", job=job, tail=5, waitMs=30000)
+    expect(rec["outcome"]["status"] == "success", "compile: %s" % rec)
+    hit = tool(mcp, "sync", action="forward", rootId=root, mainRel="main.tex", texRel="main.tex", line=3)
+    expect(hit.get("page") == 1, "sync forward: %s" % hit)
+    # In points from the top left: on the page's one word.
+    back = tool(mcp, "sync", action="inverse", rootId=root, mainRel="main.tex", page=1, x=150, y=130)
+    expect(back == {"rel": "main.tex", "line": 3}, "sync inverse: %s" % back)
+    return root
+
+
+def processes():
+    """What runs on this machine, whoever started it: {pid: (parent's pid, name or command)}."""
+    if platform.system() == "Windows":
+        row = "ForEach-Object { '{0} {1} R {2}' -f $_.ProcessId, $_.ParentProcessId, $_.Name }"
+        cmd = ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | " + row]
+    else:
+        cmd = ["ps", "-Awwo", "pid=,ppid=,stat=,args="]
+    rows = [l.split(None, 3) for l in run(cmd, capture_output=True, text=True, errors="replace").stdout.splitlines()]
+    expect(os.getpid() in {int(r[0]) for r in rows}, "the list of processes lacks this one")
+    return {int(r[0]): (int(r[1]), r[-1]) for r in rows if not r[2].startswith("Z")}
+
+
+def engines():
+    """The engines among them: {pid: parent's pid}."""
+    return {pid: parent for pid, (parent, name) in processes().items() if "maleficium-engine" in name}
+
+
+def start_loop(mcp, dir):
+    """Start a compile in which TeX loops: its job, once TeX runs."""
+    paper = tempfile.mkdtemp(prefix="loop-", dir=dir)
+    with open(os.path.join(paper, "main.tex"), "w") as f:
+        f.write("\\def\\loop{\\loop}\\loop\n")
+    root = tool(mcp, "session", action="grant", path=paper)["rootId"]
+    job = tool(mcp, "paper", action="start", rootId=root, mainRel="main.tex")["job"]
+    rec = None
+    while "Running TeX" not in str(rec):
+        rec = tool(mcp, "paper", action="poll", job=job, tail=5, waitMs=500)
+        expect(not rec["outcome"], "compile: %s" % rec)
+    return job
+
+
+def engine_ends_with(p, mcp, dir):
+    """Kill `p`, whose session `mcp` is in, while TeX loops in a compile there: its
+    engines, known by their parent before the kill, end within 10 s."""
+    start_loop(mcp, dir)
+    parent = tool(mcp, "session", action="info")["pid"]
+    ours = {pid for pid, started_by in engines().items() if started_by == parent}
+    expect(ours, "process %d runs no engine" % parent)
+    stop(p)
+    deadline = time.monotonic() + 10
+    while left := ours & engines().keys():
+        if time.monotonic() > deadline:
+            for pid in left:
+                with contextlib.suppress(OSError):  # it ended just now
+                    os.kill(pid, signal.SIGTERM)
+            raise RuntimeError("still running 10 s after the kill: engine %s" % left)
+        time.sleep(0.2)
 
 
 def stop(p):
+    """Kill `p`, and on Linux and macOS what it started, but for engines, which lead
+    groups of their own."""
     if p.poll() is not None:
         return
     if os.name == "posix":
-        os.killpg(p.pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError):  # it ended just now
+            os.killpg(p.pid, signal.SIGKILL)
     else:
         p.kill()
     p.wait()
 
 
-def launch(name, cmd, events=None, env=None):
-    """Start the app; check its first-launch events (if given), still alive."""
-    log = tempfile.TemporaryFile()
-    p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=os.name == "posix")
+def close_window(app):
+    """Close the window of the process `app` as a user would. macOS has no way in from
+    outside without a permission, so there the app is told to end."""
+    if platform.system() == "Linux":
+        for _ in range(20):  # the window manager may not know a new one yet
+            if subprocess.run(["wmctrl", "-c", "Maleficium"]).returncode == 0:
+                return
+            time.sleep(0.5)
+        raise RuntimeError("no window to close")
+    elif platform.system() == "Windows":
+        import ctypes
+        from ctypes import wintypes
+
+        WM_CLOSE = 0x10
+        user32 = ctypes.WinDLL("user32")
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        window = user32.FindWindowW(None, "Maleficium")
+        expect(window, "no window to close")
+        expect(user32.PostMessageW(window, WM_CLOSE, 0, 0), "the window took no request to close")
+    else:
+        app.terminate()
+
+
+def shared_session(name, app, env=None):
+    """Agents and the window of the installed app, the command `app`, share one session
+    on one new data dir. A step that is late has every process killed, so whatever it
+    waits for ends and it fails."""
+    dir = tempfile.mkdtemp(prefix="smoke-")
+    data, paper = os.path.join(dir, "data"), os.path.join(dir, "paper")
+    os.mkdir(paper)
+    with open(os.path.join(paper, "main.tex"), "w") as f:
+        f.write("\\documentclass{article}\n\\begin{document}\nSmoke.\n\\end{document}\n")
+    app = app + ["--data-dir", data]
+    output = open(os.path.join(SMOKE_LOGS, "session-%s.log" % name), "w")
+    started, late = [], threading.Event()
+
+    def start(cmd, **kw):
+        kw.setdefault("stdout", output)
+        kw["env"] = kw.get("env") or env
+        kw.update(stderr=output, start_new_session=os.name == "posix")
+        p = subprocess.Popen(cmd, **kw)
+        started.append(p)
+        if late.is_set():
+            stop(p)
+        return p
+
+    def stop_all():
+        for p in list(started):
+            stop(p)
+
+    def give_up():
+        late.set()
+        stop_all()
+
+    @contextlib.contextmanager
+    def step(n, what, seconds):
+        timer = threading.Timer(seconds, give_up)
+        timer.start()
+        began = time.monotonic()
+        try:
+            yield
+            expect(not late.is_set(), "late")
+        except Exception as e:
+            why = "not done after %d s" % seconds if late.is_set() else e
+            with open(output.name, errors="replace") as f:
+                print(f.read()[-3000:])
+            fail("%s step %d, %s: %s: %s" % (name, n, what, type(e).__name__, why))
+        finally:
+            timer.cancel()
+        say("%s step %d, %s: ok in %.1f s" % (name, n, what, time.monotonic() - began))
+
+    def connect(env=None):
+        mcp = McpClient(app + ["--mcp"], "smoke", env=env, popen=start)
+        expect(mcp.server_info["name"] == "maleficium", "serverInfo is %s" % mcp.server_info)
+        return mcp
+
+    def session(mcp):
+        return tool(mcp, "session", action="info")
+
+    def log(mcp, **asked):
+        """The session's log: each entry with what happened, as (kind, what)."""
+        entries = tool(mcp, "session", action="log", **asked)["result"]
+        return [((e["kind"]["type"], (e["kind"].get("what") or e["kind"]["op"])["type"]), e) for e in entries]
+
+    def sessions():
+        """How many sessions the data dir's log has the start of."""
+        with contextlib.suppress(FileNotFoundError), open(os.path.join(data, "maleficium-log", "log.jsonl")) as f:
+            return sum('"type":"session"' in l and '"type":"started"' in l for l in f)
+        return 0
+
+    def open_app():
+        """Start the app, and give it and an agent in its session."""
+        before = sessions()
+        window = start(app)
+        while sessions() == before:  # an agent that came before it would start another
+            app_lives(window)
+            time.sleep(0.2)
+        agent = connect()
+        expect(session(agent)["reason"] is None, session(agent))
+        return window, agent
+
+    def ends(pid):
+        """Wait until the app `pid`, which may be no child of this process, is gone."""
+        while pid in processes():
+            expect(not late.is_set(), "the app still runs")
+            time.sleep(0.5)
+
+    def windows(mcp, wanted):
+        """Wait until the session of `mcp` has `wanted` windows, and give its info."""
+        while True:
+            now = session(mcp)
+            if sum(c["kind"] == "window" for c in now["clients"]) == wanted:
+                return now
+            time.sleep(0.5)
+
+    def kept(info):
+        """Whether an agent could start no app since Windows keeps it in a job, as a
+        CI runner does with all it starts."""
+        return platform.system() == "Windows" and "its job keeps it" in (info["reason"] or "")
+
+    def start_by_agent():
+        """An agent that finds no app open and starts one, and its session's info. Where
+        a job keeps it, the app is started for it."""
+        agent = connect()
+        info = session(agent)
+        if kept(info):
+            say("a job keeps the agent's app, so it is started here")
+            agent.close()
+            before = sessions()
+            background = start(app + ["--background"])
+            while sessions() == before:
+                app_lives(background)
+                time.sleep(0.2)
+            agent = connect()
+            info = session(agent)
+        expect(info["reason"] is None and [c["kind"] for c in info["clients"]] == ["agent"], info)
+        return agent, info
+
+    def app_lives(window):
+        expect(window.poll() is None, "the app ended with code %s" % window.returncode)
+
     try:
-        why = wait_for_welcome(events) if events else None
-        time.sleep(5 if events else ALIVE)
-        alive = p.poll() is None
+        with step(1, "an agent starts the app, which ends after it", 240):
+            agent, info = start_by_agent()
+            compile_page(agent, paper)
+            agent.close()
+            ends(info["pid"])
+
+        with step(2, "the first launch opens the welcome project", 60):
+            window, agent = open_app()
+            first = {("session", "started"), ("file", "created"), ("session", "projectOpened"), ("session", "viewing")}
+            while not first <= {what for what, _ in log(agent)}:
+                app_lives(window)
+                time.sleep(0.5)
+            errors = log(agent, minLevel="error")
+            expect(not errors, errors)
+            web = os.path.join(data, "webview")
+            if platform.system() != "Darwin":
+                expect(os.path.isdir(web) and os.listdir(web), "no window storage in %s" % web)
+
+        with step(3, "an agent compiles in the window's session", 60):
+            info = session(agent)
+            # The AppImage runs the app as a child, in the same process group.
+            leader = os.getpgid(info["pid"]) if os.name == "posix" else info["pid"]
+            expect(leader == window.pid and os.path.samefile(info["dataDir"], data), info)
+            root = compile_page(agent, paper)
+            while not any(
+                what == ("compile", "finished") and e["actor"] == "agent" and e["rootId"] == root for what, e in log(agent)
+            ):
+                time.sleep(0.5)
+
+        with step(4, "the app and its projects outlive a killed agent", 30):
+            stop(agent.p)
+            agent = connect()
+            now = session(agent)
+            expect(now["pid"] == info["pid"] and root in [p["rootId"] for p in now["projects"]], now)
+
+        with step(5, "a second launch leaves it to the open app", 30):
+            code = start(app).wait()
+            expect(code == 0, "exit code %s" % code)
+            app_lives(window)
+            expect(session(agent)["pid"] == info["pid"], session(agent))
+
+        with step(6, "the app outlives its window until the agent leaves", 60):
+            app_lives(window)
+            close_window(window)
+            if platform.system() == "Darwin":  # which told it to end
+                code = window.wait()
+                expect(code == -signal.SIGTERM, "the app ended with code %s" % code)
+            else:
+                now = windows(agent, 0)
+                expect(now["pid"] == info["pid"], now)
+            agent.close()
+            if platform.system() != "Darwin":
+                code = window.wait()
+                expect(code == 0, "the app ended with code %s" % code)
+
+        with step(7, "a launch opens the window of an app that an agent started", 60):
+            agent, info = start_by_agent()
+            job = start_loop(agent, dir)
+            code = start(app).wait()
+            expect(code == 0, "exit code %s" % code)
+            now = windows(agent, 1)
+            expect(now["pid"] == info["pid"], now)
+            if platform.system() != "Darwin":
+                close_window(None)
+                now = windows(agent, 0)
+                expect(now["pid"] == info["pid"], now)
+            rec = tool(agent, "paper", action="poll", job=job, waitMs=0)
+            expect(not rec["outcome"], "the agent's compile ended with the window: %s" % rec)
+
+        with step(8, "an updated app with no window makes way once its jobs end", 90):
+            if platform.system() == "Darwin":  # where the window is still open
+                os.kill(info["pid"], signal.SIGTERM)
+                ends(info["pid"])
+                agent.close()
+                agent, info = start_by_agent()
+                job = start_loop(agent, dir)
+            old = app[0] + ".old"  # an agent's --mcp still runs from it
+            os.rename(app[0], old)
+            shutil.copyfile(old, app[0])
+            shutil.copymode(old, app[0])
+            time.sleep(7)  # longer than it takes the app to notice
+            expect(info["pid"] in processes(), "the app ended under a running compile")
+            tool(agent, "paper", action="cancel", job=job)
+            ends(info["pid"])
+            now = session(agent)
+            expect(now["pid"] != info["pid"] and (now["reason"] is None or kept(now)), now)
+            info = now
+            agent.close()
+
+        if platform.system() == "Linux":  # where a variable takes the display away
+            with step(9, "a killed private session takes its engine along", 60):
+                ends(info["pid"])
+                agent = connect(dict(env or os.environ, DISPLAY="", WAYLAND_DISPLAY=""))
+                expect(session(agent)["reason"], session(agent))
+                engine_ends_with(agent.p, agent, dir)
+
+        with step(10, "a killed app takes its engine along", 60):
+            ends(info["pid"])
+            window, agent = open_app()
+            engine_ends_with(window, agent, dir)
     finally:
-        stop(p)
-    log.seek(0)
-    data = log.read().decode(errors="replace")
-    path = os.path.join(SMOKE_LOGS, "launch-%s.log" % name)
-    with open(path, "w") as f:
-        f.write(data)
-    if why or not alive:
-        print(data[-3000:])
-        fail("%s: %s (log %s)" % (name, why or "exited early (code %s)" % p.returncode, path))
-    say("%s launch ok (log %s)" % (name, path))
+        stop_all()
+        output.close()
+        events = os.path.join(data, "maleficium-log", "log.jsonl")
+        if os.path.isfile(events):
+            shutil.copyfile(events, os.path.join(SMOKE_LOGS, "session-%s-events.log" % name))
+
+
+def no_default_folders():
+    """Every run above named a data dir, so the app's own folders must not exist."""
+    home = os.path.expanduser("~")
+    bases = {
+        "Linux": [os.path.join(home, ".local/share"), os.path.join(home, ".cache")],
+        "Darwin": [os.path.join(home, "Library/Application Support"), os.path.join(home, "Library/Caches")],
+        "Windows": [os.environ.get("APPDATA", ""), os.environ.get("LOCALAPPDATA", "")],
+    }[platform.system()]
+    made = [p for p in (os.path.join(b, IDENT) for b in bases) if os.path.lexists(p)]
+    if made:
+        fail("the app's default folders exist: %s" % made)
+    say("no default folders ok")
 
 
 # ---- object files ----------------------------------------------------------
@@ -223,7 +473,7 @@ def dependency_report(found, checked, allowed):
 
 
 def probes_then_leaks(leaks, probes):
-    """Run `probes` (a function), then fail on `leaks`. A leak is the likely cause of
+    """Run `probes` (a function), then fail on `leaks` or on default folders. A leak is the likely cause of
     a probe failure, so say so; and when the probes pass, still fail on the leak."""
     try:
         probes()
@@ -233,6 +483,7 @@ def probes_then_leaks(leaks, probes):
         raise
     if leaks:
         fail(leaks)
+    no_default_folders()
 
 
 # ---- per OS ----------------------------------------------------------------
@@ -254,8 +505,10 @@ APT_PREP = (
 
 
 def container(dir, image, *mounts):
-    """docker run argv for a clean `image` with the artifacts at /pkg and APT_MIRROR passed in."""
+    """docker run argv for a clean `image` with the artifacts at /pkg, the logs at /logs and
+    APT_MIRROR passed in."""
     argv = ["docker", "run", "--rm", "-e", "APT_MIRROR", "-v", "%s:/pkg:ro" % os.path.abspath(dir)]
+    argv += ["-e", "CI_SMOKE_LOGS=/logs", "-v", "%s:/logs" % os.path.abspath(SMOKE_LOGS)]
     for m in mounts:
         argv += ["-v", m]
     return argv + [image]
@@ -279,7 +532,16 @@ def linux_resolves_on(dir, image):
     say("deb resolves its Depends on %s" % image)
 
 
-LINUX_SCREEN = "1280x800x24"  # xvfb-run's default is 640x480x8
+def linux_display():
+    """Start an X display and a window manager for the rest of the run: its name."""
+    read, write = os.pipe()
+    subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1280x800x24"], pass_fds=[write])
+    os.close(write)
+    with os.fdopen(read) as f:
+        display = ":" + f.readline().strip()
+    # matchbox maximizes the window to the whole screen, as a desktop session would
+    subprocess.Popen(["matchbox-window-manager", "-use_titlebar", "no", "-display", display])
+    return display
 
 
 LINUX_HOST = {  # the C library family: part of every Linux a user could run this on
@@ -401,7 +663,7 @@ def linux(dir):
     apt = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
     run(["apt-get", "install", "-y", "-qq", os.path.abspath(deb)], stdout=subprocess.DEVNULL, env=apt)
     files = run(["dpkg", "-L", "maleficium"], capture_output=True, text=True).stdout.splitlines()
-    for want in ["/usr/bin/maleficium", "/usr/bin/maleficium-mcp", "/usr/bin/maleficium-engine"]:
+    for want in ["/usr/bin/maleficium", "/usr/bin/maleficium-engine"]:
         if want not in files:
             fail("package lacks %s" % want)
     if not any(f.endswith("Maleficium.desktop") for f in files):
@@ -411,7 +673,7 @@ def linux(dir):
         fail("package lacks the latexml format dumps under /usr/lib/Maleficium/resources/dumps")
     say("install ok (%d dumps resource files)" % len(dumps))
     deb_leaks = linux_deb_dependencies(files)  # before the test tooling below is installed
-    run(["apt-get", "install", "-y", "-qq", "xvfb", "matchbox-window-manager"], stdout=subprocess.DEVNULL, env=apt)
+    run(["apt-get", "install", "-y", "-qq", "xvfb", "matchbox-window-manager", "wmctrl"], stdout=subprocess.DEVNULL, env=apt)
     with tempfile.TemporaryDirectory() as t:
         run([os.path.abspath(img), "--appimage-extract"], cwd=t, stdout=subprocess.DEVNULL)
         bundled = glob.glob(os.path.join(t, "squashfs-root/usr/lib/libwayland-*"))
@@ -422,20 +684,14 @@ def linux(dir):
             fail("AppImage lacks the latexml format dumps (usr/lib/Maleficium/resources/dumps)")
         app_leaks = linux_appimage_dependencies(os.path.join(t, "squashfs-root"))
     say("AppImage bundles no libwayland, dumps resource ok")
-    home = tempfile.mkdtemp(prefix="smoke-home-")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
-    env["HOME"] = home
-    events = os.path.join(home, ".local/share", IDENT, "maleficium-log/events.jsonl")
-    # matchbox maximizes the window to the whole screen, as a desktop session would
-    session = "matchbox-window-manager -use_titlebar no & exec maleficium"
-    appimage_env = dict(env, APPIMAGE_EXTRACT_AND_RUN="1")
+    os.environ.pop("WAYLAND_DISPLAY", None)
+    os.environ.update(GDK_BACKEND="x11", DISPLAY=linux_display())
 
     def probes():
-        compile_probe(["/usr/bin/maleficium-mcp"], os.path.join(home, "doc"), env)
-        compile_probe(["/usr/bin/maleficium", "--mcp"], os.path.join(home, "doc-app"), env)
-        compile_probe([os.path.abspath(img), "--mcp"], os.path.join(home, "doc-appimage"), appimage_env)
-        launch("deb", ["xvfb-run", "-a", "-s", "-screen 0 " + LINUX_SCREEN, "sh", "-c", session], events=events, env=env)
-        launch("AppImage", ["xvfb-run", "-a", os.path.abspath(img)], env=appimage_env)
+        shared_session("deb", ["/usr/bin/maleficium"])
+        # A copy, which the session replaces as an update does.
+        own = shutil.copy2(img, tempfile.mkdtemp(prefix="appimage-"))
+        shared_session("AppImage", [own], env=dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1"))
 
     probes_then_leaks("; ".join(l for l in (deb_leaks, app_leaks) if l) or None, probes)
 
@@ -527,7 +783,7 @@ def macos(dir):
     say("signature ok")
     bin = os.path.join(app, "Contents/MacOS")
     arch = platform.machine()  # arm64 or x86_64, as lipo names them
-    for b in ["maleficium-mcp", "maleficium-engine"]:
+    for b in ["maleficium-engine"]:
         path = os.path.join(bin, b)
         if not os.access(path, os.X_OK):
             fail("bundle lacks %s" % b)
@@ -538,19 +794,12 @@ def macos(dir):
     deps = macos_dependencies(app)  # needs otool, so before the tools are hidden; fails below
     with open(os.path.join(app, "Contents/Info.plist"), "rb") as f:
         main = plistlib.load(f)["CFBundleExecutable"]
-    events = os.path.expanduser("~/Library/Application Support/%s/maleficium-log/events.jsonl" % IDENT)
     with macos_hidden_tooling() as env:
-
-        def probes():
-            compile_probe([os.path.join(bin, "maleficium-mcp")], os.path.join(t, "doc"), env=env)
-            compile_probe([os.path.join(bin, main), "--mcp"], os.path.join(t, "doc-app"), env=env)
-            launch("app", [os.path.join(bin, main)], events=events, env=env)
-
-        probes_then_leaks(deps, probes)
+        probes_then_leaks(deps, lambda: shared_session("app", [os.path.join(bin, main)], env=env))
 
 
 # DLLs a fresh Windows 10+ has in System32, plus the API sets (api-ms-win-*, which
-# includes the UCRT). This is exactly what the three exes import today (the smoke
+# includes the UCRT). This is exactly what the two exes import today (the smoke
 # logs it); a new import fails here until someone checks it ships with Windows and
 # adds it. Anything else must be a file in the install itself. The Visual C++
 # runtime (msvcp140.dll, vcruntime140.dll, ...) is on CI runners but not on a fresh
@@ -674,22 +923,16 @@ def windows(dir):
     dest = tempfile.mkdtemp(prefix="smoke-")
     # NSIS takes /D= last and unquoted, so pass a raw command line.
     run('"%s" /S /D=%s' % (setup, dest))
-    for b in ["Maleficium.exe", "maleficium-mcp.exe", "maleficium-engine.exe"]:
+    for b in ["Maleficium.exe", "maleficium-engine.exe"]:
         if not os.path.isfile(os.path.join(dest, b)):
             fail("install lacks %s" % b)
     deps = windows_dependencies(dest)
     # A fresh Windows has none of the runner's toolchains on PATH (vcpkg, MSYS, cargo, ...).
     root = os.environ.get("SystemRoot", r"C:\Windows")
     env = dict(os.environ, PATH=";".join([root + r"\System32", root, root + r"\System32\Wbem"]))
-    events = os.path.join(os.environ["APPDATA"], IDENT, "maleficium-log", "events.jsonl")
-
-    def probes():
-        compile_probe([os.path.join(dest, "maleficium-mcp.exe")], os.path.join(dest, "..", "smoke-doc"), env=env)
-        compile_probe([os.path.join(dest, "Maleficium.exe"), "--mcp"], os.path.join(dest, "..", "smoke-doc-app"), env=env)
-        launch("app", [os.path.join(dest, "Maleficium.exe")], events=events, env=env)
-
+    exe = os.path.join(dest, "Maleficium.exe")
     with windows_hidden_runtime():
-        probes_then_leaks(deps, probes)
+        probes_then_leaks(deps, lambda: shared_session("app", [exe], env=env))
 
 
 def main():

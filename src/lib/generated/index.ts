@@ -1,6 +1,6 @@
-// Generated from src-tauri/index (maleficium-index). Do not edit:
+// Generated from crates/mfw-structure. Do not edit:
 // change the Rust types, then run
-//   MALEFICIUM_WRITE_TS=1 cargo test --manifest-path src-tauri/Cargo.toml --workspace
+//   MALEFICIUM_WRITE_TS=1 cargo test
 
 export type Source = "disk" | "buffer";
 
@@ -53,7 +53,7 @@ preview: string,
  */
 previewCol: number, };
 
-export type FileHits = { rel: string, source: Source, revision: string, hits: Array<Hit>, };
+export type FileHits = { rel: string, source: Source, hits: Array<Hit>, };
 
 export type SearchResult = { files: Array<FileHits>, 
 /**
@@ -91,9 +91,17 @@ positions: Array<number>, };
 
 export type ReplaceHunk = { line: number, 
 /**
- * UTF-16 column and length of the match on the line before.
+ * UTF-16 column of the match on its line.
  */
-col: number, len: number, before: string, after: string, };
+col: number, 
+/**
+ * The line before the match.
+ */
+pre: string, old: string, new: string, 
+/**
+ * The line after the match.
+ */
+post: string, };
 
 export type ReplaceFile = { rel: string, source: Source, 
 /**
@@ -147,3 +155,13 @@ export type Definition = { rel: string, line: number,
 summary: string, };
 
 export type Lookup = { ref: RefAt, definitions: Array<Definition>, };
+
+export type GraphEdge = { from: string, line: number, command: string, 
+/**
+ * The argument as written.
+ */
+target: string, 
+/**
+ * Root-relative file it resolves to; `None` when `external`.
+ */
+to?: string, external: boolean, };

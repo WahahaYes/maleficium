@@ -1,24 +1,24 @@
 import { useCallback, useState, type RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
 import { hoverText } from '../lib/definition.view';
-import { emit } from '../lib/events';
-import type { Hit } from '../lib/generated/index';
-import { joinPath } from '../lib/paths';
-import { projectIndex, type ProjectMacro } from '../lib/project-index';
+import type { Hit, ProjectMacro } from '../lib/generated/index';
+import type { EditorPlace } from '../lib/project-index';
+import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
+import { request } from '../lib/service.tauri';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
 /** What the editor asks of the project index: hover text, Ctrl+click, macros. */
 export interface DefinitionBridge {
-  hover: (line: string, col: number) => Promise<string | null>;
-  go: (line: string, col: number) => void;
+  hover: (place: EditorPlace) => Promise<string | null>;
+  go: (place: EditorPlace) => void;
   /** The project's macros, for the math preview. */
   macros: () => Promise<ProjectMacro[]>;
 }
 
 /** A range to select in the editor once `path` is the active file. */
 export interface EditorReveal {
-  path: string;
+  path: ProjectFile;
   line: number;
   col: number;
   len: number;
@@ -29,108 +29,97 @@ export interface EditorReveal {
 // Ctrl+click) and its hover over the project index, the file finder,
 // search hits, and pre-compile findings. Files switch through `select`.
 export function useNavigation({
-  mainRel,
+  mainFile,
   select,
   viewportRef,
 }: {
-  /** The main file, project-relative (resolves \input chains for lookups). */
-  mainRel: string | null;
+  /** The main file (resolves \input chains for lookups). */
+  mainFile: ProjectFile | null;
   /** Switch the editor to a file. */
-  select: (path: string) => Promise<void>;
+  select: (path: ProjectFile) => Promise<void>;
   viewportRef: RefObject<EditorViewportHandle | null>;
 }) {
-  const root = useWorkspace((s) => s.project?.root ?? null);
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
   const [reveal, setReveal] = useState<EditorReveal | null>(null);
-  /** Open `abs` (unless active) and select line:col+len there. */
+  /** Open `path` (unless active) and select line:col+len there. */
   const revealAt = useCallback(
-    async (abs: string, line: number, col = 0, len = 0) => {
-      if (abs !== workspace.get().active.path) await select(abs);
-      setReveal({ path: abs, line, col, len, key: Date.now() });
+    async (path: ProjectFile, line: number, col = 0, len = 0) => {
+      if (path !== workspace.get().active?.path) await select(path);
+      setReveal({ path, line, col, len, key: Date.now() });
     },
     [select],
   );
 
   const lookupAt = useCallback(
-    (line: string, col: number) =>
-      projectId
-        ? projectIndex().definitionAt(projectId, line, col, mainRel)
-        : Promise.resolve(null),
-    [projectId, mainRel],
+    async (place: EditorPlace) => {
+      const active = workspace.get().active?.path;
+      if (!active) return null;
+      const mainRel = mainFile && relOf(mainFile);
+      return request('definitionAt', { ...partsOf(active), ...place, mainRel });
+    },
+    [mainFile],
   );
   const goToDefinitionAt = useCallback(
-    async (line: string, col: number) => {
-      if (!root) return;
-      const l = await lookupAt(line, col).catch(() => null);
+    async (place: EditorPlace) => {
+      if (!projectId) return;
+      const l = await lookupAt(place).catch(() => null);
       if (!l) {
         workspace.setStatus('nothing to go to here');
         return;
       }
       const found = l.definitions.length;
-      // A macro with no project definition is built in, not an error.
-      const builtin = found === 0 && l.ref.kind === 'macro';
-      emit({
-        scope: 'app',
-        kind: found > 0 || builtin ? 'info' : 'warn',
-        actor: 'user',
-        message:
-          found > 0
-            ? `definition of ${l.ref.key}`
-            : builtin
-              ? `${l.ref.key} is built in or from a package`
-              : `no definition for ${l.ref.key}`,
-        event: { action: 'nav.definition', kind: l.ref.kind, key: l.ref.key, found },
-      });
       const d = l.definitions[0];
       if (!d) {
         workspace.setStatus(hoverText(l) ?? `${l.ref.key} is built in or from a package`);
         return;
       }
-      await revealAt(joinPath(root, d.rel), d.line);
+      await revealAt(fileIn(projectId, d.rel), d.line);
       if (found > 1)
         workspace.setStatus(`${l.ref.key}: ${found} definitions (duplicate) — showing the first`);
     },
-    [root, lookupAt, revealAt],
+    [projectId, lookupAt, revealAt],
   );
   // The editor's definition bridge (hover, Ctrl+click, macro completion).
   const definition: DefinitionBridge = {
-    hover: (line, col) =>
-      lookupAt(line, col).then(
+    hover: (place) =>
+      lookupAt(place).then(
         (l) => (l ? hoverText(l) : null),
         () => null,
       ),
-    go: (line, col) => void goToDefinitionAt(line, col),
-    macros: () => (projectId ? projectIndex().macros(projectId) : Promise.resolve([])),
+    go: (place) => void goToDefinitionAt(place),
+    macros: () => (projectId ? request('macros', { rootId: projectId }) : Promise.resolve([])),
   };
   /** F12 / the menu: go to the definition under the caret. */
   const goToDefinition = () => {
     const at = viewportRef.current?.caretAt();
-    if (at) void goToDefinitionAt(at.text, at.col);
+    if (at) void goToDefinitionAt(at);
   };
 
   const findFiles = useCallback(
     (query: string) =>
-      projectId ? projectIndex().findFiles(projectId, query) : Promise.resolve([]),
+      projectId
+        ? request('searchFiles', { rootId: projectId, name: query, max: null })
+        : Promise.resolve([]),
     [projectId],
   );
   const rankNames = useCallback(
-    (query: string, items: string[]) => projectIndex().rank(query, items),
+    (query: string, items: string[]) => request('fuzzyRank', { query, items, max: null }),
     [],
   );
   const openFileRel = useCallback(
     (rel: string) => {
-      if (root) void select(joinPath(root, rel));
+      if (projectId) void select(fileIn(projectId, rel));
     },
-    [root, select],
+    [projectId, select],
   );
   const openHit = useCallback(
     (rel: string, hit: Hit) => {
-      if (root) void revealAt(joinPath(root, rel), hit.line, hit.col, hit.len);
+      if (projectId) void revealAt(fileIn(projectId, rel), hit.line, hit.col, hit.len);
     },
-    [root, revealAt],
+    [projectId, revealAt],
   );
   const openFinding = useCallback(
-    (rootPath: string, rel: string, line: number) => void revealAt(joinPath(rootPath, rel), line),
+    (path: ProjectFile, line: number) => void revealAt(path, line),
     [revealAt],
   );
 

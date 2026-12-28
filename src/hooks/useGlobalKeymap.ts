@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
-import { chordCommand, inModal } from '../lib/keymap';
+import { chordCommand, containHeldKey, inModal } from '../lib/keymap';
+import type { ProjectFile } from '../lib/projectFile';
 import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
 
 export interface KeymapActions {
   menuAction: (id: string) => void;
-  select: (path: string) => void;
+  select: (path: ProjectFile) => void;
 }
 
 // The window-level keymap. It subscribes once and calls the latest actions,
@@ -31,13 +32,18 @@ export function useGlobalKeymap(actions: KeymapActions) {
         const keys = [...buffers.keys()];
         if (keys.length > 1) {
           e.preventDefault();
-          const i = keys.indexOf(active.path);
+          const i = active ? keys.indexOf(active.path) : -1;
           const n = e.shiftKey ? (i - 1 + keys.length) % keys.length : (i + 1) % keys.length;
           a.select(keys[n]);
         }
       }
     };
+    const contain = containHeldKey();
+    window.addEventListener('keydown', contain, true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', contain, true);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [act]);
 }

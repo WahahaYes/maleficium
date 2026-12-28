@@ -76,6 +76,7 @@ export function syntaxColors(theme: Theme): SyntaxColors {
 /** Live editor extensions built from the style record. */
 export function editorTheme(prefs: AppearancePrefs, theme: Theme) {
   const s = editorStyle(prefs, theme);
+  const c = syntaxColors(theme);
   const view = EditorView.theme({
     '&': {
       backgroundColor: s.background,
@@ -89,13 +90,18 @@ export function editorTheme(prefs: AppearancePrefs, theme: Theme) {
     },
     '.cm-cursor': { borderLeftColor: s.cursor },
     '.cm-selectionBackground': { backgroundColor: s.selection },
+    '.cm-gutters': {
+      backgroundColor: s.background,
+      color: c.comment,
+      borderRightColor: theme.palette.divider,
+    },
+    '.cm-activeLineGutter': { backgroundColor: theme.palette.action.selected },
     '.cm-tooltip': {
       backgroundColor: s.background,
       color: s.foreground,
       borderColor: theme.palette.divider,
     },
   });
-  const c = syntaxColors(theme);
   const highlight = HighlightStyle.define([
     { tag: tags.keyword, color: c.command },
     { tag: tags.string, color: c.math },

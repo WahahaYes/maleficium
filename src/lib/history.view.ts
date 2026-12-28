@@ -1,31 +1,15 @@
-// history.view.ts — view model for the revision surface: availability and
+// history.view.ts — view model for the revision surface: one file's list and
 // row formatting. Pure functions, no fs and no React, so the surface's
 // wording and its honesty about caps are pinned headlessly.
 
-import type { Revision, RetentionInfo } from './history';
+import type { Revision, RetentionInfo } from './generated/api';
+import type { ProjectFile } from './projectFile';
 
 /** Shown verbatim whenever revisions cannot be listed. Never an error. */
 export const HISTORY_UNAVAILABLE = 'History unavailable';
 
 /** Shown when a file is eligible but has not been saved yet. */
 export const HISTORY_EMPTY = 'No revisions yet — revisions are kept as you save.';
-
-export type HistoryAvailability = 'ready' | 'unavailable';
-
-/**
- * Revisions are listable only for a file inside an open project with a
- * reachable store. Everything else degrades to one quiet message.
- */
-export function historyAvailability(input: {
-  hasProject: boolean;
-  relPath: string | null;
-  storeReady: boolean;
-}): HistoryAvailability {
-  if (!input.hasProject) return 'unavailable';
-  if (!input.relPath) return 'unavailable';
-  if (!input.storeReady) return 'unavailable';
-  return 'ready';
-}
 
 /** One revision as the list renders it. */
 export interface RevisionRow {
@@ -34,6 +18,16 @@ export interface RevisionRow {
   size: string;
   /** Newest revision — matches what is on disk after the last save. */
   latest: boolean;
+}
+
+/** The revisions of one file, as the dialog lists them. */
+export interface FileHistory {
+  file: ProjectFile;
+  rows: RevisionRow[];
+  /** Usage against the caps. */
+  summary: string;
+  /** Cap warning when the list stands at the per-file limit. */
+  notice: string | null;
 }
 
 /** Whole units up to days, then a stable calendar date. */
@@ -55,7 +49,7 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Newest first, as `listRevisions` returns them. */
+/** Newest first, as `HistoryStore.list` returns them. */
 export function buildRevisionRows(revisions: Revision[], now: number): RevisionRow[] {
   return revisions.map((r, i) => ({
     rev: r.rev,

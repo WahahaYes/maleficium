@@ -8,10 +8,11 @@ import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { loadPreviewBytes, previewKindFor, extOf, mimeFor } from '../lib/files';
-import { errorText } from '../lib/events';
+import { relOf, type ProjectFile } from '../lib/projectFile';
+import { errorText } from '../lib/errorText';
 import Preview from './Preview';
 
-export default function BinaryPreview({ path }: { path: string }) {
+export default function BinaryPreview({ path }: { path: ProjectFile }) {
   const kind = previewKindFor(path);
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +41,7 @@ export default function BinaryPreview({ path }: { path: string }) {
 
   if (kind === 'pdf') {
     // Source PDFs render through the same scroller as compiled output.
-    return <Preview pdfUrl={path} stamp={0} />;
+    return <Preview source={path} stamp={null} />;
   }
 
   if (error)
@@ -68,7 +69,7 @@ export default function BinaryPreview({ path }: { path: string }) {
           p: 1,
         }}
       >
-        <Box component="img" src={url} alt={path} sx={{ maxWidth: '100%' }} />
+        <Box component="img" src={url} alt={relOf(path)} sx={{ maxWidth: '100%' }} />
       </Box>
     );
   }
@@ -97,7 +98,7 @@ export default function BinaryPreview({ path }: { path: string }) {
         Binary file — no preview for this type ({extOf(path) || 'unknown'}).
       </Typography>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-        Open externally to view. Path: {path}
+        Open externally to view. Path: {relOf(path)}
       </Typography>
     </Box>
   );

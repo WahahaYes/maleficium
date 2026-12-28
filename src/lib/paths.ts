@@ -1,14 +1,9 @@
-// paths.ts — app-local homes for state that must never litter the project dir.
+// paths.ts — path strings: no file contents, and no file system.
 //
-// Trash, the event log, and the main-file association live outside the
-// user's folder, with no in-project fallback; compile outputs are the
-// backend's. Path strings only: no file contents.
-
 // Native paths arrive in the host's form: `/home/u/p` or `C:\Users\u\p`
 // (also UNC `\\server\share`). A path's own prefix picks its rules, so these
 // helpers behave the same on every host and tests cover both forms anywhere.
-// Project-relative paths (from the core, or `relUnder`) always use `/`.
-// Path semantics are due to move into the Rust core.
+// Paths in a project (`projectFile.ts`) always use `/`.
 
 const WIN_PREFIX = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
@@ -20,11 +15,6 @@ export function isWindowsPath(p: string): boolean {
 /** Absolute in either form. */
 export function isAbsolutePath(p: string): boolean {
   return p.startsWith('/') || WIN_PREFIX.test(p);
-}
-
-/** True when `p` names a location on disk, not a bare untitled name. */
-export function hasDir(p: string): boolean {
-  return /[\\/]/.test(p);
 }
 
 /** Index of the last separator; Windows paths accept both `\` and `/`. */
@@ -58,27 +48,23 @@ export function joinPath(...parts: string[]): string {
   return lead + segs.join('\\').replace(/[\\/]+/g, '\\');
 }
 
-/**
- * `abs` relative to `root` as a `/`-path, or null when it lies outside.
- * Windows paths match either separator and compare case-insensitively.
- */
-export function relUnder(root: string, abs: string): string | null {
-  if (!root) return null;
-  if (!isWindowsPath(root)) {
-    const prefix = root.endsWith('/') ? root : root + '/';
-    return abs.startsWith(prefix) ? abs.slice(prefix.length) : null;
-  }
-  const r = root.replace(/\//g, '\\').replace(/\\+$/, '');
-  const a = abs.replace(/\//g, '\\');
-  if (a[r.length] !== '\\' || a.slice(0, r.length).toLowerCase() !== r.toLowerCase()) {
-    return null;
-  }
-  return a.slice(r.length + 1).replace(/\\/g, '/');
-}
-
 /** A file name typed by the user, with separators of either form made `_`. */
 export function safeName(name: string): string {
   return name.trim().replace(/[\\/]/g, '_');
+}
+
+/**
+ * `path` with a name that ends in `.ext`, in any letter case: added when it is
+ * missing, in place of dots and spaces at the end.
+ */
+export function withExtension(path: string, ext: string): string {
+  const named = path.replace(/[. ]+$/, '');
+  return named.toLowerCase().endsWith('.' + ext) ? named : `${named}.${ext}`;
+}
+
+/** `name` as two spellings of it compare: a disk may use another letter case or accent form. */
+export function folded(name: string): string {
+  return name.normalize().toLowerCase();
 }
 
 /**
@@ -88,26 +74,4 @@ export function safeName(name: string): string {
 export function dialogStart(path: string | undefined, home: string): string {
   if (path && isAbsolutePath(path)) return path;
   return path ? joinPath(home, path) : home;
-}
-
-/**
- * App-local trash home for one project, sharded by the backend's root id
- * (`ProjectGrant.rootId`; the frontend never hashes paths itself). Nothing
- * is ever written to or read from the project dir.
- */
-export function appTrashDir(appDataDir: string, rootId: string): string {
-  return joinPath(appDataDir, 'maleficium-trash', rootId);
-}
-
-/**
- * App-local event-log home. The current run's JSONL file lives here; the
- * project dir never holds a log.
- */
-export function appEventLogDir(appDataDir: string): string {
-  return joinPath(appDataDir, 'maleficium-log');
-}
-
-/** The JSONL file the running app records its event stream to. */
-export function eventLogPath(appDataDir: string): string {
-  return joinPath(appEventLogDir(appDataDir), 'events.jsonl');
 }

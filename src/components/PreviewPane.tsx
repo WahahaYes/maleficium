@@ -1,17 +1,17 @@
 // The preview column: PDF and Article tabs sharing one pane. The tab row ends
-// with the icon button that hides the column.
+// with the icon button that hides the column; the article's toolbar is in it
+// where the pane is wide enough, else below it.
 //
 // The PDF tab is the SyncTeX bitmap view. The Article tab renders the last
-// compile's reader bundle in a sandboxed frame (no bridge inside). Sync is
+// compile of the main file, whichever PDF shows, in a sandboxed frame. Sync is
 // forward-only: the caret's section posts its anchor into the frame and the
-// bytes scroll there; the article never reports back. The bytes' Approve
-// button opens the Widgets panel; an approval settled there re-exports and
-// re-renders the article. For now the Article tab loads on demand,
-// reloads by hand, and its reload stays off while a compile runs. The
-// article has no pages, so only zoom carries over.
+// bytes scroll there; the article never reports back. While it is
+// open, the Article tab loads once for each new pdf. It also reloads by hand,
+// except during a compile.
+// The article has no pages, so only zoom carries over.
 
 import type { ComponentProps } from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
@@ -30,6 +30,7 @@ import {
   loadArticleMode,
   resolveArticleMode,
   saveArticleMode,
+  shouldLoadArticle,
   stepArticleZoom,
   type ArticleMode,
 } from '../lib/article';
@@ -39,7 +40,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import BrightnessAutoIcon from '@mui/icons-material/BrightnessAuto';
 import LightModeIcon from '@mui/icons-material/LightMode';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
-import { emit } from '../lib/events';
+import { workspace } from '../lib/workspace';
 
 type PreviewTab = 'pdf' | 'article';
 
@@ -47,54 +48,42 @@ export interface ArticlePaneProps {
   src: string | null;
   loading: boolean;
   error: string | null;
-  /** False with no compiled output to read. */
-  canLoad: boolean;
+  /** The stamp when a load last began, whatever came of it. */
+  triedStamp: string | null;
+  /** Which writing of the main file's pdf there is; null with none to read. */
+  stamp: string | null;
+  /** A compile of the main file runs: no load begins. */
+  compiling: boolean;
   onLoad: () => void;
   /** The caret section's anchor, scrolled to inside the article frame. */
   anchor: string | null;
-  /** Fires when the caret section is posted into the article frame. */
-  onSync: (anchorId: string) => void;
-  /** Fires when the bytes' Approve button asks for a widget. */
-  onApproveRequest: (widgetId: string) => void;
-  /** Pending-approval sentence naming the held items, or null when none. */
-  approvalText: string | null;
-  /** Opens View > Widgets to review the held items. */
-  onReviewApprovals: () => void;
 }
 
 export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, 'onZoom'> {
-  /** True while a compile runs (article reload stays off). */
-  compiling?: boolean;
+  /** Each project starts with a fresh PDF view. */
+  projectId: string | null;
   article: ArticlePaneProps;
   /** Collapses the preview column. */
   onHide: () => void;
 }
 
-export default function PreviewPane({
-  compiling = false,
-  article,
-  onHide,
-  ...pdf
-}: PreviewPaneProps) {
+/** Narrower, the tabs give up their padding. Both limits hold at 150% scale. */
+const NARROW = '@container (max-width: 250px)';
+/** The tabs, the article's toolbar and the hide button fit in one row. */
+const WIDE = '@container (min-width: 740px)';
+const TAB_SX = { minHeight: 36, py: 0.5, [NARROW]: { minWidth: 0, px: 0.5 } };
+
+export default function PreviewPane({ projectId, article, onHide, ...pdf }: PreviewPaneProps) {
   const [tab, setTab] = useState<PreviewTab>('pdf');
   const [articleZoom, setArticleZoom] = useState(100);
   const [articleMode, setArticleMode] = useState<ArticleMode>(loadArticleMode);
   const appDark = useTheme().palette.mode === 'dark';
 
-  const select = (next: PreviewTab) => {
-    setTab(next);
-    // First visit loads the article; later visits keep what is shown.
-    if (
-      next === 'article' &&
-      article.canLoad &&
-      !compiling &&
-      !article.src &&
-      !article.loading &&
-      !article.error
-    ) {
-      article.onLoad();
-    }
-  };
+  const { stamp, triedStamp, loading, compiling, onLoad } = article;
+  const loads = shouldLoadArticle(tab === 'article', triedStamp, stamp, compiling || loading);
+  useEffect(() => {
+    if (loads) onLoad();
+  }, [loads, onLoad]);
 
   return (
     <Box
@@ -106,18 +95,38 @@ export default function PreviewPane({
         overflow: 'hidden',
       }}
     >
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      <Box
+        sx={{
+          containerType: 'inline-size',
+          flexShrink: 0,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          columnGap: 1,
+        }}
+      >
         <Tabs
           aria-label="Preview type"
           value={tab}
-          onChange={(_, v: PreviewTab) => select(v)}
+          onChange={(_, v: PreviewTab) => setTab(v)}
           sx={{ minHeight: 36 }}
         >
-          <Tab label="PDF" value="pdf" sx={{ minHeight: 36, py: 0.5 }} />
-          <Tab label="Article" value="article" sx={{ minHeight: 36, py: 0.5 }} />
+          <Tab label="PDF" value="pdf" sx={TAB_SX} />
+          <Tab label="Article" value="article" sx={TAB_SX} />
         </Tabs>
         {tab === 'article' ? (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: 'auto' }}>
+          <Box
+            sx={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: 0.5,
+              order: 1,
+              flexBasis: '100%',
+              [WIDE]: { order: 0, flexBasis: 'auto', ml: 'auto' },
+            }}
+          >
             {compiling ? (
               <Typography variant="caption" color="text.secondary">
                 Compiling…
@@ -129,7 +138,7 @@ export default function PreviewPane({
               title={compiling ? 'Unavailable while compiling' : 'Reload article'}
               startIcon={<RefreshIcon fontSize="small" />}
               onClick={article.onLoad}
-              disabled={compiling || article.loading || !article.canLoad}
+              disabled={compiling || loading || stamp === null}
             >
               Reload
             </Button>
@@ -154,23 +163,27 @@ export default function PreviewPane({
                 <DarkModeIcon fontSize="small" />
               </ToggleButton>
             </ToggleButtonGroup>
-            <Button
-              size="small"
-              aria-label="Zoom article out"
-              onClick={() => setArticleZoom((z) => stepArticleZoom(z, 'out'))}
-            >
-              <ZoomOutIcon fontSize="small" />
-            </Button>
-            <Typography variant="caption" aria-label="Article zoom">
-              {articleZoomLabel(articleZoom)}
-            </Typography>
-            <Button
-              size="small"
-              aria-label="Zoom article in"
-              onClick={() => setArticleZoom((z) => stepArticleZoom(z, 'in'))}
-            >
-              <ZoomInIcon fontSize="small" />
-            </Button>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+              <Button
+                size="small"
+                aria-label="Zoom article out"
+                sx={{ minWidth: 0 }}
+                onClick={() => setArticleZoom((z) => stepArticleZoom(z, 'out'))}
+              >
+                <ZoomOutIcon fontSize="small" />
+              </Button>
+              <Typography variant="caption" aria-label="Article zoom">
+                {articleZoomLabel(articleZoom)}
+              </Typography>
+              <Button
+                size="small"
+                aria-label="Zoom article in"
+                sx={{ minWidth: 0 }}
+                onClick={() => setArticleZoom((z) => stepArticleZoom(z, 'in'))}
+              >
+                <ZoomInIcon fontSize="small" />
+              </Button>
+            </Box>
           </Box>
         ) : null}
         <Tooltip title="Hide preview">
@@ -178,7 +191,7 @@ export default function PreviewPane({
             size="small"
             aria-label="Hide preview"
             onClick={onHide}
-            sx={{ ml: tab === 'article' ? 0 : 'auto' }}
+            sx={{ ml: 'auto', [WIDE]: { ml: tab === 'article' ? 0 : 'auto' } }}
           >
             <ChevronRightIcon fontSize="small" />
           </IconButton>
@@ -186,15 +199,12 @@ export default function PreviewPane({
       </Box>
       {tab === 'pdf' ? (
         <Preview
+          key={projectId}
           {...pdf}
           onZoom={(mode, percent) =>
-            emit({
-              scope: 'preview',
-              kind: 'info',
-              actor: 'user',
-              message: `preview zoom ${mode.kind === 'percent' ? '' : mode.kind + ' '}${Math.round(percent)}%`,
-              event: { action: 'preview.zoom', mode: mode.kind, percent: Math.round(percent) },
-            })
+            workspace.setStatus(
+              `preview zoom ${mode.kind === 'percent' ? '' : mode.kind + ' '}${Math.round(percent)}%`,
+            )
           }
         />
       ) : (
@@ -202,15 +212,11 @@ export default function PreviewPane({
           src={article.src}
           loading={article.loading}
           error={article.error}
-          canLoad={article.canLoad}
+          canLoad={stamp !== null}
           compiling={compiling}
           zoomPercent={articleZoom}
           onLoad={article.onLoad}
           anchorId={article.anchor}
-          onSync={article.onSync}
-          onApproveRequest={article.onApproveRequest}
-          approvalText={article.approvalText}
-          onReviewApprovals={article.onReviewApprovals}
           mode={resolveArticleMode(articleMode, appDark)}
         />
       )}

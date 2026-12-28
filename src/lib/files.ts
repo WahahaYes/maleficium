@@ -1,14 +1,15 @@
-import { dialog, fs, lookupProjectRoot } from './fs-provider';
-import { baseName, dirName, joinPath, safeName } from './paths';
+import { baseName, dirName, folded, safeName } from './paths';
+import { fileIn, inFolder, partsOf, relOf, type ProjectFile } from './projectFile';
 import { TEXT_EXTENSIONS } from './generated/structure';
-import { writesHeld } from './externalChange';
-import { request } from './core-request.tauri';
-import type { RecordOutcome } from './history';
+import { errorText } from './errorText';
+import { saveRefused, writesHeld } from './externalChange';
+import { blob, request } from './service.tauri';
 
 export type TreeEntry = {
   name: string;
-  path: string;
+  path: ProjectFile;
   type: 'dir' | 'file';
+  /** What a folder of a filtered tree shows; another folder is listed when it opens. */
   children?: TreeEntry[];
 };
 
@@ -67,151 +68,110 @@ export function isPreviewable(path: string): boolean {
 }
 
 /** Read a file as bytes for object-URL previews (images/video/pdf). */
-export async function loadPreviewBytes(path: string): Promise<Uint8Array> {
-  return await fs().readBytes(path);
+export async function loadPreviewBytes(file: ProjectFile): Promise<Uint8Array> {
+  return await blob('fileReadBytes', partsOf(file));
 }
-
-/** Files/dirs never shown when `filterHidden` is on (build artifacts + trash). */
-const HIDDEN_EXACT = new Set(['.git', '.maleficium-trash', 'out']);
-const HIDDEN_SUFFIX = ['.aux', '.log', '.fls', '.fdb_latexmk', '.synctex.gz'];
 
 /** Bytes above which the editor shows an honest placeholder instead of full text. */
 export const LARGE_FILE_BYTES = 500_000;
 
-export function isHiddenName(name: string): boolean {
-  if (HIDDEN_EXACT.has(name)) return true;
-  if (name.startsWith('.') && name !== '.maleficium.json' && name !== '.gitignore') return true;
-  return HIDDEN_SUFFIX.some((s) => name.endsWith(s));
-}
-
-/** Sort dirs-first, case-insensitive (deterministic: tie-break by raw name). */
-export function sortTreeEntries<T extends { name: string; type: string }>(entries: T[]): T[] {
-  return [...entries].sort((a, b) => {
-    const aDir = a.type === 'dir' ? 0 : 1;
-    const bDir = b.type === 'dir' ? 0 : 1;
-    if (aDir !== bDir) return aDir - bDir;
-    const c = a.name.toLowerCase().localeCompare(b.name.toLowerCase());
-    return c !== 0 ? c : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-  });
-}
-
-export async function openProject(): Promise<string | null> {
-  // Preset hook: `?project=/abs/dir` (or `#project=…`) preselects the root
-  // without a dialog. No param → dialog.
-  try {
-    const q = new URLSearchParams(window.location.search);
-    const h = window.location.hash.match(/project=([^&]+)/);
-    const preset = q.get('project') ?? (h ? decodeURIComponent(h[1]) : null);
-    if (preset) return preset;
-  } catch {
-    /* fall through to dialog */
-  }
-  const path = await dialog().openDirectory({ recursive: true });
-  return path ?? null;
-}
-
-/** Create an empty file (parents must exist); returns the absolute path. */
-export async function createFile(dir: string, name: string): Promise<string> {
+/** Create an empty file in the folder `dir`, and return it. */
+export async function createFile(dir: ProjectFile, name: string): Promise<ProjectFile> {
   const clean = safeName(name) || 'untitled.tex';
-  const full = joinPath(dir, clean);
-  await fs().writeBytes(full, new Uint8Array());
-  return full;
+  const file = inFolder(dir, clean);
+  await request('fileSave', { ...partsOf(file), text: '', base: null });
+  return file;
 }
 
-/** Rename within the same tree; returns the new absolute path. */
-export async function renamePath(oldPath: string, newName: string): Promise<string> {
+/** A file under another name in its folder. */
+export function renamed(file: ProjectFile, newName: string): ProjectFile {
   const clean = safeName(newName);
   if (!clean) throw new Error('empty name');
-  const full = joinPath(dirName(oldPath), clean);
-  await fs().rename(oldPath, full);
-  return full;
+  const { rootId, rel } = partsOf(file);
+  return inFolder(fileIn(rootId, dirName(rel)), clean);
+}
+
+/** One folder's entries as the service lists them. Throws when unreadable. */
+export async function listDir1Level(dir: ProjectFile): Promise<TreeEntry[]> {
+  const entries = await request('fileList', partsOf(dir));
+  return entries.map(({ name, entryType }) => ({
+    name,
+    path: inFolder(dir, name),
+    type: entryType === 'dir' ? 'dir' : 'file',
+  }));
+}
+
+/** The files of `rels` (root-relative) whose own name contains `query`, in any letter case. */
+export function matchNames(rels: readonly string[], query: string): string[] {
+  const q = folded(query.trim());
+  return rels.filter((rel) => folded(baseName(rel)).includes(q));
+}
+
+/** Letter case aside, as the service lists a folder. */
+function byName(a: TreeEntry, b: TreeEntry): number {
+  const [x, y] = [a.name.toLowerCase(), b.name.toLowerCase()];
+  if (x === y) return a.name < b.name ? -1 : 1;
+  return x < y ? -1 : 1;
 }
 
 /**
- * Full recursive walk for background scans — never on the open path. An
- * unreadable root throws; an unreadable subdirectory lists as empty so one
- * bad folder does not hide the rest of the tree.
+ * The tree of the folder `dir` with only the files `rels` (relative to it) and the folders that hold
+ * them, folders first.
  */
-export async function listTreeDeep(root: string): Promise<TreeEntry[]> {
-  const entries = await fs().listDir(root);
-  const result: TreeEntry[] = [];
-  const dirs: TreeEntry[] = [];
-  for (const entry of entries) {
-    if (isHiddenName(entry.name)) continue;
-    const isDir = 'children' in entry ? !!entry.children : entry.isDirectory;
-    const fullPath = joinPath(root, entry.name);
-    const child: TreeEntry = { name: entry.name, path: fullPath, type: isDir ? 'dir' : 'file' };
-    if (isDir) {
-      child.children = await listTreeDeep(fullPath).catch(() => []);
-      dirs.push(child);
-    } else {
-      result.push(child);
+export function treeOf(dir: ProjectFile, rels: readonly string[]): TreeEntry[] {
+  const files: TreeEntry[] = [];
+  const folders = new Map<string, string[]>();
+  for (const rel of rels) {
+    const cut = rel.indexOf('/');
+    if (cut < 0) {
+      files.push({ name: rel, path: inFolder(dir, rel), type: 'file' });
+      continue;
     }
+    const name = rel.slice(0, cut);
+    const inside = folders.get(name) ?? [];
+    inside.push(rel.slice(cut + 1));
+    folders.set(name, inside);
   }
-  return [...sortTreeEntries(dirs), ...sortTreeEntries(result)];
+  const dirs = [...folders].map(([name, inside]): TreeEntry => {
+    const path = inFolder(dir, name);
+    return { name, path, type: 'dir', children: treeOf(path, inside) };
+  });
+  return [...dirs.sort(byName), ...files.sort(byName)];
 }
 
-/** Single-level listing for lazy tree expansion (metadata only, sorted). Throws when unreadable. */
-export async function listDir1Level(dir: string): Promise<TreeEntry[]> {
-  const entries = await fs().listDir(dir);
-  const out: TreeEntry[] = [];
-  for (const entry of entries) {
-    if (isHiddenName(entry.name)) continue;
-    const isDir = 'children' in entry ? !!entry.children : entry.isDirectory;
-    const fullPath = joinPath(dir, entry.name);
-    out.push({ name: entry.name, path: fullPath, type: isDir ? 'dir' : 'file' });
-  }
-  return sortTreeEntries(out);
-}
-
-export async function loadTex(path: string): Promise<string> {
-  return await fs().readText(path);
+export async function loadTex(file: ProjectFile): Promise<string> {
+  return await request('fileRead', partsOf(file));
 }
 
 /**
- * Save a buffer through the core file service: conflict check + write +
- * history revision in one call. `expected` is what the buffer last synced
- * from disk; refused when the disk holds something else the caller has not
- * seen. Returns the revision outcome for the caller's event log. Paths
- * outside any open project are refused: dialog destinations go through
- * `saveTexToDisk` instead.
+ * Run `send`, a request that saves the text of the buffer `path`. Refused while
+ * a conflict of the file is open. When the request is refused, the file is
+ * looked at again, so its conflict reaches the user.
  */
-export async function saveTex(
-  path: string,
-  content: string,
-  expected?: string,
-): Promise<RecordOutcome> {
+export async function sendText<T>(path: ProjectFile, send: () => Promise<T>): Promise<T> {
   if (writesHeld(path)) throw new Error('changed on disk: reload or keep your edits first');
-  const proj = lookupProjectRoot(path);
-  if (!proj) throw new Error('outside any open project: ' + path);
-  return request('fileSave', {
-    rootId: proj.rootId,
-    rel: proj.rel,
-    text: content,
-    base: expected ?? null,
+  return send().catch((e: unknown) => {
+    saveRefused(path);
+    throw e;
   });
 }
 
-/** False when the user cancelled the dialog; a browser download counts as saved. */
-export async function saveTexToDisk(name: string, content: string): Promise<boolean> {
-  let path: string | null;
-  try {
-    path = await dialog().saveFile({
-      defaultPath: name,
-      filters: [{ name: 'LaTeX', extensions: ['tex'] }],
-    });
-  } catch {
-    // No native save dialog (plain browser): hand the text over as a download.
-    const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = name;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    return true;
-  }
-  if (!path) return false;
-  await fs().writeText(path, content);
-  return true;
+/**
+ * Save a buffer through the service: conflict check + write +
+ * history revision in one call. `expected` is what the buffer last synced
+ * from disk; refused when the disk holds something else the caller has not
+ * seen, and without it the save only creates a file.
+ */
+export async function saveTex(
+  path: ProjectFile,
+  content: string,
+  expected?: string,
+): Promise<void> {
+  const params = { ...partsOf(path), text: content, base: expected ?? null };
+  await sendText(path, () => request('fileSave', params));
+}
+
+/** The status line of a save that failed. */
+export function saveFailure(path: ProjectFile, e: unknown): string {
+  return `save failed: ${relOf(path)} (${errorText(e, 120)})`;
 }

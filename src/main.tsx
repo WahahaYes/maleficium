@@ -6,26 +6,11 @@ import App from './App';
 import { createAppTheme } from './lib/theme';
 import { loadAppearance, saveAppearance } from './lib/appearance';
 import type { AppearancePrefs } from './lib/appearance';
-import { setAppStore } from './lib/app-store';
-import { localAppStore } from './lib/app-store.web';
-import { setProviders } from './lib/fs-provider';
-import { desktopFs, desktopDialog } from './lib/fs-provider.tauri';
-import { setStructure } from './lib/structure';
-import { desktopStructure } from './lib/structure.tauri';
-import { setHistoryStore } from './lib/history';
-import { desktopHistory } from './lib/history.tauri';
-import { setProjectIndex } from './lib/project-index';
-import { desktopProjectIndex } from './lib/project-index.tauri';
-import { setWatchBackend } from './lib/watch-backend';
-import { desktopWatch } from './lib/watch-backend.tauri';
+import { saveBeforeClose } from './lib/quit.tauri';
+import { saveAll } from './hooks/useBufferManager';
 import './App.css';
 
-setAppStore(localAppStore);
-setProviders({ fs: desktopFs, dialog: desktopDialog });
-setStructure(desktopStructure);
-setWatchBackend(desktopWatch);
-setHistoryStore(desktopHistory);
-setProjectIndex(desktopProjectIndex);
+saveBeforeClose(saveAll);
 
 export function Root() {
   const [prefs, setPrefs] = React.useState<AppearancePrefs>(loadAppearance);

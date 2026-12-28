@@ -1,40 +1,36 @@
 // useSynctex.ts — forward and inverse SyncTeX between editor and preview.
 //
 // Owns the caret line, the preview page, and the flash counter. Both
-// directions are disabled while a compile runs: the .synctex.gz is being
-// rewritten, so any answer would describe the previous document.
+// directions are disabled while a compile runs: an answer would describe the
+// document before it.
 
 import { useState } from 'react';
 import { useLatest } from './useLatest';
 import type { RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
-import type { CompilePhase } from './useCompileRunner';
-import { emit } from '../lib/events';
-import { loadTex } from '../lib/files';
-import type { PreviewSource } from '../lib/preview-bus';
+import { errorText } from '../lib/errorText';
 import {
   forward_sync,
   inverse_sync,
   isCrossFileHit,
-  relTo,
   shouldTurnPage,
   syncAvailable,
-  texPathFor,
 } from '../lib/synctex';
-import { joinPath } from '../lib/paths';
-import { workspace } from '../lib/workspace';
+import { fileIn, partsOf, type ProjectFile } from '../lib/projectFile';
+import { inOpenProject, workspace } from '../lib/workspace';
 
 export interface UseSynctexDeps {
-  pdfUrl: string | null;
-  /** The main file behind the shown pdf; null when it has no session root. */
-  source: PreviewSource | null;
-  compilePhase: CompilePhase;
-  workdirHint: string;
+  /** The main file whose pdf shows; null when none does. */
+  source: ProjectFile | null;
+  /** A compile of `source` runs. */
+  compiling: boolean;
+  /** Switch the editor to a file. */
+  select: (path: ProjectFile) => Promise<void>;
   viewportRef: RefObject<EditorViewportHandle | null>;
 }
 
 export function useSynctex(deps: UseSynctexDeps) {
-  const { pdfUrl, source, compilePhase, workdirHint, viewportRef } = deps;
+  const { source, compiling, select, viewportRef } = deps;
 
   const [currentLine, setCurrentLine] = useState(1);
   const currentLineRef = useLatest(currentLine);
@@ -42,161 +38,81 @@ export function useSynctex(deps: UseSynctexDeps) {
   const [pageNumber, setPageNumber] = useState(1);
   const pageNumberRef = useLatest(pageNumber);
 
-  /** Forward query for `file`: the target page, or null after reporting why. */
-  async function forwardPage(file: string, line: number): Promise<number | null> {
-    const texRel = source ? relTo(source.rootPath, texPathFor(file, workdirHint)) : null;
-    if (!source || !texRel) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'SyncTeX: source is outside the project',
-        event: { action: 'synctex.outside', direction: 'forward' },
-      });
-      return null;
-    }
-    const result = await forward_sync(source.rootId, source.mainRel, texRel, line);
+  /** Forward query for `file`: the target page, or null after saying why. */
+  async function forwardPage(
+    source: ProjectFile,
+    file: ProjectFile,
+    line: number,
+  ): Promise<number | null> {
+    const result = await forward_sync(source, file, line);
     if (!result.ok) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: `SyncTeX query failed (${(result.error ?? '').slice(0, 200)})`,
-        event: {
-          action: 'synctex.failed',
-          direction: 'forward',
-          error: (result.error ?? '').slice(0, 200),
-        },
-      });
+      workspace.setStatus(`SyncTeX query failed (${errorText(result.error)})`);
       return null;
     }
     if (result.page == null) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'synctex_no_match',
-        event: { action: 'synctex.no-match', direction: 'forward', compiling: false },
-      });
+      workspace.setStatus('SyncTeX: no match for this line');
     }
     return result.page;
   }
 
   async function handleForwardSync() {
-    if (!pdfUrl) return;
-    if (!syncAvailable(pdfUrl, compilePhase === 'compiling')) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'SyncTeX unavailable while compiling (synctex_no_match)',
-        event: { action: 'synctex.no-match', direction: 'forward', compiling: true },
-      });
+    if (!source) return;
+    if (!syncAvailable(source, compiling)) {
+      workspace.setStatus('SyncTeX is unavailable while compiling');
       return;
     }
     // The caret may have moved since the last jump: read the live line from
     // the viewport bridge (currentLine only tracks jumps, not caret moves).
+    const file = workspace.get().active?.path;
+    if (!file) return;
     const liveLine = viewportRef.current?.caretLine() ?? currentLineRef.current;
     if (liveLine !== currentLineRef.current) setCurrentLine(liveLine);
-    const target = await forwardPage(workspace.get().active.path, liveLine);
+    const target = await forwardPage(source, file, liveLine);
     // Preamble/untagged lines resolve to a same-page rect with no movement:
     // arriving without moving is noise, not navigation — stay silent.
     if (!shouldTurnPage(target, pageNumberRef.current)) return;
     setPageNumber(target);
-    emit({
-      scope: 'preview',
-      kind: 'info',
-      actor: 'user',
-      message: `forward SyncTeX → page ${target}`,
-      event: { action: 'synctex.forward', page: target },
-    });
   }
 
   async function handleInverseSync(page: number, x: number, y: number) {
-    if (!pdfUrl) return;
-    if (!syncAvailable(pdfUrl, compilePhase === 'compiling')) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'synctex_no_match: disabled during compile',
-        event: { action: 'synctex.no-match', direction: 'inverse', compiling: true },
-      });
+    if (!source) return;
+    if (!syncAvailable(source, compiling)) {
+      workspace.setStatus('SyncTeX is unavailable while compiling');
       return;
     }
-    if (!source) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'SyncTeX: output is outside the project',
-        event: { action: 'synctex.outside', direction: 'inverse' },
-      });
-      return;
-    }
-    const result = await inverse_sync(source.rootId, source.mainRel, page, x, y);
+    const result = await inverse_sync(source, page, x, y);
+    // Another project was opened meanwhile.
+    if (!inOpenProject(source)) return;
     if (!result.ok) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: `SyncTeX query failed (${(result.error ?? '').slice(0, 200)})`,
-        event: {
-          action: 'synctex.failed',
-          direction: 'inverse',
-          error: (result.error ?? '').slice(0, 200),
-        },
-      });
+      workspace.setStatus(`SyncTeX query failed (${errorText(result.error)})`);
       return;
     }
     const { line } = result;
-    const fileName = workspace.get().active.path;
-    const hitFile = result.relPath ? joinPath(source.rootPath, result.relPath) : null;
-    if (line != null) {
+    const fileName = workspace.get().active?.path ?? null;
+    const hitFile = result.rel ? fileIn(partsOf(source).rootId, result.rel) : null;
+    const path = hitFile ?? fileName;
+    if (line != null && path) {
       // Jump the owning file when SyncTeX names one (multi-file projects);
       // otherwise reveal the line in the current buffer.
       if (isCrossFileHit(hitFile, fileName)) {
-        try {
-          const content = await loadTex(hitFile);
-          workspace.openBuffer(hitFile, content);
-        } catch {
-          /* unreadable hit file — still reveal the line number below */
-        }
+        await select(hitFile);
+        // It has said why it could not open, or another file was chosen since.
+        if (workspace.get().active?.path !== hitFile) return;
       }
       setCurrentLine(line);
       setSynctexFlash((f) => f + 1);
-      emit({
-        scope: 'preview',
-        kind: 'success',
-        actor: 'user',
-        message: `synctex inverse → ${hitFile ?? fileName}:${line}`,
-        event: { action: 'synctex.inverse', path: hitFile ?? fileName, line },
-      });
     } else {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'SyncTeX: no match at this position (synctex_no_match)',
-        event: { action: 'synctex.no-match', direction: 'inverse', compiling: false },
-      });
+      workspace.setStatus('SyncTeX: no match at this position');
     }
   }
 
   /** Forward SyncTeX from an editor double-click on `line` of `file`. */
-  const forwardSyncLine = (file: string, line: number) => {
-    if (!pdfUrl || !syncAvailable(pdfUrl, compilePhase === 'compiling')) return;
+  const forwardSyncLine = (file: ProjectFile, line: number) => {
+    if (!source || !syncAvailable(source, compiling)) return;
     if (line !== currentLineRef.current) setCurrentLine(line);
-    void forwardPage(file, line).then((target) => {
+    void forwardPage(source, file, line).then((target) => {
       if (!shouldTurnPage(target, pageNumberRef.current)) return;
       setPageNumber(target);
-      emit({
-        scope: 'preview',
-        kind: 'info',
-        actor: 'user',
-        message: `forward SyncTeX → page ${target}`,
-        event: { action: 'synctex.forward', page: target },
-      });
     });
   };
 

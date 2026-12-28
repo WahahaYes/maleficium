@@ -1,133 +1,248 @@
 # Interactive papers
 
-A paper stays a normal LaTeX document that compiles to the PDF a venue wants. It can also export a self-contained web bundle where figures are live. [examples/eye-gaze-interactive/](../examples/eye-gaze-interactive/) is a worked example.
+A paper stays a normal LaTeX document that compiles to the PDF a venue wants. It can also export a self-contained web page where figures are live. A live figure is a widget: a folder of your project with a web page in it, shown by `\interactive`. The PDF shows a picture in its place.
+
+[examples/eye-gaze-interactive/](../examples/eye-gaze-interactive/) is a worked example: a published paper whose four figures are widgets, two of them one folder with different options.
 
 ## Setup
 
-Projects made from a template already hold `maleficium-interactive.sty`. It is an ordinary project file. For an older project, click **Add it to the project** where the log or the pre-compile warnings say it is missing, and the app puts its copy next to your main file and compiles again; or copy [the package](../embed-runtime/tex/maleficium-interactive.sty) there yourself. An agent does the same with the `scaffold` tool's `add_interactive_package` action.
+Projects made from a template already hold `maleficium-interactive.sty`. It is an ordinary project file. For an older project, click **Add it to the project** where the pre-compile warnings say it is missing, and the app puts its copy next to your main file and compiles again; or copy [the package](../embed-runtime/tex/maleficium-interactive.sty) there yourself. An agent does the same with the `scaffold` tool's `add_interactive_package` action. If a compile says the package is older than the app, delete the file and add the package again.
 
-## Widgets
+## A folder widget
 
-`\interactive[...]{widgets/demo/}` embeds a folder of your own HTML. Every other widget is `\interactiveruntime[runtime=..., ...]{file}`, where `runtime=` names what shows the file:
+`\interactive` shows a folder that holds an `index.html`. The folder is an ordinary web page: it needs nothing from Maleficium, any library can draw in it, and you can work on it in a browser from any local web server.
 
-| `runtime=`       | Shows                                         |
-| ---------------- | --------------------------------------------- |
-| `model@1`        | a glTF or GLB 3D model                        |
-| `chart@1`        | a Vega-Lite chart                             |
-| `table@1`        | a sortable table from CSV                     |
-| `video@1`        | a local video file                            |
-| `plotly@1`       | a Plotly figure saved as JSON, with hover     |
-| `youtube@1`      | a YouTube video, played on a click            |
-| `<name>@<major>` | a custom runtime ([RUNTIMES.md](RUNTIMES.md)) |
+One thing differs from a page on the web: an export carries the files the page's HTML and CSS name. A file that only a script names, as in `fetch('scores.csv')`, is missed ([Files](#files)).
 
-The main argument (`{file}`) is the runtime's primary file: the model, the chart's spec, the table's CSV, a video's thumbnail ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)). `sources={<role>=<file>, ...}` gives files for the runtime's other roles, such as a chart's data files: `sources={data=data/a.csv, data=data/b.csv}`. The main argument already fills the primary role, so `sources=` does not name it: the same file there again is the same source, and another file is an error, which the compile's diagnostics and the widget check report as the export does. A runtime that declares no sources, such as one that only follows a param, takes an empty main argument: `\interactiveruntime[runtime=lag-readout@1, alt={...}, bind={window=window}]{}` ([RUNTIMES.md](RUNTIMES.md#a-runtime-with-no-sources)).
-
-Each needs `alt=` text. The package's header comments show their options by example. A built-in runtime also takes the options its runtime declares, such as `loop=true` for a video or `sort={score desc}` and `columns={name;score}` for a table. Separate the items of a list with `;`. A Plotly figure is what Python's `fig.write_json()` writes; WebGL, 3D and map traces are refused (large scatter plots fall back to SVG).
-
-A Plotly figure takes the paper's style in both colour modes: backdrop, ink, font, palette and colour scales replace its template. That includes the template colours Plotly Express copies into each trace. What you set yourself in Python wins, such as `color_discrete_sequence=[...]` or `fig.update_layout(font_family=...)`. `template=figure` keeps the figure's own template, so it looks as it did in Python, in both modes. The playground paper (`e2e/fixtures/playground`, or `sh scripts/playground.sh`) shows both.
-
-**Your own HTML** (`\interactive`) is a folder with an `index.html`, exported as one self-contained page: its scripts and stylesheets are inlined, and the other files it names in its markup or CSS become data URLs. Make the page self-contained in the same way. A file the page fetches at run time (`fetch`, `XMLHttpRequest`, a dynamic `import`) is not folded and will not be found: embed the data in a script instead. The export lists the folder's files it did not inline. A `type="module"` script that imports other files, and a stylesheet `@import`, are not folded either: bundle them first. The page runs with no `eval` or `new Function`, so a library that compiles code at run time will not work. Anything from another site needs its origin declared (see [Declared origins](#declared-origins)). A YouTube or Vimeo player will not play inside your page: use `youtube@1`, or a runtime that declares players ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)). Unlike a runtime, your page gets no kit, no typed options and no sources.
-
-## Live equations
-
-A `liveequation` is a display equation whose numbers a reader can change:
+This widget draws a bar for each row of a CSV file:
 
 ```latex
-\begin{liveequation}[id=eq-decay, alt={Exponential decay with a live rate k}]
-  N(3) = \liveresult[digits=1]{100*exp(-3*k)}
-  \quad\text{at}\quad k = \maleficiumparam{k}{0.5}[0,2,0.05]
-\end{liveequation}
+\interactive[poster=figures/scores.png, width=\linewidth, height=6cm, id=fig-scores,
+  alt={Scores of our model by epoch}, options={model=ours, title={Ours, by epoch}}]{widgets/scores/}
 ```
 
-`\maleficiumparam{k}{0.5}[0,2,0.05]` declares `k` with its default, minimum, maximum and step, and typesets the default; `\maleficiumparam{k}` typesets it again. `\liveresult[digits=1]{...}` typesets a formula's value with that many decimals (2 when not given). The PDF shows the values at the defaults. The exported paper puts a slider and a number box for each param under the equation and recomputes the results as they move. `liveequation*` is unnumbered. With `mode=widget` the equation runs in a frame of its own on the figure plate instead of in the text. The playground paper shows both.
-
-Formulas are arithmetic that TeX also evaluates, so the PDF needs nothing beyond the package: numbers, the equation's params, `pi`, `+ - * / ^`, comparisons, `&& || !`, `? :` and `abs exp ln sqrt sin cos tan asin acos atan floor ceil trunc sign round min max`. Write `*` between factors (`2*k`, not `2k`). A formula the language refuses, or a default outside its range, fails the compile. The compile warns when a result is undefined somewhere in a param's range (`ln(x)` at `x = 0`) or needs more room there than its static value; raise `digits=` or narrow the range.
-
-## Document params
-
-A document param is a number the whole paper shares: its text, its live equations and its widgets follow it.
-
-```latex
-The cutoff is \maleficiumparam{threshold}{0.5}[0,1,0.05].
-Move it: \paramcontrol{threshold}.
-
-\begin{liveequation}[id=eq-share]
-  s = \liveresult{1 - threshold} \quad\text{at}\quad \maleficiumparam{threshold}
-\end{liveequation}
-
-\interactiveruntime[runtime=chart@1, alt={Scores above the cutoff},
-  bind={cutoff=threshold}]{charts/scores.vl.json}
+```html
+<!-- widgets/scores/index.html -->
+<!doctype html>
+<title>Scores</title>
+<link rel="stylesheet" href="style.css" />
+<link rel="data" id="scores" href="scores.csv" />
+<h1></h1>
+<canvas></canvas>
+<script src="app.js"></script>
 ```
 
-- **Declare it** outside any equation, before its first use, with `\maleficiumparam{name}{default}[min,max,step]` (the same numbers as an equation's param). Its name is a lowercase letter then up to 23 lowercase letters or digits. The declaration typesets the default in the text, and `\maleficiumparam{name}` typesets it again. The PDF shows the default everywhere.
-- **Place its control** with `\paramcontrol{name}`: the exported paper puts a slider and a number box there, and the PDF prints the default. A param without a control still shows its value in the text, and bound widgets still follow it.
-- **In a live equation**, `\maleficiumparam{name}` with no default uses the document param. The equation has no control of its own for it and recomputes when the param moves.
-- **In a widget**, `bind={<local>=<name>, ...}` gives the widget the param under its own local name, read-only. `chart@1` sets the spec's param of that name (a Vega-Lite `params` entry, or a Vega signal), so a condition like `datum.score > cutoff` follows the paper. A custom runtime receives bound params over bridge protocol 2 ([RUNTIMES.md](RUNTIMES.md)).
-- **In your own HTML**, `\interactive[bind={<local>=<name>}]` gives the page the param read-only, if it speaks the bridge ([RUNTIMES.md](RUNTIMES.md#bridge-messages)): after posting `{mfw: 1, type: 'ready', protocols: [1, 2]}` to its parent, it gets an `init` message whose `params` holds `{value, ...}` under each local name, then a `param` message `{name, value}` each time one changes. It cannot set a param, own one, or bind a selection: those need a runtime.
-- **From a widget**, when `<local>` is one of the runtime's own params, `bind={<local>=<name>}` exports it as document param `<name>`, owned by that widget: its control drives every widget that binds `<name>`. Only widgets may bind a name the paper does not declare. To show a widget's value in the text or a live equation, declare it with `\maleficiumparam` and bind the widget to it: the widget takes it over, the PDF prints the declared default, and the article's text follows the widget. Such a param has no `\paramcontrol`, since the widget draws the control. Mistakes (two owners, a bind nobody owns, a takeover whose range the runtime does not allow) show in the compile's diagnostics and refuse the export.
-
-## Linked selections
-
-A selection links what a reader picks in one widget to the others: brush a range across a series, and a chart highlights the points inside it. Bind the same name in each widget:
-
-```latex
-\interactiveruntime[runtime=series@1, alt={...}, bind={span=window}]{data/series.csv}
-\interactiveruntime[runtime=chart@1, alt={...}, bind={brush=window}]{charts/points.vl.json}
+```css
+/* widgets/scores/style.css */
+body {
+  margin: 1rem;
+  color: var(--m-color-text, #222);
+  font: var(--m-size-base, 1rem) var(--m-font-body, serif);
+}
+h1 {
+  margin: 0;
+  font: inherit;
+}
+canvas {
+  width: 100%;
+  height: 12rem;
+}
 ```
 
-A runtime declares the selections it has, each holding a set of keys (picked points) or one interval (a brushed range). Every widget that binds a name may set it, and the others follow; widgets that bind one name must agree on its kind. `chart@1` has two: `select`, a set of keys, and `brush`, an interval. If the spec's param of that name is a Vega-Lite selection (a point selection on one field, `{"name": "select", "select": {"type": "point", "fields": ["id"]}}`, or an interval on one encoding, `{"name": "brush", "select": {"type": "interval", "encodings": ["x"]}}`), the reader's pick sets the document's selection. If it is a plain param (`{"name": "brush", "value": null}`), it follows the document's: an array of keys, `[low, high]`, or `null`. A condition like `brush && datum.x >= brush[0] && datum.x <= brush[1]` then highlights the points inside the range. A chart whose spec makes the selection shows the reader's own pick, not the other widgets'.
+```js
+// widgets/scores/app.js
+const options = new URLSearchParams(location.hash.slice(1));
+const canvas = document.querySelector('canvas');
+let scores = [];
 
-Keys are matched by value, so give the widgets' data one shared key field. The PDF has no selections: every figure is printed unselected. A name cannot be both a param and a selection; mistakes show in the compile's diagnostics and refuse the export.
+function draw() {
+  const root = getComputedStyle(document.documentElement);
+  const width = (canvas.width = canvas.clientWidth);
+  const height = (canvas.height = canvas.clientHeight);
+  const pen = canvas.getContext('2d');
+  pen.fillStyle = root.getPropertyValue('--m-color-accent') || '#5b2a86';
+  scores.forEach((score, i) => {
+    const bar = (score / 100) * height;
+    pen.fillRect((i * width) / scores.length, height - bar, width / scores.length - 8, bar);
+  });
+}
+
+document.querySelector('h1').textContent = options.get('title') ?? 'Scores';
+fetch(document.getElementById('scores').href)
+  .then((file) => file.text())
+  .then((text) => {
+    const [names, ...rows] = text
+      .trim()
+      .split('\n')
+      .map((line) => line.split(','));
+    const column = names.indexOf(options.get('model') ?? 'ours');
+    scores = rows.map((row) => Number(row[column]));
+    draw();
+  });
+addEventListener('resize', draw);
+addEventListener('message', (event) => {
+  if (event.data?.type === 'theme') draw();
+});
+```
+
+```csv
+epoch,ours,baseline
+1,52,48
+2,61,55
+3,70,58
+```
+
+### Example folders
+
+[examples/widgets/](../examples/widgets/) holds six folders to start from. Copy one into your project, name it with `\interactive`, and change it: it is yours. Its README gives the line of LaTeX, says what to change, and names the source of each file.
+
+| Folder | Shows | Library |
+| --- | --- | --- |
+| [chart](../examples/widgets/chart/) | a scatter plot of a CSV file, with a button for each group | Vega-Lite |
+| [plotly](../examples/widgets/plotly/) | a long time series to zoom into | Plotly |
+| [model](../examples/widgets/model/) | a 3D model from a glTF file | three.js |
+| [table](../examples/widgets/table/) | a CSV file as a table that sorts and filters | none |
+| [video](../examples/widgets/video/) | a video file, with buttons that jump to its moments | none |
+| [youtube](../examples/widgets/youtube/) | a YouTube video, loaded when a reader presses play | none |
+
+A library's files are in the folder's `vendor/`, with their licences, so nothing loads from another site. To see a folder on its own, serve it from a local web server, for example `python3 -m http.server -b localhost`, and open its `index.html`. A picture of it there makes its poster. That server cannot jump to a moment of a video in Chromium, so open the video folder's `index.html` from disk.
+
+### Keys
+
+`\interactive` takes `poster`, `width`, `height`, `id`, `alt` and `options`. `poster` is [the picture in the PDF](#posters), and `width` and `height` are its size. `alt` is the widget's text alternative in the exported page: a widget without it compiles with a warning and gets an empty one. An `id` is made of lower-case letters, digits and hyphens, and starts and ends with a letter or a digit. `alt`, `poster` and the folder's path hold no `|`. Another key, or a value that breaks these rules, stops the compile. A folder the widget cannot use is an error on its line, which stops the export but not the PDF ([What is refused](#what-is-refused)).
+
+`options` are for the page alone, and arrive as text in its address: `new URLSearchParams(location.hash.slice(1)).get('model')`. Write `\#`, `\%`, `\&`, `\_`, `\$`, `\{` and `\}` for those characters, and put a value that holds a comma in braces. Each option has a value (`x=` for an empty one) and is given once. An accent or a symbol, such as `\'e`, `\textdegree` or `\ldots`, arrives as its character. Any other command goes and leaves the text it holds: `\textbf{ours}` arrives as `ours`. A length is text too, so `\hspace{1cm}` leaves `1cm`. Any number of figures may show one folder with different options, and an export holds the folder's page once.
+
+### Files
+
+An export makes the page one self-contained document. It carries the files the page names by a relative path: `src` on scripts, images, video and audio, `poster` on a video, `href` on a `<link>`, and `url()` in a stylesheet or a `<style>`. A path may leave the folder with `../`. The page and its files come to at most 64 MiB, a file counted each time the page names it; a larger page stops the export. An address on another site stays as written ([What a widget may load](#what-a-widget-may-load)).
+
+An export copies every file the paper and its widgets' pages name into the page, from outside the project and hidden files too, without a warning. Anyone you give the page to can read them.
+
+- **Data:** name the file with `<link rel="data" id="scores" href="scores.csv">` and `fetch` that element's `href`, as above. The export cannot see a file that only a script names, so it does not carry it: the widget works from your web server and misses the file in the Article tab and in the exported page.
+- **Libraries:** keep a library in the folder and name it with a `<script src>`. It then works offline, and after the site you took it from is gone. Use a build that is one classic script, often named `.min.js` or `.umd.js`.
+- **Links and frames:** a file in an `<a href>` or an `<iframe src>` is not carried either. Name it with a `<link rel="data">` too. A script then gives the link's `href` to the `<a>`, or `fetch`es it and puts the text in the frame's `srcdoc`. The files a framed page names are not carried.
+- **Downloads:** such an `<a>` with a `download` attribute saves the file in an exported page, and so does a link to a `data:` or `blob:` address that a script makes. The Article tab may not save it ([In the Article tab](#in-the-article-tab)).
+- **Image sizes:** a `srcset` that names files is not carried. The export drops it with a warning, and the image's `src` shows.
+- **Modules:** bundle a `type="module"` script that imports other files, and a stylesheet that uses `@import`, into one file first.
+- **Unclosed tags:** the export reads a `<script>`, a `<style>` or a `<!--` that is not closed to the end of the page, and carries no file named after it. Write `&lt;` for a `<` that is text.
+- **Warnings:** the export lists each path that names no file, each thing above that it left out, and each file of the folder that the page does not name. That last list leaves out the README, licences and hidden files.
+
+### Colours and fonts
+
+The page's root element gets the reader's colour mode, as `data-theme="light"` or `"dark"` and as `color-scheme`, and these custom properties:
+
+- `--m-color-bg`, `--m-color-surface`, `--m-color-text`, `--m-color-muted`, `--m-color-rule`, `--m-color-link`, `--m-color-accent`, `--m-color-target`, `--m-color-error`, `--m-color-error-bg`, `--m-color-warning`
+- `--m-font-body`, `--m-font-heading`, `--m-font-mono`, `--m-font-math`, `--m-size-base`, `--m-radius`
+
+They change when a reader changes the mode, so CSS that uses them follows on its own. Give each a fallback, as in `var(--m-color-text, #222)`, for the page opened outside a paper. A script that draws with a colour listens for the message of type `theme` and draws again: the root holds the new values by then. The font names are the paper's, and the font files are not in your page. Name your own with `@font-face`.
+
+### Size
+
+The figure sets the widget's width and the page's content sets its height, from 120 pixels up to 960 or twice the window's height, whichever is larger. A canvas or a map needs a height of its own. One that fills its frame (`height: 100vh`) keeps the poster's shape. The reader sees the poster until the page and what it names have loaded.
+
+### A page over a widget, such as a video player
+
+A widget's frame has no origin, and some sites do not run in it, YouTube and Vimeo among them. The widget can ask the reader to show such a page over it instead:
+
+```js
+function ask(message) {
+  parent.postMessage({ mfw: 1, ...message }, '*');
+}
+const player = document.getElementById('player');
+player.addEventListener('click', () => {
+  const box = player.getBoundingClientRect();
+  ask({
+    type: 'embed-open',
+    url: 'https://www.youtube-nocookie.com/embed/ANOevQ_9mPg?autoplay=1',
+    rect: [box.x, box.y, box.width, box.height],
+  });
+});
+addEventListener('message', (event) => {
+  if (event.data?.type === 'embed') console.log(event.data.state); // open, closed or refused
+});
+```
+
+- `embed-move` with a new `rect` places the page again, and `embed-close` removes it. A widget has one such page at a time.
+- The address starts with `https://`. It may be a page of the paper's own site, which runs there as itself, with the reader's cookies.
+- The browser's console gives the reason for a refusal.
+- A video may not play in the app's Article tab ([In the Article tab](#in-the-article-tab)).
+- The widget hears `open` when the reader adds the frame, before the page loads. A site that forbids framing gives `open` too, and the browser shows an empty box or an error there.
+- The `rect` is in the widget's own pixels. The page covers what your widget draws there, and is cut off at the widget's edges.
+- Open it on a click, as here, so that nothing loads from the other site before a reader asks. From then on that site sees the reader's IP address and browser.
+- A page opened from disk sends no referrer, and a video site may refuse to play there. Check it from a web server.
+- The other site can remove the page at any time. Keep a plain link to it in the caption.
 
 ## Posters
 
-In the PDF, each widget is a still poster. Give one with `poster=`, or let Maleficium render it when you compile (models, charts, and HTML widgets). A video needs `poster=` or `at=`: `\interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}` makes the frame 2.5 seconds in its poster, and the live video starts there too. A frame that renders blank is refused and leaves a placeholder; H.264 MP4 renders on every platform.
+The PDF shows a still picture of each widget, its poster. `poster=` names it: a PDF, PNG or JPEG file, drawn at the widget's size. The exported page shows the same picture until the widget runs, with scripts off, and in print.
 
-Rendered posters are cached in `.maleficium/` beside your main file. It is safe to delete. Commit it if the paper should compile with its posters without Maleficium.
+The path starts from the main file's folder, and `\graphicspath` does not apply to it. It may be absolute or climb with `../`, out of the project too. The file ends in `.pdf`, `.png`, `.jpg` or `.jpeg`, all lower or all upper case.
 
-## Approving your own widgets
+A widget with no `poster=`, or one whose file is missing or in another format, shows a box labelled "Interactive figure" in the PDF and on the page. The compile and the export each warn once about it, the compile on the widget's line of the source, and neither stops.
 
-An HTML widget or custom runtime is code, so it runs in the app only after you approve its exact content in **View > Widgets**. Any edit asks again. While any wait, the status bar shows how many; click the count to open the panel. An agent cannot approve.
+## What a widget may load
 
-Auto-approval is a per-project setting, off by default. It approves content changes and new widgets that declare no origins. It never approves a new origin.
+A widget is code, and it runs without asking, in the app and in the exported page. Its frame has no origin of its own, so it cannot act as the site around it or read that site's storage and logins.
 
-### Declared origins
+A widget may load anything from any site, and its links, forms and dialogs work. On a click it may go fullscreen or lock the pointer. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: a library or a data file kept in the widget's folder outlives its CDN.
 
-An HTML widget may declare `https` origins it frames (`framedomains=`) or loads images, scripts, styles, fonts and media from (`resourcedomains=`), in the macro or as `frameDomains` and `resourceDomains` in the folder's `widget.json`; the two lists are merged. `connectDomains` is declared in `widget.json` only. A YouTube or Vimeo player is not one of these: it will not play inside a widget's frame ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)).
+### In the Article tab
 
-- **It covers one widget.** The origins go into that widget's own content security policy; no other widget in the bundle can use them. Chromium, Firefox and WebKit enforce this.
-- **Resource and connect origins work only in a folder bundle.** In a single-file bundle each widget runs inside the reader page and is held to its policy too, which allows declared frame origins and nothing else from outside. Export the folder profile, or put the files in the widget's folder.
-- **The origins are part of the approval.** View > Widgets shows them, and changing them asks for approval again. Auto-approval never approves an origin the last approval did not include.
-- **One approval per folder.** If two documents use the same folder with different macro origins, approving one leaves the other unapproved. Give each its own copy, or declare the origins in `widget.json`.
-- **Accepted origins** are `https://`, a lowercase host name or IPv4 address, and an optional port, such as `https://media.example.org:8443`. Other schemes, wildcards, CSP keywords, paths, queries, credentials, uppercase hosts, trailing dots and bad ports are refused. A widget declares at most 16 origins in all (`MAX_ORIGINS` in `src-tauri/core/src/widgets.rs`).
-- **Policies are not egress-proof.** A content security policy limits what a page may load, not every connection the browser opens (preconnects, prerenders, blocked frames). Inside the app, on Linux, the editor window and the poster renderer turn speculative loading off; on macOS and Windows the webview offers no setting for it.
+The app's Article tab shows the page that **File > Preview in Browser** opens, without its "Download PDF" link: the PDF is in the tab beside it. A widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
+
+- A link that opens a new tab opens a web address in your browser and a `mailto:` address in your mail program, at most one a second. Any other address does nothing.
+- A page shown with `embed-open` has no origin, so YouTube and Vimeo do not play.
+- A widget's download is saved on Linux, but a second one of the same name fails. macOS and Windows are not tested.
+
+### What is refused
+
+| Refused | What you see | What to do |
+| --- | --- | --- |
+| another key, an `id` with a capital letter, a `\|` in `alt`, `poster` or the folder's path, an option with no value or given twice | an error on the widget's line that stops the compile | correct the widget |
+| a widget folder with no `index.html`, a path that names no folder (`.`, `..` or `/`), or a `:` or `\` in the path | an error on the widget's line that stops the export | move or rename the folder |
+| a widget folder at the path of another file of a folder export, such as one named `paper.pdf` or `index.html` | the export stops and names the path | rename the folder |
+| a widget folder outside the project with the name of another widget's folder in the export | the export stops and names both | rename one |
+| a file that only a script, an `<a>` or an `<iframe>` names | the export's warning names it if it is in the folder, and it does not load | name it with a `<link rel="data">` |
+| a `srcset` that names files, a module script that imports files, `@import` | an export warning | use `src`, or bundle into one file |
+| what follows an unclosed `<script>`, `<style>` or `<!--` | an export warning | close it |
+| a page and files of more than 64 MiB | the export stops | make the files smaller, or load them from another site |
+| `fetch` from a site that does not allow every origin | `fetch` fails, with an error in the console | keep a copy of the data in the widget's folder |
+| cookies, `localStorage` and the paper's page | an error in the script that asks for them, or no value | keep the widget's state in its own page |
+| a link with `target="_top"` | the paper stays: nothing opens, or the link opens in a new tab | use `target="_blank"` |
+| the camera, the microphone and the reader's location | the browser's call fails | none: the widget's page in a tab of its own is refused them too |
+| `navigator.clipboard.writeText` in Chromium browsers | the call fails | select the text and call `document.execCommand('copy')` in a click |
+| `embed-open` with an address that is not `https://`, or a `rect` with no size | the widget hears `refused`, and the console gives the reason | correct the message |
 
 ## Preview and export
 
 **File > Preview in Browser** opens the paper in your browser. **File > Export Paper Bundle** writes it as a folder (for a web server) or one file (for email or opening from disk). Neither writes into your project.
 
-The bundle's `index.html` is the paper reflowed for the screen, with each widget in place. `paper.pdf` comes along as the version of record. LaTeX the converter can't read shows as raw source and is listed in the export's warnings.
+The bundle's `index.html` is the paper reflowed for the screen, with each widget in place. A folder ships `paper.pdf` beside the page; a single file carries the PDF only when the page links it. LaTeX the converter can't read shows as raw source and is listed in the export's warnings. When the compiled PDF is older than the last compile, because that one failed or was cancelled, or ended while the page was being made, the export still goes through and a warning says so.
 
-The page opens with `paper.pdf is the version of record.` and a download link. `\maleficiumreaderpdfnote{off}` in the source drops that line; the PDF still ships in the bundle; it takes `on` (the default) or `off`. `\maleficiumcontents` places the reflowed article's contents list: `left` (the default) sets it beside the text when there is room and in the text, after the abstract, otherwise; `margin` does the same but keeps the text centered and hangs the list in the margin to its left, which suits a host that centers its own content around the paper; `top` sets it in the text under the title, before the abstract; `inline` in the text after the abstract; `off` drops it. In the text the list is always open.
+`\maleficiumcontents` places the reflowed article's contents list: `left` (the default) sets it beside the text when there is room and in the text, after the abstract, otherwise; `margin` does the same but keeps the text centered and hangs the list in the margin to its left, which suits a host that centers its own content around the paper (with `\maleficiummeasure{full}` the text leaves no margin, so the list stays in the text); `top` sets it in the text under the title, before the abstract; `inline` in the text after the abstract; `off` drops it. In the text the list is always open.
 
-Three optional commands fill the page's head for search and sharing. `\maleficiumdescription{...}` sets its description, which is otherwise the abstract. `\maleficiumlanguage{pt-BR}` sets its language tag, `en` when absent. `\maleficiumcanonical{https://example.org/posts/paper/}` adds a canonical link, for a paper you post at one address; write `%` in it as `\%`. The PDF ignores all three. A value the export cannot use, such as a language that is not a tag or a url that is not `http` or `https`, is dropped with a warning.
+`\maleficiumpdflink` adds a "Download PDF" link to the page: `top` sets it under the title, before the abstract and a top contents list; `end` at the end of the article, just before the colophon; `off`, the default, shows none.
+
+Three optional commands fill the page's head for search and sharing. `\maleficiumdescription{...}` sets its description, which is otherwise the abstract. `\maleficiumlanguage{pt-BR}` sets its language tag, `en` when absent. `\maleficiumcanonical{https://example.org/posts/paper/}` adds a canonical link, for a paper you post at one address; write `%` in it as `\%`. The PDF ignores all three. The page uses the language and url as written.
 
 Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Maleficium, such as a site's build, and the export is reproducible: the same sources give a byte-identical bundle, PDF included. The PDF's dates and `\today` then show that moment. Without it, each compile stamps the PDF with the time it ran.
 
 ## Hosting a bundle
 
-An exported bundle is a static site. Upload the folder, or the one file, and let the site build add the chrome it needs. However the bundle's format version changes, these anchors stay where they are:
+An exported bundle is a static site. Upload the folder, or the one file, and let the site build add the chrome it needs. These anchors stay where they are, whatever version of Maleficium wrote the bundle:
 
 - The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description and canonical link, when it has them, follow `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` and `link[rel="canonical"]` from the bundle.
+- The head names what made the page: `<meta name="generator" content="Maleficium …">`, with the version, and with `(folder)` after it in a folder. An export replaces a folder that is not empty only when its `index.html` has that line with `(folder)` and names no other generator, and then deletes everything in it. Export to a folder of its own, and copy it into your site from there.
 - The page has exactly one `<main>` start tag, written `<main>` with no attributes, and one `</main>`, both children of `<body>`. Add top-of-page chrome, such as a back link or a banner, right after `<main>`, or set the page in your own layout: a masthead before `<main>`, a footer after `</main>`, a wrapper around both.
 - `<main>`'s width, margins and padding are yours to set: any rule of yours on `main` wins over the reader's. The paper lays itself out in the width `<main>` has, not the window's: a paper with its contents on the `left` sets the list beside the text once `<main>` has 62rem inside its padding, and in the text, after the abstract, below that; with `margin`, from 74rem.
 - The reader's rules style only what is inside `<main>` and the reader's own elements, whose classes start with `m-`. Chrome a host puts beside `<main>` inherits the body's font and colours and nothing else, apart from `box-sizing: border-box` on every element and smooth scrolling; set your own on your wrapper.
 - A host with its own light and dark control sets `data-m-mode` on `<html>` to `light`, `dark` or `system` before the body loads, for example from a script after `</title>`. The reader then follows the attribute, page and widgets, whenever the host changes it, hides its own mode button and remembers nothing.
-- `<p class="m-version">` is the version-of-record note. It is there unless the paper turns it off with `\maleficiumreaderpdfnote{off}`; a host may remove it.
+- A folder ships `paper.pdf` beside `index.html` whatever the paper asks, so a host can link it itself. A page with `\maleficiumpdflink` holds one `<a id="pdf-link">`, its download link.
+- A widget can show a page of your site, in its own frame or with `embed-open`, and the browser may send the reader's cookies with it. `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'` let it in, as the paper around it is your site's too. Serve a page that no widget may show, such as one with account settings, with `X-Frame-Options: DENY` or `frame-ancestors 'none'`.
 - `<footer class="m-colophon">`, the "Made with Maleficium" line, is the last thing inside `<main>`, so chrome a host adds after `</main>` follows it. A host may remove it, for example from a feed.
-- The bundle's `Content-Security-Policy` is the first element in `<head>`, before the charset and the title. It allows inline styles, so a host's `<style>` works. JSON-LD (`<script type="application/ld+json">`) is data the browser never runs, so the policy does not block it.
 
-A format bump never moves those anchors, changes the mode attribute, lets the reader's rules out of `<main>` or takes `<main>`'s box back from the host. The rest of the reader's markup and classes may change between format versions.
+A new version never moves those anchors, changes the mode attribute, lets the reader's rules out of `<main>` or takes `<main>`'s box back from the host. The rest of the reader's markup and classes may change between versions.
 
 ## Styling the reader
 
@@ -149,13 +264,12 @@ The reader has light and dark modes. To restyle it, name a stylesheet in your so
 }
 ```
 
-It applies after the reader's own rules. Set the `--m-*` variables for both modes. `url()`s may name fonts and images in the project; they are inlined so the page works offline. `@import`, remote URLs, and anything that runs script are refused with a warning.
+It applies after the reader's own rules. Set the `--m-*` variables for both modes. The stylesheet, and the fonts and images its `url()`s name, may be outside the project; they are inlined so the page works offline. The path may hold spaces and accents, but no quotes and none of `|`, `\`, `{`, `}`, `#`, `$`, `%`, `&`, `^` and `~`. `@import`, remote URLs and `</` are refused with a warning.
 
-The theme tokens on those two selectors also reach every widget and the posters Maleficium renders. For example, `--m-cat-1` to `--m-cat-8` recolour each chart and Plotly figure that uses the paper's palette. Give colours as hex, `rgb()` or `hsl()`; a value the theme does not allow is left out with a warning. Other rules, and tokens inside `@media`, style the page only. The PDF changes only in posters Maleficium renders.
+The colours, fonts, `--m-size-base` and `--m-radius` also reach every widget. A widget gets [the page's colours and fonts](#colours-and-fonts) with the values they have when it loads and when the mode changes, those from `@media` included. Nothing reports a misspelt variable name or a value CSS cannot use. Other rules style the page only. The PDF does not change.
+
+A graphic, a poster or a TikZ drawing that stands alone sits on the paper's own colour in both modes: the one `\pagecolor` sets after the package loads, or white. A stylesheet can set it as `--m-paper`. A drawing without labels whose every line and shape has a colour of its own has no ground. Neither has one in a line of text, a plain table's cell or a caption, where what its author gave no colour takes the text's, or stays black when the drawing fills a shape with a colour. In a figure's line of text, one that has a label or leaves a line or shape without a colour still has the ground when it is 40 px or more in height or width, or fills a shape with a colour. A widget's frame has the page's background, `--m-color-bg`.
 
 ## Limits
 
-- Interactive papers are tested on Linux. Poster rendering on macOS and Windows is untested.
-- Preview in Browser and exported bundles run every widget without asking. Approval gates code inside the app only.
-- A bundle's content security policy limits what widgets load, not every connection a browser makes ([details](#declared-origins)).
-- In a single-file bundle, a widget can use only its declared frame origins ([details](#declared-origins)).
+- Interactive papers are tested on Linux.

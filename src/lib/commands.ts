@@ -32,8 +32,8 @@ import type { Density } from './theme';
 
 export interface MenuContext {
   hasProject: boolean;
-  /** Active file lives inside the project (enables Set-main/Rename/Delete). */
-  isProjectFile: boolean;
+  /** A document is open (text, preview or large-file placeholder). */
+  hasDocument: boolean;
   dirty: boolean;
   compiling: boolean;
   /** Compile on save is on. */
@@ -51,11 +51,10 @@ export interface MenuContext {
   outlineLines: { line: number; title: string }[];
   /** Currently multi-picked outline lines. */
   outlinePicks: number[];
-  canUndoDelete: boolean;
+  /** The project-relative file that Undo Delete restores, or null. */
+  undoDelete: string | null;
   /** The last project replace can still be undone. */
   canUndoReplace: boolean;
-  /** Revisions are listable for the active file (project file, store reachable). */
-  historyAvailable: boolean;
   reloadPending: boolean;
   theme: 'dark' | 'light';
   density: Density;
@@ -83,7 +82,7 @@ export interface MenuSection {
   commands: MenuCommand[];
 }
 
-/** The menu bar's sections, in order. */
+/** One menu row, with its submenu, from its row in the command table. */
 function menuCommand(row: TableRow, ctx: MenuContext, g: () => ActionGroups): MenuCommand {
   const run = row.run;
   const children = [
@@ -125,7 +124,6 @@ function tableSection(
   };
 }
 
-/** The menus, every section built from the command table. */
 /** The menus for `ctx`; each command looks up its actions through `g` when it runs. */
 export function buildMenus(ctx: MenuContext, g: () => ActionGroups): MenuSection[] {
   return SECTIONS.map(([id, title]) => tableSection(id, title, ctx, g));

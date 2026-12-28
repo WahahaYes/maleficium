@@ -1,30 +1,28 @@
 #!/bin/sh
 # Build the bundled engine, maleficium-engine, for this host and put it in
-# src-tauri/binaries/ (untracked) under the Rust triple the app looks it up by
-# (core::sidecar_triple). It is the only sidecar: Tectonic and latexml are
+# src-tauri/binaries/ (untracked) under the Rust triple Tauri's externalBin
+# expects; the bundle puts it beside the app. It is the only sidecar: Tectonic and latexml are
 # linked from source (versions pinned by src-tauri/engine/Cargo.lock) and the
 # SyncTeX parser is vendored (src-tauri/engine/synctex), all on the nightly
 # pinned by src-tauri/engine/rust-toolchain.toml. The build needs a few GB of
 # RAM: cap it with CARGO_BUILD_JOBS on a small machine.
-# Then the latexml format dumps (`maleficium-engine dump`, from the bundle pinned
-# in src-tauri/core/src/engine.rs) into src-tauri/resources/dumps/, which the
-# app bundles as resources; they are stamped with scripts/dumps-key.sh so an
-# unchanged pin is not regenerated (CI caches that directory). Generating them
-# needs the network (about 11 MB of bundle files, a couple of minutes).
+# Then the TeX files pinned in pins.toml, installed by the built engine as the
+# folder scripts/tex-dir.sh names (1.5 GB to download, once per machine).
+# Then the latexml format dumps (`maleficium-engine dump`, from that folder) into
+# src-tauri/resources/dumps/, which the app bundles as resources; they are
+# stamped with scripts/dumps-key.sh so an unchanged pin is not regenerated.
 # Then a smoke test: compile a two-page document and query it both ways
-# (view -> Page:, edit -> Input:/Line:) through the built engine.
+# (view -> Page:, edit -> Input:/Line:) through the built engine, and compile it
+# again from an empty and from a cut-off LaTeX format file.
 # Idempotent: the cargo build is incremental, and skipped, with the static
 # libraries below, when the installed binary is stamped with the current
-# scripts/engine-key.sh, which names its sources and the system libraries it
-# links (CI restores it from a cache keyed on that).
+# scripts/engine-key.sh, which hashes the tracked files that pin the engine
+# (CI restores it from a cache keyed on that).
 # Needs network, cargo (via rustup), a C and C++ compiler, and libclang headers.
 # CI_ENGINE_LOGS=<dir> keeps each noisy build step's output as <step>.log
 # (default: a temp dir, removed on exit); it still streams to the console
 # through tee, so a failure needs no re-run to be seen. Each step's status is
-# captured past the tee, as in scripts/ci-e2e.sh.
-# The dump and smoke steps fetch bundle files into TECTONIC_CACHE_DIR (default
-# src-tauri/engine/target/dump-cache), which CI restores from a cache; a fetch
-# that fails on the network is tried again, three tries in all.
+# captured past the tee.
 # POSIX sh.
 set -eu
 unset CDPATH
@@ -164,58 +162,55 @@ else
 fi
 
 DUMPS="$ROOT/src-tauri/resources/dumps"
-CACHE=${TECTONIC_CACHE_DIR:-$ROOT/src-tauri/engine/target/dump-cache}
-# Tectonic's "couldn't get it from the internet" and the HTTP client's own errors.
-NET_ERRORS="get it from the internet|error sending request|error decoding response body|operation timed out"
-# fetching <step> <command...>: runs a step that may fetch bundle files, logged
-# as <step>.log, again after a network failure; returns the last try's status.
-fetching() {
-    step=$1
-    shift
-    try=1
-    while :; do
-        {
-            st=0
-            "$@" 2>&1 || st=$?
-            echo "$st" >"$ELOGS/$step.status"
-        } | tee "$ELOGS/$step.log"
-        st=$(cat "$ELOGS/$step.status")
-        [ "$st" -eq 0 ] && return 0
-        { [ "$try" -lt 3 ] && grep -Eq "$NET_ERRORS" "$ELOGS/$step.log"; } || return "$st"
-        try=$((try + 1))
-        say "$step: a bundle fetch failed, try $try of 3"
-        sleep 10
-    done
-}
-dumps_key=$(sh "$ROOT/scripts/dumps-key.sh") || die "cannot read the dump key"
-bundle_url=$(sh "$ROOT/scripts/dumps-key.sh" url) || die "cannot read the bundle pin"
-if [ "$(cat "$DUMPS/.stamp" 2>/dev/null)" = "$dumps_key" ] && ls "$DUMPS"/latex.*.dump.txt >/dev/null 2>&1; then
-    say "dumps up to date ($dumps_key)"
-else
-    say "generating format dumps ($dumps_key)"
-    mkdir -p "$DUMPS"
-    rm -f "$DUMPS"/*.dump.txt "$DUMPS"/*.version "$DUMPS/.stamp"
-    fetching dump "$engine" dump --out "$DUMPS" --bundle "$bundle_url" --cache "$CACHE" \
-        || die "dump failed (log $ELOGS/dump.log)"
-    ls "$DUMPS"/plain.*.dump.txt "$DUMPS"/latex.*.dump.txt "$DUMPS"/texlive.*.version >/dev/null \
-        || die "dump wrote no dumps"
-    printf '%s\n' "$dumps_key" >"$DUMPS/.stamp"
-fi
-
 doc=$(mktemp -d "${TMPDIR:-/tmp}/maleficium-engine-smoke-XXXXXX")
 if [ -n "${CI_ENGINE_LOGS:-}" ]; then
     trap 'rm -rf "$doc"' EXIT
 else
     trap 'rm -rf "$doc" "$ELOGS"' EXIT
 fi
-printf '\\documentclass{article}\n\\begin{document}\nfirst page\n\\newpage\nsecond page\n\\end{document}\n' >"$doc/smoke.tex"
-# Compiled as the app does (core/engine.rs): the pinned bundle, its cache
-# through TECTONIC_CACHE_DIR.
-smoke_compile() {
-    cd "$doc" && TECTONIC_CACHE_DIR=$CACHE "$engine" compile smoke.tex --synctex -b "$bundle_url"
+# logged <step> <command...>: runs a step, streamed and kept as <step>.log;
+# returns its status.
+logged() {
+    step=$1
+    shift
+    {
+        st=0
+        "$@" 2>&1 || st=$?
+        echo "$st" >"$ELOGS/$step.status"
+    } | tee "$ELOGS/$step.log"
+    return "$(cat "$ELOGS/$step.status")"
 }
-fetching smoke-compile smoke_compile || die "smoke compile failed (log $ELOGS/smoke-compile.log)"
-# Queried as the app does (core/synctex.rs): from inside the output dir,
+
+TEX=$(sh "$ROOT/scripts/tex-dir.sh") || die "cannot name the TeX folder"
+tex_url=$(sh "$ROOT/scripts/pins.sh" tex.url) || die "cannot read the TeX pin"
+tex_sha256=$(sh "$ROOT/scripts/pins.sh" tex.sha256) || die "cannot read the TeX pin"
+say "TeX files: $TEX"
+"$engine" tex --url "$tex_url" --sha256 "$tex_sha256" --dir "$TEX" >"$ELOGS/tex.log" \
+    || die "cannot install the TeX files"
+# Absolute: the smoke steps run in a folder of their own.
+TEX=$(cd "$TEX" && { pwd -W 2>/dev/null || pwd -P; })
+
+dumps_key=$(sh "$ROOT/scripts/dumps-key.sh") || die "cannot read the dump key"
+if [ "$(cat "$DUMPS/.stamp" 2>/dev/null)" = "$dumps_key" ] && ls "$DUMPS"/latex.*.dump.txt >/dev/null 2>&1; then
+    say "dumps up to date ($dumps_key)"
+else
+    say "generating format dumps ($dumps_key)"
+    mkdir -p "$DUMPS"
+    rm -f "$DUMPS"/*.dump.txt "$DUMPS"/*.version "$DUMPS/.stamp"
+    logged dump "$engine" dump --out "$DUMPS" --tex "$TEX" --scratch "$doc/dump" \
+        || die "dump failed (log $ELOGS/dump.log)"
+    ls "$DUMPS"/plain.*.dump.txt "$DUMPS"/latex.*.dump.txt "$DUMPS"/texlive.*.version >/dev/null \
+        || die "dump wrote no dumps"
+    printf '%s\n' "$dumps_key" >"$DUMPS/.stamp"
+fi
+
+printf '\\documentclass{article}\n\\begin{document}\nfirst page\n\\newpage\nsecond page\n\\end{document}\n' >"$doc/smoke.tex"
+# Compiled as the app does (crates/mfw-project/src/engine.rs).
+smoke_compile() {
+    cd "$doc" && TECTONIC_CACHE_DIR="$doc/cache" "$engine" compile smoke.tex --synctex --tex "$TEX"
+}
+logged smoke-compile smoke_compile || die "smoke compile failed (log $ELOGS/smoke-compile.log)"
+# Queried as the app does (crates/mfw-project/src/synctex.rs): from inside the output dir,
 # absolute tex path, relative pdf. pwd -W gives MSYS2 the native C:/ form,
 # which a native Windows binary needs. tr: Windows output ends in CRLF.
 # -P: macOS's temp dir sits behind the /var -> /private/var symlink, and the
@@ -225,13 +220,22 @@ view=$(cd "$doc" && "$engine" synctex view -i "5:1:$native_doc/smoke.tex" -o "sm
 echo "$view" | grep -q '^Page:2$' || die "synctex view smoke failed: $view"
 edit=$(cd "$doc" && "$engine" synctex edit -o "1:100:100:smoke.pdf" | tr -d '\r')
 { echo "$edit" | grep -q '^Input:' && echo "$edit" | grep -q '^Line:'; } || die "synctex edit smoke failed: $edit"
+# A LaTeX format file that a power loss left empty or cut off is made again.
+for kib in 0 100; do
+    fmt=$(ls "$doc"/cache/formats/*.fmt) || die "the smoke compile kept no format"
+    dd if="$fmt" of="$doc/cut.fmt" bs=1024 count="$kib" 2>/dev/null
+    mv -f "$doc/cut.fmt" "$fmt"
+    rm "$doc/smoke.pdf"
+    logged smoke-format smoke_compile || die "compile with a cut-off format failed (log $ELOGS/smoke-format.log)"
+    [ -f "$doc/smoke.pdf" ] || die "compile with a cut-off format made no PDF"
+done
 # Convert with no TeX installed: the engine answers latexml's kpsewhich calls
-# from the pinned bundle.
+# from the binding directory and the TeX files.
 printf '\\documentclass{article}\n\\begin{document}\n\\section{Smoke}\nHello $x^2$.\n\\end{document}\n' >"$doc/convert.tex"
 smoke_convert() {
-    cd "$doc" && "$engine" convert convert.tex --out convert.html --bundle "$bundle_url" \
-        --cache "$CACHE" --dumps "$DUMPS"
+    cd "$doc" && "$engine" convert convert.tex --out convert.html --tex "$TEX" \
+        --scratch "$doc/convert" --dumps "$DUMPS" --binding-dir "$ROOT/embed-runtime/tex"
 }
-fetching smoke-convert smoke_convert || die "smoke convert failed (log $ELOGS/smoke-convert.log)"
+logged smoke-convert smoke_convert || die "smoke convert failed (log $ELOGS/smoke-convert.log)"
 grep -q 'ltx_title_section' "$doc/convert.html" || die "smoke convert produced no section"
 say "$TRIPLE: smoke ok"

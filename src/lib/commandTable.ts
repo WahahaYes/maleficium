@@ -6,13 +6,12 @@
 // derive from the rows (commands.ts, keymap.ts). The table is static: nothing
 // in it depends on render state.
 
-import { blocked, type ActionGroups } from './actionGroups';
-import { cancelCompile } from './compile';
+import type { ActionGroups } from './actionGroups';
 import type { MenuContext } from './commands';
-import { emitFailure } from './events';
+import { errorText } from './errorText';
 import { baseName } from './paths';
 import { pruneRecentProjects } from './recentProjects';
-import { WIDGETS_PANEL_TITLE } from './widgets.view';
+import { workspace } from './workspace';
 
 /** The menus, in menu-bar order: id and title. */
 export const SECTIONS = [
@@ -136,7 +135,7 @@ export const COMMANDS = [
     enabled: hasProject,
     run: (g) => {
       if (g.active.root) return g.files.handleCreate(g.active.root, 'untitled.tex');
-      blocked('newFile', 'New File needs an open project', 'no-project');
+      workspace.setStatus('New File needs an open project');
     },
   },
   {
@@ -144,22 +143,7 @@ export const COMMANDS = [
     section: 'file',
     group: 'new',
     label: 'New Project from Template…',
-    run: (g) => g.dialogs.template('gallery'),
-  },
-  {
-    id: 'file.save-as-template',
-    section: 'file',
-    group: 'new',
-    label: 'Save Project as Template…',
-    enabled: hasProject,
-    run: (g) => g.dialogs.template('save'),
-  },
-  {
-    id: 'file.import-template',
-    section: 'file',
-    group: 'new',
-    label: 'Import Folder as Template…',
-    run: (g) => g.dialogs.template('import'),
+    run: (g) => g.dialogs.template(true),
   },
   {
     id: 'file.save',
@@ -175,16 +159,20 @@ export const COMMANDS = [
     group: 'file',
     label: 'Close File',
     chord: { key: 'w', mod: true },
-    enabled: (ctx) => ctx.dirty || ctx.hasProject,
-    run: (g) => g.files.closeBuffer(g.active.path),
+    enabled: (ctx) => ctx.hasDocument,
+    run: (g) => {
+      if (g.active.path) return g.files.closeBuffer(g.active.path);
+    },
   },
   {
     id: 'file.set-main',
     section: 'file',
     group: 'file',
     label: 'Set as Main File',
-    enabled: (ctx) => ctx.isProjectFile,
-    run: (g) => g.files.setMain(g.active.path),
+    enabled: (ctx) => ctx.hasDocument,
+    run: (g) => {
+      if (g.active.path) return g.files.setMain(g.active.path);
+    },
   },
   {
     id: 'file.reload',
@@ -260,11 +248,18 @@ export const COMMANDS = [
     run: (g) => g.files.handleClean(),
   },
   {
+    id: 'file.quit',
+    section: 'file',
+    group: 'quit',
+    label: 'Quit',
+    run: (g) => g.app.quit(),
+  },
+  {
     id: 'edit.undo-delete',
     section: 'edit',
     group: 'undo',
-    label: 'Undo Delete',
-    enabled: (ctx) => ctx.canUndoDelete,
+    label: (ctx) => (ctx.undoDelete ? `Undo Delete of ${ctx.undoDelete}` : 'Undo Delete'),
+    enabled: (ctx) => ctx.undoDelete !== null,
     run: (g) => g.files.handleUndo(),
   },
   {
@@ -299,7 +294,7 @@ export const COMMANDS = [
     group: 'file',
     label: 'File History…',
     chord: { key: 'h', mod: true },
-    enabled: (ctx) => ctx.historyAvailable,
+    enabled: (ctx) => ctx.hasDocument,
     run: (g) => g.files.openHistory(),
   },
   {
@@ -307,15 +302,10 @@ export const COMMANDS = [
     section: 'edit',
     group: 'file',
     label: 'Rename…',
-    enabled: (ctx) => ctx.isProjectFile,
+    enabled: (ctx) => ctx.hasDocument,
     run: (g) => {
-      if (g.active.inProject) g.dialogs.show('rename');
-      else
-        blocked(
-          'renameActive',
-          'Rename needs a project file (open one first)',
-          'not-a-project-file',
-        );
+      if (g.active.path) g.dialogs.show('rename');
+      else workspace.setStatus('Rename needs an open file');
     },
   },
   {
@@ -323,8 +313,10 @@ export const COMMANDS = [
     section: 'edit',
     group: 'file',
     label: 'Delete',
-    enabled: (ctx) => ctx.isProjectFile,
-    run: (g) => g.files.handleDelete(g.active.path),
+    enabled: (ctx) => ctx.hasDocument,
+    run: (g) => {
+      if (g.active.path) return g.files.handleDelete(g.active.path);
+    },
   },
   {
     id: 'selection.select-all',
@@ -465,7 +457,7 @@ export const COMMANDS = [
     id: 'view.toggle-log',
     section: 'view',
     group: 'panels',
-    label: 'Log Stream',
+    label: 'Log',
     checked: (ctx) => !ctx.logCollapsed,
     run: (g) => g.shell.toggleLog(),
   },
@@ -476,14 +468,6 @@ export const COMMANDS = [
     label: 'Outline',
     checked: (ctx) => ctx.outlineVisible,
     run: (g) => g.shell.toggleOutline(),
-  },
-  {
-    id: 'view.widgets',
-    section: 'view',
-    group: 'panels',
-    label: WIDGETS_PANEL_TITLE,
-    enabled: hasProject,
-    run: (g) => g.dialogs.widgets(),
   },
   {
     id: 'view.zoom',
@@ -598,8 +582,10 @@ export const COMMANDS = [
     section: 'tools',
     group: 'compile',
     label: 'Compile This File',
-    enabled: (ctx) => !ctx.compiling && ctx.isProjectFile,
-    run: (g) => g.compile.handleCompileFile(g.active.path),
+    enabled: (ctx) => !ctx.compiling && ctx.hasDocument,
+    run: (g) => {
+      if (g.active.path) return g.compile.handleCompileFile(g.active.path);
+    },
   },
   {
     id: 'tools.cancel',
@@ -607,10 +593,10 @@ export const COMMANDS = [
     group: 'compile',
     label: 'Cancel Compile',
     enabled: (ctx) => ctx.compiling,
-    run: () => {
-      void cancelCompile().catch((e) =>
-        emitFailure('compile', 'user', 'cancel failed', e, { action: 'compile.cancel-failed' }),
-      );
+    run: (g) => {
+      void g.compile
+        .cancel()
+        .catch((e) => workspace.setStatus('cancel failed: ' + errorText(e, 120)));
     },
   },
   {
@@ -620,14 +606,6 @@ export const COMMANDS = [
     label: 'Auto-Compile on Save',
     checked: (ctx) => ctx.autoCompile,
     run: (g) => g.compile.setAutoCompile(!g.compile.autoCompile),
-  },
-  {
-    id: 'tools.make-offline',
-    section: 'tools',
-    group: 'project',
-    label: 'Make Available Offline',
-    enabled: (ctx) => !ctx.compiling && ctx.hasProject,
-    run: (g) => g.compile.makeOffline(),
   },
   {
     id: 'tools.precheck-warnings',
@@ -660,6 +638,13 @@ export const COMMANDS = [
     group: 'help',
     label: 'Welcome',
     run: (g) => g.project.openWelcome(),
+  },
+  {
+    id: 'help.remove-tex-files',
+    section: 'help',
+    group: 'tex',
+    label: 'Remove TeX Files…',
+    run: (g) => g.texFiles.remove(),
   },
   {
     id: 'help.about',

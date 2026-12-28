@@ -55,7 +55,7 @@ export default function SideColumn({
       ) : root ? (
         <>
           <Box sx={{ flexShrink: 0 }}>
-            <FileTree {...tree} />
+            <FileTree key={root} {...tree} />
           </Box>
           {outlineVisible ? <OutlineView {...outline} /> : null}
         </>

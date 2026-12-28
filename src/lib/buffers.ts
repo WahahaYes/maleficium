@@ -3,6 +3,8 @@
 // Switching files preserves unsaved buffers (dirty dot, no prompt).
 // Binary/large files never enter the map.
 
+import type { ProjectFile } from './projectFile';
+
 export interface BufferState {
   value: string;
   dirty: boolean;
@@ -12,27 +14,15 @@ export interface BufferState {
   version: number;
 }
 
-export function getOrCreateBuffer(
-  buffers: Map<string, BufferState>,
-  path: string,
-  loadedValue: string,
-): BufferState {
-  const existing = buffers.get(path);
-  if (existing) return existing;
-  const next: BufferState = { value: loadedValue, dirty: false, disk: loadedValue, version: 0 };
-  buffers.set(path, next);
-  return next;
-}
-
 /**
  * Record an edit. A value equal to what the buffer already holds is an echo,
  * not an edit: the map is returned untouched so nothing is marked dirty.
  */
 export function updateBuffer(
-  buffers: Map<string, BufferState>,
-  path: string,
+  buffers: Map<ProjectFile, BufferState>,
+  path: ProjectFile,
   value: string,
-): Map<string, BufferState> {
+): Map<ProjectFile, BufferState> {
   const prev = buffers.get(path);
   if (prev && prev.value === value) return buffers;
   const next = new Map(buffers);
@@ -46,23 +36,26 @@ export function changesDisk(buf: BufferState | undefined, text: string): boolean
   return buf == null || text !== buf.disk;
 }
 
+/** Record a save of `text`. Text typed since the save began stays unsaved. */
 export function markSaved(
-  buffers: Map<string, BufferState>,
-  path: string,
-): Map<string, BufferState> {
+  buffers: Map<ProjectFile, BufferState>,
+  path: ProjectFile,
+  text: string,
+): Map<ProjectFile, BufferState> {
   const prev = buffers.get(path);
-  if (!prev || (!prev.dirty && prev.disk === prev.value)) return buffers;
+  const dirty = prev?.value !== text;
+  if (!prev || (prev.dirty === dirty && prev.disk === text)) return buffers;
   const next = new Map(buffers);
-  next.set(path, { ...prev, dirty: false, disk: prev.value });
+  next.set(path, { ...prev, dirty, disk: text });
   return next;
 }
 
 export const MAX_BUFFERS = 10;
 
 export function enforceBufferCap(
-  buffers: Map<string, BufferState>,
-  active: string,
-): Map<string, BufferState> {
+  buffers: Map<ProjectFile, BufferState>,
+  active: ProjectFile,
+): Map<ProjectFile, BufferState> {
   if (buffers.size <= MAX_BUFFERS) return buffers;
   const next = new Map(buffers);
   for (const k of [...next.keys()]) {
@@ -76,10 +69,10 @@ export function enforceBufferCap(
 
 /** Re-key a buffer after a rename; untouched when the old path has none. */
 export function renameBuffer(
-  buffers: Map<string, BufferState>,
-  from: string,
-  to: string,
-): Map<string, BufferState> {
+  buffers: Map<ProjectFile, BufferState>,
+  from: ProjectFile,
+  to: ProjectFile,
+): Map<ProjectFile, BufferState> {
   const prev = buffers.get(from);
   if (!prev) return buffers;
   const next = new Map(buffers);
@@ -89,9 +82,9 @@ export function renameBuffer(
 }
 
 export function dropBuffer(
-  buffers: Map<string, BufferState>,
-  path: string,
-): Map<string, BufferState> {
+  buffers: Map<ProjectFile, BufferState>,
+  path: ProjectFile,
+): Map<ProjectFile, BufferState> {
   if (!buffers.has(path)) return buffers;
   const next = new Map(buffers);
   next.delete(path);
@@ -100,10 +93,10 @@ export function dropBuffer(
 
 /** Replace a buffer with disk content: clean, version bumped. */
 export function reloadBuffer(
-  buffers: Map<string, BufferState>,
-  path: string,
+  buffers: Map<ProjectFile, BufferState>,
+  path: ProjectFile,
   content: string,
-): Map<string, BufferState> {
+): Map<ProjectFile, BufferState> {
   const next = new Map(buffers);
   next.set(path, {
     value: content,
@@ -116,10 +109,10 @@ export function reloadBuffer(
 
 /** Record `content` as what the disk holds, keeping the buffer's text. */
 export function acknowledgeDisk(
-  buffers: Map<string, BufferState>,
-  path: string,
+  buffers: Map<ProjectFile, BufferState>,
+  path: ProjectFile,
   content: string,
-): Map<string, BufferState> {
+): Map<ProjectFile, BufferState> {
   const prev = buffers.get(path);
   if (!prev || prev.disk === content) return buffers;
   const next = new Map(buffers);

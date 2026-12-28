@@ -1,21 +1,19 @@
 // article.ts — view logic for the in-app Article tab.
 //
-// The article renders its bundle bytes in a sandboxed frame: opaque origin,
-// scripts only, no Tauri bridge inside. The main window already runs with
-// speculative loading off, which the frame inherits; there is no second
-// window and so no capability set to grant. The bytes keep the reader's own
-// CSP meta intact.
-//
-// Editor-to-article anchor sync, inverse sync, and the approve round-trip
-// arrive later. For now every frame message is dropped after the denial
-// check below, including well-formed ones.
+// The article renders its bundle bytes in a sandboxed frame of the main
+// window. Neither it nor a widget in it can call an app command:
+// - The frame has no origin, and Tauri refuses an `ipc:` request without one.
+// - On Linux and macOS a frame never holds the invoke key, which Tauri asks of
+//   every call.
+// - On Windows a frame does hold it, but the messages a frame posts are not
+//   delivered to the app.
 //
 // Editor-to-article sync is forward-only: the caret's section maps to an
 // anchor (below) and the frame scrolls there. There is no inverse sync:
-// the article never reports back (no tex-line granularity either). The
-// frame only reports where each figure settled, which the app logs.
+// the article never reports back (no tex-line granularity either), and a
+// message from the frame is dropped.
 
-import type { ArticleWidgetState } from './generated/events';
+import { readPref, writePref } from './prefs';
 
 /** One editor section that can own the caret, with its buffer line. */
 export interface SectionLine {
@@ -81,127 +79,26 @@ export function articleScrollMessage(id: string): { mfw: 1; type: 'article-scrol
 }
 
 /**
- * Whether a new compile stamp should reload the article: a page shown, a
- * newer output stamp, no compile running, and something to load from.
- * Never loads on its own: with no page shown the first visit stays manual.
+ * Whether the Article tab should load by itself: it is open, the main file
+ * has another pdf than the one last tried, and neither a compile of it nor a load
+ * runs.
  */
-export function shouldRefreshArticle(
-  shown: string | null,
-  loadedStamp: number,
-  docStamp: number | null,
-  compiling: boolean,
-  canLoad: boolean,
+export function shouldLoadArticle(
+  open: boolean,
+  triedStamp: string | null,
+  docStamp: string | null,
+  busy: boolean,
 ): boolean {
-  return (
-    shown != null &&
-    shown !== '' &&
-    canLoad &&
-    !compiling &&
-    docStamp != null &&
-    docStamp > loadedStamp
-  );
-}
-
-/** The only sandbox the article frame ever gets (mirrors the reader probes). */
-export const ARTICLE_SANDBOX = 'allow-scripts';
-
-/** The sandbox attribute value for the article frame, exactly. */
-export function articleSandbox(): string {
-  return ARTICLE_SANDBOX;
+  return open && !busy && docStamp != null && docStamp !== triedStamp;
 }
 
 /**
- * The reader CSP carried in the bytes, or null when the bytes carry none.
- * A null means the bundle did not come from the exporter intact.
+ * The article frame's sandbox: what the page's widgets may do in an export
+ * (reader.js), as a frame gets nothing its parent lacks. Never
+ * allow-same-origin: Tauri takes the article scheme's origin for the app's own.
  */
-export function articleCspOf(html: string): string | null {
-  const m = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html);
-  return m ? m[1] : null;
-}
-
-/** Bridge tokens that must never appear in article bytes. */
-const TAURI_TOKENS = [
-  '__TAURI_INTERNALS__',
-  '__TAURI_METADATA__',
-  '__TAURI__',
-  'tauri://',
-  'ipc.localhost',
-];
-
-/**
- * Whether the bytes expose the desktop bridge. The frame is opaque-origin
- * and capability-free, so any such token is a leak, not a feature.
- */
-export function hasTauriInternals(html: string): boolean {
-  return TAURI_TOKENS.some((t) => html.includes(t));
-}
-
-export interface ArticleMessage {
-  widgetId: string;
-}
-
-/**
- * Whether a window message is the article frame's approval ask. Drops
- * everything hostile: a foreign source, a non-null origin (the frame is
- * opaque-origin, so its messages arrive with origin "null"), or a body
- * that is not exactly `{ mfw: 1, type: 'approve-widget', widgetId }`.
- * The approve handling itself arrives later; this slice drops even the
- * well-formed ones.
- */
-export function isArticleMessage(
-  data: unknown,
-  origin: string,
-  source: unknown,
-  frame: unknown,
-): data is ArticleMessage {
-  if (source == null || source !== frame) return false;
-  if (origin !== 'null') return false;
-  if (typeof data !== 'object' || data === null) return false;
-  const d = data as Record<string, unknown>;
-  return (
-    d['mfw'] === 1 &&
-    d['type'] === 'approve-widget' &&
-    typeof d['widgetId'] === 'string' &&
-    (d['widgetId'] as string).length > 0
-  );
-}
-
-const WIDGET_STATES: readonly ArticleWidgetState[] = [
-  'ready',
-  'error',
-  'poster-only',
-  'approval-required',
-];
-
-/**
- * A figure state the article frame reports, `{ mfw: 1, type:
- * 'article-widget', widgetId, state }`, from the frame itself (origin
- * "null"); null for anything else. The app only logs it.
- */
-export function articleWidgetState(
-  data: unknown,
-  origin: string,
-  source: unknown,
-  frame: unknown,
-): { widgetId: string; state: ArticleWidgetState } | null {
-  if (source == null || source !== frame || origin !== 'null') return null;
-  if (typeof data !== 'object' || data === null) return null;
-  const d = data as Record<string, unknown>;
-  const id = d['widgetId'];
-  const state = d['state'];
-  if (d['mfw'] !== 1 || d['type'] !== 'article-widget') return null;
-  if (typeof id !== 'string' || id.length === 0 || id.length > 63) return null;
-  if (!WIDGET_STATES.includes(state as ArticleWidgetState)) return null;
-  return { widgetId: id, state: state as ArticleWidgetState };
-}
-
-/**
- * Whether the Article tab can show anything: bytes loaded, and no compile
- * running (the bundle would describe the previous document).
- */
-export function articleAvailable(html: string | null, compiling: boolean): boolean {
-  return html != null && html !== '' && !compiling;
-}
+export const ARTICLE_SANDBOX =
+  'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals allow-pointer-lock';
 
 /** Zoom bounds for the article frame, in percent. */
 export const ARTICLE_ZOOM_MIN = 50;
@@ -227,8 +124,6 @@ export function articleZoomLabel(percent: number): string {
 /** The Article tab's colour mode: the app's own (system), light or dark. */
 export type ArticleMode = 'system' | 'light' | 'dark';
 
-const ARTICLE_MODE_KEY = 'maleficium.articleMode';
-
 /** The light or dark the article shows: `system` follows the app's theme. */
 export function resolveArticleMode(choice: ArticleMode, appDark: boolean): 'light' | 'dark' {
   if (choice === 'system') return appDark ? 'dark' : 'light';
@@ -244,21 +139,13 @@ export function articleModeMessage(mode: 'light' | 'dark'): {
   return { mfw: 1, type: 'article-mode', mode };
 }
 
-/** The remembered choice on this device (system when none or unreadable). */
+/** The remembered choice on this device (system when none). */
 export function loadArticleMode(): ArticleMode {
-  try {
-    const v = window.localStorage.getItem(ARTICLE_MODE_KEY);
-    return v === 'light' || v === 'dark' || v === 'system' ? v : 'system';
-  } catch {
-    return 'system';
-  }
+  const v = readPref('articleMode');
+  return v === 'light' || v === 'dark' ? v : 'system';
 }
 
-/** Remember the choice on this device (best effort). */
+/** Remember the choice on this device. */
 export function saveArticleMode(mode: ArticleMode): void {
-  try {
-    window.localStorage.setItem(ARTICLE_MODE_KEY, mode);
-  } catch {
-    // Not kept; the choice holds for this run.
-  }
+  writePref('articleMode', mode);
 }

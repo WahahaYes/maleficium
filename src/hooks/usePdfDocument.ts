@@ -1,6 +1,6 @@
 // Document lifecycle for the windowed PDF preview.
 //
-// Opens the pdf.js document ONCE per pdfUrl+stamp (renders serve from the
+// Opens the pdf.js document ONCE per source+stamp (renders serve from the
 // cached handle), probes page aspects so shells reserve true heights, and
 // resets the shared render identity on every revision. Per-task liveness:
 // a superseding document cancels the probe via docKey match; the load's own
@@ -11,9 +11,10 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { getPdfJs, openPdfSource } from '../lib/pdfjs';
 import type { PdfTextContent, PdfViewport } from '../lib/pdfjs';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/pdf';
-import { emit } from '../lib/events';
 import { clampPage } from '../lib/previewNav';
+import type { ProjectFile } from '../lib/projectFile';
 import { JUMP_LOCK_MS } from './useSyncLock';
+import { reportPreview } from './useViewReport';
 
 export interface LocalPdfPage {
   getViewport: (o: { scale: number }) => PdfViewport;
@@ -42,8 +43,8 @@ export interface PdfJsApi {
 export type TextLayerCtor = PdfJsApi['TextLayer'];
 
 export interface PdfDocumentParams {
-  pdfUrl: string | null;
-  stamp: number;
+  source: ProjectFile | null;
+  stamp: string | null;
   scrollRef: RefObject<HTMLDivElement | null>;
   shellsRef: RefObject<Map<number, HTMLDivElement>>;
   docRef: RefObject<{ key: string; pdf: DocLike } | null>;
@@ -71,8 +72,13 @@ export interface PdfDocument {
   error: string | null;
 }
 
+/** Frees what the pdf.js worker keeps of a document. */
+function release(pdf: DocLike | undefined) {
+  if (pdf && 'loadingTask' in pdf) void pdf.loadingTask.destroy().catch(() => {});
+}
+
 export function usePdfDocument({
-  pdfUrl,
+  source,
   stamp,
   scrollRef,
   shellsRef,
@@ -155,11 +161,11 @@ export function usePdfDocument({
     [bumpDims, compRef, dimsRef, scrollRef, shellsRef, visibleRef],
   );
 
-  // Document open (per pdfUrl+stamp) + canonical reset to the pager page.
+  // Document open (per source+stamp) + canonical reset to the pager page.
   // Section-count state (numPages) commits together with the doc identity so
   // the shell list and the observer mount in the same pass.
   useEffect(() => {
-    if (!pdfUrl) return;
+    if (!source) return;
     let cancelled = false;
     const yieldUi = () => new Promise<void>((r) => setTimeout(r, 0));
 
@@ -173,26 +179,21 @@ export function usePdfDocument({
         } catch {
           /* no text layer here — canvas paint still commits */
         }
-        const key = `${pdfUrl}#${stamp}`;
+        const key = `${source}#${stamp}`;
         let pdf: DocLike;
         if (docRef.current?.key === key) {
           setPhase('rendering...');
           pdf = docRef.current.pdf;
         } else {
           setPhase('reading...');
-          const t0 = Date.now();
           await yieldUi();
           setPhase('loading...');
-          pdf = await openPdfSource(pdfUrl);
-          if (cancelled) return;
-          const ms = Date.now() - t0;
-          emit({
-            scope: 'preview',
-            kind: 'progress',
-            actor: 'system',
-            message: `pdf loaded ${pdf.numPages} pages in ${ms}ms`,
-            event: { action: 'preview.pdf-load', pages: pdf.numPages, ms },
-          });
+          pdf = await openPdfSource(source, stamp);
+          if (cancelled) {
+            release(pdf);
+            return;
+          }
+          release(docRef.current?.pdf);
           docRef.current = { key, pdf };
         }
         if (cancelled) return;
@@ -220,6 +221,7 @@ export function usePdfDocument({
         if (!cancelled) {
           setNumPages(pdf.numPages);
           setDocKey(key);
+          if (stamp !== null) reportPreview(source, stamp);
         }
         // Probe liveness is per-document: superseded only when a NEWER docKey
         // commits (docRef moves on), never by renders or re-mounts.
@@ -228,6 +230,7 @@ export function usePdfDocument({
         if (!cancelled) {
           setError(`Failed to load PDF: ${String(e)}`);
           setPhase('');
+          if (stamp !== null) reportPreview(source, stamp, e);
         }
       }
     };
@@ -237,7 +240,7 @@ export function usePdfDocument({
       cancelled = true;
     };
   }, [
-    pdfUrl,
+    source,
     stamp,
     probeDims,
     armJumpTimeout,
@@ -258,6 +261,14 @@ export function usePdfDocument({
     textLayerRef,
     visibleRef,
   ]);
+
+  useEffect(
+    () => () => {
+      release(docRef.current?.pdf);
+      docRef.current = null;
+    },
+    [docRef],
+  );
 
   return { error };
 }

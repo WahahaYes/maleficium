@@ -37,9 +37,9 @@ We approximate the ET requirements for daily use by observing the household task
 
 \begin{figure*}[t]
     \centering
-    \interactiveruntime[runtime=gaze-curves@1, poster=figures/vis_size.png, width=\linewidth, height=0.56\linewidth,
-      id=fig-visual-sizes, view=coverage, pick=50, accuracy=3,
-      alt={Accuracy needed to place gaze on objects at each coverage percentile, for near-field, mid-field, interacted and fixated objects; at the 50 percent mark the circular bound is 5.88, 3.35, 10.81 and 4.07 degrees}]{data/vis_size.csv}
+    \interactive[poster=figures/vis_size.png, width=\linewidth, height=0.56\linewidth,
+      id=fig-visual-sizes, options={data=vis_size, view=coverage, pick=50, accuracy=3},
+      alt={Accuracy needed to place gaze on objects at each coverage percentile, for near-field, mid-field, interacted and fixated objects; at the 50 percent mark the circular bound is 5.88, 3.35, 10.81 and 4.07 degrees}]{widgets/gaze-curves/}
     \caption{Eye tracking accuracy requirements to place gaze accurately within in the ADT dataset, where users performed household actions in an indoor environment~\cite{pan_adt_2023}  Near-field and mid-field measurements consider all objects present in the user's field of view.  Interacted objects are being actively manipulated by the user, and fixated objects consider those being directly gazed at.}
     \label{fig:visual_sizes}
 \end{figure*}

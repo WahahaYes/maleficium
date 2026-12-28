@@ -8,26 +8,25 @@ Install the toolchain and system packages listed in [BUILDING.md](BUILDING.md), 
 
 ```sh
 npm ci
-sh scripts/build-engine.sh   # the bundled engine: Tectonic, latexml, SyncTeX
+make fetch-engine              # the bundled engine (Tectonic, latexml, SyncTeX) and its format dumps
 npm run dev:desktop            # the app, with hot reload
 ```
 
-`npm run dev` serves the frontend alone in a browser. Both dev commands pick a free port, so several checkouts can run side by side.
+`npm run dev:desktop` picks a free port, so several checkouts can run side by side.
+
+A debug build keeps its data and cache apart from an installed app's: one folder per checkout under `io.github.wahahayes.maleficium.dev/` in the system's app-data and cache folders, so a new checkout starts empty. To choose the folder, pass `--data-dir <dir>` or set `MFW_DATA_DIR`; `npm run dev:desktop` reads the variable. `--cache-dir <dir>` or `MFW_CACHE_DIR` moves the cache alone. The TeX files are apart from both: every checkout and the installed app share one folder, which the first compile installs (1.5 GB to download, 3.1 GB on disk). `--tex <dir>` or `MFW_TEX` names another. A folder you make yourself must hold the `SHA256SUM` file of its Tectonic bundle, as the installed one does.
 
 `sh scripts/playground.sh` fills an ignored `playground/` with projects to open by hand: one per built-in template, plus the e2e fixtures. It keeps projects that already exist; delete one to get a fresh copy. See [scripts/playground.sh](../scripts/playground.sh).
 
 Recommended: `prek install` (prek shims the `pre-commit` command) runs the formatters, linters, type checks and a gitleaks secret scan on each commit, and checks each commit message. False positives go in `.gitleaks.toml`.
-
-Editor skills are vendored in the hub's `.claude/skills/`; where one disagrees with `shared/` or the necro rules, those win.
 
 ## Before you commit
 
 Run these from the repo root:
 
 ```sh
-npm run check            # types, lint, format, vitest, cargo fmt, clippy and test
-npm run build            # the production frontend build
-e2e/project-footprint.sh # the app never writes into a user's project
+npm run check   # types, lint, format, vitest, cargo fmt, clippy and test
+npm run build   # the production frontend build
 ```
 
 A GUI change is not confirmed until someone has clicked through it in the real app on a desktop.
@@ -53,15 +52,11 @@ Fallbacks that keep the app working on a supported setup are fine, such as copy-
 
 ## License
 
-Maleficium is AGPL-3.0, and contributions are accepted under the same license. The exception is [embed-runtime/](../embed-runtime/README.md), the code that ships inside papers and projects: it is MIT-0, contributions there are accepted under MIT-0, and nothing in it may import or copy code from outside it (a test checks). Bundled third-party files (themes, engine binaries) need a compatible license and an entry in [NOTICE](../NOTICE).
+Maleficium is AGPL-3.0, and contributions are accepted under the same license. The exception is [embed-runtime/](../embed-runtime/README.md), the code that ships inside papers and projects: it is MIT-0, contributions there are accepted under MIT-0, and nothing in it may import or copy code from outside it. Bundled third-party files (themes, engine binaries) need a compatible license and an entry in [NOTICE](../NOTICE).
 
 ## Templates
 
-Built-in templates live in `src-tauri/templates/` and are CC0. A new one is a folder with a `template.json`, the CC0 header in its main file, and an Origin note if it is adapted from outside work. See [src-tauri/templates/README.md](../src-tauri/templates/README.md) for how to add one.
-
-## README screenshots
-
-The images in `docs/screenshots/` are generated, not hand-taken. After a visible UI change, run `sh scripts/generate-readme-screenshots.sh`: it builds the current commit in a separate worktree, opens `docs/screenshots/demo-project/` in the app under Xvfb, and rewrites the PNGs. Needs Xvfb, xdotool, and ImageMagick.
+Built-in templates live in `crates/mfw-project/templates/` and are CC0. A new one is a folder with a `template.json`, the CC0 header in its main file, and an Origin note if it is adapted from outside work. See [crates/mfw-project/templates/README.md](../crates/mfw-project/templates/README.md) for how to add one.
 
 ## Styling
 
