@@ -37,9 +37,10 @@ export function useFileOps(deps: UseFileOpsDeps) {
     try {
       const to = renamed(oldPath, newName);
       const rename = async () => {
-        // One deleted on disk stays open, and its text may be nowhere else.
-        if (to !== oldPath && workspace.get().buffers.has(to))
-          throw new Error(`${relOf(to)} is open: close or rename it first`);
+        // One document would take the other's place, whose text may be nowhere else.
+        const { buffers } = workspace.get();
+        if (to !== oldPath && buffers.has(oldPath) && buffers.has(to))
+          throw new Error(`${relOf(to)} is open in another tab: choose another name`);
         const { rootId, rel } = partsOf(oldPath);
         await request('fileRename', { rootId, oldRel: rel, newRel: relOf(to) });
         workspace.rename(oldPath, to);

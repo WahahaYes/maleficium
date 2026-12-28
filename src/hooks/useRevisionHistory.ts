@@ -73,6 +73,8 @@ export function useRevisionHistory() {
   // list is the way back.
   const restoreRevision = useCallback(
     async (file: ProjectFile, rev: string) => {
+      // The dialog of the project before still takes a click while it fades.
+      if (!inOpenProject(file)) return;
       const rel = relOf(file);
       setRestoringRev(rev);
       try {
