@@ -5,7 +5,7 @@
 // watcher never echoes one back as an external change.
 
 import { errorText } from '../lib/errorText';
-import { createFile, renamePath } from '../lib/files';
+import { createFile, renamed } from '../lib/files';
 import { outputsClean } from '../lib/compile';
 import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { changeFiles, inTurn, onceSaved } from '../lib/saveOpen';
@@ -35,14 +35,18 @@ export function useFileOps(deps: UseFileOpsDeps) {
 
   async function handleRename(oldPath: ProjectFile, newName: string) {
     try {
+      const to = renamed(oldPath, newName);
       const rename = async () => {
-        const to = await renamePath(oldPath, newName);
+        // One deleted on disk stays open, and its text may be nowhere else.
+        if (to !== oldPath && workspace.get().buffers.has(to))
+          throw new Error(`${relOf(to)} is open: close or rename it first`);
+        const { rootId, rel } = partsOf(oldPath);
+        await request('fileRename', { rootId, oldRel: rel, newRel: relOf(to) });
         workspace.rename(oldPath, to);
-        return to;
       };
       // A save that landed after it would write the old file afresh.
-      const full = await changeFiles(() => inTurn(oldPath, rename));
-      workspace.setStatus('renamed to ' + relOf(full));
+      await changeFiles(() => inTurn(oldPath, rename));
+      workspace.setStatus('renamed to ' + relOf(to));
       await reloadTree();
     } catch (e) {
       workspace.setStatus('rename failed: ' + errorText(e, 120));

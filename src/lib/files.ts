@@ -83,14 +83,12 @@ export async function createFile(dir: ProjectFile, name: string): Promise<Projec
   return file;
 }
 
-/** Give a file another name in its folder, and return it under that name. */
-export async function renamePath(file: ProjectFile, newName: string): Promise<ProjectFile> {
+/** A file under another name in its folder. */
+export function renamed(file: ProjectFile, newName: string): ProjectFile {
   const clean = safeName(newName);
   if (!clean) throw new Error('empty name');
   const { rootId, rel } = partsOf(file);
-  const renamed = inFolder(fileIn(rootId, dirName(rel)), clean);
-  await request('fileRename', { rootId, oldRel: rel, newRel: relOf(renamed) });
-  return renamed;
+  return inFolder(fileIn(rootId, dirName(rel)), clean);
 }
 
 /** One folder's entries as the service lists them. Throws when unreadable. */
