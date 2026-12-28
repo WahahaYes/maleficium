@@ -9,8 +9,7 @@ import {
   buildRevisionRows,
   retentionSummary,
   truncationNotice,
-  type HistoryAvailability,
-  type RevisionRow,
+  type FileHistory,
 } from '../lib/history.view';
 import { sendText } from '../lib/files';
 import { partsOf, relOf, type ProjectFile } from '../lib/projectFile';
@@ -24,10 +23,8 @@ export function useRevisionHistory() {
 
   const [revisionCount, setRevisionCount] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyRows, setHistoryRows] = useState<RevisionRow[]>([]);
-  const [historyAvail, setHistoryAvail] = useState<HistoryAvailability>('unavailable');
-  const [historySummary, setHistorySummary] = useState<string | null>(null);
-  const [historyNotice, setHistoryNotice] = useState<string | null>(null);
+  /** What the dialog lists; null when there is nothing to list. */
+  const [listed, setListed] = useState<FileHistory | null>(null);
   const [restoringRev, setRestoringRev] = useState<string | null>(null);
   /** Count the kept revisions of `path` again, as after a save of it. */
   const refreshRevisionCount = useCallback(async (path: ProjectFile): Promise<void> => {
@@ -46,69 +43,70 @@ export function useRevisionHistory() {
       live = false;
     };
   }, [fileName]);
+  // The dialog lists the file that was showing: it closes when another one does.
+  useEffect(() => () => setHistoryOpen(false), [fileName]);
 
   const openHistory = useCallback(async () => {
-    setHistoryAvail(fileName ? 'ready' : 'unavailable');
-    setHistoryOpen(true);
-    if (!fileName) {
-      setHistoryRows([]);
-      setHistorySummary(null);
-      setHistoryNotice(null);
-      return;
+    const history = fileName
+      ? await request('historyList', partsOf(fileName)).catch(() => null)
+      : null;
+    // Another file shows by now.
+    if ((workspace.get().active?.path ?? null) !== fileName) return;
+    if (fileName && history) {
+      const { revisions, retention } = history;
+      const rows = buildRevisionRows(revisions, Date.now());
+      setListed({
+        file: fileName,
+        rows,
+        summary: retentionSummary(retention),
+        notice: truncationNotice(rows.length, retention),
+      });
+      setRevisionCount(revisions.length);
+    } else {
+      setListed(null);
     }
-    const { revisions, retention } = await request('historyList', partsOf(fileName));
-    const rows = buildRevisionRows(revisions, Date.now());
-    setHistoryRows(rows);
-    setHistorySummary(retentionSummary(retention));
-    setHistoryNotice(truncationNotice(rows.length, retention));
-    setRevisionCount(revisions.length);
+    setHistoryOpen(true);
   }, [fileName]);
 
-  // Restore writes the revision back to disk; the store keeps the replaced
-  // state, with what was typed last, as a revision of its own, so the list is
-  // the way back.
+  // Restore writes a revision of `file` back to disk; the store keeps the
+  // replaced state, with what was typed last, as a revision of its own, so the
+  // list is the way back.
   const restoreRevision = useCallback(
-    async (rev: string) => {
-      if (!fileName) return;
-      const rel = relOf(fileName);
+    async (file: ProjectFile, rev: string) => {
+      const rel = relOf(file);
       setRestoringRev(rev);
       try {
-        const buffer = () => workspace.get().buffers.get(fileName);
+        const buffer = () => workspace.get().buffers.get(file);
         const restore = async () => {
           const sent = buffer();
           const unsaved = sent?.dirty ? { text: sent.value, base: sent.disk } : null;
-          const send = () => blob('historyRestore', { ...partsOf(fileName), rev, unsaved });
-          const bytes = await (unsaved ? sendText(fileName, send) : send());
+          const send = () => blob('historyRestore', { ...partsOf(file), rev, unsaved });
+          const bytes = await (unsaved ? sendText(file, send) : send());
           const text = new TextDecoder().decode(bytes);
           if (buffer()?.value === sent?.value) {
-            workspace.reload(fileName, text);
+            workspace.reload(file, text);
             return 'restored ' + rel;
           }
           // Typed while the request ran: the next save keeps the revision in history.
-          workspace.acknowledgeDisk(fileName, text);
+          workspace.acknowledgeDisk(file, text);
           return `restored ${rel} on disk; the editor keeps what you typed since`;
         };
-        workspace.setStatus(await changeFiles(() => inTurn(fileName, restore)));
+        workspace.setStatus(await changeFiles(() => inTurn(file, restore)));
+        await openHistory();
       } catch (e) {
         workspace.setStatus(`${rel} not restored: ${String(e)}`);
-        return;
       } finally {
         setRestoringRev(null);
       }
-      await openHistory();
     },
-    [fileName, openHistory],
+    [openHistory],
   );
 
   return {
     revisionCount: fileName ? revisionCount : 0,
     historyOpen,
     setHistoryOpen,
-    historyRows,
-    historyAvail,
-    historySummary,
-    historyNotice,
-    setHistoryNotice,
+    listed,
     restoringRev,
     refreshRevisionCount,
     openHistory,

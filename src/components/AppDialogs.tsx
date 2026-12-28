@@ -110,13 +110,9 @@ export default function AppDialogs({
       <HistoryDialog
         open={history.historyOpen}
         onClose={() => history.setHistoryOpen(false)}
-        fileLabel={file.path && relOf(file.path)}
-        availability={history.historyAvail}
-        rows={history.historyRows}
-        summary={history.historySummary}
-        notice={history.historyNotice}
+        listed={history.listed}
         restoringRev={history.restoringRev}
-        onRestore={(rev) => void history.restoreRevision(rev)}
+        onRestore={(file, rev) => void history.restoreRevision(file, rev)}
       />
       <ExportProgress run={exporter.run} onCancel={() => void exporter.cancelExport()} />
       <ExportReportDialog report={exporter.bundleReport} onClose={exporter.closeBundleReport} />
