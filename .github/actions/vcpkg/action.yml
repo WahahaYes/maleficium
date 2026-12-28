@@ -16,7 +16,7 @@ name: vcpkg
 description: Install the engine's Windows libraries from vcpkg, behind a binary cache
 inputs:
   save:
-    description: Whether the binary cache may save (pushes to main or slim-core)
+    description: Whether the binary cache may save (pushes to main)
     default: 'false'
 runs:
   using: composite

@@ -14,7 +14,7 @@
 #    rust-toolchain.toml files, so the pins stay single-sourced) before
 #    Swatinem/rust-cache, which needs the toolchains in place.
 # Caches save only when the caller passes save (build.yml's changes.outputs.save:
-# pushes to main or slim-core); other runs restore what those seeded, except
+# pushes to main); other runs restore what those seeded, except
 # the system libraries, which other runs install uncached (see below).
 name: setup
 description: System libraries, Python, Rust toolchains and npm

@@ -10,7 +10,7 @@
 #    the release lacks them.
 #  - dumps_only (source=release, dumps missing): dumps from the released Linux
 #    engine, no engine build.
-#  - publish (pushes to main and slim-core): uploads what the run made,
+#  - publish (pushes to main): uploads what the run made,
 #    re-uploads the sums of keys already there so they stay newest, then keeps
 #    the newest 5 engine keys and 5 dumps keys by asset creation time.
 # The release is created once by hand (the command resolve prints); this
@@ -54,8 +54,8 @@ jobs:
       source: ${{ steps.resolve.outputs.source }}
       dumps: ${{ steps.resolve.outputs.dumps }}
       # Whether this run may save caches (the Windows vcpkg binary cache):
-      # pushes to main and slim-core, as in build.yml.
-      save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core') }}
+      # pushes to main, as in build.yml.
+      save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Keys against the engine release
@@ -209,7 +209,7 @@ jobs:
   publish:
     needs: [resolve, build, dumps_only]
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core') && needs.resolve.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.build.result) && contains(fromJSON('["success", "skipped"]'), needs.dumps_only.result) }}
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.resolve.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.build.result) && contains(fromJSON('["success", "skipped"]'), needs.dumps_only.result) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

@@ -5,7 +5,7 @@
 // watcher never echoes one back as an external change.
 
 import { errorText } from '../lib/errorText';
-import { createFile, renamePath } from '../lib/files';
+import { createFile, renamed } from '../lib/files';
 import { outputsClean } from '../lib/compile';
 import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { changeFiles, inTurn, onceSaved } from '../lib/saveOpen';
@@ -35,14 +35,19 @@ export function useFileOps(deps: UseFileOpsDeps) {
 
   async function handleRename(oldPath: ProjectFile, newName: string) {
     try {
+      const to = renamed(oldPath, newName);
       const rename = async () => {
-        const to = await renamePath(oldPath, newName);
+        // One document would take the other's place, whose text may be nowhere else.
+        const { buffers } = workspace.get();
+        if (to !== oldPath && buffers.has(oldPath) && buffers.has(to))
+          throw new Error(`${relOf(to)} is open in another tab: choose another name`);
+        const { rootId, rel } = partsOf(oldPath);
+        await request('fileRename', { rootId, oldRel: rel, newRel: relOf(to) });
         workspace.rename(oldPath, to);
-        return to;
       };
       // A save that landed after it would write the old file afresh.
-      const full = await changeFiles(() => inTurn(oldPath, rename));
-      workspace.setStatus('renamed to ' + relOf(full));
+      await changeFiles(() => inTurn(oldPath, rename));
+      workspace.setStatus('renamed to ' + relOf(to));
       await reloadTree();
     } catch (e) {
       workspace.setStatus('rename failed: ' + errorText(e, 120));

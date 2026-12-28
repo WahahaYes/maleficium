@@ -205,7 +205,7 @@ describe('restoring a revision', () => {
       await Promise.resolve();
       if (typed !== undefined) workspace.edit(typed + ', waiting');
     });
-    await Promise.all([turn, hook.restoreRevision('3')]);
+    await Promise.all([turn, hook.restoreRevision(p('fig.tex'), '3')]);
     return sent;
   }
   const fig = () => workspace.get().buffers.get(p('fig.tex'));
