@@ -15,17 +15,13 @@ const NUDGE = 20;
 const dragSideWidth = (w: number, dx: number) => clampSideWidth(w + dx);
 const nudgeSideWidth = (w: number, dir: number) => clampSideWidth(w + dir * NUDGE);
 
-function parseLayout(raw: string | null | undefined): PaneLayout {
-  if (!raw) return DEFAULT_LAYOUT;
+/** The stored split merged over the default one. */
+function loadLayout(): PaneLayout {
   try {
-    const j = JSON.parse(raw) as Partial<PaneLayout>;
-    return {
-      editorRatio: typeof j.editorRatio === 'number' ? clampRatio(j.editorRatio) : 0.6,
-      logHeight: typeof j.logHeight === 'number' ? clampLogHeight(j.logHeight) : 160,
-      sideWidth: typeof j.sideWidth === 'number' ? clampSideWidth(j.sideWidth) : 260,
-    };
+    const stored = JSON.parse(readPref('layout') ?? '{}') as Partial<PaneLayout>;
+    return { ...DEFAULT_LAYOUT, ...stored };
   } catch {
-    return DEFAULT_LAYOUT; // corrupted prefs: defaults win
+    return DEFAULT_LAYOUT;
   }
 }
 
@@ -36,7 +32,7 @@ export function useShellLayout() {
   const [previewVisible, setPreviewVisible] = useState(true);
   const [logCollapsed, setLogCollapsed] = useState(false);
   const [outlineVisible, setOutlineVisible] = useState(true);
-  const [layout, setLayout] = useState(() => parseLayout(readPref('layout')));
+  const [layout, setLayout] = useState(loadLayout);
   useEffect(() => {
     writePref('layout', JSON.stringify(layout));
   }, [layout]);
