@@ -42,8 +42,6 @@ export interface WorkspaceState {
   status: string;
   /** The `moment` it was said. */
   statusAt: number;
-  /** Shown after whatever the status bar says, a compile's result too, until something else is said. */
-  remark: string | null;
 }
 
 /** The active document's text; empty for a preview, a large-file placeholder or no document. */
@@ -69,7 +67,6 @@ let state: WorkspaceState = {
   active: null,
   status: 'ready',
   statusAt: 0,
-  remark: null,
 };
 const listeners = new Set<() => void>();
 
@@ -158,9 +155,7 @@ export const workspace = {
     });
   },
 
-  setStatus: (status: string) => apply({ ...state, status, statusAt: moment(), remark: null }),
-
-  setRemark: (remark: string) => apply({ ...state, remark }),
+  setStatus: (status: string) => apply({ ...state, status, statusAt: moment() }),
 
   /** Take back `status`, unless something else was said since. */
   unsay: (status: string) => {
