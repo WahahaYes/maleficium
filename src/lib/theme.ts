@@ -26,7 +26,7 @@ export const typeScale = {
   editorMono: 14,
   ui: 13,
   caption: 11,
-  /** Dense rows: log lines, the outline filter field. */
+  /** Dense rows: log lines. */
   dense: 12,
   /** Chords, accelerators, and log lines outside the editor. */
   uiMonoFamily: 'monospace',

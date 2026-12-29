@@ -23,7 +23,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **One session for all.** `maleficium --mcp` joins the app that is open, or starts it without a window. The preview and the status bar show an agent's compile like your own, and you can stop it. You and your agents have the same main file. See [The app and its agents](docs/MCP.md#the-app-and-its-agents).
 - **Agents leave unsaved text alone.** An agent's delete or undo is refused, or skips the file, when you have unsaved text in it. Its searches find what you typed.
 - **The app runs on without its window while an agent is connected.** Closing the window saves the open files. **File › Quit** ends everything. Starting Maleficium while it is open shows the open window.
-- **The log says who did what.** The Log panel lists what you, an agent or the app did, and can be filtered. It no longer opens itself after a compile.
+- **The log says who did what.** The Log panel lists what you, an agent or the app did. It no longer opens itself after a compile.
 
 **The window**
 
@@ -33,7 +33,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **A bar offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.
 - **With no project to reopen, the app opens the Welcome project.**
 - **Three templates are left: journal paper, book and resume.** Article, report, letter, assignment, slides and CV are gone, and so are Save Project as Template and Import Folder as Template.
-- **The window has less in it.** Gone are the close-tabs menu, Go to Section, Pick Sections, the filters of the file tree and the outline, the revision count in the status bar, the fixed zoom percentages and video in the file preview. When a file changes outside Maleficium under unsaved text, a dialog asks which one to keep; the menu rows for that are gone.
+- **The window has less in it.** Gone are the close-tabs menu, Go to Section, Pick Sections, the filters of the file tree and the outline, the revision count in the status bar, the fixed zoom percentages, the layout presets, density, interface scale, inverted PDF pages and video in the file preview. Themes are the default and six others: GitHub Light and Dark, Catppuccin Latte and Mocha, Nord and Solarized Light. When a file changes outside Maleficium under unsaved text, a dialog asks which one to keep; the menu rows for that are gone.
 - **Save Project as Template and Import Folder as Template are gone.** The gallery lists the templates that ship with the app.
 
 **Widgets and exported pages**
