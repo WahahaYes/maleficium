@@ -4,7 +4,7 @@
 //! 1. (the caller converted the main file: [`super::convert`])
 //! 2. [`figures::embed`] makes every figure a bundle file or inline data;
 //! 3. [`join`] pairs the widget placeholders with the sidecar and
-//!    [`join::apply`] leaves a `<!--mount:ID-->` marker in each one's place;
+//!    [`join::join`] leaves a `<!--mount:ID-->` marker in each one's place;
 //! 4. the markers become mount units ([`mount_unit`]), their posters
 //!    embedded like the figures, before anything that drops comments;
 //! 5. post-processing: the article element alone (no latexml page chrome),
@@ -211,9 +211,7 @@ pub fn build(input: Input) -> Result<Article, String> {
     let mut embedded = figures::embed(input.html, input.main_dir, &input.mode, &opts)?;
     issues.extend(embedded.warnings.into_iter().map(Issue::Figure));
 
-    let joined = join::join(&embedded.html, &input.paper.widgets)
-        .and_then(|j| join::apply(&embedded.html, &j));
-    let mut html = joined.unwrap_or_else(|e| {
+    let mut html = join::join(&embedded.html, &input.paper.widgets).unwrap_or_else(|e| {
         issues.push(Issue::Join(e));
         embedded.html
     });
