@@ -31,7 +31,6 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **The status bar says what the app did,** failed saves and exports included, and names a file by its path in the project.
 - **A compile asked for while one runs waits its turn,** and reads the files as they are when it begins.
 - **A bar offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.
-- **Filter files finds a file in any folder.**
 - **With no project to reopen, the app opens the Welcome project.**
 - **Save Project as Template and Import Folder as Template are gone.** The gallery lists the templates that ship with the app.
 

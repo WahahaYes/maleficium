@@ -145,7 +145,7 @@ export default function App({
   });
   const previewDoc = usePreviewDoc(view);
   const source = previewDoc?.source ?? null;
-  const { reloadTree, listFiles, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
+  const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
       setTree,
       setDeleted,
@@ -337,7 +337,6 @@ export default function App({
               onCreate: handleCreate,
               onRename: handleRename,
               onExpandDir: expandDir,
-              listFiles,
               openDirs,
               onOpenDirs: setOpenDirs,
               rootDir,

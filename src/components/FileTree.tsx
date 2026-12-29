@@ -1,11 +1,10 @@
-// FileTree.tsx — project tree: 1-level root, expand-on-demand, search, CRUD.
+// FileTree.tsx — project tree: 1-level root, expand-on-demand, CRUD.
 //
 // Folders load on expand, and open ones again when the tree reloads; long
 // listings page in 200 rows at a time ("show more"). Build artifacts, .git and
-// the trash are hidden. A filter cuts the tree down to the files of the whole
-// project whose name contains it, inside their folders.
+// the trash are hidden.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -19,15 +18,13 @@ import {
   ListItemIcon,
   Menu,
   MenuItem,
-  TextField,
   Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import SearchIcon from '@mui/icons-material/Search';
 import DescriptionIcon from '@mui/icons-material/Description';
 import FolderIcon from '@mui/icons-material/Folder';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
-import { matchNames, TreeEntry, treeOf } from '../lib/files';
+import type { TreeEntry } from '../lib/files';
 import type { ProjectFile } from '../lib/projectFile';
 import { FieldDialog } from './SimpleDialogs';
 
@@ -42,29 +39,15 @@ export interface FileTreeProps {
   onCreate?: (dirPath: ProjectFile, name: string) => void;
   onRename?: (path: ProjectFile, newName: string) => void;
   onExpandDir?: (dirPath: ProjectFile, asked: boolean) => Promise<TreeEntry[]>;
-  /** The files the project index knows, root-relative, for the filter. */
-  listFiles: () => Promise<string[]>;
   /** The paths of the open folders. */
   openDirs: ReadonlySet<ProjectFile>;
   onOpenDirs: (paths: ReadonlySet<ProjectFile>) => void;
-  /** The project's own folder (enables root-level New when tree is empty/filtered). */
+  /** The project's own folder (enables root-level New). */
   rootDir?: ProjectFile | null;
   mainFile?: ProjectFile | null;
 }
 
 const ROW_PAGE = 200;
-
-/** `paths` with `path` in it, or without it. */
-function toggled(
-  paths: ReadonlySet<ProjectFile>,
-  path: ProjectFile,
-  on: boolean,
-): ReadonlySet<ProjectFile> {
-  const next = new Set(paths);
-  if (on) next.add(path);
-  else next.delete(path);
-  return next;
-}
 
 function FileNode({
   node,
@@ -78,7 +61,7 @@ function FileNode({
   onCreate,
   onRename,
   onExpandDir,
-  isOpen,
+  openDirs,
   setOpen,
   mainFile,
 }: {
@@ -93,13 +76,12 @@ function FileNode({
   onCreate?: (dirPath: ProjectFile, name: string) => void;
   onRename?: (path: ProjectFile, newName: string) => void;
   onExpandDir?: (dirPath: ProjectFile, asked: boolean) => Promise<TreeEntry[]>;
-  isOpen: (dir: TreeEntry) => boolean;
-  setOpen: (dir: TreeEntry, open: boolean) => void;
+  openDirs: ReadonlySet<ProjectFile>;
+  setOpen: (dir: ProjectFile, open: boolean) => void;
   mainFile?: ProjectFile | null;
 }) {
-  const open = isOpen(node);
-  const [listed, setListed] = useState<TreeEntry[] | null>(null);
-  const children = node.children ?? listed;
+  const open = openDirs.has(node.path);
+  const [children, setChildren] = useState<TreeEntry[] | null>(null);
   // Set by a click that opens the folder, until its listing starts.
   const asked = useRef(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -109,12 +91,12 @@ function FileNode({
   // Each listing of the folder around it makes a new `node`, so an open folder
   // is listed again after every change.
   useEffect(() => {
-    if (!open || node.children || !onExpandDir) return;
+    if (!open || !onExpandDir) return;
     let stale = false;
     const listing = onExpandDir(node.path, asked.current);
     asked.current = false;
     void listing.then((kids) => {
-      if (!stale) setListed(kids);
+      if (!stale) setChildren(kids);
     });
     return () => {
       stale = true;
@@ -231,7 +213,7 @@ function FileNode({
         data-path={node.path}
         onClick={() => {
           asked.current = !open;
-          setOpen(node, !open);
+          setOpen(node.path, !open);
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -266,7 +248,7 @@ function FileNode({
             onCreate={onCreate}
             onRename={onRename}
             onExpandDir={onExpandDir}
-            isOpen={isOpen}
+            openDirs={openDirs}
             setOpen={setOpen}
             mainFile={mainFile}
           />
@@ -297,7 +279,7 @@ function FileNode({
         action="Create"
         onClose={() => setNaming(false)}
         onSubmit={(name) => {
-          setOpen(node, true);
+          setOpen(node.path, true);
           onCreate?.(node.path, name);
         }}
       />
@@ -316,7 +298,6 @@ export default function FileTree({
   onCreate,
   onRename,
   onExpandDir,
-  listFiles,
   openDirs,
   onOpenDirs,
   rootDir,
@@ -324,51 +305,19 @@ export default function FileTree({
 }: FileTreeProps) {
   const [limit, setLimit] = useState(ROW_PAGE);
   const [focusIdx, setFocusIdx] = useState(0);
-  const [query, setQuery] = useState('');
   const [naming, setNaming] = useState(false);
   const rootCreate = onCreate && rootDir ? rootDir : null;
 
-  // Each reload makes a new `tree`: the project's files may be others too.
-  const filtering = query.trim() !== '';
-  const [files, setFiles] = useState<string[] | null>(null);
-  useEffect(() => {
-    if (!filtering) return;
-    let stale = false;
-    void listFiles().then((all) => {
-      if (!stale) setFiles(all);
-    });
-    return () => {
-      stale = true;
-    };
-  }, [filtering, tree, listFiles]);
-
-  // The files that match, or null for the whole tree.
-  const matches = useMemo(
-    () => (filtering && files ? matchNames(files, query) : null),
-    [filtering, files, query],
-  );
-  const total = (matches ?? tree).length;
-  const rows = useMemo(
-    () => (matches && rootDir ? treeOf(rootDir, matches.slice(0, limit)) : tree.slice(0, limit)),
-    [matches, tree, limit, rootDir],
-  );
-
-  // A filtered tree opens every folder; those closed in it are closed there alone.
-  const [shut, setShut] = useState<ReadonlySet<ProjectFile>>(new Set());
-  const isOpen = (dir: TreeEntry) => (dir.children ? !shut.has(dir.path) : openDirs.has(dir.path));
-  const setOpen = (dir: TreeEntry, open: boolean) => {
-    if (dir.children) setShut(toggled(shut, dir.path, !open));
-    else onOpenDirs(toggled(openDirs, dir.path, open));
+  const rows = tree.slice(0, limit);
+  const setOpen = (dir: ProjectFile, open: boolean) => {
+    const next = new Set(openDirs);
+    if (open) next.add(dir);
+    else next.delete(dir);
+    onOpenDirs(next);
   };
 
-  // The files the arrow keys go through: those of the project folder itself,
-  // or all that a filtered tree shows.
-  const filePaths = (entries: TreeEntry[]): ProjectFile[] =>
-    entries.flatMap((n) => {
-      if (n.type === 'file') return [n.path];
-      return n.children && isOpen(n) ? filePaths(n.children) : [];
-    });
-  const navPaths = filePaths(rows);
+  // The files the arrow keys go through: those of the project folder itself.
+  const navPaths = rows.filter((n) => n.type === 'file').map((n) => n.path);
   return (
     <Box
       onKeyDown={(e) => {
@@ -388,23 +337,9 @@ export default function FileTree({
       }}
     >
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, px: 1, pb: 0.5 }}>
-        <SearchIcon fontSize="small" color="action" />
-        <TextField
-          size="small"
-          fullWidth
-          placeholder="Filter files"
-          aria-label="Filter files"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setShut(new Set());
-          }}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || !matches || navPaths.length === 0) return;
-            e.preventDefault();
-            onSelect(navPaths[0]);
-          }}
-        />
+        <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+          Files
+        </Typography>
         {rootCreate ? (
           <Button
             size="small"
@@ -431,7 +366,7 @@ export default function FileTree({
             onCreate={onCreate}
             onRename={onRename}
             onExpandDir={onExpandDir}
-            isOpen={isOpen}
+            openDirs={openDirs}
             setOpen={setOpen}
             mainFile={mainFile}
           />
@@ -449,9 +384,9 @@ export default function FileTree({
           onSubmit={(name) => onCreate?.(rootCreate, name)}
         />
       ) : null}
-      {total > limit ? (
+      {tree.length > limit ? (
         <Button size="small" onClick={() => setLimit((l) => l + ROW_PAGE)}>
-          Show more ({limit}/{total})
+          Show more ({limit}/{tree.length})
         </Button>
       ) : null}
     </Box>

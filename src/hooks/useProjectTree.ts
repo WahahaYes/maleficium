@@ -93,25 +93,6 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     return true;
   }, [setTree, setDeleted]);
 
-  /** The files the index knows of the open project, root-relative. */
-  const listFiles = useCallback(async (): Promise<string[]> => {
-    if (!projectId) return [];
-    try {
-      // The index keeps the old name of a file renamed or deleted here until
-      // its unsaved text is lifted.
-      await syncOverlays();
-      const files = await request('searchFiles', {
-        rootId: projectId,
-        name: '',
-        max: Number.MAX_SAFE_INTEGER,
-      });
-      return files.map((f) => f.rel);
-    } catch (e) {
-      workspace.setStatus('could not list the project files: ' + errorText(e, 120));
-      return [];
-    }
-  }, [projectId, syncOverlays]);
-
   // What others changed on disk (the window's own writes are left out): the
   // tree refreshes and the open files it touches are checked again. When
   // changes were missed, all of them do, and the watch may be over.
@@ -267,5 +248,5 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { reloadTree, listFiles, openRoot, open, openWelcome, recentProjects, setRecentProjects };
+  return { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects };
 }

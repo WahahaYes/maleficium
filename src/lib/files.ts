@@ -1,4 +1,4 @@
-import { baseName, dirName, folded, safeName } from './paths';
+import { baseName, dirName, safeName } from './paths';
 import { fileIn, inFolder, partsOf, relOf, type ProjectFile } from './projectFile';
 import { TEXT_EXTENSIONS } from './generated/structure';
 import { errorText } from './errorText';
@@ -9,8 +9,6 @@ export type TreeEntry = {
   name: string;
   path: ProjectFile;
   type: 'dir' | 'file';
-  /** What a folder of a filtered tree shows; another folder is listed when it opens. */
-  children?: TreeEntry[];
 };
 
 /** Lowercased extensions that get a rich preview instead of the text editor. */
@@ -99,44 +97,6 @@ export async function listDir1Level(dir: ProjectFile): Promise<TreeEntry[]> {
     path: inFolder(dir, name),
     type: entryType === 'dir' ? 'dir' : 'file',
   }));
-}
-
-/** The files of `rels` (root-relative) whose own name contains `query`, in any letter case. */
-export function matchNames(rels: readonly string[], query: string): string[] {
-  const q = folded(query.trim());
-  return rels.filter((rel) => folded(baseName(rel)).includes(q));
-}
-
-/** Letter case aside, as the service lists a folder. */
-function byName(a: TreeEntry, b: TreeEntry): number {
-  const [x, y] = [a.name.toLowerCase(), b.name.toLowerCase()];
-  if (x === y) return a.name < b.name ? -1 : 1;
-  return x < y ? -1 : 1;
-}
-
-/**
- * The tree of the folder `dir` with only the files `rels` (relative to it) and the folders that hold
- * them, folders first.
- */
-export function treeOf(dir: ProjectFile, rels: readonly string[]): TreeEntry[] {
-  const files: TreeEntry[] = [];
-  const folders = new Map<string, string[]>();
-  for (const rel of rels) {
-    const cut = rel.indexOf('/');
-    if (cut < 0) {
-      files.push({ name: rel, path: inFolder(dir, rel), type: 'file' });
-      continue;
-    }
-    const name = rel.slice(0, cut);
-    const inside = folders.get(name) ?? [];
-    inside.push(rel.slice(cut + 1));
-    folders.set(name, inside);
-  }
-  const dirs = [...folders].map(([name, inside]): TreeEntry => {
-    const path = inFolder(dir, name);
-    return { name, path, type: 'dir', children: treeOf(path, inside) };
-  });
-  return [...dirs.sort(byName), ...files.sort(byName)];
 }
 
 export async function loadTex(file: ProjectFile): Promise<string> {
