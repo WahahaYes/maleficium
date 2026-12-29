@@ -2,7 +2,7 @@
 // and `runCommand`, which runs one command by id. Menus, buttons, chords and
 // tools invoke these entries; no handler lives only inside a component. Ids
 // are `domain.verb-noun`; labels are Title Case (`…` iff dialog); destructive
-// commands confirm via dialog; every visible row runs.
+// commands confirm via dialog; every row runs.
 
 import type { ActionGroups } from './actionGroups';
 import {
@@ -52,7 +52,6 @@ export interface MenuCommand {
   accelerator?: string;
   checked?: boolean;
   enabled: boolean;
-  visible?: boolean;
   /** Nested submenu — renders a flyout instead of running an action. */
   children?: MenuCommand[];
   run?: () => void | Promise<void>;
@@ -74,9 +73,7 @@ function menuCommand(row: TableRow, ctx: MenuContext, g: () => ActionGroups): Me
       enabled: true,
       run: () => void item.run(g()),
     })),
-    ...(row.children ?? [])
-      .filter((child) => child.visible?.(ctx) ?? true)
-      .map((child) => menuCommand(child, ctx, g)),
+    ...(row.children ?? []).map((child) => menuCommand(child, ctx, g)),
   ];
   return {
     id: row.id,
@@ -85,7 +82,6 @@ function menuCommand(row: TableRow, ctx: MenuContext, g: () => ActionGroups): Me
     accelerator: row.chord && chordLabel(row.chord),
     checked: row.checked?.(ctx),
     enabled: row.enabled?.(ctx) ?? true,
-    visible: row.visible?.(ctx),
     children: row.items || row.children ? children : undefined,
     run: run && (() => void run(g())),
   };
@@ -111,12 +107,10 @@ export function buildMenus(ctx: MenuContext, g: () => ActionGroups): MenuSection
 }
 
 /**
- * Runs the command with this id, if its row is enabled and visible for `ctx`.
- * Disabled, hidden, unknown and run-less rows do nothing.
+ * Runs the command with this id, if its row is enabled for `ctx`.
+ * Disabled, unknown and run-less rows do nothing.
  */
 export function runCommand(id: string, ctx: MenuContext, g: ActionGroups): void {
   const row = allRows().find((r) => r.id === id);
-  if (!row?.run) return;
-  if (!(row.enabled?.(ctx) ?? true) || !(row.visible?.(ctx) ?? true)) return;
-  void row.run(g);
+  if (row?.enabled?.(ctx) ?? true) void row?.run?.(g);
 }

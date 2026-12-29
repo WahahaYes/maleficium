@@ -1,7 +1,7 @@
 // commandTable.ts — the commands, one row each, in menu order.
 //
 // A row is the only declaration of a command: its id, where it sits in the
-// menus, its label, its chord as data, when it is enabled, visible or checked,
+// menus, its label, its chord as data, when it is enabled or checked,
 // and what it runs. Menus, the palette, the chord matcher and chord labels
 // derive from the rows (commands.ts, keymap.ts). The table is static: nothing
 // in it depends on render state.
@@ -45,7 +45,6 @@ export interface Chord {
 
 /** A generated submenu row: its parent's command with an argument. */
 interface CommandItem {
-  key: string;
   label: string;
   run: (g: ActionGroups) => unknown;
 }
@@ -61,8 +60,6 @@ interface CommandRow {
   chord?: Chord;
   /** Absent means always enabled. */
   enabled?: (ctx: MenuContext) => boolean;
-  /** Absent means always visible. */
-  visible?: (ctx: MenuContext) => boolean;
   checked?: (ctx: MenuContext) => boolean;
   /** Absent on a row that only opens a submenu. */
   run?: (g: ActionGroups) => unknown;
@@ -94,7 +91,6 @@ const COMMANDS = [
     enabled: (ctx) => ctx.recentProjects.length > 0,
     items: (ctx) =>
       ctx.recentProjects.map((root) => ({
-        key: root,
         label: baseName(root) || root,
         run: (g) => g.project.openRoot(root),
       })),
@@ -104,7 +100,6 @@ const COMMANDS = [
         section: 'file',
         group: 'open',
         label: 'Clear Recents',
-        visible: (ctx) => ctx.recentProjects.length > 0,
         run: (g) => {
           pruneRecentProjects(() => false);
           g.project.setRecentProjects([]);

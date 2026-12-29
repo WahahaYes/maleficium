@@ -13,7 +13,7 @@ export interface PaletteCommand {
 }
 
 /**
- * Every enabled, visible, runnable command in the menus, flattened in menu
+ * Every enabled, runnable command in the menus, flattened in menu
  * order with its menu path as the label. `exclude` drops ids (the palette's
  * own commands).
  */
@@ -21,7 +21,7 @@ export function paletteCommands(sections: MenuSection[], exclude: CommandId[]): 
   const out: PaletteCommand[] = [];
   const walk = (cmds: MenuCommand[], path: string) => {
     for (const c of cmds) {
-      if (!c.enabled || c.visible === false || exclude.includes(c.id)) continue;
+      if (!c.enabled || exclude.includes(c.id)) continue;
       const label = `${path} › ${c.label}`;
       if (c.children) walk(c.children, label);
       else if (c.run) out.push({ id: c.id, label, accelerator: c.accelerator, run: c.run });
