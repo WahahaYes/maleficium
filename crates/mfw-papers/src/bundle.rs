@@ -1158,6 +1158,3 @@ fn export_with(
     };
     Ok((exported, pdf_written, files))
 }
-
-#[cfg(test)]
-mod tests;

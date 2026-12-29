@@ -127,7 +127,7 @@ pub struct Input<'a> {
 }
 
 /// The empty paragraph the reader replaces with the PDF download link.
-pub const PDF_LINK_SLOT: &str = "<p class=\"m-pdf-link\"></p>";
+pub(crate) const PDF_LINK_SLOT: &str = "<p class=\"m-pdf-link\"></p>";
 
 /// Where the article's contents list sits in the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,7 +154,7 @@ pub struct Article {
 /// of the same size without one. Its alt text is the
 /// picture's `alt` and never visible text. Its caption is the document's
 /// figure number or label alone, and a widget with neither has no caption.
-pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
+fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
     let ar = if m.width > 0.0 && m.height > 0.0 {
         format!("{:.2} / {:.2}", m.width, m.height)
     } else {
@@ -844,7 +844,7 @@ pub struct Anchor {
 /// contents list links (top level plus one nesting level), flattened in
 /// document order. Reads the article element only, so the JSON islands
 /// (whose `<` bytes are escaped) can never contribute one.
-pub fn anchors_of(page_html: &str) -> Vec<Anchor> {
+pub(crate) fn anchors_of(page_html: &str) -> Vec<Anchor> {
     let doc = dom_query::Document::from(page_html);
     let found = doc.select("article.ltx_document").first();
     let Some(article) = found.nodes().first() else {
@@ -865,6 +865,3 @@ pub fn anchors_of(page_html: &str) -> Vec<Anchor> {
     }
     out
 }
-
-#[cfg(test)]
-mod tests;

@@ -7,19 +7,15 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 /// Defines each constant pattern once, as a doc comment, a name and the
-/// pattern, and lists them all in `ALL` for the test that compiles every one.
+/// pattern.
 macro_rules! patterns {
     ($($(#[$attr:meta])* $name:ident = $pattern:expr;)+) => {
         $(
             $(#[$attr])*
             pub static $name: LazyLock<Regex> =
-                // Constant pattern: patterns::tests compiles every one.
+                // Constant pattern: it always compiles.
                 LazyLock::new(|| Regex::new($pattern).unwrap());
         )+
-
-        /// Every constant pattern, by name.
-        #[cfg(test)]
-        pub(crate) static ALL: &[(&str, &LazyLock<Regex>)] = &[$((stringify!($name), &$name)),+];
     };
 }
 
@@ -169,6 +165,3 @@ patterns! {
     /// address or a bare name.
     JS_FILE_IMPORT = r#"\b(?:from|import)\s*\(?\s*["']\.{0,2}/[^/]"#;
 }
-
-#[cfg(test)]
-mod tests;

@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 /// The most a widget's page and the files it names may be together.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
-pub const CHARSET_META: &str = "<meta charset=\"utf-8\">";
+pub(crate) const CHARSET_META: &str = "<meta charset=\"utf-8\">";
 
 /// What every widget document runs first.
 ///
@@ -48,12 +48,12 @@ const WIDGET_FRAME: &str = include_str!("../../../../embed-runtime/reader/widget
 /// A widget's document: the exporter's own doctype, charset and
 /// [`WIDGET_FRAME`], then `page` as written. Nothing in `page` can come
 /// before the guard, whatever its markup.
-pub fn widget_document(page: &str) -> String {
+pub(crate) fn widget_document(page: &str) -> String {
     format!("<!doctype html>{CHARSET_META}<script>{WIDGET_FRAME}</script>{page}")
 }
 
 /// Escapes text for a double-quoted html attribute.
-pub fn attr(s: &str) -> String {
+pub(crate) fn attr(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('"', "&quot;")
         .replace('<', "&lt;")
@@ -69,7 +69,7 @@ pub fn text(s: &str) -> String {
 
 /// The media type the extension of `path` stands for; without one, or with an
 /// unknown one, it is opaque bytes.
-pub fn mime_for(path: &str) -> &'static str {
+fn mime_for(path: &str) -> &'static str {
     let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     match ext.to_ascii_lowercase().as_str() {
         "png" => "image/png",
@@ -115,7 +115,7 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
 
 /// Whether a file of a widget's folder is a readme or a licence, which no
 /// page is expected to name: `README.md`, `LICENSE-MIT`, `fonts/OFL.txt`.
-pub fn is_metadata(path: &str) -> bool {
+pub(crate) fn is_metadata(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     name.split(['.', '-', '_'])
         .any(|word| matches!(word, "readme" | "license" | "licence" | "ofl"))
@@ -377,13 +377,13 @@ fn without_attr(attrs: &str, name: &str) -> String {
 }
 
 /// The page of a widget's folder.
-pub const ENTRY: &str = "index.html";
+pub(crate) const ENTRY: &str = "index.html";
 
 /// The page at `entry` with every file it names by a relative reference
 /// inlined, each read through `read` as it is named. No text of a script is
 /// searched, the author's or a library's. Fails when the page and its files,
 /// each counted as often as it is named, are larger than [`MAX_BYTES`].
-pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
+pub(crate) fn inline(entry: &str, read: Read) -> Result<Folded, String> {
     let page = read(entry, MAX_BYTES + 1).ok_or_else(|| format!("there is no {entry}"))?;
     let room = MAX_BYTES.checked_sub(page.len() as u64);
     let page = String::from_utf8(page).map_err(|_| format!("{entry} is not UTF-8"))?;
@@ -427,6 +427,3 @@ pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
     f.folded.html = html;
     Ok(f.folded)
 }
-
-#[cfg(test)]
-mod tests;

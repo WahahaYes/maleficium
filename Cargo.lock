@@ -2011,7 +2011,6 @@ version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "dom_query",
- "dunce",
  "hayro",
  "mfw-project",
  "mfw-structure",
@@ -2048,14 +2047,10 @@ dependencies = [
 name = "mfw-service"
 version = "0.5.0"
 dependencies = [
- "dirs",
  "dom_query",
- "dunce",
- "hayro",
  "mfw-papers",
  "mfw-project",
  "mfw-structure",
- "regex",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -2070,7 +2065,6 @@ dependencies = [
  "regex",
  "schemars 1.2.3",
  "serde",
- "serde_json",
  "ts-rs",
  "typed-path",
 ]

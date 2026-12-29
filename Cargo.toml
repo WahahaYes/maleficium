@@ -1,6 +1,5 @@
 [workspace]
-# Explicit: a virtual root has no edition, and resolver 1 would unify
-# dev-dependency features (test-support) into release builds.
+# Explicit: a virtual root has no edition to take it from.
 resolver = "3"
 members = [
     "src-tauri",

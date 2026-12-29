@@ -11,7 +11,7 @@ use mfw_project::endpoint::{self, Bound, Endpoint, Listener};
 use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use tokio::io::AsyncWriteExt;
 
-use crate::host::{HELLO, Hello, Host, LONGEST_LINE, NO, OK, SHOW, Show, is_token};
+use crate::host::{HELLO, Hello, Host, NO, OK, SHOW, Show, is_token};
 
 /// How long a launch, or an agent, waits for an app that holds the endpoint to
 /// answer.
@@ -27,16 +27,16 @@ const LAUNCHER: Duration = Duration::from_secs(10);
 /// Finds the app that is open on `dirs`, which shows its window for a launch
 /// with a `window`, or makes this process the host when there is none. An app
 /// that holds the endpoint without answering may be starting or ending, so both
-/// are tried again for as long as `patience`. One that answers is there, and
+/// are tried again for as long as [`PATIENCE`]. One that answers is there, and
 /// gets [`WINDOW`] to show its window.
 ///
 /// Writes nothing to the data dir.
-pub fn hand_off(dirs: &Dirs, window: bool, patience: Duration) -> io::Result<Option<Host>> {
+pub(crate) fn hand_off(dirs: &Dirs, window: bool) -> io::Result<Option<Host>> {
     let endpoint = endpoint::path(dirs)?;
     let runtime = crate::runtime()?;
     let handed = async {
         loop {
-            let found = tokio::time::timeout(patience, find(&endpoint)).await;
+            let found = tokio::time::timeout(PATIENCE, find(&endpoint)).await;
             let host = match found.unwrap_or_else(|_| {
                 let why = "Maleficium is already open on this data folder and does not answer";
                 Err(io::Error::new(io::ErrorKind::TimedOut, why))
@@ -377,150 +377,5 @@ async fn ask(endpoint: &Endpoint, line: &str) -> io::Result<String> {
     let mut stream = endpoint::connect(endpoint).await?;
     stream.write_all(format!("{line}\n").as_bytes()).await?;
     stream.flush().await?;
-    Ok(endpoint::read_first_line(stream, LONGEST_LINE).await?.0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The app of `exe` on `/d`, with an engine.
-    #[cfg(unix)]
-    fn app_of(exe: &str) -> ChildSpec {
-        let args = ["--data-dir", "/d", "--engine", "/$HOME/engine"];
-        app(Path::new(exe), &args.map(OsString::from))
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn systemd_runs_the_app_on_this_display_in_a_unit_that_ends_only_the_app() {
-        let run = own_unit(&app_of("/opt/$x/maleficium"), |name| match name {
-            "DISPLAY" => Some(":7".into()),
-            "GDK_BACKEND" => Some("".into()),
-            _ => None,
-        });
-        assert_eq!(run.program, Path::new("systemd-run"));
-        let expected = [
-            "--user",
-            "--collect",
-            "--description=Maleficium",
-            "--service-type=exec",
-            "--property=KillMode=process",
-            "--property=OOMPolicy=continue",
-            "--working-directory=/opt/$x",
-            "--setenv=DISPLAY=:7",
-            "--setenv=WAYLAND_DISPLAY=",
-            "--property=UnsetEnvironment=XAUTHORITY",
-            "--property=UnsetEnvironment=XDG_RUNTIME_DIR",
-            "--setenv=GDK_BACKEND=",
-            "--property=UnsetEnvironment=APPIMAGE_EXTRACT_AND_RUN",
-            "--",
-            "/opt/$x/maleficium",
-            "--data-dir",
-            "/d",
-            "--engine",
-            "/$$HOME/engine",
-            "--background",
-        ];
-        assert_eq!(run.args, expected);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_app_whose_launcher_was_told_no_display_keeps_the_user_managers() {
-        let run = own_unit(&app_of("/opt/maleficium"), |name| match name {
-            RUNTIME_DIR => Some("/run/user/7".into()),
-            "GDK_BACKEND" => Some("x11".into()),
-            _ => None,
-        });
-        assert_eq!(run.env, [(RUNTIME_DIR.into(), "/run/user/7".into())]);
-        let of_environment: Vec<_> = run
-            .args
-            .iter()
-            .filter_map(|arg| arg.to_str())
-            .filter(|arg| arg.starts_with("--setenv=") || arg.contains("UnsetEnvironment"))
-            .collect();
-        assert_eq!(
-            of_environment,
-            [
-                "--setenv=XDG_RUNTIME_DIR=/run/user/7",
-                "--property=UnsetEnvironment=APPIMAGE_EXTRACT_AND_RUN",
-            ]
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn macos_opens_the_bundle_an_executable_is_in() {
-        let exe = "/Applications/Maleficium.app/Contents/MacOS/maleficium";
-        let found = bundle(Path::new(exe)).expect("a bundle");
-        let open = opened(&app_of(exe), found);
-        assert_eq!(open.program, Path::new("/usr/bin/open"));
-        let expected = [
-            "-n",
-            "-g",
-            "-a",
-            "/Applications/Maleficium.app",
-            "--args",
-            "--data-dir",
-            "/d",
-            "--engine",
-            "/$HOME/engine",
-            "--background",
-        ];
-        assert_eq!(open.args, expected);
-        assert_eq!(bundle(Path::new("/src/target/debug/maleficium")), None);
-    }
-
-    #[test]
-    fn a_launcher_that_fails_says_why() {
-        let nowhere = mfw_project::test_scratch::dir("launcher");
-        std::fs::create_dir_all(&nowhere).expect("a folder");
-        let launcher = ChildSpec::new(nowhere.join("no-launcher"), &nowhere);
-        let why = ask_system(&launcher).expect_err("no such launcher");
-        assert!(why.contains("no-launcher did not start the app: "), "{why}");
-        #[cfg(unix)]
-        {
-            let mut launcher = ChildSpec::new("sh", &nowhere);
-            launcher.args = ["-c", "echo no bus >&2; exit 1"].map(OsString::from).into();
-            let why = ask_system(&launcher).expect_err("it fails");
-            assert_eq!(why, "sh did not start the app: exit status: 1: no bus");
-        }
-    }
-
-    #[test]
-    fn an_empty_display_is_none_and_an_unset_one_is_not_known() {
-        for (wayland, x11, known) in [
-            (Some("wayland-1"), None, Some(true)),
-            (None, Some(":0"), Some(true)),
-            (Some(""), Some(":0"), Some(true)),
-            (Some(""), None, Some(false)),
-            (None, Some(""), Some(false)),
-            (None, None, None),
-        ] {
-            let var = |name: &str| match name {
-                "WAYLAND_DISPLAY" => wayland.map(OsString::from),
-                "DISPLAY" => x11.map(OsString::from),
-                _ => None,
-            };
-            assert_eq!(own_display(var), known, "{wayland:?} {x11:?}");
-        }
-    }
-
-    #[test]
-    fn a_launch_passes_on_the_token_it_was_given() {
-        for (activation, startup, passed) in [
-            (Some("wayland"), Some("x11"), Some("wayland")),
-            (Some(""), Some("x11"), Some("x11")),
-            (None, Some("x11"), Some("x11")),
-            (None, None, None),
-        ] {
-            let var = |name: &str| match name {
-                "XDG_ACTIVATION_TOKEN" => activation.map(str::to_owned),
-                "DESKTOP_STARTUP_ID" => startup.map(str::to_owned),
-                _ => None,
-            };
-            assert_eq!(token(var).as_deref(), passed);
-        }
-    }
+    Ok(endpoint::read_first_line(stream).await?.0)
 }

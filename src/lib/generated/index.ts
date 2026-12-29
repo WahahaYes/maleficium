@@ -4,8 +4,6 @@
 
 export type Source = "disk" | "buffer";
 
-export type Unindexed = "not-text" | "too-large" | "not-utf8" | "over-budget";
-
 export type Loc = { rel: string, line: number, };
 
 export type MacroDef = { rel: string, line: number, command: string, params: number | null, body: string, };

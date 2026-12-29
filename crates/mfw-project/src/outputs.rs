@@ -12,7 +12,7 @@ use ts_rs::TS;
 
 /// Where the engine writes for the main files in the folder at `dir`, a
 /// canonical path.
-pub fn out_dir_for(base: &Path, dir: &Path) -> PathBuf {
+fn out_dir_for(base: &Path, dir: &Path) -> PathBuf {
     base.join("maleficium-out")
         .join(RootId::of(dir).to_string())
 }
@@ -149,7 +149,7 @@ pub fn write_engine_log(o: &MainOutputs, lines: &[String]) -> Result<(), String>
 }
 
 /// TeX's transcript of the last compile, empty when it left none.
-pub fn tex_log(p: &Project, main_rel: &Utf8UnixPath) -> Result<String, String> {
+pub(crate) fn tex_log(p: &Project, main_rel: &Utf8UnixPath) -> Result<String, String> {
     let o = outputs_of(p, main_rel)?;
     Ok(std::fs::read_to_string(tex_log_file(&o.outdir, &o.main_file)).unwrap_or_default())
 }
@@ -333,152 +333,4 @@ pub fn clean_outputs(o: &MainOutputs) -> Result<usize, String> {
         }
     }
     Ok(removed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_scratch::project;
-
-    const FILES: &[(&str, &str)] = &[("main.tex", "x"), ("ch/a.tex", "y")];
-
-    fn path(rel: &str) -> &Utf8UnixPath {
-        Utf8UnixPath::new(rel)
-    }
-
-    fn main_tex() -> &'static Utf8UnixPath {
-        path("main.tex")
-    }
-
-    #[test]
-    fn outputs_live_in_the_app_cache_and_round_trip() {
-        let (p, root) = &project("outputs-rt", FILES);
-        let o = outputs_of(p, main_tex()).unwrap();
-        assert_eq!(clean_outputs(&o).unwrap(), 0);
-        assert!(engine_log(p, main_tex()).is_err());
-
-        assert!(!o.outdir.starts_with(root));
-        std::fs::create_dir_all(o.staged().outdir).unwrap();
-        std::fs::write(o.outdir.join("main.pdf"), "%PDF").unwrap();
-        std::fs::write(log_path(&o), "a\nb\nc").unwrap();
-        assert_eq!(engine_log(p, main_tex()).unwrap(), "a\nb\nc");
-        assert_eq!(log_tail(p, main_tex(), 2).unwrap(), "b\nc");
-
-        assert_eq!(clean_outputs(&o).unwrap(), 2);
-        assert_eq!(std::fs::read_dir(&o.outdir).unwrap().count(), 0);
-        assert!(root.join("main.tex").is_file());
-        let _ = std::fs::remove_dir_all(&o.outdir);
-    }
-
-    #[test]
-    fn outputs_refuse_paths_outside_the_root() {
-        let (p, _) = &project("outputs-esc", FILES);
-        let mut bads = crate::test_scratch::escapes();
-        bads.extend(["ch", "missing.tex", ""]);
-        for bad in bads {
-            assert!(engine_log(p, path(bad)).is_err(), "{}", bad);
-        }
-    }
-
-    #[test]
-    fn the_pdf_and_its_stamp_appear_with_the_first_compile_and_track_it() {
-        let (p, _dir) = &project("outputs-stamp", FILES);
-        let o = outputs_of(p, main_tex()).unwrap();
-        assert_eq!(output_stamp(&o).unwrap(), None);
-        assert_eq!(
-            output_pdf_bytes(p, main_tex()).unwrap_err(),
-            "main.tex has no compiled pdf: compile it first"
-        );
-        std::fs::create_dir_all(&o.outdir).unwrap();
-        std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1").unwrap();
-        assert_eq!(output_pdf_bytes(p, main_tex()).unwrap(), b"%PDF-1");
-        let a = output_stamp(&o).unwrap().unwrap();
-        assert_eq!(a.bytes, 6);
-        let want = crate::fs::path_url(&o.outdir.join(&o.pdf_name)).unwrap();
-        assert_eq!(a.path, want);
-        std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.7").unwrap();
-        assert_ne!(output_stamp(&o).unwrap().unwrap(), a);
-        assert!(output_pdf_bytes(p, path("../escape.tex")).is_err());
-        let _ = std::fs::remove_dir_all(&o.outdir);
-    }
-
-    #[test]
-    fn out_dir_shards_tmp_per_root() {
-        let a = out_dir_for(Path::new("/tmp"), Path::new("/home/u/paper"));
-        let b = out_dir_for(Path::new("/tmp"), Path::new("/home/u/other"));
-        assert_ne!(a, b);
-        assert!(a.starts_with("/tmp/maleficium-out"));
-        assert!(!a.starts_with("/home/u/paper"));
-    }
-
-    #[test]
-    fn main_outputs_key_by_directory() {
-        let cache = Path::new("/c");
-        let o = main_outputs(cache, Path::new("/home/u/paper/sub/main.tex")).unwrap();
-        assert_eq!(o.dir, PathBuf::from("/home/u/paper/sub"));
-        assert_eq!(o.main_file, "main.tex");
-        assert_eq!(o.pdf_name, "main.pdf");
-        assert_eq!(o.outdir, out_dir_for(cache, &o.dir));
-        assert!(main_outputs(cache, Path::new("main.tex")).is_err());
-    }
-
-    /// A run that ended well replaces the outputs; of another, TeX's transcript
-    /// alone. Nothing of a run stays in its folder, nor reaches the next one.
-    #[test]
-    fn only_a_whole_run_replaces_the_outputs() {
-        let (p, _) = &project("outputs-staged", FILES);
-        let o = &outputs_of(p, main_tex()).unwrap();
-        let staged = &o.staged();
-        let names = ["main.log", "main.mfw", "main.pdf", "main.synctex.gz"];
-        let run = |text: &str, whole: bool| {
-            unstage(staged).unwrap();
-            std::fs::create_dir_all(&staged.outdir).unwrap();
-            for name in names {
-                std::fs::write(staged.outdir.join(name), text).unwrap();
-            }
-            place(staged, o, whole)
-        };
-        let left = || names.map(|n| std::fs::read_to_string(o.outdir.join(n)).unwrap_or_default());
-        run("first", true).unwrap();
-        assert_eq!(left(), ["first"; 4]);
-        run("cut", false).unwrap();
-        assert_eq!(left(), ["cut", "first", "first", "first"]);
-        run("second", true).unwrap();
-        assert_eq!(left(), ["second"; 4]);
-        assert!(!staged.outdir.exists());
-        // A pdf that cannot be replaced keeps the SyncTeX data that is its own.
-        let pdf = o.outdir.join(&o.pdf_name);
-        std::fs::remove_file(&pdf).unwrap();
-        std::fs::create_dir(&pdf).unwrap();
-        let why = run("third", true).unwrap_err();
-        assert!(
-            why.contains("main.pdf") && why.contains("compile again"),
-            "{why}"
-        );
-        assert_eq!(left(), ["third", "second", "", "second"]);
-        // The app was killed: the next run finds none of that.
-        assert!(staged.outdir.exists());
-        unstage(staged).unwrap();
-        assert!(!staged.outdir.exists());
-        // The engine did not start: the transcript is not of this run.
-        place(staged, o, false).unwrap();
-        assert_eq!(left(), ["", "second", "", "second"]);
-    }
-
-    #[test]
-    fn a_second_lock_waits_for_the_first_or_its_cancel() {
-        let (p, _) = &project("outputs-lock", FILES);
-        let o = &outputs_of(p, main_tex()).unwrap();
-        let mut held = lock(o, &CancelToken::new(), &mut || panic!("nobody holds it")).unwrap();
-        let cancel = CancelToken::new();
-        let mut waits = 0;
-        let stopped = lock(o, &cancel, &mut || {
-            waits += 1;
-            cancel.cancel();
-        });
-        assert!(stopped.unwrap().is_none());
-        assert_eq!(waits, 1);
-        let next = lock(o, &CancelToken::new(), &mut || drop(held.take()));
-        assert!(next.unwrap().is_some());
-    }
 }

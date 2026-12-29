@@ -4,22 +4,9 @@ version.workspace = true
 license = "AGPL-3.0-only"
 edition = "2024"
 rust-version.workspace = true
-description = "Command-line modes shared by maleficium and maleficium-cli: --mcp, export, --version, --help"
+description = "Command-line modes of maleficium: --mcp, export, --version, --help"
 authors = ["Ethan Wilson"]
 repository = "https://github.com/WahahaYes/maleficium"
-
-[lib]
-name = "mfw_cli"
-
-[[bin]]
-name = "maleficium-cli"
-path = "src/bin/maleficium-cli.rs"
-
-# What the tests start as the app.
-[[bin]]
-name = "fake-app"
-path = "src/bin/fake-app.rs"
-test = false
 
 [dependencies]
 mfw-service = { path = "../mfw-service" }
@@ -35,7 +22,3 @@ tokio-util = "0.7.19"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_System_StationsAndDesktops", "Win32_UI_WindowsAndMessaging"] }
-
-[dev-dependencies]
-mfw-service = { path = "../mfw-service", features = ["test-support"] }
-mfw-project = { path = "../mfw-project", features = ["test-support"] }

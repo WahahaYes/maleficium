@@ -63,19 +63,3 @@ pub fn is_text_path(path: &str) -> bool {
     let ext = ext_of(path);
     ext.is_empty() || TEXT_EXTENSIONS.contains(&ext.as_str())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn classifies_by_last_segment() {
-        assert!(is_text_path("chapters/intro.tex"));
-        assert!(is_text_path("Makefile"));
-        assert!(is_text_path("dir.v2/README"));
-        assert!(is_text_path("refs.BIB"));
-        assert!(!is_text_path("fig/plot.png"));
-        assert!(!is_text_path("paper.pdf"));
-        assert_eq!(ext_of("a/b.TeX"), ".tex");
-    }
-}

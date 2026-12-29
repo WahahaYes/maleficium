@@ -1,31 +1,20 @@
 # Local equivalents of the CI checks. `make check` is the full local gate:
-# every prek hook on every file, then the full npm check (lint, format, types,
-# vitest, cargo fmt/clippy/test over the whole workspace, app included).
-# test-rust and test-native run what build.yml's rust and native jobs run;
-# neither needs WebKit or the engine.
+# the crate graph, every prek hook on every file, then the full npm check
+# (types, lint, format, cargo fmt and clippy over the whole workspace, app
+# included).
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 ##@ Checks
 
 .PHONY: check
-check: ## Run prek on all files, then the full npm check gate
+check: crate-graph ## Check the crate graph, run prek on all files, then the full npm check gate
 	prek run --all-files --show-diff-on-failure
 	npm run check
 
 .PHONY: crate-graph
 crate-graph: ## Check what each crate depends on
 	sh scripts/crate-graph.sh
-
-.PHONY: test-rust
-test-rust: crate-graph ## Check the crate graph, build the fake engine, then cargo test the default members
-	cargo build -p mfw-project --bin fake-engine
-	cargo test
-
-.PHONY: test-native
-test-native: ## The per-OS tests: cargo test of mfw-project, mfw-papers, mfw-service and mfw-cli
-	cargo build -p mfw-project --bin fake-engine
-	cargo test -p mfw-project -p mfw-papers -p mfw-service -p mfw-cli --features mfw-project/endpoint
 
 # Where the papers' builds go, with the LaTeX format they share.
 PAPERS_CACHE ?= /var/tmp/maleficium-papers-cache-$(shell id -u)

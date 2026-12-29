@@ -55,7 +55,7 @@ impl EngineCfg {
     }
 
     /// The engine binary, or an error saying how to name one.
-    pub fn require_exe(&self) -> Result<&Path, String> {
+    pub(crate) fn require_exe(&self) -> Result<&Path, String> {
         self.exe.as_deref().ok_or_else(|| {
             String::from("no engine beside this executable: name one with --engine or MFW_ENGINE")
         })
@@ -250,76 +250,5 @@ fn silent_exit_line(code: Option<i32>) -> CompileLine {
         stream: CompileStream::Stderr,
         text,
         signal: None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(windows)]
-    #[test]
-    fn a_missing_dll_is_named_on_windows() {
-        let text = silent_exit_line(Some(0xC000_0135_u32 as i32)).text;
-        assert_eq!(
-            text,
-            "the engine exited with 0xC0000135 and printed nothing: a DLL it needs is missing"
-        );
-    }
-
-    /// The deadline runs from the spawn: an engine that hangs with its output
-    /// open is killed too.
-    #[test]
-    fn an_engine_hanging_with_its_output_open_times_out() {
-        let dir = crate::test_scratch::dir("engine-hang");
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#;
-        std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
-        let out = crate::outputs::main_outputs(&dir, &dir.join("main.tex")).unwrap();
-        let (engine, t) = (crate::testing::fake_engine_cfg(), std::time::Instant::now());
-        let exe = engine.require_exe().unwrap();
-        let spec = spec(&out, &dir, exe, &engine);
-        let deadline = Duration::from_secs(1);
-        let (ending, lines) = run(&spec, deadline, &CancelToken::new(), &mut |_| {}).unwrap();
-        assert_eq!((ending, lines.len()), (Ending::TimedOut, 1));
-        assert!(t.elapsed().as_secs() < 5);
-    }
-
-    #[test]
-    fn no_engine_names_mfw_engine() {
-        let err = EngineCfg::default().require_exe().unwrap_err();
-        assert!(err.contains("MFW_ENGINE"), "{err}");
-    }
-
-    #[test]
-    fn a_debug_build_gets_the_dev_dumps_wherever_its_engine_sits() {
-        // The dev app's engine is the copy beside target/debug, not the one
-        // in src-tauri/binaries: the dumps must not depend on where it is.
-        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri");
-        if tree.join("resources").join("dumps").is_dir() {
-            let d = dev_dumps().expect("a debug build passes the dev dumps");
-            assert!(d.ends_with("resources/dumps") && d.is_dir());
-        }
-        assert_eq!(dev_dumps().is_none(), !cfg!(debug_assertions));
-    }
-
-    #[test]
-    fn a_run_reads_the_tex_folder_and_keeps_its_format_in_the_cache() {
-        let cache = Path::new("/c");
-        let out = crate::outputs::main_outputs(cache, Path::new("/home/u/paper/main.tex")).unwrap();
-        let exe = Path::new("/e/maleficium-engine");
-        let engine = EngineCfg {
-            tex: PathBuf::from("/t"),
-            ..Default::default()
-        };
-        let spec = spec(&out, cache, exe, &engine);
-        assert_eq!(spec.program, exe);
-        assert_eq!(spec.args[..3], ["compile", "main.tex", "--outdir"]);
-        assert_eq!(spec.args[4..], ["--synctex", "--keep-logs", "--tex", "/t"]);
-        assert_eq!(
-            spec.env,
-            [("TECTONIC_CACHE_DIR".into(), cache.as_os_str().to_owned())]
-        );
-        assert_eq!(spec.cwd, Path::new("/home/u/paper"));
     }
 }

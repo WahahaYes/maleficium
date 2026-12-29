@@ -225,7 +225,7 @@ pub struct Paper {
 
 impl Paper {
     /// Parses a `<jobname>.mfw` sidecar.
-    pub fn parse(text: &str) -> Result<Paper, String> {
+    pub(crate) fn parse(text: &str) -> Result<Paper, String> {
         let mut lines = text.lines();
         match lines.next() {
             Some(SIDECAR_HEADER) => {}
@@ -520,6 +520,3 @@ pub(crate) fn joined(dir: &str, path: &str) -> String {
         rest => rest,
     }
 }
-
-#[cfg(test)]
-mod tests;

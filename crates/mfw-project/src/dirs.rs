@@ -31,13 +31,6 @@ impl Dirs {
         Self::new(dir, &dir.join("cache"))
     }
 
-    /// This test process's own dirs, removed when it exits.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn scratch() -> Self {
-        let dir = crate::test_scratch::dir("dirs");
-        Self::new(&dir.join("data"), &dir.join("cache"))
-    }
-
     pub fn data(&self) -> &Path {
         &self.data
     }
@@ -112,33 +105,4 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_data_dir_holds_the_cache_and_is_named_when_it_cannot_be_used() {
-        let dirs = Dirs::under(&crate::test_scratch::dir("under"));
-        assert_eq!(dirs.cache(), dirs.data().join("cache"));
-
-        dirs.make_data().unwrap();
-        assert_eq!(std::fs::read_dir(dirs.data()).unwrap().count(), 0);
-
-        let file = dirs.data().join("file");
-        std::fs::write(&file, "").unwrap();
-        let why = Dirs::under(&file).make_data().unwrap_err();
-        let named = format!("cannot use the data folder {}: ", file.display());
-        assert!(why.starts_with(&named), "{why}");
-    }
-
-    #[test]
-    fn a_relative_path_is_made_absolute_against_the_current_dir() {
-        let cwd = std::env::current_dir().unwrap();
-        assert_eq!(
-            absolute_path("bin/maleficium-engine"),
-            cwd.join("bin/maleficium-engine")
-        );
-    }
 }

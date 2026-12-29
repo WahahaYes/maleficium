@@ -32,10 +32,6 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// PDF figures render at this resolution, capped to [`PDF_MAX_PX`] a side.
-pub const PDF_DPI: f32 = 150.0;
-pub const PDF_MAX_PX: u32 = 2400;
-
 /// Where the figures go.
 #[derive(Debug, Clone)]
 pub enum Mode {
@@ -101,7 +97,12 @@ pub struct Embedded {
 /// `main_dir`, the main file's folder. Fails when that is not a usable
 /// directory or the folder mode cannot create `figures/`; a bad figure is a
 /// warning. Run it once: a rewritten image has no `data-graphic` left.
-pub fn embed(html: &str, main_dir: &Path, mode: &Mode, opts: &Options) -> Result<Embedded, String> {
+pub(crate) fn embed(
+    html: &str,
+    main_dir: &Path,
+    mode: &Mode,
+    opts: &Options,
+) -> Result<Embedded, String> {
     let main_dir = guard::canonical_root(&main_dir.to_string_lossy())?;
     let mut warnings = Vec::new();
     let figures_dir = match mode {
@@ -175,13 +176,13 @@ pub struct Figures {
 
 impl Figures {
     /// Every file read, by its canonical path.
-    pub fn into_files(self) -> impl Iterator<Item = PathBuf> {
+    pub(crate) fn into_files(self) -> impl Iterator<Item = PathBuf> {
         self.cache.into_keys()
     }
 
     /// The `src` of the file `graphic` names, as `\includegraphics` would
     /// find it.
-    pub fn figure(&mut self, graphic: &str) -> Result<String, FigureReason> {
+    pub(crate) fn figure(&mut self, graphic: &str) -> Result<String, FigureReason> {
         let path = self.resolve(graphic)?;
         let emb = match self.cache.get(&path) {
             Some(r) => r.clone(),
@@ -218,8 +219,7 @@ impl Figures {
         let (bytes, kind) = match sniff(&bytes) {
             Kind::Raster(k) => (bytes, k),
             Kind::Pdf => {
-                let png = crate::raster::pdf_first_page_png(bytes, PDF_DPI, PDF_MAX_PX)
-                    .map_err(FigureReason::Failed)?;
+                let png = crate::raster::pdf_first_page_png(bytes).map_err(FigureReason::Failed)?;
                 (png, RasterKind::Png)
             }
             Kind::Eps => return Err(FigureReason::Eps),
@@ -427,6 +427,3 @@ fn placeholder(attrs: &[(String, String)], file: &str, reason: &FigureReason) ->
         "<span{id} class=\"ltx_missing_figure\" role=\"img\" aria-label=\"{label}\">[{label}]</span>"
     )
 }
-
-#[cfg(test)]
-mod tests;

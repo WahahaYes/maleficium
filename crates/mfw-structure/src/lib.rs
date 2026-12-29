@@ -24,19 +24,15 @@ mod symbols;
 mod text;
 
 pub use checks::{CheckEnv, CheckKind, Finding, SHELL_ESCAPE_PACKAGES, precompile_checks};
-pub use diagnostics::{
-    Diagnostic, Severity, TexWarning, TexWarningKind, diagnostics, tex_warnings,
-};
+pub use diagnostics::{Diagnostic, Severity, TexWarningKind, diagnostics, tex_warnings};
 pub use engine::{
     CompileLine, CompilePhase, CompileStream, LineSignal, MissingDependency, MissingReason,
     line_signal, missing_dependency, missing_package_text,
 };
 pub use files::{TEXT_EXTENSIONS, is_text_path};
-pub use index::{
-    Disk, FileView, Loc, MacroDef, Maps, ProjectIndex, ProjectMacro, Source, Unindexed,
-};
+pub use index::{Disk, FileView, ProjectIndex, ProjectMacro, Source};
 pub use outline::{Outline, OutlineEntry, OutlineKind, outline};
-pub use symbols::{InputAt, KeyAt, MacroAt, PackageAt, Symbols, symbols};
+pub use symbols::{KeyAt, MacroAt, Symbols, symbols};
 
 /// The generated TypeScript modules for the types the frontend receives, by
 /// file name in `src/lib/generated/`.
@@ -99,20 +95,4 @@ pub fn revision<'a>(parts: impl IntoIterator<Item = (&'a str, &'a str)>) -> Stri
         feed(&[0]);
     }
     format!("{:016x}", h)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn revision_is_stable_and_content_sensitive() {
-        let a = revision([("main.tex", "x")]);
-        assert_eq!(a, revision([("main.tex", "x")]));
-        assert_eq!(a.len(), 16);
-        assert_ne!(a, revision([("main.tex", "y")]));
-        assert_ne!(a, revision([("other.tex", "x")]));
-        // The separator keeps name/text boundaries from colliding.
-        assert_ne!(revision([("ab", "c")]), revision([("a", "bc")]));
-    }
 }

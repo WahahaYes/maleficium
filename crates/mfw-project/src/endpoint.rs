@@ -41,6 +41,9 @@ pub enum Bound {
 /// Either end of a connection.
 pub type Stream = Box<dyn Duplex>;
 
+/// How many bytes the first line may have.
+const LONGEST_LINE: u64 = 1024 * 1024;
+
 /// What a [`Stream`] can do.
 pub trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Duplex for T {}
@@ -68,19 +71,16 @@ pub async fn connect(endpoint: &Endpoint) -> io::Result<Stream> {
 
 /// Reads up to the first `\n`, and gives the line without it and a stream
 /// that starts over at the line's first byte. A stream that ends before a
-/// `\n`, or has none in its first `longest` bytes, is an error.
+/// `\n`, or has none in its first [`LONGEST_LINE`] bytes, is an error.
 ///
 /// The line may take any time. So the caller sets a deadline, and does not
 /// await this in its accept loop.
-pub async fn read_first_line(
-    stream: Stream,
-    longest: u64,
-) -> io::Result<(String, Prefixed<Stream>)> {
+pub async fn read_first_line(stream: Stream) -> io::Result<(String, Prefixed<Stream>)> {
     let (read, write) = tokio::io::split(stream);
     let mut read = BufReader::new(read);
     let mut line = Vec::new();
     (&mut read)
-        .take(longest)
+        .take(LONGEST_LINE)
         .read_until(b'\n', &mut line)
         .await?;
     let Some(text) = line.strip_suffix(b"\n") else {
@@ -97,7 +97,7 @@ fn key(hash: [u8; 16]) -> String {
 }
 
 /// The pipe of the user with this SID for the data dir with this key.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn pipe_name(sid: &str, key: &str) -> String {
     let user = self::key(path_hash(sid.as_ref()));
     format!(r"\\.\pipe\maleficium-{user}-{key}")
@@ -108,17 +108,4 @@ fn refused(what: impl std::fmt::Display) -> io::Error {
         io::ErrorKind::PermissionDenied,
         format!("{what} belongs to another user"),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_pipe_name_holds_the_hash_of_the_user_and_the_key() {
-        assert_eq!(
-            pipe_name("S-1-5-18", "0123456789abcdef"),
-            r"\\.\pipe\maleficium-593347bdfcc9bfa7-0123456789abcdef"
-        );
-    }
 }

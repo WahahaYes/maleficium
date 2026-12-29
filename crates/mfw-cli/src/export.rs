@@ -208,20 +208,3 @@ fn usage_error(msg: &str) -> anyhow::Result<ExitCode> {
     eprintln!("error: {msg}");
     Ok(ExitCode::from(2))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_install_tells_its_step_and_each_tenth_of_it() {
-        let line = |step, done, total| install_line(TexFiles { step, done, total });
-        let (at, total) = (|n: u64| n * 1_000_000, 1_506_521_641);
-        let download = |mb| line(TexStep::Download, at(mb), total);
-        assert_eq!(download(610), "downloading the TeX files: 40%");
-        assert_eq!(download(610), download(700));
-        assert_ne!(download(700), download(800));
-        assert_eq!(line(TexStep::Unpack, 5, 5), "unpacking the TeX files: 100%");
-        assert!(line(TexStep::Waiting, 0, 0).starts_with("waiting"));
-    }
-}

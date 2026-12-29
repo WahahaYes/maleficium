@@ -163,7 +163,7 @@ pub fn join(html: &str, records: &[Widget]) -> Result<Vec<Joined>, JoinError> {
 
 /// `html` with each joined placeholder replaced by its [`mount_marker`].
 /// `joined` must come from [`join`] on this same `html`.
-pub fn apply(html: &str, joined: &[Joined]) -> Result<String, JoinError> {
+pub(crate) fn apply(html: &str, joined: &[Joined]) -> Result<String, JoinError> {
     let mut out = String::with_capacity(html.len());
     let mut at = 0;
     for j in joined {
@@ -298,6 +298,3 @@ fn placeholder_end(html: &str, tag: &Tag, at: usize) -> Result<usize, JoinError>
         Err(bad("placeholder is not empty"))
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -18,16 +18,14 @@ use crate::life::Life;
 use crate::mcp;
 
 /// Asks who the host is: a [`Hello`] comes back.
-pub const HELLO: &str = "HELLO";
+pub(crate) const HELLO: &str = "HELLO";
 /// With a [`Show`] after a space, asks for the window: [`OK`] comes back when
 /// it shows and the app is not ending, and [`NO`] with the reason after a space
 /// when it cannot open.
-pub const SHOW: &str = "SHOW";
+pub(crate) const SHOW: &str = "SHOW";
 pub(crate) const OK: &str = "OK";
 pub(crate) const NO: &str = "NO";
 
-/// How many bytes the first line may have.
-pub(crate) const LONGEST_LINE: u64 = 1024 * 1024;
 /// How long a connection may take to send it.
 const FIRST_LINE: Duration = Duration::from_secs(10);
 /// How long to wait after a connection could not be accepted. The reason, such
@@ -230,7 +228,7 @@ async fn serve_connection(stream: Stream, door: &Door) -> anyhow::Result<()> {
         show,
         stop,
     } = door;
-    let first = endpoint::read_first_line(stream, LONGEST_LINE);
+    let first = endpoint::read_first_line(stream);
     let first = stop.run_until_cancelled(tokio::time::timeout(FIRST_LINE, first));
     let Some(Ok(Ok((line, mut stream)))) = first.await else {
         return Ok(());

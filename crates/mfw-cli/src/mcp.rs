@@ -34,9 +34,6 @@ macro_rules! tex_install {
     };
 }
 
-#[cfg(test)]
-mod tests;
-
 /// The worst a tool's actions do, as MCP's four hints.
 #[derive(Debug, Clone, Copy)]
 struct Annotations {

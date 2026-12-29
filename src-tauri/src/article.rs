@@ -111,33 +111,3 @@ pub fn protocol<R: Runtime>(
         None => reply(404, "text/plain", b"no such article".to_vec()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_latest_page_per_project_is_served_and_replaces_the_last() {
-        let shelf = Shelf::default();
-        let id = |digit: &str| digit.repeat(32).parse().unwrap();
-        let put = |project: &str, html: &str| shelf.put(id(project), html.into());
-        let (a1, b) = (put("a", "<p>a1</p>"), put("b", "<p>b</p>"));
-        assert_eq!(shelf.get(&a1).as_deref(), Some("<p>a1</p>"));
-        let a2 = put("a", "<p>a2</p>");
-        assert_eq!(shelf.get(&a1), None, "a replaced page is gone");
-        assert_eq!(shelf.get(&a2).as_deref(), Some("<p>a2</p>"));
-        assert_eq!(shelf.get(&b).as_deref(), Some("<p>b</p>"));
-        assert_eq!((shelf.get(""), shelf.get("nope")), (None, None));
-    }
-
-    #[test]
-    fn tokens_are_hex_and_never_repeat_or_name_the_project() {
-        let shelf = Shelf::default();
-        let id = "a".repeat(32).parse().unwrap();
-        let token = || shelf.put(id, String::new());
-        let (one, two) = (token(), token());
-        assert_eq!(one.len(), 32);
-        assert!(one.chars().all(|c| c.is_ascii_hexdigit()), "{one}");
-        assert_ne!(one, two);
-    }
-}

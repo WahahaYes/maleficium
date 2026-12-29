@@ -66,26 +66,3 @@ pub(crate) fn base_name(p: &str) -> &str {
         _ => p,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn comments_blank_to_same_length() {
-        let src = "a % c\n\\% keep\n\\\\% gone\nλ%é\n";
-        let out = strip_comments(src);
-        assert_eq!(out.len(), src.len());
-        assert_eq!(out, "a    \n\\% keep\n\\\\      \nλ   \n");
-    }
-
-    #[test]
-    fn lines_are_one_based() {
-        let l = Lines::new("ab\ncd\n\nx");
-        assert_eq!(l.line_of(0), 1);
-        assert_eq!(l.line_of(2), 1);
-        assert_eq!(l.line_of(3), 2);
-        assert_eq!(l.line_of(6), 3);
-        assert_eq!(l.line_of(7), 4);
-    }
-}

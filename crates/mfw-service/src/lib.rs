@@ -7,8 +7,6 @@ pub mod compile;
 mod document;
 pub mod log;
 pub mod session;
-#[cfg(test)]
-mod testing;
 
 pub use compile::{CompileOutcome, JobStatus};
 
@@ -19,28 +17,13 @@ pub struct ServiceConfig {
     pub engine: EngineCfg,
     /// Why other processes cannot join the session; none for the app's.
     pub private: Option<String>,
-    pub log: log::LogSink,
 }
 
 /// The state of one session: open projects with their watchers, clients,
 /// jobs, and held replace plans. Clones share the same state, so a worker
-/// thread can carry one. Each test builds its own.
+/// thread can carry one.
 #[derive(Clone)]
 pub struct Service(Arc<State>);
-
-#[cfg(any(test, feature = "test-support"))]
-impl ServiceConfig {
-    /// A test's: scratch dirs, and the fake engine, whose runs the
-    /// `fake-engine.jsonl` beside a main file scripts.
-    pub fn scratch() -> Self {
-        Self {
-            dirs: Dirs::scratch(),
-            engine: mfw_project::testing::fake_engine_cfg(),
-            private: Some("it is a test's".to_owned()),
-            log: log::LogSink::Memory,
-        }
-    }
-}
 
 /// What a client is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -131,7 +114,7 @@ impl Service {
             .chain(config.engine.exe.as_deref())
             .collect();
         let identity = proc::Identity::record(&files);
-        let log = Arc::new(log::Log::new(config.log.clone()));
+        let log = Arc::new(log::Log::new(log::file(&config.dirs)));
         log.add(log::LogEntry::session(
             None,
             log::SessionWhat::Started {

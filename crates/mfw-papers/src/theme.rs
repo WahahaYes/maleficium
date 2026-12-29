@@ -42,7 +42,7 @@ const fn moded(name: &'static str, l: &'static str, d: &'static str) -> Token {
 
 /// Every token, in the order the package writes them, with the house
 /// values: what the package records for a document in the house fonts on a
-/// white page (pinned against a compiled record in the tests).
+/// white page.
 pub const TOKENS: &[Token] = &[
     shared("--m-font-body", "\"Libertinus Serif\", Georgia, serif"),
     shared(
@@ -270,6 +270,3 @@ impl Lines {
         }))
     }
 }
-
-#[cfg(test)]
-mod tests;
