@@ -1,6 +1,6 @@
 // StatusBar.tsx — fixed 32px bottom bar: what goes on now (the compile and its
-// number of problems, an export), the main file and the restorables. Each indicator is an icon whose tooltip
-// and aria-label carry its explanation.
+// number of problems, an export), the main file and the restorables. Each
+// indicator is an icon whose tooltip and aria-label carry its explanation.
 
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';

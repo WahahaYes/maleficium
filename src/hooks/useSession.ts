@@ -1,10 +1,8 @@
 import { useSyncExternalStore } from 'react';
-import { errorText } from '../lib/errorText';
 import type { LogEntry, MainResolution, SessionEvent } from '../lib/generated/api';
 import { addEntries, addNotice, isUpdate, LOG_HELD } from '../lib/logView';
 import { request, subscribe } from '../lib/service.tauri';
 import { reduceSession, type SessionState } from '../lib/session';
-import { tell } from '../lib/tell';
 import { workspace } from '../lib/workspace';
 
 let state: SessionState = new Map();
@@ -52,7 +50,7 @@ export function readSession(): Promise<void> {
         take({ event: 'compilesRead', rootId, rev, compiles });
       }
     },
-    (e: unknown) => tell(`Could not read the session: ${errorText(e)}`),
+    () => {},
   );
 }
 
@@ -73,7 +71,7 @@ function listen() {
           notices = entries.filter(isUpdate).reduce(addNotice, notices);
           takeLog(entries);
         },
-        (e: unknown) => tell(`Could not read the log: ${errorText(e)}`),
+        () => {},
       );
       void readSession();
     },
