@@ -2,8 +2,7 @@
 // + main + restorables).
 //
 // Constant height; scalar props only. Each indicator is an icon whose tooltip
-// and aria-label carry its explanation. The revision count opens the History
-// dialog.
+// and aria-label carry its explanation.
 
 import Box from '@mui/material/Box';
 import ButtonBase from '@mui/material/ButtonBase';
@@ -11,7 +10,6 @@ import LinearProgress from '@mui/material/LinearProgress';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import CircleIcon from '@mui/icons-material/Circle';
-import HistoryIcon from '@mui/icons-material/History';
 import RestoreFromTrashIcon from '@mui/icons-material/RestoreFromTrash';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { useEffect, useState } from 'react';
@@ -52,9 +50,6 @@ function Elapsed({ since }: { since: number }) {
 export default function StatusBar({
   mainFile,
   deletedCount,
-  revisionCount,
-  revisionTitle,
-  onOpenHistory,
   status,
   warnings,
   onOpenWarnings,
@@ -62,10 +57,6 @@ export default function StatusBar({
   mainFile: string | null;
   /** Deleted files that can be restored. */
   deletedCount: number;
-  /** Revisions kept for the active file. */
-  revisionCount: number;
-  revisionTitle: string;
-  onOpenHistory: () => void;
   status: StatusLine;
   /** Pre-compile findings of the document on view; the chip opens their panel. */
   warnings: number;
@@ -155,26 +146,6 @@ export default function StatusBar({
           </LabeledIcon>
           {deletedCount}
         </Typography>
-      ) : null}
-      {revisionCount > 0 ? (
-        <Tooltip title={revisionTitle}>
-          <ButtonBase
-            onClick={onOpenHistory}
-            aria-label={revisionTitle}
-            sx={{
-              flexShrink: 0,
-              gap: 0.5,
-              px: 0.5,
-              borderRadius: 0.5,
-              typography: 'caption',
-              color: 'text.secondary',
-              '&:hover': { color: 'text.primary', bgcolor: 'action.hover' },
-            }}
-          >
-            <HistoryIcon fontSize="inherit" aria-hidden />
-            {revisionCount}
-          </ButtonBase>
-        </Tooltip>
       ) : null}
       {phase === 'compiling' || phase === 'installing' ? (
         <LinearProgress sx={{ width: 120, height: 2, flexShrink: 0 }} />

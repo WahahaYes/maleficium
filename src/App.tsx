@@ -105,9 +105,7 @@ export default function App({
   const reportView = useViewReport(fileName, !ws.active?.fellBack);
 
   const { mainFile, mainSource, mainCandidates, chooseMain } = useMainFile();
-  const handleSelect = useFileSelection({
-    refreshRevisionCount: history.refreshRevisionCount,
-  });
+  const handleSelect = useFileSelection();
   // Tree-driven main association (double-click / context menu on a .tex row).
   const selectAndSetMain = async (path: ProjectFile) => {
     await handleSelect(path);
@@ -133,10 +131,7 @@ export default function App({
     precheckPopup,
     setPrecheckPopup,
   } = useCompile({ mainFile, syncOverlays, reportView });
-  const save = useSaveFile({
-    refreshRevisionCount: history.refreshRevisionCount,
-    compileAfterSave,
-  });
+  const save = useSaveFile(compileAfterSave);
   const compiling = status.phase === 'compiling' || status.phase === 'installing';
   const texFiles = useTexFiles({
     canCompile: mainFile !== null,
@@ -426,11 +421,6 @@ export default function App({
       <StatusBar
         mainFile={mainFile && relOf(mainFile)}
         deletedCount={deleted.length}
-        revisionCount={history.revisionCount}
-        revisionTitle={`${history.revisionCount} revision${history.revisionCount === 1 ? '' : 's'} of ${
-          fileName ? relOf(fileName) : ''
-        } — click to open History`}
-        onOpenHistory={() => void history.openHistory()}
         status={status}
         warnings={precheck?.findings.length ?? 0}
         onOpenWarnings={openPrecheck}
