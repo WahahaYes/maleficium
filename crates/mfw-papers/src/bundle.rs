@@ -111,7 +111,8 @@ impl Export {
         on: &mut dyn FnMut(Install<'_>),
     ) -> Result<(BundleExported, Option<SystemTime>), String> {
         match self {
-            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, cancel, false, on),
+            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, cancel, None, on)
+                .map(|(exported, written, _)| (exported, written)),
             Export::Page(whom) => {
                 let r = page(p, engine, main_rel, cancel, on)?;
                 if *whom == PageFor::Browser {
@@ -838,32 +839,52 @@ fn clear_stage(stage: &Path) -> Result<(), String> {
 }
 
 /// What a page's folder holds: the page, the script an open page reads to learn
-/// which one is there now, and the [`Kept`] record.
+/// which one is there now, and its [`Kept`].
 const PAGE: &str = "index.html";
 const VERSION: &str = "version.js";
 const KEPT: &str = "page.json";
 
-/// The page in a folder: which it is ([`page_version`]) and what its export
-/// said.
+/// The page in a folder, and what it was made from.
 #[derive(Serialize, Deserialize)]
 struct Kept {
-    version: String,
+    /// The app's version.
+    app: String,
+    /// When the PDF was written, and when the page was begun ([`nanos`]).
+    pdf: Option<u64>,
+    begun: u64,
+    /// The files the page names, but for the PDF and the LaTeX sources, and
+    /// whether each was there.
+    files: Vec<(PathBuf, bool)>,
     exported: BundleExported,
 }
 
-/// Names the page that this version of the app makes of the PDF written at
-/// `written`; none where the platform does not tell.
-fn page_version(written: Option<SystemTime>) -> Option<String> {
-    let since = written?.duration_since(SystemTime::UNIX_EPOCH).ok()?;
-    let app = env!("CARGO_PKG_VERSION");
-    Some(format!("{app}-{}", since.as_nanos()))
+/// Nanoseconds since 1970.
+fn nanos(at: SystemTime) -> Option<u64> {
+    let since = at.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_nanos()).ok()
 }
 
-/// The page in `dir`, when it is `version`.
-fn kept(dir: &Path, version: &str) -> Option<BundleExported> {
+/// When the file at `path` was last written, where the platform tells.
+fn written_at(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The page in `dir`, when this version of the app made it of the PDF written
+/// at `pdf` and no file it names was written, added or removed since.
+fn kept(dir: &Path, pdf: Option<SystemTime>) -> Option<BundleExported> {
     let text = std::fs::read_to_string(dir.join(KEPT)).ok()?;
     let kept: Kept = serde_json::from_str(&text).ok()?;
-    (kept.version == version && dir.join(PAGE).is_file()).then_some(kept.exported)
+    let page = dir.join(PAGE);
+    let of_this =
+        kept.app == env!("CARGO_PKG_VERSION") && pdf.is_some() && kept.pdf == pdf.and_then(nanos);
+    let same = |(file, there): &(PathBuf, bool)| match written_at(file) {
+        Some(at) => *there && nanos(at).is_some_and(|at| at < kept.begun),
+        None => !there,
+    };
+    (of_this && page.is_file() && kept.files.iter().all(same)).then(|| BundleExported {
+        path: page.to_string_lossy().into_owned(),
+        ..kept.exported
+    })
 }
 
 /// `<data dir>/pages/<project id>/<main file>`.
@@ -874,7 +895,8 @@ fn page_dir(p: &Project, main_rel: &Utf8UnixPath) -> Result<PathBuf, String> {
 }
 
 /// The page of `main_rel`'s last compile: the one in its folder when that
-/// compile's, else a new one in its place. A failure leaves the page there is.
+/// compile's and its files are as they were, else a new one in its place. A
+/// failure leaves the page there is.
 fn page(
     p: &Project,
     engine: &EngineCfg,
@@ -884,9 +906,8 @@ fn page(
 ) -> Result<(BundleExported, Option<SystemTime>), String> {
     let (root, dir) = (p.root(), page_dir(p, main_rel)?);
     let o = outputs::outputs_of(p, main_rel)?;
-    let pdf = std::fs::metadata(o.outdir.join(&o.pdf_name));
-    let written = pdf.and_then(|m| m.modified()).ok();
-    if let Some(there) = page_version(written).and_then(|version| kept(&dir, &version)) {
+    let written = written_at(&o.outdir.join(&o.pdf_name));
+    if let Some(there) = kept(&dir, written) {
         return Ok((there, written));
     }
     if guard::within(&dir, root)? || guard::within(root, &dir)? {
@@ -902,22 +923,25 @@ fn page(
         profile: BundleProfile::SingleFile,
         overwrite: true,
     };
-    // The old script beside the new page would have that load itself again.
-    outputs::clear(&dir.join(VERSION))?;
-    let (exported, written) = export_with(p, engine, main_rel, &dest, cancel, true, on)?;
-    if let Some(version) = page_version(written) {
-        let script = format!("mfwPage({});\n", serde_json::json!(version));
-        let kept = Kept { version, exported };
-        let record = serde_json::to_string(&kept).map_err(|e| e.to_string())?;
-        // An open page loads itself again on the script: it comes last.
-        for (name, text) in [(KEPT, record), (VERSION, script)] {
-            let path = dir.join(name);
-            std::fs::write(&path, text)
-                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-        }
-        return Ok((kept.exported, written));
+    let begun = nanos(SystemTime::now()).ok_or("the computer's clock is before 1970")?;
+    let version = begun.to_string();
+    let live = Some(version.as_str());
+    let (exported, written, files) = export_with(p, engine, main_rel, &dest, cancel, live, on)?;
+    let kept = Kept {
+        app: env!("CARGO_PKG_VERSION").to_owned(),
+        pdf: written.and_then(nanos),
+        begun,
+        files: files.into_iter().map(|f| (f.clone(), f.exists())).collect(),
+        exported,
+    };
+    let record = serde_json::to_string(&kept).map_err(|e| e.to_string())?;
+    // An open page loads itself again on the script: it comes last.
+    let script = format!("mfwPage(\"{version}\");\n");
+    for (name, text) in [(KEPT, record), (VERSION, script)] {
+        let path = dir.join(name);
+        std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
-    Ok((exported, written))
+    Ok((kept.exported, written))
 }
 
 /// The page `exported` for the app's Article tab.
@@ -937,17 +961,18 @@ pub fn article_view(exported: &BundleExported) -> Result<ArticleView, String> {
 
 /// Exports a paper bundle of `main_rel`'s last compile to `dest`, outside the
 /// project. `cancel` kills the HTML conversion; the export then fails as
-/// cancelled. A single file without the PDF link carries no PDF. A `live` page
-/// follows the page that takes its place ([`Export::Page`]).
+/// cancelled. A single file without the PDF link carries no PDF. A page with a
+/// `version` follows the one that takes its place ([`Export::Page`]). Returns
+/// the files it read too, but for the PDF and the LaTeX sources.
 fn export_with(
     p: &Project,
     engine: &EngineCfg,
     main_rel: &Utf8UnixPath,
     dest: &BundleDest,
     cancel: &CancelToken,
-    live: bool,
+    version: Option<&str>,
     on: &mut dyn FnMut(Install<'_>),
-) -> Result<(BundleExported, Option<SystemTime>), String> {
+) -> Result<(BundleExported, Option<SystemTime>, Vec<PathBuf>), String> {
     let out = check_destination(p.root(), dest)?;
     let profile = dest.profile;
 
@@ -1015,7 +1040,6 @@ fn export_with(
     let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
     let pdf_link = reader_flags.pdf_link;
-    let version = page_version(pdf_written).filter(|_| live);
     let mount_units = mounts(&widgets);
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
@@ -1065,7 +1089,7 @@ fn export_with(
             islands,
             theme_css: &theme_css,
             author_css: &author_css,
-            version: version.as_deref(),
+            version,
         })
     };
     let written = (|| -> Result<(), String> {
@@ -1102,8 +1126,13 @@ fn export_with(
         }
         Ok(())
     })();
-    let mut used = std::mem::take(&mut plan.files);
+    let files = std::mem::take(&mut plan.files);
+    let mut used = files.clone();
     used.push(p.root().to_path_buf());
+    if version.is_some() {
+        // The old script beside the new page would have that load itself again.
+        outputs::clear(&out.with_file_name(VERSION))?;
+    }
     match written.and_then(|()| place(&stage, &out, dest, &used)) {
         Ok(None) => {}
         Ok(Some(left)) => plan.warn(
@@ -1127,7 +1156,7 @@ fn export_with(
         widgets: u32::try_from(widgets.len()).unwrap_or(u32::MAX),
         warnings: plan.warnings,
     };
-    Ok((exported, pdf_written))
+    Ok((exported, pdf_written, files))
 }
 
 #[cfg(test)]

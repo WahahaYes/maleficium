@@ -76,8 +76,11 @@
     // `version.js` calls this. A page opened from disk may run a script beside
     // it, but not fetch a file.
     /** @type {{mfwPage?: (there: string) => void}} */ (window).mfwPage = function (there) {
-      if (there !== own) window.location.reload();
+      if (there === own) return;
+      keepPlace();
+      window.location.reload();
     };
+    returnToPlace();
     setInterval(function () {
       if (document.hidden) return;
       var ask = document.createElement('script');
@@ -87,6 +90,50 @@
       };
       document.head.appendChild(ask);
     }, 1000);
+  }
+  // Where the reader is goes over a reload as the last element with an id that
+  // begins above the window's top, and how far above: a pixel count is wrong
+  // once the text or a widget above it has another height.
+  function keepPlace() {
+    var at = null;
+    Array.prototype.forEach.call(document.querySelectorAll('main [id]'), function (el) {
+      var box = el.getBoundingClientRect();
+      if (box.height && box.top <= 0) at = { id: el.id, top: box.top };
+    });
+    window.history.scrollRestoration = 'manual';
+    window.history.replaceState({ mfwPlace: at }, '');
+  }
+  // The widgets take their heights after the load: the place is held until
+  // they had time to, or the reader moves.
+  function returnToPlace() {
+    var state = window.history.state;
+    if (!state || !('mfwPlace' in state)) return;
+    window.history.replaceState(null, '');
+    var at = state.mfwPlace;
+    var el = at && document.getElementById(at.id);
+    if (!el) {
+      window.history.scrollRestoration = 'auto';
+      return;
+    }
+    function hold() {
+      window.scrollBy({ top: el.getBoundingClientRect().top - at.top, behavior: 'instant' });
+    }
+    var sizes = new ResizeObserver(hold);
+    sizes.observe(body);
+    hold();
+    var moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    function letGo() {
+      sizes.disconnect();
+      // Not before: WebKit reads it once the page has loaded.
+      window.history.scrollRestoration = 'auto';
+      moves.forEach(function (move) {
+        window.removeEventListener(move, letGo);
+      });
+    }
+    moves.forEach(function (move) {
+      window.addEventListener(move, letGo, { passive: true });
+    });
+    setTimeout(letGo, 5000);
   }
   /** @type {Frame[]} */
   var frames = [];

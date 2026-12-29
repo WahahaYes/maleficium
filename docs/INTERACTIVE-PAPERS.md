@@ -216,7 +216,7 @@ The app's Article tab shows the page that **File > Preview in Browser** opens, b
 
 ## Preview and export
 
-Each compile that succeeds also makes the paper's web page, in the app's own folder. **File > Preview in Browser** opens that page in your browser. Leave it open: when the page of a later compile is ready, it reloads and keeps your place. A compile that fails leaves the last page as it was. To keep or share a page, export it.
+Each compile that succeeds also makes the paper's web page, in the app's own folder. **File > Preview in Browser** opens that page in your browser. Leave it open: when the page of a later compile is ready, it reloads and keeps your place. A compile that fails leaves the last page as it was. After a change to a widget, a figure or the page's stylesheet alone, choose **Preview in Browser** again, or **Reload** in the Article tab: no compile is needed. To keep or share a page, export it.
 
 **File > Export Paper Bundle** writes it as a folder (for a web server) or one file (for email or opening from disk). Neither writes into your project.
 

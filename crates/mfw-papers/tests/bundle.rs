@@ -845,6 +845,12 @@ fn the_page_is_kept_outside_the_project_until_another_pdf_replaces_it() {
     let pdf = mfw_project::outputs::outputs_of(&p.p, main_tex()).unwrap();
     std::fs::write(pdf.outdir.join(&pdf.pdf_name), "%PDF next%%EOF").unwrap();
     assert_eq!(p.page().path, r.path, "same place");
+    // So does a change to a widget, with no compile.
+    std::fs::write(&html, "kept").unwrap();
+    let widget = p.root.join("widgets/demo/index.html");
+    let now = std::fs::read_to_string(&widget).unwrap();
+    std::fs::write(&widget, now).unwrap();
+    p.page();
     let next = std::fs::read_to_string(&html).unwrap();
     assert!(next != text && names(&next));
 

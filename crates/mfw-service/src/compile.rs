@@ -378,20 +378,17 @@ impl Job {
         }
     }
 
-    /// Whether its end is in the log: that of a page the app keeps for itself
-    /// only when it failed.
-    fn is_logged(&self, outcome: &JobOutcome) -> bool {
-        match self.task {
-            Task::Export(Export::Page(PageFor::Compile | PageFor::Reader)) => {
-                matches!(outcome.status(), JobStatus::Failed | JobStatus::TimedOut)
-            }
-            _ => true,
-        }
-    }
-
-    /// The log's entry of its end.
-    fn ended(&self, outcome: &JobOutcome, secs: f64) -> LogEntry {
-        LogEntry::ended(self.actor, self.root, self.log_kind(), outcome, secs)
+    /// The log's entry of its end. A page that the app makes for itself or its
+    /// Article tab has one only when it failed.
+    fn ended(&self, outcome: &JobOutcome, secs: f64) -> Option<LogEntry> {
+        let own = match self.task {
+            Task::Export(Export::Page(PageFor::Compile)) => true,
+            Task::Export(Export::Page(PageFor::Reader)) => self.actor == Actor::User,
+            _ => false,
+        };
+        let failed = matches!(outcome.status(), JobStatus::Failed | JobStatus::TimedOut);
+        (failed || !own)
+            .then(|| LogEntry::ended(self.actor, self.root, self.log_kind(), outcome, secs))
     }
 }
 
@@ -552,7 +549,7 @@ impl Registry {
         let outcome = job.task.ended(JobStatus::Cancelled, why);
         let entry = job.ended(&outcome, 0.0);
         self.finish(id, outcome, bus);
-        Some(entry)
+        entry
     }
 }
 
@@ -827,8 +824,8 @@ impl Service {
     /// Fire the exit token (conversions outside jobs stop), cancel every
     /// unfinished job and give the workers a second to kill their children:
     /// the process exit hook calls this. Only jobs are waited for: the converter
-    /// of an in-app article or a document structure whose thread has not yet
-    /// seen the token ends with this process.
+    /// of a document structure whose thread has not yet seen the token ends with
+    /// this process.
     pub fn shutdown(&self) {
         self.exit_token().cancel();
         let jobs = self.jobs();
@@ -954,6 +951,14 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     if cx.exit_token().is_cancelled() {
         return Err("Maleficium is closing".to_owned());
     }
+    let for_compile = Task::Export(Export::Page(PageFor::Compile));
+    let running = reg.slots.get(&new.slot).and_then(|s| s.running.as_ref());
+    if new.task == for_compile
+        && let Some(running) = running.and_then(|id| reg.jobs.get(id))
+        && running.job.task == for_compile
+    {
+        running.job.cancel.cancel();
+    }
     let queued = reg.slots.get(&new.slot).into_iter().flat_map(|s| &s.queued);
     let mut queued = queued.filter_map(|q| Some(&reg.jobs.get(q)?.job));
     let own = queued.find(|job| job.root == new.root).cloned();
@@ -982,14 +987,6 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
         }
         superseded = reg.stop(&job.id, "superseded", cx.bus());
         cx.jobs().settled.notify_all();
-    }
-    let for_compile = Task::Export(Export::Page(PageFor::Compile));
-    let running = reg.slots.get(&new.slot).and_then(|s| s.running.as_ref());
-    if new.task == for_compile
-        && let Some(running) = running.and_then(|id| reg.jobs.get(id))
-        && running.job.task == for_compile
-    {
-        running.job.cancel.cancel();
     }
     let id = new.id.clone();
     let slot = reg.slots.entry(new.slot.clone()).or_default();
@@ -1055,14 +1052,8 @@ fn run_task(
             Ok(p) => match tex::ensure(cx.engine(), cancel, on_install) {
                 Ok(_in_use) => {
                     let outcome = locked(cx, &p, main, out, cancel, on_line);
-                    // Only the app's own session keeps the pages.
-                    if outcome.status == JobStatus::Success && cx.private().is_none() {
-                        let page = Export::Page(PageFor::Compile);
-                        let started = start_export(cx, *root, main, page, job.actor);
-                        if let Err(e) = started.map_err(String::from) {
-                            let what = format!("the page of {main} was not made: {e}");
-                            cx.problem(Some(*root), what);
-                        }
+                    if outcome.status == JobStatus::Success {
+                        make_pages(cx, out, job.actor);
                     }
                     outcome
                 }
@@ -1077,12 +1068,39 @@ fn run_task(
                 let (mut b, written) = export.run(&p, cx.engine(), main, cancel, on_install)?;
                 if outdated(cx, &p, main, written) {
                     let kind = BundleWarningKind::EarlierCompile;
-                    let message = format!("the compiled PDF behind this page is older than the last compile of {main}: the page may not match the source as it is now");
+                    let text = match export {
+                        Export::Bundle(_) => "the text is from the source as it is now, and the rest may not match it",
+                        Export::Page(_) => "the page may not match the source as it is now",
+                    };
+                    let message = format!("the compiled PDF behind this page is older than the last compile of {main}: {text}");
                     b.warnings.insert(0, BundleWarning { kind, message });
                 }
                 Ok(b)
             });
             JobOutcome::Export(ExportOutcome::of(r, cancel.is_cancelled()))
+        }
+    }
+}
+
+/// Start making the page of the main file of `out` in every open project that
+/// holds it, as `actor`'s compile left a new PDF. Only the app's own session
+/// does, not a private one.
+fn make_pages(cx: &Service, out: &MainOutputs, actor: Actor) {
+    if cx.private().is_some() {
+        return;
+    }
+    let open: Vec<_> = cx.projects().values().map(|o| o.project.clone()).collect();
+    for p in open {
+        let Ok(main) = mfw_project::fs::rel_to(p.root(), &out.main()) else {
+            continue;
+        };
+        let page = Export::Page(PageFor::Compile);
+        let started = start_export(cx, p.id(), &main, page, actor);
+        if let Err(e) = started.map_err(String::from)
+            && !cx.exit_token().is_cancelled()
+        {
+            let what = format!("the page of {main} was not made: {e}");
+            cx.problem(Some(p.id()), what);
         }
     }
 }
@@ -1102,9 +1120,8 @@ fn work(cx: &Service, first: Arc<Job>) {
             run_task(cx, &job, &mut began, &mut on_line)
         }))
         .unwrap_or_else(|_| job.task.ended(JobStatus::Failed, "worker lost"));
-        if job.is_logged(&outcome) {
-            cx.log()
-                .add(job.ended(&outcome, began.elapsed().as_secs_f64()));
+        if let Some(entry) = job.ended(&outcome, began.elapsed().as_secs_f64()) {
+            cx.log().add(entry);
         }
         let mut reg = cx.jobs().reg();
         reg.finish(&job.id, outcome, cx.bus());
