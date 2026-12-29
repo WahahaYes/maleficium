@@ -19,7 +19,7 @@
 use super::figures::{self, FigureWarning};
 use super::join::{self, JoinError};
 use crate::bundle::fold;
-use crate::widgets::PdfLink;
+use crate::widgets::Contents;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -120,26 +120,14 @@ pub struct Input<'a> {
     pub paper: &'a crate::widgets::Paper,
     pub mounts: &'a [Mount<'a>],
     /// Where the contents list goes, if anywhere.
-    pub contents: ContentsAt,
-    /// Where the article holds [`PDF_LINK_SLOT`], for the reader to fill
-    /// with the PDF download link: under the title block or at its end.
-    pub pdf_link: PdfLink,
+    pub contents: Contents,
+    /// Whether the article holds [`PDF_LINK_SLOT`] under its title block, for
+    /// the reader to fill with the PDF download link.
+    pub pdf_link: bool,
 }
 
 /// The empty paragraph the reader replaces with the PDF download link.
 pub(crate) const PDF_LINK_SLOT: &str = "<p class=\"m-pdf-link\"></p>";
-
-/// Where the article's contents list sits in the text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContentsAt {
-    /// Under the title block: before the abstract, or before the opening
-    /// text when there is none.
-    BeforeAbstract,
-    /// After the abstract, or before the first section when there is none.
-    AfterAbstract,
-    /// No contents list: the nav is not emitted.
-    Nowhere,
-}
 
 pub struct Article {
     /// The `<article>` element.
@@ -255,8 +243,8 @@ pub fn build(input: Input) -> Result<Article, String> {
 fn post_process(
     html: &str,
     unplaced: &[String],
-    contents_at: ContentsAt,
-    pdf_link: PdfLink,
+    contents_at: Contents,
+    pdf_link: bool,
 ) -> (String, Vec<UndefinedMacro>) {
     let doc = dom_query::Document::from(html);
     let found = doc.select("article.ltx_document").first();
@@ -355,7 +343,7 @@ fn post_process(
         )
         .last();
     let entries = contents(&article, 0);
-    if entries.len() > 1 && contents_at != ContentsAt::Nowhere {
+    if entries.len() > 1 && contents_at != Contents::Off {
         let mut nav = String::from(
             "<nav class=\"m-contents\" aria-label=\"Contents\"><h2 class=\"m-contents-title\">Contents</h2>",
         );
@@ -366,9 +354,9 @@ fn post_process(
         }
         let abstract_ = doc.select("article.ltx_document > .ltx_abstract").first();
         let first_section = doc.select("article.ltx_document > section").first();
-        if contents_at == ContentsAt::BeforeAbstract && abstract_.exists() {
+        if contents_at == Contents::Top && abstract_.exists() {
             abstract_.before_html(nav);
-        } else if contents_at == ContentsAt::BeforeAbstract && title_block.exists() {
+        } else if contents_at == Contents::Top && title_block.exists() {
             title_block.after_html(nav);
         } else if abstract_.exists() {
             abstract_.after_html(nav);
@@ -377,13 +365,16 @@ fn post_process(
         } else {
             article.append_html(nav);
         }
+        // The stylesheet sets the list beside the text when there is room.
+        if contents_at == Contents::Left {
+            article.add_class("m-has-contents");
+        }
     }
     // The slot is the only `.m-pdf-link`: the author's own never takes the
     // link's place.
     doc.select("article.ltx_document .m-pdf-link").remove();
-    // Top: right under the title block, so before the abstract and a top
-    // list.
-    if pdf_link == PdfLink::Top {
+    // Right under the title block, so before the abstract and a top list.
+    if pdf_link {
         if title_block.exists() {
             title_block.after_html(PDF_LINK_SLOT);
         } else {
@@ -400,9 +391,6 @@ fn post_process(
         }
         s.push_str("</section>");
         article.append_html(s);
-    }
-    if pdf_link == PdfLink::End {
-        article.append_html(PDF_LINK_SLOT);
     }
     (article.html().to_string(), undefined)
 }

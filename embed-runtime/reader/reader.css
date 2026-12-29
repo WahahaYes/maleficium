@@ -150,21 +150,12 @@ body.m-reader {
   hyphens: auto;
   overflow-wrap: break-word;
 }
-/* The measure (`\maleficiummeasure`): closed tokens only, overriding the
-   theme's --m-measure for the article column. `default` is the theme's
-   68ch and needs no rule. */
-.m-reader[data-measure='narrow'] {
-  --m-measure: 56ch;
-}
-.m-reader[data-measure='wide'] {
-  --m-measure: 80ch;
-}
-/* Full: the text and the figures take the whole window, less the gutters. */
-.m-reader[data-measure='full'] {
+/* Full width: the text and the figures take the whole window, less the gutters. */
+.m-reader[data-width='full'] {
   --m-measure: 100%;
   --m-figure-max: 100%;
 }
-:where(.m-reader[data-measure='full']) main {
+:where(.m-reader[data-width='full']) main {
   padding-inline: var(--m-space-5);
 }
 .m-reader :where(main) .ltx_page_footer,
@@ -961,8 +952,7 @@ body.m-reader {
   content: 'Interactive figure';
 }
 
-/* The PDF download link (\maleficiumpdflink): under the title, or ending the
-   article. */
+/* The PDF download link, under the title. */
 .m-reader .m-pdf-link {
   margin: var(--m-space-3) 0;
   text-align: start;
@@ -989,7 +979,7 @@ body.m-reader {
   height: 1.4em;
   width: auto;
 }
-/* Contents: the article's own nav; reader.js adds the collapse and the marker */
+/* Contents: the article's own nav; reader.js adds the marker */
 .m-reader .m-contents {
   margin: 0 0 var(--m-space-4);
   padding: 0 0 0 var(--m-space-3);
@@ -1076,51 +1066,6 @@ body.m-reader {
     max-width: none;
   }
 }
-/* Contents in the margin: the text keeps the centre of main, so it lines up
-   with what a host centres around the paper, and the list hangs in the
-   margin to its left. That takes room for a list on both sides, from 74rem
-   of main; below it the list stays in the text, as it does with a full
-   measure, which leaves no margin (reader.js). The reader's own width for
-   main grows to make that room, whatever the font; a host's rule on main
-   still wins. */
-:where(.m-reader.m-contents-margin) main {
-  max-width: min(
-    100%,
-    max(74rem, var(--m-measure) + 2 * (15rem + var(--m-space-5))) + 2 * var(--m-space-3)
-  );
-}
-@container m-main (width >= 74rem) {
-  .m-reader.m-contents-margin :where(main) article {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, var(--m-measure)) minmax(0, 1fr);
-    column-gap: var(--m-space-5);
-    max-width: none;
-  }
-  .m-reader.m-contents-margin :where(main) article > * {
-    grid-column: 2;
-    min-width: 0;
-  }
-  .m-reader.m-contents-margin :where(main) article > .m-contents {
-    grid-column: 1;
-    grid-row: 1 / span 200;
-    justify-self: end;
-    align-self: start;
-    width: fit-content;
-    max-width: 15rem;
-    position: sticky;
-    top: var(--m-space-3);
-    max-height: calc(100vh - 2 * var(--m-space-3));
-    overflow-y: auto;
-    margin: 0;
-    border: 0;
-    padding: 0;
-  }
-  .m-reader.m-contents-margin :where(main) article > .m-contents > ol {
-    columns: auto;
-    max-width: none;
-  }
-}
-
 /* Widgets listed at the end because the join failed */
 .m-reader .m-unplaced {
   margin-top: var(--m-space-5);
@@ -1197,8 +1142,7 @@ body.m-reader {
     display: none;
   }
   .m-reader main,
-  .m-reader :where(main) article.m-has-contents,
-  .m-reader.m-contents-margin :where(main) article {
+  .m-reader :where(main) article.m-has-contents {
     display: block;
     max-width: none;
     padding: 0;

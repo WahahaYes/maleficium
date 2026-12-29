@@ -1,4 +1,4 @@
-//! The author's reader stylesheet: `\maleficiumreaderstyle{reader.css}`
+//! The author's reader stylesheet: `\maleficiumpage{style=reader.css}`
 //! names a CSS file that the reader page applies after the theme's tokens, in
 //! the app's Article tab and every export. It is checked before any
 //! of it is written:
