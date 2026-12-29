@@ -56,6 +56,7 @@
   // puts another in its place: it then loads itself again. The app's Article
   // tab frames it beside the PDF, so the page drops its PDF link there.
   var version = body.getAttribute('data-version');
+  var PLACES = 'main .ltx_para[id], main figure[id]';
   if (version) follow(version);
   if (tabMode) {
     var pdf = document.querySelector('.m-pdf-link');
@@ -67,7 +68,8 @@
     // from disk, may run a script beside it, but not fetch a file.
     /** @type {{mfwPage?: (there: string) => void}} */ (window).mfwPage = function (there) {
       if (there === own) return;
-      window.location.replace((tabMode || '#') + placeNow());
+      var at = placeNow();
+      window.location.replace((tabMode || (at && window.location.hash) || '#') + at);
       window.location.reload();
     };
     returnToPlace();
@@ -83,25 +85,41 @@
   }
   // Where the reader is goes over a reload in the fragment: Chromium drops
   // `history.state` when a sandboxed frame reloads, and WebKit the window's name
-  // when a page from disk does. It is the last element with an id that
-  // begins above the window's top, and how far above: a pixel count is wrong
-  // once the text or a widget above it has another height.
+  // when a page from disk does. It is the last paragraph or figure that begins
+  // above the window's top, and how far above: a pixel count is wrong once the
+  // text or a widget above it has another height. Ids hold numbers, which shift
+  // when a section goes in above, so it is found by how it begins, and one that
+  // begins like another is passed over.
+  /** @param {Element} el */
+  function beginning(el) {
+    var text = (el.textContent || '').replace(/[\d\s]+/g, ' ');
+    // By character: a half of one cannot go in an address.
+    return Array.from(text).slice(0, 60).join('');
+  }
   function placeNow() {
+    var all = Array.from(document.querySelectorAll(PLACES));
+    var starts = all.map(beginning);
     var at = '';
-    Array.prototype.forEach.call(document.querySelectorAll('main [id]'), function (el) {
+    all.forEach(function (el, i) {
       var box = el.getBoundingClientRect();
-      if (box.height && box.top <= 0) at = '&m-place=' + box.top + ',' + encodeURIComponent(el.id);
+      if (!box.height || box.top > 0) return;
+      if (starts.indexOf(starts[i]) !== starts.lastIndexOf(starts[i])) return;
+      at = '&m-place=' + [box.top, el.id, starts[i]].map(encodeURIComponent).join();
     });
     return at;
   }
   // The widgets take their heights after the load: the place is held until
   // they had time to, or the reader moves.
   function returnToPlace() {
-    var at = /&m-place=([^,]+),(.+)/.exec(window.location.hash);
+    var at = /^(#.*)&m-place=([^,]+),([^,]+),(.*)$/.exec(window.location.hash);
     if (!at) return;
-    window.history.replaceState(null, '', tabMode || '#');
-    var top = Number(at[1]);
-    var found = document.getElementById(decodeURIComponent(at[2]));
+    window.history.replaceState(null, '', at[1]);
+    var top = Number(at[2]);
+    var text = decodeURIComponent(at[4]);
+    var found =
+      Array.from(document.querySelectorAll(PLACES)).find(function (el) {
+        return beginning(el) === text;
+      }) || document.getElementById(decodeURIComponent(at[3]));
     if (!found) return;
     var el = found;
     window.history.scrollRestoration = 'manual';
