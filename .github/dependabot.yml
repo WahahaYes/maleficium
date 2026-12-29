@@ -22,8 +22,8 @@ updates:
       cargo:
         patterns: ['*']
         update-types: ['minor', 'patch']
-  # The engine has its own lockfile. Its crates pin each other's exact versions,
-  # so they move in one PR.
+  # The engine has its own lockfile. It uses several crates each of latexml and
+  # Tectonic, whose types must match, so they move in one PR.
   - package-ecosystem: 'cargo'
     directory: '/src-tauri/engine'
     schedule:
