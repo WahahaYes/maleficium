@@ -11,12 +11,18 @@ export type TreeEntry = {
   type: 'dir' | 'file';
 };
 
-/** Lowercased extensions that get a rich preview instead of the text editor. */
-const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.svg']);
-const VIDEO_EXT = new Set(['.mp4', '.webm', '.ogv', '.mov', '.mkv']);
-const PDF_EXT = new Set(['.pdf']);
+/** The pictures a preview shows, by lowercased extension. */
+const IMAGE_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+};
 
-type PreviewKind = 'text' | 'image' | 'video' | 'pdf' | 'binary';
+type PreviewKind = 'text' | 'image' | 'pdf' | 'binary';
 
 /** Extensions that open as editable text (everything else previews). */
 const TEXT_EXT = new Set(TEXT_EXTENSIONS);
@@ -28,34 +34,16 @@ export function extOf(path: string): string {
   return dot >= 0 ? name.slice(dot).toLowerCase() : '';
 }
 
-/** MIME type for object-URL previews. Single ext→mime table. */
-const MIME_FOR_EXT: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.bmp': 'image/bmp',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.ogv': 'video/ogg',
-  '.ogg': 'video/ogg',
-  '.mov': 'video/quicktime',
-  '.mkv': 'video/x-matroska',
-};
-
-/** MIME type for a path; unknown → application/octet-stream. */
-export function mimeFor(path: string): string {
-  return MIME_FOR_EXT[extOf(path)] ?? 'application/octet-stream';
+/** The MIME type of the picture at `path`. */
+export function imageMime(path: string): string {
+  return IMAGE_MIME[extOf(path)];
 }
 
 /** Classify a path for the editor-vs-preview decision (extension only, cheap). */
 export function previewKindFor(path: string): PreviewKind {
   const ext = extOf(path);
-  if (IMAGE_EXT.has(ext)) return 'image';
-  if (VIDEO_EXT.has(ext)) return 'video';
-  if (PDF_EXT.has(ext)) return 'pdf';
+  if (ext in IMAGE_MIME) return 'image';
+  if (ext === '.pdf') return 'pdf';
   if (!ext || TEXT_EXT.has(ext)) return 'text';
   return 'binary';
 }
@@ -65,7 +53,7 @@ export function isPreviewable(path: string): boolean {
   return previewKindFor(path) !== 'text';
 }
 
-/** Read a file as bytes for object-URL previews (images/video/pdf). */
+/** Read a picture or a PDF as bytes, for its preview. */
 export async function loadPreviewBytes(file: ProjectFile): Promise<Uint8Array> {
   return await blob('fileReadBytes', partsOf(file));
 }

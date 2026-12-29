@@ -1,48 +1,39 @@
 // BinaryPreview.tsx — rich preview for non-text files.
 //
-// Images render, video plays (native controls), PDFs reuse the continuous
-// Preview, anything unknown gets an honest binary notice (size + kind).
-// Object URLs are revoked on path change/unmount.
+// Images render, PDFs reuse the continuous Preview, anything else gets a
+// notice that names its type.
 
 import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
-import { loadPreviewBytes, previewKindFor, extOf, mimeFor } from '../lib/files';
+import { loadPreviewBytes, previewKindFor, extOf, imageMime } from '../lib/files';
 import { relOf, type ProjectFile } from '../lib/projectFile';
 import { errorText } from '../lib/errorText';
 import Preview from './Preview';
 
-export default function BinaryPreview({ path }: { path: ProjectFile }) {
-  const kind = previewKindFor(path);
+/** A picture of the project, shown from an object URL that goes with it. */
+function ImagePreview({ path }: { path: ProjectFile }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (kind === 'pdf') return;
     let live = true;
     let obj: string | null = null;
-    void (async () => {
-      try {
-        const bytes = await loadPreviewBytes(path);
+    loadPreviewBytes(path).then(
+      (bytes) => {
         if (!live) return;
-        const blob = new Blob([new Uint8Array(bytes)], { type: mimeFor(path) });
-        obj = URL.createObjectURL(blob);
-        if (live) setUrl(obj);
-        else URL.revokeObjectURL(obj);
-      } catch (e) {
+        obj = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: imageMime(path) }));
+        setUrl(obj);
+      },
+      (e: unknown) => {
         if (live) setError(`Preview unavailable: ${errorText(e, 120)}`);
-      }
-    })();
+      },
+    );
     return () => {
       live = false;
       if (obj) URL.revokeObjectURL(obj);
     };
-  }, [path, kind]);
-
-  if (kind === 'pdf') {
-    // Source PDFs render through the same scroller as compiled output.
-    return <Preview source={path} stamp={null} />;
-  }
+  }, [path]);
 
   if (error)
     return (
@@ -57,40 +48,27 @@ export default function BinaryPreview({ path }: { path: ProjectFile }) {
       </Typography>
     );
 
-  if (kind === 'image') {
-    return (
-      <Box
-        sx={{
-          flex: 1,
-          overflow: 'auto',
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'center',
-          p: 1,
-        }}
-      >
-        <Box component="img" src={url} alt={relOf(path)} sx={{ maxWidth: '100%' }} />
-      </Box>
-    );
-  }
+  return (
+    <Box
+      sx={{
+        flex: 1,
+        overflow: 'auto',
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'center',
+        p: 1,
+      }}
+    >
+      <Box component="img" src={url} alt={relOf(path)} sx={{ maxWidth: '100%' }} />
+    </Box>
+  );
+}
 
-  if (kind === 'video') {
-    return (
-      <Box
-        sx={{
-          flex: 1,
-          overflow: 'auto',
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'center',
-          p: 1,
-        }}
-      >
-        <Box component="video" src={url} controls sx={{ maxWidth: '100%' }} />
-      </Box>
-    );
-  }
-
+export default function BinaryPreview({ path }: { path: ProjectFile }) {
+  const kind = previewKindFor(path);
+  if (kind === 'image') return <ImagePreview path={path} />;
+  // Source PDFs render through the same scroller as compiled output.
+  if (kind === 'pdf') return <Preview source={path} stamp={null} />;
   // Fallback: unknown binary. Honest, never raw bytes in the editor.
   return (
     <Box sx={{ p: 2 }}>

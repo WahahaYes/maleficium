@@ -80,7 +80,7 @@ export default function App({
   const ws = useWorkspace(wholeWorkspace);
   const { buffers } = ws;
   const fileName = ws.active?.path ?? null;
-  // Non-text selection (image/video/pdf/binary): rich preview, never the editor.
+  // Non-text selection (image/pdf/binary): rich preview, never the editor.
   const previewFile = ws.active?.kind === 'preview' ? ws.active.path : null;
   const largeFile = ws.active?.kind === 'large' ? ws.active.path : null;
   const tex = activeText(ws);
