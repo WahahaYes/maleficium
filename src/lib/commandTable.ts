@@ -72,7 +72,6 @@ interface CommandRow {
 const hasProject = (ctx: MenuContext) => ctx.hasProject;
 const pdfOpen = (ctx: MenuContext) => ctx.pdfOpen;
 const editorReady = (ctx: MenuContext) => ctx.editorReady;
-const idle = (ctx: MenuContext) => !ctx.compiling;
 
 const COMMANDS = [
   {
@@ -140,6 +139,7 @@ const COMMANDS = [
     group: 'file',
     label: 'Save',
     chord: { key: 's', mod: true },
+    enabled: editorReady,
     run: (g) => g.files.save(),
   },
   {
@@ -200,7 +200,7 @@ const COMMANDS = [
     section: 'file',
     group: 'build',
     label: 'Clean Build Output',
-    enabled: hasProject,
+    enabled: (ctx) => ctx.hasMain,
     run: (g) => g.files.handleClean(),
   },
   {
@@ -441,7 +441,7 @@ const COMMANDS = [
     group: 'compile',
     label: 'Compile',
     chord: { key: 'r', mod: true },
-    enabled: idle,
+    enabled: (ctx) => !ctx.compiling && ctx.hasMain,
     run: (g) => g.compile.compile(),
   },
   {
@@ -449,7 +449,7 @@ const COMMANDS = [
     section: 'tools',
     group: 'compile',
     label: 'Compile This File',
-    enabled: (ctx) => !ctx.compiling && ctx.hasDocument,
+    enabled: (ctx) => !ctx.compiling && ctx.hasTex,
     run: (g) => {
       if (g.active.path) return g.compile.handleCompileFile(g.active.path);
     },

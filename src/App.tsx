@@ -194,6 +194,8 @@ export default function App({
   const menuCtx: MenuContext = {
     hasProject: root != null,
     hasDocument: fileName != null,
+    hasTex: fileName?.endsWith('.tex') ?? false,
+    hasMain: mainFile !== null,
     dirty: fileName != null && !!buffers.get(fileName)?.dirty,
     compiling,
     autoCompile,
