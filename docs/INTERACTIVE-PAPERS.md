@@ -189,7 +189,7 @@ A widget may load anything from any site, and its links, forms and dialogs work.
 
 ### In the Article tab
 
-The app's Article tab shows the page that **File > Preview in Browser** opens, without its "Download PDF" link: the PDF is in the tab beside it. A widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
+The app's Article tab shows the page that **File > Preview in Browser** opens, but hides its "Download PDF" link: the PDF is in the tab beside it. A widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
 
 - A link that opens a new tab opens a web address in your browser and a `mailto:` address in your mail program, at most one a second. Any other address does nothing.
 - A page shown with `embed-open` has no origin, so YouTube and Vimeo do not play.
@@ -216,7 +216,9 @@ The app's Article tab shows the page that **File > Preview in Browser** opens, w
 
 ## Preview and export
 
-**File > Preview in Browser** opens the paper in your browser. **File > Export Paper Bundle** writes it as a folder (for a web server) or one file (for email or opening from disk). Neither writes into your project.
+Each compile that succeeds also makes the paper's web page, in the app's own folder. **File > Preview in Browser** opens that page in your browser. Leave it open: when the page of a later compile is ready, it reloads and keeps your place. A compile that fails leaves the last page as it was. To keep or share a page, export it.
+
+**File > Export Paper Bundle** writes it as a folder (for a web server) or one file (for email or opening from disk). Neither writes into your project.
 
 The bundle's `index.html` is the paper reflowed for the screen, with each widget in place. A folder ships `paper.pdf` beside the page; a single file carries the PDF only when the page links it. LaTeX the converter can't read shows as raw source and is listed in the export's warnings. When the compiled PDF is older than the last compile, because that one failed or was cancelled, or ended while the page was being made, the export still goes through and a warning says so.
 

@@ -1,7 +1,7 @@
 // useArticle.ts — the Article tab's page.
 //
-// Loads the reader bundle for the open main file on demand, as the URL of
-// the page the app shelved (a fresh one per load).
+// Loads the page the app keeps of the main file's last compile, once it is
+// made, as the URL the app shelved it under (a fresh one per load).
 
 import { useCallback, useRef, useState } from 'react';
 import { openArticle } from '../lib/article.tauri';
@@ -31,8 +31,6 @@ export function useArticle(projectId: string | null) {
 
   /** The load begun last: what comes of an earlier one is dropped. */
   const latest = useRef(0);
-  /** The end of each project's last build: two at once would share their files. */
-  const builds = useRef(new Map<string, Promise<void>>());
   const load = useCallback(async (main: ProjectFile, atStamp: string | null) => {
     const { rootId } = mainOf(main);
     setStamp(atStamp);
@@ -47,12 +45,7 @@ export function useArticle(projectId: string | null) {
         setError(missing);
         return;
       }
-      await builds.current.get(rootId);
-      if (left()) return;
-      const build = openArticle(mainOf(main));
-      const ended = () => {};
-      builds.current.set(rootId, build.then(ended, ended));
-      const view = await build;
+      const view = await openArticle(mainOf(main));
       if (left()) return;
       setSrc(view.src);
       setAnchors(view.anchors);

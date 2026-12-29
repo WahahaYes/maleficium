@@ -60,6 +60,34 @@
     body.setAttribute('data-theme', mode());
   }
   paint();
+  // The app's own page of a paper names which one it is, and a later compile
+  // puts another in its place. In a browser it then loads itself again. The
+  // app's Article tab frames it beside the PDF: the page drops its PDF link
+  // there, and the app loads the next one.
+  var version = body.getAttribute('data-version');
+  if (version && window.parent !== window) {
+    var pdf = document.querySelector('.m-pdf-link');
+    if (pdf) pdf.remove();
+  } else if (version) {
+    follow(version);
+  }
+  /** @param {string} own */
+  function follow(own) {
+    // `version.js` calls this. A page opened from disk may run a script beside
+    // it, but not fetch a file.
+    /** @type {{mfwPage?: (there: string) => void}} */ (window).mfwPage = function (there) {
+      if (there !== own) window.location.reload();
+    };
+    setInterval(function () {
+      if (document.hidden) return;
+      var ask = document.createElement('script');
+      ask.src = 'version.js?' + Date.now();
+      ask.onload = ask.onerror = function () {
+        ask.remove();
+      };
+      document.head.appendChild(ask);
+    }, 1000);
+  }
   /** @type {Frame[]} */
   var frames = [];
   window.addEventListener('message', function (e) {

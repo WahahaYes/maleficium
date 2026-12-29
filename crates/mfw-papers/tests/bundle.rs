@@ -60,7 +60,7 @@ fn writes(html: &str, log: &str) -> Value {
     ])
 }
 
-const PREVIEW: Export = Export::Preview { open: false };
+const PAGE: Export = Export::Page(PageFor::Reader);
 
 /// A paper's project, open, and a scratch folder outside it to export into.
 struct Given {
@@ -84,8 +84,8 @@ impl Given {
             .map(|(exported, _)| exported)
     }
 
-    fn preview(&self) -> BundleExported {
-        self.run("main.tex", PREVIEW).unwrap()
+    fn page(&self) -> BundleExported {
+        self.run("main.tex", PAGE).unwrap()
     }
 }
 
@@ -816,39 +816,46 @@ fn a_single_file_saved_as_a_sites_index_does_not_give_its_folder_away() {
 }
 
 #[test]
-fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_replaces_it() {
-    let p = project("preview", &recorded());
-    let base = p.p.dirs().data().join("bundle-previews");
+fn the_page_is_kept_outside_the_project_until_another_pdf_replaces_it() {
+    let p = project("page", &format!("{}reader|pdflink|top\n", recorded()));
+    let base = p.p.dirs().data().join("pages");
     let before = files_under(&p.root);
-    // A failed run leaves no folder behind.
-    assert!(p.run("nothere.tex", PREVIEW).is_err());
-    assert_eq!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0), 0);
+    assert!(p.run("nothere.tex", PAGE).is_err());
+    assert!(!base.exists(), "a refused run leaves nothing");
 
-    let r = p.preview();
+    let r = p.page();
     let html = PathBuf::from(&r.path);
-    assert_eq!(html.file_name().unwrap(), "index.html");
-    assert!(html.is_file());
-    assert!(!html.starts_with(&p.root), "never inside the project");
-    assert!(html.starts_with(&base));
-    assert!(
-        std::fs::read_to_string(&html)
-            .unwrap()
-            .contains("mfw-widgets")
-    );
+    assert!(html.starts_with(&base) && html.ends_with("main.tex/index.html"));
+    let text = std::fs::read_to_string(&html).unwrap();
+    assert!(text.contains("mfw-widgets") && text.contains("id=\"pdf-link\""));
     assert_eq!(files_under(&p.root), before, "the project is untouched");
+    // The script beside it names the page it is.
+    let script = html.with_file_name("version.js");
+    let names = |page: &str| {
+        let own = page.split_once("data-version=\"").unwrap().1;
+        let own = own.split_once('"').unwrap().0;
+        std::fs::read_to_string(&script).unwrap() == format!("mfwPage(\"{own}\");\n")
+    };
+    assert!(names(&text));
 
-    // A stray file in the project's scratch folder is gone after the next run.
-    let dir = html.parent().unwrap().to_path_buf();
-    std::fs::write(dir.join("stale.txt"), "old").unwrap();
-    let again = p.preview();
-    assert_eq!(again.path, r.path, "same folder per project");
-    assert!(!dir.join("stale.txt").exists(), "only the latest is kept");
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    // The same PDF has the page there is; another PDF gets its own.
+    std::fs::write(&html, "kept").unwrap();
+    assert_eq!(p.page(), r);
+    assert_eq!(std::fs::read(&html).unwrap(), b"kept");
+    let pdf = mfw_project::outputs::outputs_of(&p.p, main_tex()).unwrap();
+    std::fs::write(pdf.outdir.join(&pdf.pdf_name), "%PDF next%%EOF").unwrap();
+    assert_eq!(p.page().path, r.path, "same place");
+    let next = std::fs::read_to_string(&html).unwrap();
+    assert!(next != text && names(&next));
 
-    // Another project's preview has a folder of its own.
-    let other = project_on("preview-other", &recorded(), p.p.dirs()).preview();
+    let view = article_view(&p.page()).unwrap();
+    assert_eq!(view.html, next, "the tab shows the same page");
+    let ids: Vec<_> = view.anchors.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["S1", "S1.SS1", "bib"], "sync lists the headings");
+
+    // Another project's page has a folder of its own.
+    let other = project_on("page-other", &recorded(), p.p.dirs()).page();
     assert!(Path::new(&other.path).starts_with(&base) && other.path != r.path);
-    assert!(html.is_file());
 }
 
 // ---- the article --------------------------------------------------------
@@ -1120,44 +1127,4 @@ fn a_hostile_theme_value_refuses_the_export() {
     let e = export(&p, &d, BundleProfile::SingleFile).unwrap_err();
     assert!(e.contains("--m-paper"), "{e}");
     assert!(!PathBuf::from(&d).exists());
-}
-
-// ---- in-app article ---------------------------------------------------------
-
-#[test]
-fn the_article_is_the_previews_page_without_the_pdf_in_a_folder_of_its_own() {
-    let p = project(
-        "article-page",
-        &format!("{}reader|pdflink|top\n", recorded()),
-    );
-    let preview = p.preview();
-    let view = article_page(
-        &p.p,
-        &p.engine,
-        main_tex(),
-        &CancelToken::new(),
-        &mut |_| {},
-    )
-    .unwrap();
-    // A preview open in a browser keeps its file.
-    let html = std::fs::read_to_string(&preview.path).unwrap();
-    assert!(html.contains("<body class=\"m-reader\">"));
-    let (before, link) = html.split_once("<p class=\"m-pdf-link\">").unwrap();
-    let (link, after) = link.split_once("</p>").unwrap();
-    assert!(link.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));
-    assert!(!view.html.contains("id=\"pdf-link\"") && !view.html.contains("data:application/pdf"));
-    assert!(
-        view.html == format!("{before}{after}"),
-        "the tab differs by more than the link"
-    );
-    let base = p.p.dirs().data().join("article-previews");
-    assert_eq!(std::fs::read_dir(base).unwrap().count(), 1);
-    assert_eq!(
-        view.anchors
-            .iter()
-            .map(|a| a.id.as_str())
-            .collect::<Vec<_>>(),
-        ["S1", "S1.SS1", "bib"],
-        "sync lists the headings"
-    );
 }

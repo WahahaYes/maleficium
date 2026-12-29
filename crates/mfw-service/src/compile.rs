@@ -26,7 +26,9 @@ use mfw_structure::{
 
 use crate::log::{self, CompileWhat, LogEntry, LogKind};
 use crate::session::{Bus, JobKind, SessionEvent};
-use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export};
+use mfw_papers::bundle::{
+    self, ArticleView, BundleExported, BundleWarning, BundleWarningKind, Export, PageFor,
+};
 use mfw_papers::widgets::{self, Paper};
 use mfw_project::engine::{self, Ending};
 use mfw_project::export::Refusal;
@@ -315,7 +317,7 @@ impl Task {
         match self {
             Task::Compile(_) => JobKind::Compile,
             Task::Export(Export::Bundle(_)) => JobKind::Bundle,
-            Task::Export(Export::Preview { .. }) => JobKind::Preview,
+            Task::Export(Export::Page(_)) => JobKind::Preview,
         }
     }
 
@@ -373,6 +375,17 @@ impl Job {
                 let what = export.into();
                 LogKind::Export { job, main, what }
             }
+        }
+    }
+
+    /// Whether its end is in the log: that of a page the app keeps for itself
+    /// only when it failed.
+    fn is_logged(&self, outcome: &JobOutcome) -> bool {
+        match self.task {
+            Task::Export(Export::Page(PageFor::Compile | PageFor::Reader)) => {
+                matches!(outcome.status(), JobStatus::Failed | JobStatus::TimedOut)
+            }
+            _ => true,
         }
     }
 
@@ -895,8 +908,10 @@ pub(crate) fn start(
 
 /// Start exporting `main_rel` of `root_id` as `export` on behalf of
 /// `actor`: joins the run queued on its destination's slot when it is the
-/// same export of the same main, else queues one behind the running export
-/// (superseding another queued one), else starts one on a worker thread.
+/// same export of the same main, or a page's, else queues one behind the
+/// running export (superseding another queued one), else starts one on a worker
+/// thread. The page of a compile that just ended stops one still being made for
+/// an earlier compile, unless someone asked for that one.
 pub(crate) fn start_export(
     cx: &Service,
     root_id: RootId,
@@ -907,7 +922,7 @@ pub(crate) fn start_export(
     let p = &cx.project(root_id)?;
     let new = Job {
         id: cx.jobs().next_id(),
-        slot: SlotKey::Export(root_id, export.dest(p)?),
+        slot: SlotKey::Export(root_id, export.dest(p, main_rel)?),
         task: Task::Export(export),
         root: root_id,
         main: main_rel.to_owned(),
@@ -943,6 +958,18 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     let mut queued = queued.filter_map(|q| Some(&reg.jobs.get(q)?.job));
     let own = queued.find(|job| job.root == new.root).cloned();
     let mut superseded = None;
+    if let Some(job) = &own
+        && let (Task::Export(Export::Page(there)), Task::Export(Export::Page(whom))) =
+            (&job.task, &new.task)
+    {
+        if whom > there
+            && let Some(tracked) = reg.jobs.get_mut(&job.id)
+        {
+            let queued = Arc::make_mut(&mut tracked.job);
+            (queued.task, queued.actor) = (new.task.clone(), new.actor);
+        }
+        return Ok((job.id.clone(), true));
+    }
     if let Some(job) = own {
         if job.task == new.task && job.main == new.main {
             if job.prechecks != new.prechecks
@@ -955,6 +982,14 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
         }
         superseded = reg.stop(&job.id, "superseded", cx.bus());
         cx.jobs().settled.notify_all();
+    }
+    let for_compile = Task::Export(Export::Page(PageFor::Compile));
+    let running = reg.slots.get(&new.slot).and_then(|s| s.running.as_ref());
+    if new.task == for_compile
+        && let Some(running) = running.and_then(|id| reg.jobs.get(id))
+        && running.job.task == for_compile
+    {
+        running.job.cancel.cancel();
     }
     let id = new.id.clone();
     let slot = reg.slots.entry(new.slot.clone()).or_default();
@@ -1018,7 +1053,19 @@ fn run_task(
     match task {
         Task::Compile(out) => JobOutcome::Compile(match p {
             Ok(p) => match tex::ensure(cx.engine(), cancel, on_install) {
-                Ok(_in_use) => locked(cx, &p, main, out, cancel, on_line),
+                Ok(_in_use) => {
+                    let outcome = locked(cx, &p, main, out, cancel, on_line);
+                    // Only the app's own session keeps the pages.
+                    if outcome.status == JobStatus::Success && cx.private().is_none() {
+                        let page = Export::Page(PageFor::Compile);
+                        let started = start_export(cx, *root, main, page, job.actor);
+                        if let Err(e) = started.map_err(String::from) {
+                            let what = format!("the page of {main} was not made: {e}");
+                            cx.problem(Some(*root), what);
+                        }
+                    }
+                    outcome
+                }
                 Err(_) if cancel.is_cancelled() => CompileOutcome::cancelled(),
                 Err(e) => CompileOutcome::failed(CompileFailure::TexFiles, e),
             },
@@ -1030,7 +1077,7 @@ fn run_task(
                 let (mut b, written) = export.run(&p, cx.engine(), main, cancel, on_install)?;
                 if outdated(cx, &p, main, written) {
                     let kind = BundleWarningKind::EarlierCompile;
-                    let message = format!("the compiled PDF behind this page is older than the last compile of {main}: the text is from the source as it is now, and the rest may not match it");
+                    let message = format!("the compiled PDF behind this page is older than the last compile of {main}: the page may not match the source as it is now");
                     b.warnings.insert(0, BundleWarning { kind, message });
                 }
                 Ok(b)
@@ -1055,8 +1102,10 @@ fn work(cx: &Service, first: Arc<Job>) {
             run_task(cx, &job, &mut began, &mut on_line)
         }))
         .unwrap_or_else(|_| job.task.ended(JobStatus::Failed, "worker lost"));
-        cx.log()
-            .add(job.ended(&outcome, began.elapsed().as_secs_f64()));
+        if job.is_logged(&outcome) {
+            cx.log()
+                .add(job.ended(&outcome, began.elapsed().as_secs_f64()));
+        }
         let mut reg = cx.jobs().reg();
         reg.finish(&job.id, outcome, cx.bus());
         let slot = reg.slots.get_mut(&job.slot);
@@ -1168,6 +1217,27 @@ pub(crate) fn outdated(
         .is_some_and(|((left, succeeded), written)| {
             written < left || (written == left && !succeeded)
         })
+}
+
+/// The page of `main_rel`'s last compile for the app's Article tab, once it is
+/// made.
+pub(crate) fn article(
+    cx: &Service,
+    root_id: RootId,
+    main_rel: &Utf8UnixPath,
+    actor: Actor,
+) -> Result<ArticleView, String> {
+    let page = Export::Page(PageFor::Reader);
+    let job = start_export(cx, root_id, main_rel, page, actor)?.job;
+    loop {
+        match poll(cx, &job, MAX_POLL_WAIT_MS, 0)?.outcome {
+            None => {}
+            Some(JobOutcome::Export(ended)) => {
+                return bundle::article_view(&ended.exported.ok_or(ended.message)?);
+            }
+            Some(JobOutcome::Compile(_)) => return Err(format!("{job} made no page")),
+        }
+    }
 }
 
 /// Cancel a job, for every caller polling it: the worker kills the
@@ -2062,7 +2132,7 @@ mod tests {
         let outcome = JobOutcome::Export(done.clone());
         assert_eq!(job.state, JobState::Ended { outcome });
         assert!(std::path::Path::new(&done.exported.unwrap().path).is_file());
-        let preview = exported(&start(Export::Preview { open: false }).job);
+        let preview = exported(&start(Export::Page(PageFor::Reader)).job);
         assert_eq!(preview.status, JobStatus::Success, "{preview:?}");
 
         let play = |compile: &str, convert_ms: u64| {
@@ -2105,7 +2175,7 @@ mod tests {
         let expect = |old: bool, when: &str| {
             let pdf = export_pdf().unwrap_or_else(|e: String| panic!("{when}: {e}"));
             let mut said = vec![pdf.warning];
-            for page in [folder(), bundle(), Export::Preview { open: false }] {
+            for page in [folder(), bundle(), Export::Page(PageFor::Reader)] {
                 said.push(warned(&start(page).job));
             }
             let older = |s: &Option<String>| {
@@ -2225,29 +2295,98 @@ mod tests {
         assert_eq!(stopped.status, JobStatus::Cancelled, "{stopped:?}");
         assert_eq!(stopped.message, "export cancelled");
         assert!(t0.elapsed() < Duration::from_secs(10));
+    }
 
-        // One preview slot per project: a preview of another main does not
-        // join the queued preview of this one, it replaces it.
-        let preview = || Export::Preview { open: false };
-        let running = start(preview());
-        let queued = start(preview());
-        let other = start_export(
-            cx,
-            id,
-            Utf8UnixPath::new("other.tex"),
-            preview(),
-            Actor::User,
-        )
-        .unwrap();
-        assert!(!other.joined && other.job != queued.job, "{other:?}");
-        let superseded = exported(&queued.job);
-        assert_eq!(superseded.status, JobStatus::Cancelled);
-        assert_eq!(superseded.message, "export superseded");
-        cancel(cx, &running.job).unwrap();
-        assert_eq!(
-            exported(&other.job).status,
-            JobStatus::Failed,
-            "no other.tex"
+    /// The app keeps the page of each good compile: the next compile stops the
+    /// one still being made, but not one that somebody asked for, and a compile
+    /// that fails leaves the page there.
+    #[test]
+    fn each_good_compile_leaves_its_page() {
+        let cx = &Service::new(ServiceConfig {
+            private: None,
+            ..ServiceConfig::scratch()
+        });
+        let main = Utf8UnixPath::new("main.tex");
+        let id = scripted(cx, "pages", "");
+        let root = cx.project(id).unwrap().root().to_owned();
+        let play = |compile: serde_json::Value, title: &str, convert_ms: u64| {
+            let page = format!(
+                r#"<article class="ltx_document"><h1 class="ltx_title ltx_title_document">{title}</h1></article>"#
+            );
+            let convert = serde_json::json!([
+                {"sleep_ms": convert_ms},
+                {"write": {"path": "{out}", "text": page}},
+            ]);
+            let script = format!(
+                "{}\n{}",
+                serde_json::json!({ "compile": compile }),
+                serde_json::json!({ "convert": convert })
+            );
+            std::fs::write(root.join("fake-engine.jsonl"), script).unwrap();
+        };
+        let good =
+            || serde_json::json!([{"write": {"path": "{outdir}/main.pdf", "text": "%PDF%%EOF"}}]);
+        let page = Export::Page(PageFor::Compile)
+            .dest(&cx.project(id).unwrap(), main)
+            .unwrap();
+        let shows = |title: &str| {
+            let t0 = Instant::now();
+            let has = || std::fs::read_to_string(&page).is_ok_and(|p| p.contains(title));
+            while !(has() && cx.jobs().is_idle()) && t0.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(has(), "no page with {title}");
+        };
+        let converting = |before: usize| {
+            let t0 = Instant::now();
+            while runs(&root, "convert") == before && t0.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+
+        play(good(), "First", 0);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Success));
+        shows("First");
+        let made = runs(&root, "convert");
+        assert!(
+            article(cx, id, main, Actor::User)
+                .unwrap()
+                .html
+                .contains("First")
         );
+        assert_eq!(
+            runs(&root, "convert"),
+            made,
+            "the tab shows the page there is"
+        );
+
+        play(serde_json::json!([{"exit": 1}]), "Failed", 0);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Failed));
+        shows("First");
+        assert_eq!(runs(&root, "convert"), made, "a failed compile has no page");
+
+        play(good(), "Slow", 60_000);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Success));
+        converting(made);
+        play(good(), "Second", 0);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Success));
+        shows("Second");
+
+        // Two ask for the page while it waits: one job, for the browser.
+        let made = runs(&root, "convert");
+        play(good(), "Third", 1500);
+        std::fs::write(&page, "").unwrap();
+        std::fs::remove_file(&page).unwrap();
+        let ask = |whom| start_export(cx, id, main, Export::Page(whom), Actor::User).unwrap();
+        let asked = ask(PageFor::Reader);
+        converting(made);
+        let queued = ask(PageFor::Compile);
+        let joined = ask(PageFor::Reader);
+        assert!(joined.joined && joined.job == queued.job, "{joined:?}");
+        play(good(), "Fourth", 0);
+        assert_eq!(compile(cx, id).status(), Some(JobStatus::Success));
+        let ended = poll(cx, &asked.job, 30_000, 0).unwrap();
+        assert_eq!(ended.status(), Some(JobStatus::Success), "{ended:?}");
+        shows("Fourth");
     }
 }

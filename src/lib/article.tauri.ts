@@ -1,7 +1,7 @@
 // article.tauri.ts — the in-app article over Tauri.
 //
-// The `article_open` command builds the page and shelves it under a token,
-// served by the `maleficium-article` scheme. The frame loads that URL rather
+// The `article_open` command shelves the page of the last compile under a
+// token, served by the `maleficium-article` scheme. The frame loads that URL rather
 // than a srcdoc, which would run the page under the window's CSP.
 
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
@@ -11,7 +11,7 @@ import type { ArticleAnchor, ArticleBuildParams } from './generated/api';
 const ARTICLE_SCHEME = 'maleficium-article';
 
 /**
- * Build a project's article: the frame URL of its page
+ * Open a project's article: the frame URL of its page
  * (`http://<scheme>.localhost/<token>` on Windows) and its heading anchors.
  */
 export async function openArticle(
