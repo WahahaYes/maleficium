@@ -44,14 +44,14 @@ export interface Chord {
 }
 
 /** A generated submenu row: its parent's command with an argument. */
-export interface CommandItem {
+interface CommandItem {
   key: string;
   label: string;
   checked?: boolean;
   run: (g: ActionGroups) => unknown;
 }
 
-export interface CommandRow {
+interface CommandRow {
   /** `domain.verb-noun`. */
   id: string;
   section: SectionId;
@@ -83,7 +83,7 @@ const idle = (ctx: MenuContext) => !ctx.compiling;
 /** Outline submenus cap at 25 rows; the full outline lives in the tree column. */
 const PICK_CAP = 25;
 
-export const COMMANDS = [
+const COMMANDS = [
   {
     id: 'file.open-project',
     section: 'file',

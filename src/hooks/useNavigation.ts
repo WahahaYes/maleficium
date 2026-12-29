@@ -17,7 +17,7 @@ export interface DefinitionBridge {
 }
 
 /** A range to select in the editor once `path` is the active file. */
-export interface EditorReveal {
+interface EditorReveal {
   path: ProjectFile;
   line: number;
   col: number;

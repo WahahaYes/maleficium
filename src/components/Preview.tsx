@@ -29,7 +29,7 @@ import {
 import PreviewToolbar from './PreviewToolbar';
 import { clampPage } from '../lib/previewNav';
 import { usePdfDocument } from '../hooks/usePdfDocument';
-import type { DocLike, TextLayerCtor } from '../hooks/usePdfDocument';
+import type { PdfDoc, TextLayerCtor } from '../lib/pdfjs';
 import { useBitmapWindow } from '../hooks/useBitmapWindow';
 import { onZoomRequest } from '../lib/preview-bus';
 import type { ProjectFile } from '../lib/projectFile';
@@ -86,7 +86,7 @@ export default function Preview({
   const page = clampPage(pageNumber, numPages);
   // Open pdf.js document ONCE per source+stamp: renders serve from the
   // cached handle instead of re-opening the whole document per page.
-  const docRef = useRef<{ key: string; pdf: DocLike } | null>(null);
+  const docRef = useRef<{ key: string; pdf: PdfDoc } | null>(null);
   const visibleRef = useRef(1);
   const pageRef = useLatest(page);
   const onPageRef = useLatest(onPage);

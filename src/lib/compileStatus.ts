@@ -21,7 +21,7 @@ function texFilesText({ step, done, total }: TexFiles): string {
 }
 
 /** One short status-bar line for a running compile, or null before any signal. */
-export function progressLabel(p: Progress): string | null {
+function progressLabel(p: Progress): string | null {
   switch (p.phase) {
     case null:
       return null;

@@ -17,10 +17,7 @@ export interface PaletteCommand {
  * order with its menu path as the label. `exclude` drops ids (the palette's
  * own commands).
  */
-export function paletteCommands(
-  sections: MenuSection[],
-  exclude: CommandId[] = [],
-): PaletteCommand[] {
+export function paletteCommands(sections: MenuSection[], exclude: CommandId[]): PaletteCommand[] {
   const out: PaletteCommand[] = [];
   const walk = (cmds: MenuCommand[], path: string) => {
     for (const c of cmds) {
@@ -34,7 +31,7 @@ export function paletteCommands(
   return out;
 }
 
-export type PaletteMode = 'files' | 'commands';
+type PaletteMode = 'files' | 'commands';
 
 /** `>` switches the finder to commands, as in most editors. */
 export function parsePaletteInput(text: string): { mode: PaletteMode; query: string } {

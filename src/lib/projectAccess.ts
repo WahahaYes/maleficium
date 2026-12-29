@@ -10,7 +10,7 @@ import { request } from './service.tauri';
  *
  * Failure contract: `{ok:false}` with a message, never a throw.
  */
-export type OpenResult = {
+type OpenResult = {
   ok: boolean;
   path: string | null;
   rootId: string | null;

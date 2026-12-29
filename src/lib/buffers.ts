@@ -50,7 +50,7 @@ export function markSaved(
   return next;
 }
 
-export const MAX_BUFFERS = 10;
+const MAX_BUFFERS = 10;
 
 export function enforceBufferCap(
   buffers: Map<ProjectFile, BufferState>,

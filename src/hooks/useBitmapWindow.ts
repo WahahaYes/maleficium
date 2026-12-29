@@ -10,7 +10,7 @@
 // membership, mount state) instead of racing a shared counter.
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import type { PdfTextContent, PdfViewport } from '../lib/pdfjs';
+import type { PdfDoc, PdfTextContent, PdfViewport, TextLayerCtor } from '../lib/pdfjs';
 import {
   PREFETCH_AHEAD,
   PREFETCH_BEHIND,
@@ -26,7 +26,6 @@ import {
   stalePages,
   type PaintedPage,
 } from '../lib/zoom';
-import type { DocLike, TextLayerCtor } from './usePdfDocument';
 
 /** Idle wait: the current page renders immediately, neighbors yield first. */
 const idle = () =>
@@ -37,11 +36,11 @@ const idle = () =>
     else setTimeout(() => resolve(), 0);
   });
 
-export interface BitmapWindowParams {
+interface BitmapWindowParams {
   docKey: string;
   numPages: number;
   visible: number;
-  docRef: RefObject<{ key: string; pdf: DocLike } | null>;
+  docRef: RefObject<{ key: string; pdf: PdfDoc } | null>;
   textLayerRef: RefObject<TextLayerCtor | null>;
   scrollRef: RefObject<HTMLDivElement | null>;
   shellsRef: RefObject<Map<number, HTMLDivElement>>;
@@ -59,7 +58,7 @@ export interface BitmapWindowParams {
   scrollToShell: (n: number) => void;
 }
 
-export interface BitmapWindow {
+interface BitmapWindow {
   setShellRef: (n: number) => (el: HTMLDivElement | null) => void;
   setCanvasRef: (n: number) => (el: HTMLCanvasElement | null) => void;
   setTextRef: (n: number) => (el: HTMLDivElement | null) => void;
@@ -67,7 +66,7 @@ export interface BitmapWindow {
 
 // Selectable-text overlay for one committed page. Span fonts size from
 // --total-scale-factor, so pin it to the CSS-px viewport scale first.
-export function commitTextLayer(
+function commitTextLayer(
   layer: HTMLElement,
   ctor: TextLayerCtor,
   textContent: PdfTextContent,
@@ -138,7 +137,7 @@ export function useBitmapWindow({
   // TextLayer of DOM spans over the canvas, so copy and find work.
   const renderBitmap = useCallback(
     async (
-      pdf: DocLike,
+      pdf: PdfDoc,
       key: string,
       target: number,
       alive: () => boolean,

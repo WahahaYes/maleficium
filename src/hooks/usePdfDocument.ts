@@ -9,45 +9,18 @@
 
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { getPdfJs, openPdfSource } from '../lib/pdfjs';
-import type { PdfTextContent, PdfViewport } from '../lib/pdfjs';
-import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/pdf';
+import type { PdfDoc, TextLayerCtor } from '../lib/pdfjs';
 import { clampPage } from '../lib/previewNav';
 import type { ProjectFile } from '../lib/projectFile';
 import { JUMP_LOCK_MS } from './useSyncLock';
 import { reportPreview } from './useViewReport';
 
-export interface LocalPdfPage {
-  getViewport: (o: { scale: number }) => PdfViewport;
-  render: (o: {
-    canvasContext: CanvasRenderingContext2D;
-    viewport: PdfViewport;
-    canvas?: HTMLCanvasElement | null;
-  }) => {
-    promise: Promise<void>;
-  };
-  getTextContent: () => Promise<PdfTextContent>;
-}
-
-export type PageLike = PDFPageProxy | LocalPdfPage;
-export type DocLike =
-  PDFDocumentProxy | { numPages: number; getPage: (n: number) => Promise<PageLike> };
-
-export interface PdfJsApi {
-  TextLayer: new (o: {
-    textContentSource: PdfTextContent;
-    container: HTMLElement;
-    viewport: PdfViewport;
-  }) => { render: () => Promise<void> };
-}
-
-export type TextLayerCtor = PdfJsApi['TextLayer'];
-
-export interface PdfDocumentParams {
+interface PdfDocumentParams {
   source: ProjectFile | null;
   stamp: string | null;
   scrollRef: RefObject<HTMLDivElement | null>;
   shellsRef: RefObject<Map<number, HTMLDivElement>>;
-  docRef: RefObject<{ key: string; pdf: DocLike } | null>;
+  docRef: RefObject<{ key: string; pdf: PdfDoc } | null>;
   textLayerRef: RefObject<TextLayerCtor | null>;
   dimsRef: RefObject<Map<number, { w: number; h: number }>>;
   compRef: RefObject<{ page: number; delta: number } | null>;
@@ -67,14 +40,14 @@ export interface PdfDocumentParams {
   armJumpTimeout: (target: number) => void;
 }
 
-export interface PdfDocument {
+interface PdfDocument {
   /** Load failure message, or null while the document is healthy. */
   error: string | null;
 }
 
 /** Frees what the pdf.js worker keeps of a document. */
-function release(pdf: DocLike | undefined) {
-  if (pdf && 'loadingTask' in pdf) void pdf.loadingTask.destroy().catch(() => {});
+function release(pdf: PdfDoc | undefined) {
+  void pdf?.loadingTask.destroy().catch(() => {});
 }
 
 export function usePdfDocument({
@@ -112,7 +85,7 @@ export function usePdfDocument({
   // the probe, but nothing else does — there is no shared generation for a
   // re-render or a neighbor pass to trip over.
   const probeDims = useCallback(
-    async (pdf: DocLike, total: number, alive: () => boolean) => {
+    async (pdf: PdfDoc, total: number, alive: () => boolean) => {
       const snapAnchor = () => {
         const box = scrollRef.current;
         const anchorPage = visibleRef.current;
@@ -173,14 +146,12 @@ export function usePdfDocument({
       try {
         setError(null);
         try {
-          if (!textLayerRef.current) {
-            textLayerRef.current = ((await getPdfJs()).TextLayer ?? null) as TextLayerCtor | null;
-          }
+          textLayerRef.current ??= (await getPdfJs()).TextLayer;
         } catch {
           /* no text layer here — canvas paint still commits */
         }
         const key = `${source}#${stamp}`;
-        let pdf: DocLike;
+        let pdf: PdfDoc;
         if (docRef.current?.key === key) {
           setPhase('rendering...');
           pdf = docRef.current.pdf;

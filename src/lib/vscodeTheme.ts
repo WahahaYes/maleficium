@@ -4,7 +4,7 @@
 // commas). Missing hues fall back to built-ins; a missing type field
 // resolves dark/light from background luminance.
 
-export interface Tier1 {
+interface Tier1 {
   background: string;
   foreground: string;
   red: string;
@@ -36,7 +36,7 @@ const FALLBACK: Tier1 = {
 };
 
 /** Strip line/block comments and trailing commas outside strings. */
-export function stripJsonc(text: string): string {
+function stripJsonc(text: string): string {
   const out: string[] = [];
   let i = 0;
   const n = text.length;

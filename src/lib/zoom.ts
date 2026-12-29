@@ -8,14 +8,14 @@ export type ZoomMode =
 
 export type ZoomAction = 'in' | 'out' | 'fit-width' | 'fit-page';
 
-export const ZOOM_MIN = 25;
-export const ZOOM_MAX = 400;
-export const ZOOM_STEP = 10;
+const ZOOM_MIN = 25;
+const ZOOM_MAX = 400;
+const ZOOM_STEP = 10;
 /** Pane padding kept clear around a page in fit modes (CSS px). */
-export const ZOOM_GUTTER = 16;
+const ZOOM_GUTTER = 16;
 const PX_PER_PT = 96 / 72;
 
-export const DEFAULT_ZOOM: ZoomMode = { kind: 'fit-width' };
+const DEFAULT_ZOOM: ZoomMode = { kind: 'fit-width' };
 
 export type Size = { width: number; height: number };
 
@@ -35,7 +35,7 @@ export function pageWidth(mode: ZoomMode, pane: Size, page: Size): number {
 }
 
 /** Device pixels per CSS px a page canvas is backed at, at most. */
-export const MAX_RENDER_DPR = 2;
+const MAX_RENDER_DPR = 2;
 
 /** Whole backing pixels across a page shown `cssWidth` CSS px wide. */
 export function backingWidth(cssWidth: number, dpr: number): number {
@@ -51,7 +51,7 @@ export function stalePages(painted: PaintedPage[], dpr: number): number[] {
   return painted.filter((p) => backingWidth(p.cssWidth, dpr) !== p.backing).map((p) => p.page);
 }
 
-export type RenderGeometry = { scale: number; width: number; height: number };
+type RenderGeometry = { scale: number; width: number; height: number };
 
 /**
  * Canvas backing size for a page shown `cssWidth` CSS px wide, and the pdf.js
@@ -76,7 +76,7 @@ export function percentOf(width: number, page: Size): number {
   return (width / (Math.max(1, page.width) * PX_PER_PT)) * 100;
 }
 
-export function clampPercent(p: number): number {
+function clampPercent(p: number): number {
   if (!Number.isFinite(p)) return 100;
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, p));
 }

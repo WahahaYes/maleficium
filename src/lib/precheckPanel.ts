@@ -22,7 +22,7 @@ export function findingsKey(findings: readonly Finding[]): string {
     .join('\n');
 }
 
-export interface PopInput {
+interface PopInput {
   /** The popup setting. */
   enabled: boolean;
   key: string;

@@ -14,7 +14,7 @@ const SCROLL_PAD_TOP = 8;
 /** Jump lock lifetime: the observer landing clears earlier; this is the backstop. */
 export const JUMP_LOCK_MS = 1500;
 
-export interface SyncLockParams {
+interface SyncLockParams {
   /** Page from the pager prop, clamped to the document. */
   page: number;
   docKey: string;
@@ -29,7 +29,7 @@ export interface SyncLockParams {
   setVisible: (n: number) => void;
 }
 
-export interface SyncLock {
+interface SyncLock {
   /** Scroll the container so page `n` sits at the top of the viewport. */
   scrollToShell: (n: number) => void;
   /** Arm the backstop that drops a lock the observer never cleared. */

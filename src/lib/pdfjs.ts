@@ -9,7 +9,6 @@ import { loadPreviewBytes } from './files';
 import type { ProjectFile } from './projectFile';
 import type {
   PDFDocumentProxy,
-  PDFPageProxy,
   PDFWorker,
   TextLayer,
   PageViewport,
@@ -20,7 +19,7 @@ type PdfJsModule = typeof import('pdfjs-dist/types/src/pdf');
 
 interface PdfJsHandle {
   pdfJs: PdfJsModule;
-  TextLayer: typeof TextLayer;
+  TextLayer: TextLayerCtor;
   /** Given to each open: one pdf.js makes for the port refuses opens while it is destroyed. */
   worker: PDFWorker;
   /** Rejects when this handle's worker fails to load. */
@@ -81,12 +80,12 @@ export async function getPdfJs(): Promise<PdfJsHandle> {
   return inflight;
 }
 
-export type PdfPage = PDFPageProxy;
 export type PdfDoc = PDFDocumentProxy;
+export type TextLayerCtor = typeof TextLayer;
 export type PdfTextContent = TextContent;
 export type PdfViewport = PageViewport;
 
-export async function openPdfFromBytes(data: Uint8Array): Promise<PDFDocumentProxy> {
+async function openPdfFromBytes(data: Uint8Array): Promise<PDFDocumentProxy> {
   const { pdfJs, worker, workerFailed } = await getPdfJs();
   const task = pdfJs.getDocument({ data, worker });
   try {

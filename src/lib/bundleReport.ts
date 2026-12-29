@@ -4,12 +4,12 @@
 // label is derived from the kind string and nothing here lists them: a new
 // kind needs no change in this file or the dialog.
 
-export interface ReportWarning {
+interface ReportWarning {
   kind: string;
   message: string;
 }
 
-export interface ReportGroup {
+interface ReportGroup {
   kind: string;
   /** The kind as a sentence-case label: `unfolded-files` becomes `Unfolded files`. */
   label: string;
@@ -26,7 +26,7 @@ export interface BundleReport {
   count: number;
 }
 
-export function kindLabel(kind: string): string {
+function kindLabel(kind: string): string {
   const words = kind
     .replace(/[-_.]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -36,7 +36,7 @@ export function kindLabel(kind: string): string {
 }
 
 /** Group by kind, in order of first appearance, keeping each message. */
-export function groupWarnings(warnings: readonly ReportWarning[]): ReportGroup[] {
+function groupWarnings(warnings: readonly ReportWarning[]): ReportGroup[] {
   const groups = new Map<string, ReportGroup>();
   for (const w of warnings) {
     let g = groups.get(w.kind);

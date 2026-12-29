@@ -33,7 +33,7 @@ import {
 } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
-export interface UseProjectTreeDeps {
+interface UseProjectTreeDeps {
   setTree: (v: TreeEntry[]) => void;
   /** Check open files that changed on disk. */
   checkExternal: (paths: readonly ProjectFile[]) => Promise<void>;

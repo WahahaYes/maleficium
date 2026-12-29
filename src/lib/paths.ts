@@ -2,13 +2,13 @@
 //
 // Native paths arrive in the host's form: `/home/u/p` or `C:\Users\u\p`
 // (also UNC `\\server\share`). A path's own prefix picks its rules, so these
-// helpers behave the same on every host and tests cover both forms anywhere.
+// helpers behave the same on every host.
 // Paths in a project (`projectFile.ts`) always use `/`.
 
 const WIN_PREFIX = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
 /** True for a Windows-form absolute path: a drive (`C:\`) or UNC prefix. */
-export function isWindowsPath(p: string): boolean {
+function isWindowsPath(p: string): boolean {
   return WIN_PREFIX.test(p);
 }
 

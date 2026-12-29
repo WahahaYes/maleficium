@@ -19,7 +19,7 @@ export function clampPage(n: number, numPages: number): number {
   return Math.min(total, Math.max(1, Math.floor(n)));
 }
 
-export interface PreviewWindow {
+interface PreviewWindow {
   lo: number;
   hi: number;
   pages: number[];
@@ -44,7 +44,7 @@ export function windowFor(
   return { lo, hi, pages };
 }
 
-export interface VisibleEntry {
+interface VisibleEntry {
   page: number;
   ratio: number;
 }

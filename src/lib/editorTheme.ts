@@ -10,7 +10,7 @@ import { tags } from '@lezer/highlight';
 import { alpha, darken, getContrastRatio, lighten, type Theme } from '@mui/material/styles';
 import type { AppearancePrefs } from './appearance';
 
-export interface EditorStyle {
+interface EditorStyle {
   background: string;
   foreground: string;
   fontFamily: string;
@@ -24,7 +24,7 @@ export interface EditorStyle {
 }
 
 /** Plain style record: prefs shape + theme tokens in, CSS values out. */
-export function editorStyle(prefs: AppearancePrefs, theme: Theme): EditorStyle {
+function editorStyle(prefs: AppearancePrefs, theme: Theme): EditorStyle {
   return {
     background: theme.palette.background.paper,
     foreground: theme.palette.text.primary,
@@ -40,11 +40,11 @@ export function editorStyle(prefs: AppearancePrefs, theme: Theme): EditorStyle {
 }
 
 /** WCAG AA for normal-size text. */
-export const MIN_CONTRAST = 4.5;
+const MIN_CONTRAST = 4.5;
 
 /** `color`, lightened on a dark background or darkened on a light one until
  *  it reaches MIN_CONTRAST against `background`. */
-export function readable(color: string, background: string, dark: boolean): string {
+function readable(color: string, background: string, dark: boolean): string {
   let c = color;
   for (let step = 0; getContrastRatio(c, background) < MIN_CONTRAST && step < 20; step += 1) {
     c = dark ? lighten(c, 0.1) : darken(c, 0.1);
@@ -52,7 +52,7 @@ export function readable(color: string, background: string, dark: boolean): stri
   return c;
 }
 
-export interface SyntaxColors {
+interface SyntaxColors {
   command: string;
   math: string;
   comment: string;
@@ -61,7 +61,7 @@ export interface SyntaxColors {
 
 /** Token colors for the LaTeX grammar (src/lib/texMode.ts): commands in the
  *  theme's primary hue, math in its string hue, comments dimmed. */
-export function syntaxColors(theme: Theme): SyntaxColors {
+function syntaxColors(theme: Theme): SyntaxColors {
   const bg = theme.palette.background.paper;
   const fg = theme.palette.text.primary;
   const dark = theme.palette.mode === 'dark';

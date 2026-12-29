@@ -6,8 +6,8 @@ import { mainOf, relOf, type ProjectFile } from './projectFile';
  * parses the tool's output. `{ok:false}` means a genuine query failure
  * (no compiled output, missing `.synctex.gz`, refused path).
  */
-export type ForwardResult = { ok: boolean; page: number | null; error: string | null };
-export type InverseResult = {
+type ForwardResult = { ok: boolean; page: number | null; error: string | null };
+type InverseResult = {
   ok: boolean;
   rel: string | null;
   line: number | null;

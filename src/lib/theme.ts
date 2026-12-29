@@ -24,14 +24,14 @@ declare module '@mui/material/styles' {
 }
 
 /** CSS filters for PDF page canvases in a dark theme. */
-export const PAGE_FILTERS: Record<PageDim, string> = {
+const PAGE_FILTERS: Record<PageDim, string> = {
   off: 'none',
   dim: 'brightness(0.82) contrast(1.05)',
   invert: 'invert(0.88) hue-rotate(180deg)',
 };
 
 /** The page filter for a theme: light themes always show pages as printed. */
-export function pageFilter(dark: boolean, dim: PageDim): string {
+function pageFilter(dark: boolean, dim: PageDim): string {
   return dark ? PAGE_FILTERS[dim] : PAGE_FILTERS.off;
 }
 

@@ -9,7 +9,7 @@ import { readPref, writePref } from './prefs';
 import { isAbsolutePath } from './paths';
 
 /** Cap: recents are a short jump-list, not a log. */
-export const MAX_RECENT_PROJECTS = 10;
+const MAX_RECENT_PROJECTS = 10;
 
 function clean(list: unknown): string[] {
   if (!Array.isArray(list)) return [];
@@ -53,7 +53,7 @@ export function pruneRecentProjects(keep: (root: string) => boolean): string[] {
 }
 
 /** What launch opens: the first recent that resolves, else the Welcome project. */
-export type LaunchTarget = { open: string } | 'welcome';
+type LaunchTarget = { open: string } | 'welcome';
 
 /**
  * The launch choice over most-recent-first `recents`. `resolves` grants and

@@ -121,7 +121,7 @@ export async function outputsFresh(main: ProjectFile): Promise<boolean> {
   }
 }
 
-export type CleanResult = { ok: boolean; removed: number; error: string | null };
+type CleanResult = { ok: boolean; removed: number; error: string | null };
 
 /** Remove the main file's build artifacts. Sources are never touched. */
 export async function outputsClean(main: ProjectFile): Promise<CleanResult> {

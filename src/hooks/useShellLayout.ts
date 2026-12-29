@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { presetOf } from '../lib/commands';
 import { readPref, writePref } from '../lib/prefs';
 
-export interface PaneLayout {
+interface PaneLayout {
   editorRatio: number;
   logHeight: number;
   sideWidth: number;
@@ -10,13 +10,13 @@ export interface PaneLayout {
 
 const DEFAULT_LAYOUT: PaneLayout = { editorRatio: 0.6, logHeight: 160, sideWidth: 260 };
 const clampRatio = (r: number) => Math.min(0.8, Math.max(0.2, r));
-export const clampSideWidth = (w: number) => Math.min(520, Math.max(200, w));
+const clampSideWidth = (w: number) => Math.min(520, Math.max(200, w));
 const clampLogHeight = (h: number) => Math.min(600, Math.max(80, h));
 const NUDGE = 20;
-export const dragSideWidth = (w: number, dx: number) => clampSideWidth(w + dx);
-export const nudgeSideWidth = (w: number, dir: number) => clampSideWidth(w + dir * NUDGE);
+const dragSideWidth = (w: number, dx: number) => clampSideWidth(w + dx);
+const nudgeSideWidth = (w: number, dir: number) => clampSideWidth(w + dir * NUDGE);
 
-export function parseLayout(raw: string | null | undefined): PaneLayout {
+function parseLayout(raw: string | null | undefined): PaneLayout {
   if (!raw) return DEFAULT_LAYOUT;
   try {
     const j = JSON.parse(raw) as Partial<PaneLayout>;

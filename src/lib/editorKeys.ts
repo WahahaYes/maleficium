@@ -14,7 +14,7 @@ import { allRows, type Chord } from './commandTable';
  * the held modifiers (CodeMirror reads them in any order), then the key.
  * `shift: 'any'` has no single form: it is the unshifted one here.
  */
-export function editorKey(chord: Chord, key: string): string {
+function editorKey(chord: Chord, key: string): string {
   const prefix = [chord.shift === true && 'Shift', chord.alt && 'Alt', chord.mod && 'Mod']
     .filter((part) => typeof part === 'string')
     .map((part) => `${part}-`)

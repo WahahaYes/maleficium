@@ -24,7 +24,7 @@ export interface SessionProject {
 }
 
 /** A compile as the window last heard of it. */
-export interface Compile {
+interface Compile {
   job: JobInfo;
   rev: number;
   /** The `moment` an event told of it; 0 when none did. */
@@ -34,7 +34,7 @@ export interface Compile {
 }
 
 /** How many lines of a compile are kept. */
-export const LINES_KEPT = 500;
+const LINES_KEPT = 500;
 
 /** The session's projects by root id. */
 export type SessionState = ReadonlyMap<string, SessionProject>;

@@ -12,7 +12,7 @@ import { changeFiles, inTurn, onceSaved } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
 import { workspace } from '../lib/workspace';
 
-export interface UseFileOpsDeps {
+interface UseFileOpsDeps {
   mainFile: ProjectFile | null;
   reloadTree: () => Promise<unknown>;
   handleSelect: (path: ProjectFile) => Promise<void>;

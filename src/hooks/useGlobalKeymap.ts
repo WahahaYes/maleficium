@@ -4,7 +4,7 @@ import type { ProjectFile } from '../lib/projectFile';
 import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
 
-export interface KeymapActions {
+interface KeymapActions {
   menuAction: (id: string) => void;
   select: (path: ProjectFile) => void;
 }

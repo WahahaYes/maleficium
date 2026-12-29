@@ -8,7 +8,7 @@ import { workspace } from './workspace';
 
 const CLOSE = 'Close Without Saving';
 /** How long the saves may take before the user is asked. */
-export const SAVES_MS = 10_000;
+const SAVES_MS = 10_000;
 
 /** Ask whether to close the window and lose the unsaved text. */
 async function closeAnyway(failures: string[]): Promise<boolean> {

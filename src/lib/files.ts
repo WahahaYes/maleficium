@@ -18,7 +18,7 @@ const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.s
 const VIDEO_EXT = new Set(['.mp4', '.webm', '.ogv', '.mov', '.mkv']);
 const PDF_EXT = new Set(['.pdf']);
 
-export type PreviewKind = 'text' | 'image' | 'video' | 'pdf' | 'binary';
+type PreviewKind = 'text' | 'image' | 'video' | 'pdf' | 'binary';
 
 /** Extensions that open as editable text (everything else previews). */
 const TEXT_EXT = new Set(TEXT_EXTENSIONS);
@@ -160,14 +160,10 @@ export async function sendText<T>(path: ProjectFile, send: () => Promise<T>): Pr
  * Save a buffer through the service: conflict check + write +
  * history revision in one call. `expected` is what the buffer last synced
  * from disk; refused when the disk holds something else the caller has not
- * seen, and without it the save only creates a file.
+ * seen.
  */
-export async function saveTex(
-  path: ProjectFile,
-  content: string,
-  expected?: string,
-): Promise<void> {
-  const params = { ...partsOf(path), text: content, base: expected ?? null };
+export async function saveTex(path: ProjectFile, content: string, expected: string): Promise<void> {
+  const params = { ...partsOf(path), text: content, base: expected };
   await sendText(path, () => request('fileSave', params));
 }
 

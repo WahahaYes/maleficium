@@ -23,7 +23,7 @@ export async function welcomeProject(): Promise<Created> {
 }
 
 /** One category of the gallery and its templates. */
-export type GalleryGroup = { category: string; items: TemplateInfo[] };
+type GalleryGroup = { category: string; items: TemplateInfo[] };
 
 /** The gallery: templates grouped by category in first-seen order, each group sorted by name. */
 export function galleryGroups(list: TemplateInfo[]): GalleryGroup[] {

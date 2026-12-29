@@ -30,7 +30,7 @@ const NO_TEX_FILE = 'compile blocked: open a .tex file first';
 /** Whether `rootId` is no longer the open project. */
 const left = (rootId: string) => rootId !== workspace.get().project?.rootId;
 
-export interface UseCompileDeps {
+interface UseCompileDeps {
   mainFile: ProjectFile | null;
   /** Gives the index the unsaved buffers as they are now. */
   syncOverlays: () => Promise<void>;

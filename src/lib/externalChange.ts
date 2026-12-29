@@ -16,7 +16,7 @@ import { request } from './service.tauri';
  * - `reload`: no unsaved edits; take the disk content.
  * - `conflict`: unsaved edits and a different disk; the user chooses.
  */
-export type ExternalAction = 'none' | 'sync' | 'reload' | 'conflict';
+type ExternalAction = 'none' | 'sync' | 'reload' | 'conflict';
 
 export function decideExternal(
   buf: Pick<BufferState, 'value' | 'dirty' | 'disk'>,

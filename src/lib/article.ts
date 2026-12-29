@@ -16,7 +16,7 @@
 import { readPref, writePref } from './prefs';
 
 /** One editor section that can own the caret, with its buffer line. */
-export interface SectionLine {
+interface SectionLine {
   line: number;
   title: string;
 }
@@ -30,7 +30,7 @@ function flatTitle(s: string): string {
  * Whether an anchor's heading names an editor section: exact, or the
  * anchor's latexml number prefix plus the title ("1 First" owns "First").
  */
-export function anchorMatchesSection(anchorText: string, title: string): boolean {
+function anchorMatchesSection(anchorText: string, title: string): boolean {
   const a = flatTitle(anchorText);
   const t = flatTitle(title);
   if (!a || !t) return false;
@@ -101,12 +101,12 @@ export const ARTICLE_SANDBOX =
   'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals allow-pointer-lock';
 
 /** Zoom bounds for the article frame, in percent. */
-export const ARTICLE_ZOOM_MIN = 50;
-export const ARTICLE_ZOOM_MAX = 200;
+const ARTICLE_ZOOM_MIN = 50;
+const ARTICLE_ZOOM_MAX = 200;
 const ARTICLE_ZOOM_STEP = 25;
 
 /** Clamp a zoom percent into the article range. */
-export function clampArticleZoom(percent: number): number {
+function clampArticleZoom(percent: number): number {
   if (!Number.isFinite(percent)) return 100;
   return Math.min(ARTICLE_ZOOM_MAX, Math.max(ARTICLE_ZOOM_MIN, Math.round(percent)));
 }

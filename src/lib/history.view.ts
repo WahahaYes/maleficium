@@ -12,7 +12,7 @@ export const HISTORY_UNAVAILABLE = 'History unavailable';
 export const HISTORY_EMPTY = 'No revisions yet — revisions are kept as you save.';
 
 /** One revision as the list renders it. */
-export interface RevisionRow {
+interface RevisionRow {
   rev: string;
   when: string;
   size: string;
@@ -31,7 +31,7 @@ export interface FileHistory {
 }
 
 /** Whole units up to days, then a stable calendar date. */
-export function formatWhen(at: number, now: number): string {
+function formatWhen(at: number, now: number): string {
   const secs = Math.max(0, Math.floor((now - at) / 1000));
   if (secs < 45) return 'just now';
   const mins = Math.floor(secs / 60);
@@ -43,7 +43,7 @@ export function formatWhen(at: number, now: number): string {
   return new Date(at).toISOString().slice(0, 10);
 }
 
-export function formatSize(bytes: number): string {
+function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

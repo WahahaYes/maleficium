@@ -6,7 +6,7 @@
 import { typeScale, type Density, type PageDim, type ThemeMode } from './theme';
 import { readPref, writePref } from './prefs';
 
-export type ContrastStep = 'standard' | 'high';
+type ContrastStep = 'standard' | 'high';
 
 export interface AppearancePrefs {
   mode: ThemeMode;

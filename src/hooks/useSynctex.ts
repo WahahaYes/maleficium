@@ -19,7 +19,7 @@ import {
 import { fileIn, partsOf, type ProjectFile } from '../lib/projectFile';
 import { inOpenProject, workspace } from '../lib/workspace';
 
-export interface UseSynctexDeps {
+interface UseSynctexDeps {
   /** The main file whose pdf shows; null when none does. */
   source: ProjectFile | null;
   /** A compile of `source` runs. */

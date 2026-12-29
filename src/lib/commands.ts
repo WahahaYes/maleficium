@@ -19,7 +19,7 @@ import { chordLabel } from './keymap';
 export type CommandId = TableCommandId;
 
 export type ViewPreset = 'both' | 'editor' | 'preview' | 'custom';
-export type ViewState = { tree: boolean; editor: boolean; preview: boolean };
+type ViewState = { tree: boolean; editor: boolean; preview: boolean };
 
 export function presetOf(v: ViewState): ViewPreset {
   if (v.tree && v.editor && v.preview) return 'both';
