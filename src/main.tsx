@@ -29,13 +29,7 @@ export function Root() {
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <App
-        themeMode={
-          prefs.accent === 'default'
-            ? prefs.mode
-            : theme.palette.mode === 'light'
-              ? 'light'
-              : 'dark'
-        }
+        themeMode={theme.palette.mode}
         onThemeMode={(m) => updatePrefs({ ...prefs, accent: 'default', mode: m })}
         prefs={prefs}
         onPrefs={updatePrefs}

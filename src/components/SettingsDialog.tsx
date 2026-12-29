@@ -1,33 +1,20 @@
 // SettingsDialog.tsx — appearance controls over the prefs object, plus
 // compile behavior.
 //
-// Every control writes through its callback; persistence lives with the caller. The
-// theme picker is a searchable dropdown grouped by family; the editor
-// size is a slider with S, M and L marks.
+// Every control writes through its callback; persistence lives with the caller.
 
-import Autocomplete from '@mui/material/Autocomplete';
-import DarkModeIcon from '@mui/icons-material/DarkMode';
-import LightModeIcon from '@mui/icons-material/LightMode';
 import Dialog from '@mui/material/Dialog';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogContent from '@mui/material/DialogContent';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import MenuItem from '@mui/material/MenuItem';
 import Slider from '@mui/material/Slider';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 import type { AppearancePrefs } from '../lib/appearance';
-import { THEME_CATALOG, type ThemeEntry } from '../lib/themeCatalog';
-
-type ThemeOption = Pick<ThemeEntry, 'id' | 'name' | 'type' | 'family'>;
-
-const DEFAULT_OPTION: ThemeOption = {
-  id: 'default',
-  name: 'Default',
-  type: 'dark',
-  family: 'Built-in',
-};
+import { THEME_CATALOG } from '../lib/themeCatalog';
 
 function SwitchRow({
   label,
@@ -71,48 +58,22 @@ export default function SettingsDialog({
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>Settings</DialogTitle>
       <DialogContent>
-        <Box sx={{ mt: 2 }}>
-          <Autocomplete
-            size="small"
-            disableClearable
-            disableCloseOnSelect
-            options={[
-              { ...DEFAULT_OPTION, type: prefs.mode },
-              ...[...THEME_CATALOG].sort((a, b) => a.name.localeCompare(b.name)),
-            ]}
-            getOptionLabel={(o) => o.name}
-            isOptionEqualToValue={(o, v) => o.id === v.id}
-            value={
-              prefs.accent === 'default'
-                ? { ...DEFAULT_OPTION, type: prefs.mode }
-                : (THEME_CATALOG.find((t) => t.id === prefs.accent) ?? {
-                    ...DEFAULT_OPTION,
-                    type: prefs.mode,
-                  })
-            }
-            onChange={(_, v) =>
-              v.id === 'default' ? set({ accent: 'default' }) : set({ accent: v.id })
-            }
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                variant="outlined"
-                label="Theme"
-                placeholder="Search themes…"
-              />
-            )}
-            renderOption={(props, o) => (
-              <li {...props} key={o.id}>
-                <Box sx={{ flexGrow: 1 }}>{o.name}</Box>
-                {o.type === 'dark' ? (
-                  <DarkModeIcon fontSize="small" color="action" />
-                ) : (
-                  <LightModeIcon fontSize="small" color="action" />
-                )}
-              </li>
-            )}
-          />
-        </Box>
+        <TextField
+          select
+          fullWidth
+          size="small"
+          label="Theme"
+          value={prefs.accent}
+          onChange={(e) => set({ accent: e.target.value })}
+          sx={{ my: 2 }}
+        >
+          <MenuItem value="default">Default</MenuItem>
+          {THEME_CATALOG.map(({ id, name }) => (
+            <MenuItem key={id} value={id}>
+              {name}
+            </MenuItem>
+          ))}
+        </TextField>
         <SwitchRow
           label="Dim PDF pages in a dark theme"
           checked={prefs.dimPages}

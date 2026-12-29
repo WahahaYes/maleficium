@@ -6,7 +6,7 @@ import { createTheme, lighten } from '@mui/material';
 import type { Shadows } from '@mui/material/styles';
 import type { AppearancePrefs } from './appearance';
 import { THEME_CATALOG } from './themeCatalog';
-import { parseVscodeTheme, resolveTier1 } from './vscodeTheme';
+import { resolveTier1 } from './vscodeTheme';
 
 export type ThemeMode = 'dark' | 'light';
 
@@ -38,21 +38,11 @@ const flatShadows = Array.from({ length: 25 }, (_, i) =>
   i === 0 ? 'none' : i === 1 ? '0 0 0 1px rgba(0, 0, 0, 0.08)' : '0 0 0 1px rgba(0, 0, 0, 0.06)',
 ) as Shadows;
 
-/** Vendored hues for a named accent; null keeps the built-in palette. */
-function tier1For(accent: string) {
-  const entry = THEME_CATALOG.find((e) => e.id === accent);
-  if (!entry) return null;
-  try {
-    return resolveTier1(parseVscodeTheme(entry.source));
-  } catch {
-    // A bundled theme that does not parse falls back to the default palette.
-    return null;
-  }
-}
-
 /** App theme factory: prefs in, MUI theme out. */
 export function createAppTheme(prefs: AppearancePrefs) {
-  const t1 = tier1For(prefs.accent);
+  // The hues of a bundled theme; without one, the built-in palette.
+  const bundled = THEME_CATALOG.find((e) => e.id === prefs.accent);
+  const t1 = bundled && resolveTier1(bundled.source);
   const dark = t1 ? t1.isDark : prefs.mode === 'dark';
   const background = {
     default: t1?.background ?? (dark ? '#1a1b26' : '#fafafa'),
