@@ -352,6 +352,12 @@ body.m-reader {
 .m-reader :where(main) .ltx_pubnote.ltx_role_booktitle {
   display: none;
 }
+/* A note of the title's stands in the title: it reads as a note. */
+.m-reader :where(main) .ltx_title_document .ltx_pubnotes {
+  margin-top: var(--m-space-2);
+  font-size: calc(var(--m-size-base) * 0.875);
+  font-weight: 400;
+}
 .m-reader :where(main) .ltx_orcidlogo {
   height: 1em;
   width: 1em;
@@ -629,6 +635,16 @@ body.m-reader {
 .m-reader :where(main) .ltx_TeX_logo,
 .m-reader :where(main) .ltx_LaTeX_logo {
   letter-spacing: -0.1em !important;
+}
+/* A box's own width, as the paper sets it. */
+.m-reader :where(main) .ltx_p > .ltx_text.ltx_inline-block[style*='--ltx-box-width:'] {
+  display: inline-block;
+}
+.m-reader :where(main) .ltx_inline-block[style*='--ltx-box-width:'],
+.m-reader :where(main) .ltx_minipage[style*='--ltx-box-width:'],
+.m-reader :where(main) .ltx_parbox[style*='--ltx-box-width:'] {
+  width: var(--ltx-box-width);
+  max-width: 100%;
 }
 /* A box latexml could not measure takes its text's width. */
 .m-reader :where(main) .ltx_parbox[style*='width:0.0pt'] {
