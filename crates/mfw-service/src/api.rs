@@ -9,7 +9,7 @@
 
 use crate::{Actor, Attached, Service};
 
-use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export, PageFor};
+use mfw_papers::bundle::{self, BundleDest, BundleProfile, Export, PageFor};
 use mfw_project::export::{Exported, Refusal};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
@@ -523,7 +523,7 @@ operations! {
         ExportZip via export_zip(ExportZipParams) -> ExportAnswer<Exported>,
         ExportBundle via export_bundle(ExportBundleParams, actor) -> ExportAnswer<JobStarted>,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
-        ArticleBuild via article_build(ArticleBuildParams, actor) -> ArticleView,
+        ArticleBuild via article_build(ArticleBuildParams, actor) -> String,
         TexRemovable via tex_removable(TexRemovableParams) -> TexRemoval,
         TexRemove via tex_remove(TexRemoveParams) -> (),
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
@@ -722,7 +722,7 @@ fn export_preview(
     )?)
 }
 
-fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<ArticleView, String> {
+fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<String, String> {
     crate::compile::article(cx, p.root_id, &p.main_rel, actor)
 }
 
@@ -1015,8 +1015,6 @@ pub fn typescript() -> String {
         bundle::BundleWarningKind::decl(&cfg),
         bundle::BundleWarning::decl(&cfg),
         bundle::BundleExported::decl(&cfg),
-        bundle::ArticleAnchor::decl(&cfg),
-        ArticleView::decl(&cfg),
         mfw_project::watch::WatchChange::decl(&cfg),
         WatchEvent::decl(&cfg),
     ];

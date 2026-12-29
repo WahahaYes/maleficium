@@ -16,8 +16,7 @@
 //!
 //! The app keeps the single-file export of each main file's last compile
 //! ([`Export::Page`]): the browser preview opens it, where it loads itself
-//! again once a later compile replaced it, and the Article tab shows it
-//! ([`article_view`]).
+//! again once a later compile replaced it, and the Article tab shows it.
 
 pub(crate) mod fold;
 mod reader;
@@ -174,23 +173,6 @@ pub struct BundleExported {
     pub bytes: u64,
     pub widgets: u32,
     pub warnings: Vec<BundleWarning>,
-}
-
-/// One heading anchor of the in-app article, in document order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ArticleAnchor {
-    pub id: String,
-    pub text: String,
-}
-
-/// The in-app article: the reader page's bytes and the heading anchors the
-/// editor-to-article sync scrolls to.
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ArticleView {
-    pub html: String,
-    pub anchors: Vec<ArticleAnchor>,
 }
 
 fn option<'a>(w: &'a Widget, key: &str) -> Option<&'a str> {
@@ -938,21 +920,6 @@ fn page(
         std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     Ok((kept.exported, written))
-}
-
-/// The page `exported` for the app's Article tab.
-pub fn article_view(exported: &BundleExported) -> Result<ArticleView, String> {
-    let page = &exported.path;
-    let html = std::fs::read_to_string(page)
-        .map_err(|e| format!("cannot read the article {page}: {e}"))?;
-    let anchors = reflow::article::anchors_of(&html)
-        .into_iter()
-        .map(|a| ArticleAnchor {
-            id: a.id,
-            text: a.text,
-        })
-        .collect();
-    Ok(ArticleView { html, anchors })
 }
 
 /// Exports a paper bundle of `main_rel`'s last compile to `dest`, outside the

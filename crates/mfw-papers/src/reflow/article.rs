@@ -831,37 +831,3 @@ fn write_entries(entries: &[Entry], out: &mut String) {
     }
     out.push_str("</ol>");
 }
-
-/// One heading anchor of a reader page, in document order: the section id
-/// the editor-to-article sync scrolls to, with its heading text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Anchor {
-    pub id: String,
-    pub text: String,
-}
-
-/// The heading anchors of a rendered reader page: the same sections the
-/// contents list links (top level plus one nesting level), flattened in
-/// document order. Reads the article element only, so the JSON islands
-/// (whose `<` bytes are escaped) can never contribute one.
-pub(crate) fn anchors_of(page_html: &str) -> Vec<Anchor> {
-    let doc = dom_query::Document::from(page_html);
-    let found = doc.select("article.ltx_document").first();
-    let Some(article) = found.nodes().first() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for e in contents(article, 0) {
-        out.push(Anchor {
-            id: e.id,
-            text: e.text,
-        });
-        for c in e.children {
-            out.push(Anchor {
-                id: c.id,
-                text: c.text,
-            });
-        }
-    }
-    out
-}

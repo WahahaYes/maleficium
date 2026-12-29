@@ -35,7 +35,7 @@ import { useShellLayout } from './hooks/useShellLayout';
 import { useBufferManager } from './hooks/useBufferManager';
 import { useCompile } from './hooks/useCompile';
 import AppDialogs from './components/AppDialogs';
-import { useArticleSync } from './hooks/useArticleSync';
+import { useArticle } from './hooks/useArticle';
 import { useDialogs } from './hooks/useDialogs';
 import { useNavigation } from './hooks/useNavigation';
 import { useOutline } from './hooks/useOutline';
@@ -289,13 +289,7 @@ export default function App({
   const runMenuCommand = (id: string) => runCommand(id, menuCtx, actionGroups);
   useGlobalKeymap({ menuAction: runMenuCommand, select: (path) => void handleSelect(path) });
 
-  const articleSync = useArticleSync({
-    mainFile,
-    projectId,
-    currentLine,
-    sections: outline.sections,
-  });
-  const { article } = articleSync;
+  const article = useArticle(mainFile, projectId);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
@@ -414,16 +408,7 @@ export default function App({
             }}
             syncDisabled={compiling}
             onHide={shell.collapsePreview}
-            article={{
-              src: article.src,
-              loading: article.loading,
-              error: article.error,
-              triedStamp: article.stamp,
-              stamp: articleSync.stamp,
-              compiling: mainCompiling,
-              onLoad: articleSync.loadNow,
-              anchor: articleSync.anchor,
-            }}
+            article={{ ...article, compiling: mainCompiling }}
           />
         }
       />
