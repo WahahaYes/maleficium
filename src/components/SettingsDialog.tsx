@@ -2,8 +2,8 @@
 // compile behavior.
 //
 // Every control writes through its callback; persistence lives with the caller. The
-// theme picker is a searchable dropdown grouped by family; each size is one
-// slider with S, M and L marks.
+// theme picker is a searchable dropdown grouped by family; the editor
+// size is a slider with S, M and L marks.
 
 import Autocomplete from '@mui/material/Autocomplete';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
@@ -30,46 +30,6 @@ const DEFAULT_OPTION: ThemeOption = {
   type: 'dark',
   family: 'Built-in',
 };
-
-function SizeRow({
-  label,
-  value,
-  presets,
-  min,
-  max,
-  step,
-  format,
-  onPick,
-}: {
-  label: string;
-  value: number;
-  presets: [string, number][];
-  min: number;
-  max: number;
-  step: number;
-  format: (v: number) => string;
-  onPick: (v: number) => void;
-}) {
-  const marks = presets.map(([name, v]) => ({ value: v, label: name }));
-  return (
-    <Box sx={{ mt: 2 }}>
-      <Typography variant="caption">
-        {label} · {format(value)}
-      </Typography>
-      <Slider
-        size="small"
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        marks={marks}
-        onChange={(_, v) => onPick(v as number)}
-        aria-label={`${label} fine tune`}
-        sx={{ mt: 1, mb: 3 }}
-      />
-    </Box>
-  );
-}
 
 export default function SettingsDialog({
   open,
@@ -150,34 +110,23 @@ export default function SettingsDialog({
             <ToggleButton value="invert">Inverted</ToggleButton>
           </ToggleButtonGroup>
         </Box>
-        <SizeRow
-          label="Interface scale"
-          value={prefs.uiScale}
-          presets={[
-            ['S', 0.875],
-            ['M', 1],
-            ['L', 1.125],
-          ]}
-          min={0.75}
-          max={1.5}
-          step={0.125}
-          format={(v) => `${Math.round(v * 100)}%`}
-          onPick={(v) => set({ uiScale: v })}
-        />
-        <SizeRow
-          label="Editor size"
-          value={prefs.editorSize}
-          presets={[
-            ['S', 12],
-            ['M', 14],
-            ['L', 16],
-          ]}
-          min={11}
-          max={18}
-          step={1}
-          format={(v) => `${v}px`}
-          onPick={(v) => set({ editorSize: v })}
-        />
+        <Box sx={{ mt: 2 }}>
+          <Typography variant="caption">Editor size · {prefs.editorSize}px</Typography>
+          <Slider
+            size="small"
+            value={prefs.editorSize}
+            min={11}
+            max={18}
+            marks={[
+              { value: 12, label: 'S' },
+              { value: 14, label: 'M' },
+              { value: 16, label: 'L' },
+            ]}
+            onChange={(_, v) => set({ editorSize: v })}
+            aria-label="Editor size"
+            sx={{ mt: 1, mb: 3 }}
+          />
+        </Box>
         <Box sx={{ mt: 2 }}>
           <Typography variant="caption">Compile</Typography>
           <FormControlLabel

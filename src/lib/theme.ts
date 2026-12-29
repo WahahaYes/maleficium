@@ -96,7 +96,7 @@ export function createAppTheme(prefs: AppearancePrefs) {
       ...(t1 ? { text: { primary: t1.foreground } } : {}),
     },
     typography: {
-      fontSize: 13 * prefs.uiScale,
+      fontSize: typeScale.ui,
       fontFamily: 'Inter, system-ui, sans-serif',
       fontWeightLight: 400,
       fontWeightRegular: 400,

@@ -10,7 +10,6 @@ type ContrastStep = 'standard' | 'high';
 
 export interface AppearancePrefs {
   mode: ThemeMode;
-  uiScale: number;
   editorFont: string;
   editorSize: number;
   lineHeight: number;
@@ -23,7 +22,6 @@ export interface AppearancePrefs {
 
 export const DEFAULT_PREFS: AppearancePrefs = {
   mode: 'dark',
-  uiScale: 1,
   editorFont: typeScale.editorFamily,
   editorSize: typeScale.editorMono,
   lineHeight: 1.5,
@@ -47,7 +45,6 @@ export function loadAppearance(): AppearancePrefs {
     typeof v === 'number' && Number.isFinite(v) ? v : fallback;
   return {
     mode: parsed.mode === 'light' ? 'light' : 'dark',
-    uiScale: num(parsed.uiScale, DEFAULT_PREFS.uiScale),
     editorFont:
       typeof parsed.editorFont === 'string' && parsed.editorFont
         ? parsed.editorFont
