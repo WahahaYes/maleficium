@@ -112,5 +112,5 @@ export function buildMenus(ctx: MenuContext, g: () => ActionGroups): MenuSection
  */
 export function runCommand(id: string, ctx: MenuContext, g: ActionGroups): void {
   const row = allRows().find((r) => r.id === id);
-  if (row?.enabled?.(ctx) ?? true) void row?.run?.(g);
+  if (row && row.enabled?.(ctx) !== false) void row.run?.(g);
 }
