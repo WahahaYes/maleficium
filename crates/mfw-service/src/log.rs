@@ -61,19 +61,7 @@ pub struct LogEntry {
     pub message: String,
 }
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    TS,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Info,
@@ -266,16 +254,6 @@ pub enum ExportWhat {
     Preview,
 }
 
-/// A [`LogKind`] by name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum KindName {
-    Session,
-    Compile,
-    File,
-    Export,
-}
-
 /// `all` in words, the first [`NAMED`] by name.
 fn names<T: std::fmt::Display>(all: &[T]) -> String {
     let named: Vec<String> = all.iter().take(NAMED).map(T::to_string).collect();
@@ -291,15 +269,6 @@ fn count(n: usize, what: &str) -> String {
 }
 
 impl LogKind {
-    fn name(&self) -> KindName {
-        match self {
-            LogKind::Session { .. } => KindName::Session,
-            LogKind::Compile { .. } => KindName::Compile,
-            LogKind::File { .. } => KindName::File,
-            LogKind::Export { .. } => KindName::Export,
-        }
-    }
-
     pub(crate) fn file(op: FileOp, rels: Vec<Utf8UnixPathBuf>) -> Self {
         LogKind::File { op, rels }
     }
@@ -932,8 +901,6 @@ impl Log {
         let asked = held.entries.iter().rev().filter(|e| {
             p.since.is_none_or(|seq| e.seq > seq)
                 && p.root_id.is_none_or(|root| e.root_id == Some(root))
-                && p.min_level.is_none_or(|level| e.level >= level)
-                && p.kinds.as_ref().is_none_or(|k| k.contains(&e.kind.name()))
         });
         let mut tail: Vec<_> = asked.take(p.max.unwrap_or(DEFAULT_TAIL)).cloned().collect();
         tail.reverse();

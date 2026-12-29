@@ -401,8 +401,6 @@ rels: Array<string>, } | { "type": "export", job?: string,
  */
 main?: string, what: ExportWhat, };
 
-export type KindName = "session" | "compile" | "file" | "export";
-
 export type SessionWhat = { "type": "started", version: string, pid: number, dataDir: string, } | { "type": "cannotStart", reason: string, } | { "type": "crashed", message: string, 
 /**
  * The source file's name and the line.
@@ -734,12 +732,7 @@ export type LogTailParams = {
 /**
  * Only entries with a higher `seq`.
  */
-since: number | null, kinds: Array<KindName> | null, 
-/**
- * Leaves out the entries below it. A compile that succeeded with
- * warnings is `info`.
- */
-minLevel: Level | null, 
+since: number | null, 
 /**
  * Only entries about this project.
  */

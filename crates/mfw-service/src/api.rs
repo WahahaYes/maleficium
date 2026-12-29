@@ -34,7 +34,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
-use crate::log::{FileOp, KindName, Level, LogEntry, LogKind, PreviewShown, answered, planned};
+use crate::log::{FileOp, Level, LogEntry, LogKind, PreviewShown, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
 /// A file moved to the trash.
@@ -289,10 +289,6 @@ params! {
     LogTailParams {
         /// Only entries with a higher `seq`.
         since: Option<u64>,
-        kinds: Option<Vec<KindName>>,
-        /// Leaves out the entries below it. A compile that succeeded with
-        /// warnings is `info`.
-        min_level: Option<Level>,
         /// Only entries about this project.
         root_id: Option<RootId>,
         /// How many entries to return, the newest: 100 when absent. The
@@ -1003,7 +999,6 @@ pub fn typescript() -> String {
         LogEntry::decl(&cfg),
         Level::decl(&cfg),
         LogKind::decl(&cfg),
-        KindName::decl(&cfg),
         crate::log::SessionWhat::decl(&cfg),
         PreviewShown::decl(&cfg),
         crate::log::CompileWhat::decl(&cfg),
