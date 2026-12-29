@@ -462,14 +462,14 @@ fn author_width(w: &Widget) -> Option<f64> {
 
 /// An app-owned scratch folder for one conversion (`convert/`) and its
 /// figures, removed when the run ends either way.
-pub struct Scratch(PathBuf);
+struct Scratch(PathBuf);
 
 impl Scratch {
-    /// A fresh `<parent>/<prefix>-<pid>-<n>` holding an empty `convert/`.
-    pub fn new(parent: &Path, prefix: &str) -> Result<Scratch, String> {
+    /// A fresh `<parent>/reader-export-<pid>-<n>` holding an empty `convert/`.
+    fn new(parent: &Path) -> Result<Scratch, String> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = parent.join(format!("{prefix}-{}-{n}", std::process::id()));
+        let dir = parent.join(format!("reader-export-{}-{n}", std::process::id()));
         if dir.exists() {
             std::fs::remove_dir_all(&dir)
                 .map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
@@ -477,10 +477,6 @@ impl Scratch {
         std::fs::create_dir_all(dir.join("convert"))
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         Ok(Scratch(dir))
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
     }
 }
 
@@ -1025,7 +1021,7 @@ fn export_with(
     // The article: the main file converted to HTML, then the reader pipeline
     // (figures, widget mounts, contents). Its problems are
     // reported; only a conversion that produced no HTML at all refuses.
-    let scratch = Scratch::new(&o.outdir, "reader-export")?;
+    let scratch = Scratch::new(&o.outdir)?;
     let main_canon = mfw_project::fs::resolve_in(p, main_rel.as_str())?;
     let main_dir = main_canon
         .parent()

@@ -35,8 +35,6 @@ pub(crate) const MOUNT_PREFIX: &str = "<!--mount:";
 /// One placeholder found in the article, in document order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placeholder {
-    /// Position among the placeholders, from 0.
-    pub index: usize,
     /// Byte range of the whole element (start tag through `</span>`) in the
     /// html it was found in.
     pub start: usize,
@@ -91,7 +89,7 @@ pub(crate) fn mount_marker(id: &str) -> String {
 }
 
 /// Every widget placeholder of `html`, in document order.
-pub fn extract_placeholders(html: &str) -> Result<Vec<Placeholder>, JoinError> {
+fn extract_placeholders(html: &str) -> Result<Vec<Placeholder>, JoinError> {
     let mut out = Vec::new();
     let mut i = 0;
     while let Some((lt, tag)) = next_tag(html, i) {
@@ -101,11 +99,7 @@ pub fn extract_placeholders(html: &str) -> Result<Vec<Placeholder>, JoinError> {
             && class.split_ascii_whitespace().any(|t| t == WIDGET_CLASS)
         {
             let end = placeholder_end(html, &tag, lt)?;
-            out.push(Placeholder {
-                index: out.len(),
-                start: lt,
-                end,
-            });
+            out.push(Placeholder { start: lt, end });
             i = end;
         }
     }

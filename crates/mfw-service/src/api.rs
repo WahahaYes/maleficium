@@ -18,7 +18,7 @@ use mfw_project::outputs::OutputStamp;
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
-use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
+use mfw_project::templates::{Created, TEMPLATES, Template};
 use mfw_project::tex::{self, TexRemoval};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
@@ -34,7 +34,6 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
-use crate::document::DocumentStructure;
 use crate::log::{FileOp, KindName, Level, LogEntry, LogKind, PreviewShown, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
@@ -96,12 +95,7 @@ params! {
     MainSetParams { root_id: RootId, rel: Rel },
     FileReadParams { root_id: RootId, rel: Rel },
     FileReadBytesParams { root_id: RootId, rel: Rel },
-    FileListParams {
-        root_id: RootId,
-        /// The project's own folder when absent.
-        #[serde(default)]
-        rel: Rel,
-    },
+    FileListParams { root_id: RootId, rel: Rel },
     FileStatParams { root_id: RootId, rel: Rel },
     FileSaveParams {
         root_id: RootId,
@@ -174,7 +168,6 @@ params! {
     FileGraphParams { root_id: RootId, main_rel: Rel },
     LabelsRefsParams { root_id: RootId, main_rel: Rel },
     CitationsParams { root_id: RootId, main_rel: Rel },
-    DocumentStructureParams { root_id: RootId, main_rel: Rel },
     DefinitionAtParams {
         root_id: RootId,
         rel: Rel,
@@ -514,7 +507,6 @@ operations! {
         FileGraph via file_graph(FileGraphParams) -> FileGraph,
         LabelsRefs via labels_refs(LabelsRefsParams) -> LabelsRefs,
         Citations via citations(CitationsParams) -> Citations,
-        DocumentStructure via document_structure(DocumentStructureParams, actor) -> DocumentStructure,
         DefinitionAt via definition_at(DefinitionAtParams) -> Option<Lookup>,
         Macros via macros(MacrosParams) -> Vec<ProjectMacro>,
         SearchText via search_text(SearchTextParams) -> SearchResult,
@@ -524,7 +516,7 @@ operations! {
         ReplaceApply via replace_apply(ReplaceApplyParams, client) -> ReplaceApplied,
         ReplaceUndo via replace_undo(ReplaceUndoParams, client) -> ReplaceUndone,
         HistoryList via history_list(HistoryListParams) -> FileRevisions,
-        TemplateList via template_list(TemplateListParams) -> TemplateList,
+        TemplateList via template_list(TemplateListParams) -> Vec<Template>,
         TemplateCreate via template_create(TemplateCreateParams) -> Created,
         PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams, client) -> String,
         ExportPdf via export_pdf(ExportPdfParams) -> ExportAnswer<Exported>,
@@ -676,8 +668,8 @@ fn export_zip(cx: &Service, p: ExportZipParams) -> Result<ExportAnswer<Exported>
     ExportAnswer::of(export::zip(&cx.project(p.root_id)?, &p.dest, p.overwrite))
 }
 
-fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<TemplateList, String> {
-    Ok(templates::list())
+fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<Vec<Template>, String> {
+    Ok(TEMPLATES.to_vec())
 }
 
 fn template_create(cx: &Service, p: TemplateCreateParams) -> Result<Created, String> {
@@ -781,14 +773,6 @@ fn labels_refs(cx: &Service, p: LabelsRefsParams) -> Result<LabelsRefs, String> 
 
 fn citations(cx: &Service, p: CitationsParams) -> Result<Citations, String> {
     structure::citations(&cx.project(p.root_id)?, &p.main_rel)
-}
-
-fn document_structure(
-    cx: &Service,
-    p: DocumentStructureParams,
-    actor: Actor,
-) -> Result<DocumentStructure, String> {
-    crate::document::document_structure(cx, p.root_id, &p.main_rel, actor)
 }
 
 fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
@@ -986,8 +970,7 @@ pub fn typescript() -> String {
         history::BatchFile::decl(&cfg),
         ReplaceUndone::decl(&cfg),
         history::ReplaceSkipped::decl(&cfg),
-        TemplateInfo::decl(&cfg),
-        TemplateList::decl(&cfg),
+        Template::decl(&cfg),
         Created::decl(&cfg),
         ForwardHit::decl(&cfg),
         InverseHit::decl(&cfg),
@@ -1002,13 +985,6 @@ pub fn typescript() -> String {
         structure::BibFile::decl(&cfg),
         Citations::decl(&cfg),
         structure::Diagnostics::decl(&cfg),
-        crate::document::Section::decl(&cfg),
-        crate::document::Theorem::decl(&cfg),
-        crate::document::Equation::decl(&cfg),
-        crate::document::Citation::decl(&cfg),
-        crate::document::Figure::decl(&cfg),
-        crate::document::WidgetRef::decl(&cfg),
-        DocumentStructure::decl(&cfg),
         JobStarted::decl(&cfg),
         tex::TexInstall::decl(&cfg),
         tex::TexFiles::decl(&cfg),

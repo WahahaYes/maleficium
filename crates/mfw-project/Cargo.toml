@@ -42,6 +42,3 @@ windows-sys = { version = "0.101.0", features = [
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
-
-[build-dependencies]
-typed-path = "0.13.0"

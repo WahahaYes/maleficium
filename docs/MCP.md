@@ -55,15 +55,14 @@ claude mcp add maleficium -- /usr/bin/maleficium --mcp
 
 ## What an agent can do
 
-The server uses the same core as the editor. It has 11 tools, and each takes an `action`:
+The server uses the same core as the editor. It has ten tools, and each takes an `action`:
 
 | Tool | Actions | What it does |
 | --- | --- | --- |
 | `session` | `grant`, `info`, `log` | Opens a project folder, whose `rootId` the other tools take, and tells what the session did |
-| `file` | `read`, `list` | Reads a file, or lists one folder |
 | `file_mutate` | `delete`, `undo` | Moves a file to the app's trash, and brings it back |
 | `paper` | `start`, `poll`, `cancel`, `output` | Compiles, and reads the errors, the log and the PDF's path |
-| `structure` | `outline`, `file_graph`, `labels_refs`, `citations`, `definition`, `document_structure` | Reads what a document holds, without compiling it |
+| `structure` | `outline`, `file_graph`, `labels_refs`, `citations`, `definition` | Reads what a document holds, without compiling it |
 | `search` | `search`, `find_files` | Finds text, or a file by name |
 | `replace` | `preview`, `apply`, `undo` | Replaces text across the project |
 | `sync` | `forward`, `inverse` | Maps a source line to its PDF page, and a point on a page to its source line |
@@ -75,7 +74,7 @@ A session starts with `session` `grant`, which returns the `rootId` that the oth
 
 The project has one main file for you and your agents. `paper` `start` compiles it when the agent names no file: the one you chose, else the one that the `%!TEX root` comment of the `.tex` file you opened last names, else one with a `\documentclass`, else the only `.tex` file. `session` `grant` and `info` give it as `main`.
 
-Agents write text with their own file tools.
+Agents read, list and write files with their own file tools.
 
 ### The app and its agents
 
@@ -104,9 +103,9 @@ An agent can open any folder your account can read. File, search and replace cal
 - **In an open project:** `replace` `apply` writes the changes it previewed, in the files the preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. Undoing a replace puts the old text back over later saved edits too, and what it writes over is in the file's **File History**. `add_interactive_package` adds one file and never replaces one.
 - **Where the agent says, another project included:** `scaffold` `create` makes a folder, and is refused when that folder already holds something. `export_write` can write anywhere outside the project it exports, and replaces a file or an earlier export only when the agent passes `overwrite`. A file it writes is named `.pdf`, `.zip` or `.html`, by what it holds, and it never writes over the compiled PDF. Its `preview` writes to the app's own folder and can open your browser.
 - **Where the paper says:** a compile writes the files the paper names.
-- **Not offered:** saving and renaming files, the revision history, the app's settings, and changing the text you have not saved. In the app's session `structure`, `search` and a replace's `preview` read that text in place of the file's when the agent opened the same folder as you, a compile and `file` `read` do not, a replace or a delete of a file that has some is refused, and the undo of a replace leaves that file alone.
+- **Not offered:** saving and renaming files, the revision history, the app's settings, and changing the text you have not saved. In the app's session `structure`, `search` and a replace's `preview` read that text in place of the file's when the agent opened the same folder as you, a compile does not, a replace or a delete of a file that has some is refused, and the undo of a replace leaves that file alone.
 
-Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `paper`, `replace` and `export_write` are marked destructive, `paper` because of the files a compile may write. `paper`, `structure` and `export_write` are marked as reaching the network: the first compile, `document_structure` or web page on a computer downloads the TeX files, about 1.5 GB (3.1 GB on disk), and a `preview` shown in the browser runs widgets that may load from any site.
+Each tool carries MCP's hints, which a client may use to decide when to ask you. `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `paper`, `replace` and `export_write` are marked destructive, `paper` because of the files a compile may write. `paper` and `export_write` are marked as reaching the network: the first compile or web page on a computer downloads the TeX files, about 1.5 GB (3.1 GB on disk), and a `preview` shown in the browser runs widgets that may load from any site.
 
 ## One-shot export command
 

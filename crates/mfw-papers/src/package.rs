@@ -9,15 +9,14 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 const PACKAGE: &str = "maleficium-interactive.sty";
 const STY: &[u8] = include_bytes!("../../../embed-runtime/tex/maleficium-interactive.sty");
 
-/// Makes a project from a template ([`templates::create`]), the package
-/// beside its main file.
+/// Makes a project from a template ([`templates::create`]), with the package.
 pub fn create_project(
     dirs: &Dirs,
     template: &str,
     parent: Option<&str>,
     name: Option<&str>,
 ) -> Result<Created, String> {
-    templates::create(dirs, template, parent, name, &[(PACKAGE, STY)])
+    templates::create(dirs, template, parent, name, (PACKAGE, STY))
 }
 
 /// Where the package of `main_rel` goes, root-relative.

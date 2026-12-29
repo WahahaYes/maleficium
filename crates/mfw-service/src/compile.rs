@@ -455,6 +455,8 @@ struct Registry {
     slots: HashMap<SlotKey, Slot>,
     /// How many times a job moved on ([`JobInfo`]).
     rev: u64,
+    /// Set by [`Service::shutdown`]: no job starts any more.
+    closing: bool,
 }
 
 impl Registry {
@@ -821,15 +823,12 @@ fn of_widgets(
 }
 
 impl Service {
-    /// Fire the exit token (conversions outside jobs stop), cancel every
-    /// unfinished job and give the workers a second to kill their children:
-    /// the process exit hook calls this. Only jobs are waited for: the converter
-    /// of a document structure whose thread has not yet seen the token ends with
-    /// this process.
+    /// Refuse new jobs, cancel every unfinished one and give the workers a
+    /// second to kill their children: the process exit hook calls this.
     pub fn shutdown(&self) {
-        self.exit_token().cancel();
         let jobs = self.jobs();
         let mut reg = jobs.reg();
+        reg.closing = true;
         let open: Vec<String> = reg
             .jobs
             .iter()
@@ -947,8 +946,8 @@ pub(crate) fn start_export(
 fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     let new = Arc::new(new);
     let mut reg = cx.jobs().reg();
-    // Under the registry's lock: a job is refused here, or `shutdown` finds it.
-    if cx.exit_token().is_cancelled() {
+    // A job is refused here, or `shutdown` finds it.
+    if reg.closing {
         return Err("Maleficium is closing".to_owned());
     }
     let for_compile = Task::Export(Export::Page(PageFor::Compile));
@@ -1097,7 +1096,7 @@ fn make_pages(cx: &Service, out: &MainOutputs, actor: Actor) {
         let page = Export::Page(PageFor::Compile);
         let started = start_export(cx, p.id(), &main, page, actor);
         if let Err(e) = started.map_err(String::from)
-            && !cx.exit_token().is_cancelled()
+            && !cx.jobs().reg().closing
         {
             let what = format!("the page of {main} was not made: {e}");
             cx.problem(Some(p.id()), what);

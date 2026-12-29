@@ -57,9 +57,7 @@ export function useCompile({ mainFile, syncOverlays, reportView }: UseCompileDep
   /** The compiles asked for that the session has not told of yet. */
   const [starts, setStarts] = useState<readonly { rootId: string; stop: AbortController }[]>([]);
   const starting = starts.some((s) => s.rootId === rootId);
-  const remark = useWorkspace((s) => s.remark);
-  const line = statusLine({ starting, job, jobAt, said, saidAt });
-  const status = remark ? { ...line, message: `${line.message} (${remark})` } : line;
+  const status = statusLine({ starting, job, jobAt, said, saidAt });
 
   const [precheckPopup, setPrecheckPopupState] = useState(() => loadSwitch('precheckPopup'));
   /** Finding-set key last popped per target. */

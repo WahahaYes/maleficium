@@ -1,17 +1,16 @@
-% maleficium-cv.sty -- the Maleficium look for resumes and CVs.
+% maleficium-resume.sty -- the Maleficium look for resumes.
 % Dedicated to the public domain under CC0 1.0.
 % https://creativecommons.org/publicdomain/zero/1.0/
 %
-% The resume and the CV templates load this same file, so they read as one
-% family. The main file holds only content and calls the commands below; change
-% the look here and both documents follow. Needs XeTeX or LuaTeX (fontspec).
+% The main file holds only content and calls the commands below; change the
+% look here. Needs XeTeX or LuaTeX (fontspec).
 %
 % Design: left-aligned name, one violet accent on warm ink, letterspaced
 % small-cap headings that hang a short thick stub over a hairline, dates set
 % flush right in muted type.
 
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{maleficium-cv}[2026/09/30 Maleficium resume and CV style]
+\ProvidesPackage{maleficium-resume}[2026/09/30 Maleficium resume style]
 
 \RequirePackage{xcolor}
 \RequirePackage{fontspec}
@@ -106,9 +105,6 @@
   \vspace{0.6\mlGap}{\small\color{mlmuted}\raggedright\sloppy #1\par}\vspace{0.4\mlGap}}
 % \mlLink{url}{text}
 \newcommand{\mlLink}[2]{\href{#1}{#2}}
-% \mlUrlLink{url}{text}: like \mlLink, but the text may break across lines
-% (a long DOI otherwise runs off the margin). Text must be a plain URL form.
-\newcommand{\mlUrlLink}[2]{\href{#1}{\nolinkurl{#2}}}
 
 % \mlSummary{text} -- a lede paragraph, set apart from the body.
 \newcommand{\mlSummary}[1]{\vspace{0.8\mlGap}{\small\color{mlmuted}#1}\par}
@@ -136,23 +132,14 @@
 % \mlDated{Year}{Text} -- one dated line: awards, service, funding, talks.
 \newlength{\mlDateW}\setlength{\mlDateW}{4.4em}
 \newlength{\mlLabelW}\setlength{\mlLabelW}{6.4em}
-% \mlDateWidth{2020--2025} / \mlLabelWidth{Infrastructure}: size the left
-% column of the next \mlDated or \mlLabeled lines to fit the given widest text.
-\newcommand{\mlDateWidth}[1]{%
-  \settowidth{\mlDateW}{\small\bfseries #1}\addtolength{\mlDateW}{1em}}
+% \mlLabelWidth{Languages}: size the label column of the next \mlTagGroup
+% lines to fit the given widest text.
 \newcommand{\mlLabelWidth}[1]{%
   \settowidth{\mlLabelW}{\small\bfseries #1}\addtolength{\mlLabelW}{1em}}
 \newcommand{\mlDated}[2]{%
   \noindent\hangindent=\mlDateW\hangafter=1
   \makebox[\mlDateW][l]{\small\color{mlaccent}\bfseries #1}#2\par
   \vspace{0.25\mlGap}}
-
-% \mlLabeled{Label}{Items} -- skills, languages, interests.
-\newcommand{\mlLabeled}[2]{%
-  \noindent\hangindent=\mlLabelW\hangafter=1
-  \makebox[\mlLabelW][l]{\small\color{mlaccent}\bfseries #1}#2\par
-  \vspace{0.25\mlGap}}
-
 
 % \mlTagGroup{Label}{\mlTag{One}\mlTag{Two}} -- skills as rounded pills, wrapping
 % beside a label. Each pill is a tinted card with a hairline accent border.
@@ -187,8 +174,6 @@
 % \mlVenue{Venue} and \mlBadge{text} for citation lines.
 \newcommand{\mlVenue}[1]{\textit{#1}}
 \newcommand{\mlBadge}[1]{{\small\color{mlmuted}(#1)}}
-% \mlNote{text} -- a muted aside under a heading.
-\newcommand{\mlNote}[1]{{\small\itshape\color{mlmuted}#1}\par\vspace{0.4\mlGap}}
 
 % No page numbers; the "Made with Maleficium" mark lives in maleficium-footer.sty.
 \pagestyle{empty}

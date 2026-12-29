@@ -4,7 +4,6 @@
 
 pub mod api;
 pub mod compile;
-mod document;
 pub mod log;
 pub mod session;
 
@@ -95,7 +94,6 @@ struct State {
     unsaved: Unsaved,
     plans: Plans,
     owns: OwnWrites,
-    exit: proc::CancelToken,
     clients: Mutex<BTreeMap<u64, session::ClientInfo>>,
     /// How many clients attached.
     attached: AtomicU64,
@@ -134,7 +132,6 @@ impl Service {
             owns: Default::default(),
             unsaved: Default::default(),
             plans: Default::default(),
-            exit: Default::default(),
             clients: Default::default(),
             attached: Default::default(),
             updates,
@@ -196,11 +193,6 @@ impl Service {
     }
     pub(crate) fn jobs(&self) -> &compile::Jobs {
         &self.0.jobs
-    }
-    /// Fired once on exit ([`Service::shutdown`]): stops the children of
-    /// work outside jobs (the document structure).
-    pub(crate) fn exit_token(&self) -> &proc::CancelToken {
-        &self.0.exit
     }
     pub(crate) fn log(&self) -> &log::Log {
         &self.0.log
