@@ -143,11 +143,13 @@
 }
 \str_new:N \l_mfw_work_str
 % Sets the options #2 of the command \#1, every bare # in them a plain
-% character, which the definitions a value goes through can hold.
+% character, which the definitions a value goes through can hold, and every
+% blank line a space.
 \tl_new:N \l_mfw_options_tl
 \cs_new_protected:Npn \mfw@setoptions #1#2 {
   \tl_set:Nn \l_mfw_options_tl {#2}
   \regex_replace_all:nnN { \cP\# } { \cO\# } \l_mfw_options_tl
+  \regex_replace_all:nnN { \c{par} } { \  } \l_mfw_options_tl
   \exp_args:NnnV \keyval_parse:nnn
     { \mfw_set:nn {#1} } { \mfw_set:nnn {#1} } \l_mfw_options_tl
 }
