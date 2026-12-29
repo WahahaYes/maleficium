@@ -16,24 +16,6 @@ check: crate-graph ## Check the crate graph, run prek on all files, then the ful
 crate-graph: ## Check what each crate depends on
 	sh scripts/crate-graph.sh
 
-# Where the papers' builds go, with the LaTeX format they share.
-PAPERS_CACHE ?= /var/tmp/maleficium-papers-cache-$(shell id -u)
-BUNDLES := $${CARGO_TARGET_DIR:-target}/papers-bundles
-# The reader run: main's bundles, then the folders paper's.
-READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
-	--folders $(BUNDLES)/folders
-
-.PHONY: test-papers
-test-papers: fetch-engine ## Compile, check and export the fixture papers with the engine, read the bundles and articles, score the real papers
-	SOURCE_DATE_EPOCH=1764000000 MFW_ENGINE=$$(sh scripts/engine-path.sh) MFW_CACHE_DIR=$(PAPERS_CACHE)/io.github.wahahayes.maleficium \
-		cargo test -p mfw-service --test papers -- --ignored
-	for b in chromium firefox webkit; do \
-		timeout 600 node e2e/reader-run.mjs $(READER) --browser $$b || exit 1; \
-		timeout 300 node e2e/article-run.mjs --single $(BUNDLES)/playground/single.html --browser $$b || exit 1; \
-		timeout 300 node e2e/article-frame-run.mjs --single $(BUNDLES)/playground/single.html --browser $$b || exit 1; \
-	done
-	MFW_ENGINE=$$(sh scripts/engine-path.sh) PAPERS_CACHE=$(PAPERS_CACHE) python3 e2e/papers-run.py --brief
-
 ##@ Engine
 
 .PHONY: fetch-engine

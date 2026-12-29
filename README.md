@@ -100,7 +100,6 @@ Other installs and clients: [docs/MCP.md](docs/MCP.md).
 - [Interactive papers](docs/INTERACTIVE-PAPERS.md)
 - [MCP server setup](docs/MCP.md)
 - [Built-in templates](crates/mfw-project/templates/README.md)
-- [Test harnesses](e2e/README.md)
 - [Privacy](PRIVACY.md) and [changelog](CHANGELOG.md)
 
 ## License

@@ -1,6 +1,5 @@
 #!/bin/sh
 # Make a scratch playground of projects to open in the app by hand:
-#   <dir>/simple      a copy of the e2e/fixtures/simple test fixture
 #   <dir>/<paper>     a copy of each real paper in e2e/fixtures/vendored
 #   <dir>/interactive-paper
 #                     a copy of the e2e/fixtures/playground interactive paper
@@ -34,7 +33,6 @@ add() { # <name> <source dir>
     echo "playground: made $DEST/$1"
 }
 
-add simple "$ROOT/e2e/fixtures/simple"
 add interactive-paper "$ROOT/e2e/fixtures/playground"
 for w in "$ROOT"/examples/widgets/*/; do
     name=$(basename "$w")

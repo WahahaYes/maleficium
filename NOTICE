@@ -73,10 +73,6 @@ the engine's own kpsewhich stand-in (subprocess backend), so the LGPL-2.1
 TeX Live C library is absent. The kpathsea and kpathsea-sys Rust crates
 themselves are MIT OR Apache-2.0.
 
-The poster fixtures under e2e/fixtures/interactive/figures/ (hand-written
-shapes and a frame of ffmpeg's test pattern, e2e/fixtures/gen-media.py) are
-original to Maleficium and dedicated to the public domain under CC0 1.0.
-
 The widget folders under examples/widgets/ are for authors to copy. Each
 README.md names the source of its files, and each vendor/ folder holds the
 licence of its libraries:
