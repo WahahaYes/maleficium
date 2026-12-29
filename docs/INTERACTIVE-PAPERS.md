@@ -222,11 +222,29 @@ Each compile that succeeds also makes the paper's web page, in the app's own fol
 
 The bundle's `index.html` is the paper reflowed for the screen, with each widget in place. `paper.pdf` is beside the page. LaTeX the converter can't read shows as raw source and is listed in the export's warnings. When the compiled PDF is older than the last compile, because that one failed or was cancelled, or ended while the page was being made, the export still goes through and a warning says so.
 
-`\maleficiumcontents` places the reflowed article's contents list: `left` (the default) sets it beside the text when there is room and in the text, after the abstract, otherwise; `margin` does the same but keeps the text centered and hangs the list in the margin to its left, which suits a host that centers its own content around the paper (with `\maleficiummeasure{full}` the text leaves no margin, so the list stays in the text); `top` sets it in the text under the title, before the abstract; `inline` in the text after the abstract; `off` drops it. In the text the list is always open.
+`\maleficiumpage` sets the page up. The PDF ignores it, and every option may be left out:
 
-`\maleficiumpdflink` adds a "Download PDF" link to the page: `top` sets it under the title, before the abstract and a top contents list; `end` at the end of the article, just before the colophon; `off`, the default, shows none.
+```latex
+\maleficiumpage{
+  contents = left,
+  width = normal,
+  pdflink = off,
+  style = reader.css,
+  description = {...},
+  language = en
+}
+```
 
-Two optional commands fill the page's head for search and sharing. `\maleficiumdescription{...}` sets its description, which is otherwise the abstract. `\maleficiumlanguage{pt-BR}` sets its language tag, `en` when absent. The PDF ignores both. The page uses the language as written.
+| Option | Value |
+| --- | --- |
+| `contents` | `left` (the default) sets the contents list beside the text when there is room, and in the text after the abstract otherwise. `top` sets it in the text, under the title. `off` drops it |
+| `width` | `normal` (the default) keeps lines at a length that reads well. `full` gives the text and the figures the whole width |
+| `pdflink` | `on` adds a "Download PDF" link under the title. `off` is the default |
+| `style` | a stylesheet of yours: see [Styling the reader](#styling-the-reader) |
+| `description` | the page's description for search and sharing, otherwise the abstract. Put it in braces |
+| `language` | the page's language tag, such as `pt-BR`, used as written. `en` is the default |
+
+An unknown option, or a value that `contents`, `width` or `pdflink` does not have, stops the compile with an error that names the ones there are.
 
 Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Maleficium, such as a site's build, and the export is reproducible: the same sources give a byte-identical bundle, PDF included. A paper that loads `hyperxmp`, as some journal classes do, still gets the time of the compile in its PDF's metadata. The PDF's dates and `\today` then show that moment. Without it, each compile stamps the PDF with the time it ran.
 
@@ -237,10 +255,10 @@ An exported bundle is a static site. Upload the folder, and let the site build a
 - The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description, when it has one, follows `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` from the bundle.
 - The head names what made the page: `<meta name="generator" content="Maleficium …">`, with the version and `(folder)` after it. An export replaces a folder that is not empty only when its `index.html` has that line with `(folder)` and names no other generator, and then deletes everything in it. Export to a folder of its own, and copy it into your site from there.
 - The page has exactly one `<main>` start tag, written `<main>` with no attributes, and one `</main>`, both children of `<body>`. Add top-of-page chrome, such as a back link or a banner, right after `<main>`, or set the page in your own layout: a masthead before `<main>`, a footer after `</main>`, a wrapper around both.
-- `<main>`'s width, margins and padding are yours to set: any rule of yours on `main` wins over the reader's. The paper lays itself out in the width `<main>` has, not the window's: a paper with its contents on the `left` sets the list beside the text once `<main>` has 62rem inside its padding, and in the text, after the abstract, below that; with `margin`, from 74rem.
+- `<main>`'s width, margins and padding are yours to set: any rule of yours on `main` wins over the reader's. The paper lays itself out in the width `<main>` has, not the window's: a paper with its contents on the `left` sets the list beside the text once `<main>` has 62rem inside its padding, and in the text, after the abstract, below that.
 - The reader's rules style only what is inside `<main>` and the reader's own elements, whose classes start with `m-`. Chrome a host puts beside `<main>` inherits the body's font and colours and nothing else, apart from `box-sizing: border-box` on every element and smooth scrolling; set your own on your wrapper.
 - A host with its own light and dark control sets `data-m-mode` on `<html>` to `light`, `dark` or `system` before the body loads, for example from a script after `</title>`. The reader then follows the attribute, page and widgets, whenever the host changes it, hides its own mode button and remembers nothing.
-- The folder holds `paper.pdf` beside `index.html` whatever the paper asks, so a host can link it itself. A page with `\maleficiumpdflink` holds one `<a id="pdf-link">`, its download link.
+- The folder holds `paper.pdf` beside `index.html` whatever the paper asks, so a host can link it itself. A page with `pdflink = on` holds one `<a id="pdf-link">`, its download link.
 - A widget can show a page of your site, in its own frame or with `embed-open`, and the browser may send the reader's cookies with it. `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'` let it in, as the paper around it is your site's too. Serve a page that no widget may show, such as one with account settings, with `X-Frame-Options: DENY` or `frame-ancestors 'none'`.
 - `<footer class="m-colophon">`, the "Made with Maleficium" line, is the last thing inside `<main>`, so chrome a host adds after `</main>` follows it. A host may remove it, for example from a feed.
 
@@ -251,7 +269,7 @@ A new version never moves those anchors, changes the mode attribute, lets the re
 The reader has light and dark modes. To restyle it, name a stylesheet in your source:
 
 ```latex
-\maleficiumreaderstyle{reader.css}
+\maleficiumpage{style = reader.css}
 ```
 
 ```css
