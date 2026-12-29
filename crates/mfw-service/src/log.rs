@@ -800,10 +800,7 @@ pub(crate) fn answered(
             }
         }
         Response::TemplateCreate(made) if !made.written => return None,
-        Response::TemplateCreate(made) => {
-            done(LogKind::file(FileOp::Created, vec![made.main.clone()]))
-                .say(&format!(" in {}", made.path))
-        }
+        Response::TemplateCreate(made) => done(kind).say(&format!(" in {}", made.path)),
         Response::ExportPdf(ExportAnswer::Done(wrote)) => match &wrote.warning {
             Some(warning) => done(kind).say(&format!(": {warning}")).warn(),
             None => done(kind),

@@ -469,7 +469,7 @@ export default function App({
         history={history}
         exporter={exporter}
         texFiles={texFiles}
-        templates={{ openRoot: (r, main) => openRoot(r, { main }) }}
+        templates={{ openRoot }}
         conflicts={{
           files: conflicts,
           resolve: (c) => void resolveExternal(c),

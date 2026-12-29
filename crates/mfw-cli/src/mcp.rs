@@ -298,12 +298,12 @@ const GROUPS: &[Group] = &[
             action(
                 "list",
                 RequestKind::TemplateList,
-                "the templates, each with its `id` and main file.",
+                "lists the templates, each with its `id`, as `result`.",
             ),
             action(
                 "create",
                 RequestKind::TemplateCreate,
-                "makes the folder `parent`/`name` from a template and returns its `path` and `main`; grant the path next. A folder that is not empty is refused.",
+                "makes the folder `parent`/`name` from a template and returns its `path`; grant it next. A folder that is not empty is refused.",
             ),
             action(
                 "add_interactive_package",

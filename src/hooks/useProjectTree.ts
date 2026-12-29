@@ -16,13 +16,11 @@ import {
   pruneRecentProjects,
   touchRecentProject,
 } from '../lib/recentProjects';
-import { welcomeProject } from '../lib/templates';
 import { fileIn, type ProjectFile } from '../lib/projectFile';
 import { touched } from '../lib/externalChange';
 import type { TrashEntry, Watch } from '../lib/generated/api';
 import { request } from '../lib/service.tauri';
 import { openPaths, workspace } from '../lib/workspace';
-import { setMainFile } from './useMainFile';
 import {
   changesSeen,
   heardMain,
@@ -50,8 +48,6 @@ interface UseProjectTreeDeps {
 interface OpenOptions {
   /** Build the main file even without a usable cache. */
   compile?: boolean;
-  /** The main file of a project just created. */
-  main?: string;
   turn?: number;
 }
 
@@ -146,10 +142,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   /** Open project `r`: the previous project's files close, the main file
    *  opens and compiles (with `compile: false`, only from a usable cache).
    *  `turn` is when it was asked for: now, unless something came before it. */
-  async function openRoot(
-    r: string,
-    { compile = true, main, turn = ++asked.current }: OpenOptions = {},
-  ) {
+  async function openRoot(r: string, { compile = true, turn = ++asked.current }: OpenOptions = {}) {
     // The backend grant comes first: validation fails closed on invalid
     // roots (empty/NUL/relative/missing/non-dir), and the grant binds the
     // root for the service. A failed grant leaves the current
@@ -189,18 +182,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // The files of the project that was left are not there to act on.
     setTree([]);
     setDeleted([]);
-    // A freshly created project names its main file.
-    const unrecorded = main ? await setMainFile(fileIn(grant.rootId, main)) : null;
-    if (late(turn)) return;
-    /** Once the open has said the rest, which would take it away. */
-    const sayUnrecorded = () => {
-      if (unrecorded && !late(turn)) workspace.setRemark(unrecorded);
-    };
     // A folder that cannot be listed has said so, and has no file to open.
-    if (!(await reloadTree())) {
-      sayUnrecorded();
-      return;
-    }
+    if (!(await reloadTree())) return;
     const mainRel = heardOf(grant.rootId)?.main?.rel;
     const m = mainRel ? fileIn(grant.rootId, mainRel) : null;
     workspace.setStatus(
@@ -214,8 +197,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // the article are current. `compile: false` (the first-launch tour)
     // builds only from a usable cache, never starting a cold build. Open
     // never fails because the compile did.
-    const built = m ? warmCompile(m, compile) : Promise.resolve();
-    void built.then(sayUnrecorded);
+    if (m) void warmCompile(m, compile);
   }
 
   async function open() {
@@ -230,8 +212,12 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   /** Open the welcome tour (written into app data the first time); `compile` builds it. */
   async function openWelcome(compile = true, turn = ++asked.current) {
     try {
-      const c = await welcomeProject();
-      await openRoot(c.path, { compile, main: c.main, turn });
+      const { path } = await request('templateCreate', {
+        template: 'welcome',
+        parent: null,
+        name: null,
+      });
+      await openRoot(path, { compile, turn });
     } catch (e) {
       if (!late(turn)) workspace.setStatus('welcome project unavailable: ' + errorText(e));
     }

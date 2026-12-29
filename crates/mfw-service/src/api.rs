@@ -18,7 +18,7 @@ use mfw_project::outputs::OutputStamp;
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
-use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
+use mfw_project::templates::{Created, TEMPLATES, Template};
 use mfw_project::tex::{self, TexRemoval};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
@@ -524,7 +524,7 @@ operations! {
         ReplaceApply via replace_apply(ReplaceApplyParams, client) -> ReplaceApplied,
         ReplaceUndo via replace_undo(ReplaceUndoParams, client) -> ReplaceUndone,
         HistoryList via history_list(HistoryListParams) -> FileRevisions,
-        TemplateList via template_list(TemplateListParams) -> TemplateList,
+        TemplateList via template_list(TemplateListParams) -> Vec<Template>,
         TemplateCreate via template_create(TemplateCreateParams) -> Created,
         PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams, client) -> String,
         ExportPdf via export_pdf(ExportPdfParams) -> ExportAnswer<Exported>,
@@ -676,8 +676,8 @@ fn export_zip(cx: &Service, p: ExportZipParams) -> Result<ExportAnswer<Exported>
     ExportAnswer::of(export::zip(&cx.project(p.root_id)?, &p.dest, p.overwrite))
 }
 
-fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<TemplateList, String> {
-    Ok(templates::list())
+fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<Vec<Template>, String> {
+    Ok(TEMPLATES.to_vec())
 }
 
 fn template_create(cx: &Service, p: TemplateCreateParams) -> Result<Created, String> {
@@ -986,8 +986,7 @@ pub fn typescript() -> String {
         history::BatchFile::decl(&cfg),
         ReplaceUndone::decl(&cfg),
         history::ReplaceSkipped::decl(&cfg),
-        TemplateInfo::decl(&cfg),
-        TemplateList::decl(&cfg),
+        Template::decl(&cfg),
         Created::decl(&cfg),
         ForwardHit::decl(&cfg),
         InverseHit::decl(&cfg),

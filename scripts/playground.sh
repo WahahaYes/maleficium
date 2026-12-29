@@ -9,8 +9,7 @@
 #                     maleficium-interactive.sty, as a project made from a
 #                     template does. File > Preview in Browser shows the
 #                     widgets.
-#   <dir>/<template>  one project per built-in template, made the way the
-#                     app makes one (the template's files minus template.json)
+#   <dir>/<template>  one project per built-in template, with every shared file
 # <dir> defaults to playground/ in the repo root, which git ignores.
 # A project folder that already exists is left alone, so edits survive a
 # rerun; delete it to get a fresh copy.
@@ -19,18 +18,22 @@
 set -eu
 unset CDPATH
 ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+TEMPLATES="$ROOT/crates/mfw-project/templates"
+PACKAGE="$ROOT/embed-runtime/tex/maleficium-interactive.sty"
 DEST=${1:-"$ROOT/playground"}
 mkdir -p "$DEST"
 
-add() { # <name> <source dir>
-    if [ -e "$DEST/$1" ]; then
-        echo "playground: kept $DEST/$1 (exists)"
+add() { # <name> <source dir> [<another file>...]
+    dest="$DEST/$1" src=$2
+    shift 2
+    if [ -e "$dest" ]; then
+        echo "playground: kept $dest (exists)"
         return
     fi
-    mkdir "$DEST/$1"
-    cp -R "$2/." "$DEST/$1/"
-    rm -f "$DEST/$1/template.json" "$DEST/$1/fixture.json"
-    echo "playground: made $DEST/$1"
+    mkdir "$dest"
+    cp -R "$src/." "$@" "$dest/"
+    rm -f "$dest/fixture.json"
+    echo "playground: made $dest"
 }
 
 add interactive-paper "$ROOT/e2e/fixtures/playground"
@@ -40,19 +43,11 @@ for w in "$ROOT"/examples/widgets/*/; do
         || cp -R "${w%/}" "$DEST/interactive-paper/widgets/$name"
 done
 [ -e "$DEST/interactive-paper/maleficium-interactive.sty" ] \
-    || cp "$ROOT/embed-runtime/tex/maleficium-interactive.sty" "$DEST/interactive-paper/"
+    || cp "$PACKAGE" "$DEST/interactive-paper/"
 for p in "$ROOT"/e2e/fixtures/vendored/*/; do
     add "$(basename "$p")" "$p"
 done
-# Templates as the app instantiates them: the folder plus the shared styles
-# templates/shared/overlay.txt names for it.
-for t in "$ROOT"/crates/mfw-project/templates/*/; do
-    [ -f "$t/template.json" ] || continue
+for t in "$TEMPLATES"/*/; do
     name=$(basename "$t")
-    if [ -e "$DEST/$name" ]; then
-        echo "playground: kept $DEST/$name (exists)"
-        continue
-    fi
-    python3 "$ROOT/e2e/templates.py" "$name" "$DEST/$name"
-    echo "playground: made $DEST/$name"
+    [ "$name" = shared ] || add "$name" "$t" "$TEMPLATES"/shared/* "$PACKAGE"
 done
