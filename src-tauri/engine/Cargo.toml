@@ -33,11 +33,11 @@ latexml_core = "=0.7.0"
 latexml_package = "=0.8.0"
 latexml_contrib = "=0.6.0"
 latexml_post = "=0.6.0"
-# The TeX files' installer: the HTTP client, hash and zip reader Tectonic links,
-# with its features.
+# The TeX files' installer: the HTTP client and hash Tectonic links, and the zip
+# reader latexml links, with their features.
 reqwest = { version = "0.13", features = ["blocking"] }
 sha2 = "0.11"
-zip = { version = "8.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
