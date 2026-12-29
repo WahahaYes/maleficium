@@ -1228,7 +1228,7 @@ pub(crate) fn outdated(
         })
 }
 
-/// The page of `main_rel`'s last compile for the app's Article tab, as html,
+/// Where the page of `main_rel`'s last compile is, for the app's Article tab,
 /// once it is made.
 pub(crate) fn article(
     cx: &Service,
@@ -1242,9 +1242,7 @@ pub(crate) fn article(
         match poll(cx, &job, MAX_POLL_WAIT_MS, 0)?.outcome {
             None => {}
             Some(JobOutcome::Export(ended)) => {
-                let page = ended.exported.ok_or(ended.message)?.path;
-                return std::fs::read_to_string(&page)
-                    .map_err(|e| format!("cannot read the article {page}: {e}"));
+                return Ok(ended.exported.ok_or(ended.message)?.path);
             }
             Some(JobOutcome::Compile(_)) => return Err(format!("{job} made no page")),
         }

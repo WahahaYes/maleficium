@@ -1,8 +1,8 @@
 // article.tauri.ts — the in-app article over Tauri.
 //
-// The `article_open` command shelves the page of the last compile under a
-// token, served by the `maleficium-article` scheme. The frame loads that URL rather
-// than a srcdoc, which would run the page under the window's CSP.
+// The `article_open` command has the `maleficium-article` scheme serve the
+// folder of the page under a token. The frame loads that URL rather than a
+// srcdoc, which would run the page under the window's CSP.
 
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type { ArticleBuildParams } from './generated/api';
@@ -11,9 +11,10 @@ import type { ArticleBuildParams } from './generated/api';
 const ARTICLE_SCHEME = 'maleficium-article';
 
 /**
- * Open a project's article: the frame URL of its page
- * (`http://<scheme>.localhost/<token>` on Windows).
+ * The address of the page of a main file's last compile, once it is made: the
+ * same one each time (`http://<scheme>.localhost/<token>/index.html` on Windows).
  */
 export async function openArticle(params: ArticleBuildParams): Promise<string> {
-  return convertFileSrc(await invoke<string>('article_open', { params }), ARTICLE_SCHEME);
+  const token = await invoke<string>('article_open', { params });
+  return `${convertFileSrc(token, ARTICLE_SCHEME)}/index.html`;
 }

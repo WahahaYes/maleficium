@@ -2,20 +2,18 @@
 //! reflowed article (built by [`crate::reflow::article`]: title, authors,
 //! abstract, contents, sections, math, figures, bibliography) with each
 //! widget mounted where its figure sits: a sandboxed frame over its poster or
-//! placeholder, which is the pre-load and no-script view. A folder ships
-//! `paper.pdf` beside the page; a single file carries it only when the paper
-//! asks for the download link. One static page:
-//! inline css and script, no CDN, no request beyond the bundle's own files.
+//! placeholder, which is the pre-load and no-script view. `paper.pdf` is beside
+//! the page. One static page: inline css and script, no CDN, no request beyond
+//! the bundle's own files.
 //!
 //! A widget's frame may run scripts and open links, downloads, forms and
 //! dialogs, but never has an origin (`allow-same-origin`). It points at the
-//! widget's page, `<folder>/index.html` beside this one, or in a single file a
-//! `blob:` URL of it, with the figure's options in the fragment. A widget
+//! widget's page, `<folder>/index.html` beside this one, with the figure's
+//! options in the fragment. A widget
 //! mounts lazily: the poster stands until the figure nears the screen while the
 //! page is visible, and only then does its frame get its document.
 
 use super::fold;
-use crate::reflow::article::PDF_LINK_SLOT;
 use base64::Engine;
 
 const CSS: &str = include_str!("../../../../embed-runtime/reader/reader.css");
@@ -26,11 +24,8 @@ const MARK: &str = include_str!("../../../../embed-runtime/reader/mark.svg");
 const HOME: &str = "https://github.com/WahahaYes/maleficium";
 
 /// The name in the page's `<meta name="generator">`, before a space and the
-/// version.
+/// version. An export replaces only a folder whose page has it.
 pub(super) const GENERATOR: &str = "Maleficium";
-/// What follows the version on a folder's page. An export replaces only a
-/// folder whose page has it.
-pub(super) const FOLDER_MARK: &str = " (folder)";
 
 /// The language and description `\\maleficiumpage` gives, as written, escaped:
 /// the description goes right after `</title>`, where a host adds its own tags.
@@ -44,17 +39,10 @@ pub(super) struct Head {
 pub(super) struct Reader<'a> {
     pub title: &'a str,
     pub head: &'a Head,
-    /// The `<article>`, mount units in place, with [`PDF_LINK_SLOT`] where the
-    /// paper asks for the PDF link.
+    /// The `<article>`, mount units in place.
     pub article: &'a str,
     /// The text takes the whole width of `<main>`: `data-width="full"`.
     pub full_width: bool,
-    /// The pdf bytes of a single-file bundle; `None` is a folder, which
-    /// ships `paper.pdf` beside the page.
-    pub pdf: Option<&'a [u8]>,
-    /// The widgets' documents, as the `<script type="application/json">`
-    /// island a single file's page reads; empty in a folder.
-    pub islands: &'a str,
     /// The CSS of the paper's theme ([`crate::theme::Theme::css`]).
     pub theme_css: &'a str,
     /// The author's checked reader stylesheet ([`crate::reader_style`]),
@@ -62,32 +50,15 @@ pub(super) struct Reader<'a> {
     pub author_css: &'a str,
     /// Which page this is, for one that loads itself again once the
     /// `version.js` beside it names another.
-    pub version: Option<&'a str>,
-}
-
-/// The download link paragraph: the PDF inline as a `data:` url in a single
-/// file, `paper.pdf` beside the page in a folder.
-fn pdf_link(pdf: Option<&[u8]>) -> String {
-    let href = match pdf {
-        Some(pdf) => format!(
-            "data:application/pdf;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(pdf)
-        ),
-        None => "paper.pdf".to_string(),
-    };
-    format!(
-        "<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"{href}\" download=\"paper.pdf\">Download PDF</a></p>"
-    )
+    pub version: Option<u64>,
 }
 
 pub(super) fn render(r: &Reader) -> String {
-    let folder = r.pdf.is_none();
     let mut page = format!(
-        "<!doctype html><html lang=\"{}\"><head>{}<meta name=\"generator\" content=\"{GENERATOR} {}{}\"><title>",
+        "<!doctype html><html lang=\"{}\"><head>{}<meta name=\"generator\" content=\"{GENERATOR} {}\"><title>",
         fold::attr(&r.head.language),
         fold::CHARSET_META,
         env!("CARGO_PKG_VERSION"),
-        if folder { FOLDER_MARK } else { "" }
     );
     page.push_str(&fold::text(r.title));
     page.push_str("</title>");
@@ -106,14 +77,11 @@ pub(super) fn render(r: &Reader) -> String {
         page.push_str(" data-width=\"full\"");
     }
     if let Some(version) = r.version {
-        page.push_str(&format!(" data-version=\"{}\"", fold::attr(version)));
+        page.push_str(&format!(" data-version=\"{version}\""));
     }
     page.push_str("><main>");
     page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures do not run.</p></noscript>");
-    match r.article.split_once(PDF_LINK_SLOT) {
-        Some((before, after)) => page.extend([before, &pdf_link(r.pdf), after]),
-        None => page.push_str(r.article),
-    }
+    page.push_str(r.article);
     // The colophon mirrors the PDF footer mark. It ends the paper, inside
     // main, so a host's chrome after main follows it; it prints too.
     let mark = base64::engine::general_purpose::STANDARD.encode(MARK);
@@ -121,13 +89,10 @@ pub(super) fn render(r: &Reader) -> String {
         "<footer class=\"m-colophon\"><a class=\"m-made-with\" href=\"{HOME}\" target=\"_blank\" rel=\"noopener noreferrer\"><img class=\"m-mark\" alt=\"Maleficium\" src=\"data:image/svg+xml;base64,{mark}\"><span class=\"m-made-with-text\">Made with Maleficium</span></a></footer>"
     ));
     page.push_str("</main>");
-    page.push_str(r.islands);
-    let js = JS
-        .replace("__FOLDER__", if folder { "true" } else { "false" })
-        .replace(
-            "__TOKENS__",
-            &serde_json::json!(crate::theme::widget_tokens()).to_string(),
-        );
+    let js = JS.replace(
+        "__TOKENS__",
+        &serde_json::json!(crate::theme::widget_tokens()).to_string(),
+    );
     page.push_str(&format!("<script>{js}</script></body></html>\n"));
     page
 }

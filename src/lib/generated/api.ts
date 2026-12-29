@@ -448,7 +448,7 @@ export type BundleWarning = { kind: BundleWarningKind, message: string, };
 
 export type BundleExported = { 
 /**
- * The folder written, or the page the app keeps.
+ * The folder written, or the page in the one the app keeps.
  */
 path: string, 
 /**

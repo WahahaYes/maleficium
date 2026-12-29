@@ -2,113 +2,83 @@
 //
 // The page Preview in Browser shows, without its PDF link, in a sandboxed
 // frame (ARTICLE_SANDBOX; lib/article.ts says why it cannot call the app). The
-// frame loads the page from its own URL (the app's shelf, via the
-// `maleficium-article` scheme), never as srcdoc: a srcdoc inherits the window's
-// CSP, which refuses the reader's inline script, so nothing would mount. From
-// its URL the page and its widgets run as they do in a browser, with the
-// network.
+// frame loads the page from its own URL (the `maleficium-article` scheme), never
+// as srcdoc: a srcdoc inherits the window's CSP, which refuses the reader's
+// inline script, so nothing would mount. From its URL the page and its widgets
+// run as they do in a browser, with the network.
+//
+// The page follows later compiles by itself. The tab asks for it after each one
+// only to say why there is no new page.
 
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
-import { useEffect, useRef } from 'react';
-import { ARTICLE_SANDBOX, articleModeMessage } from '../lib/article';
+import { useTheme } from '@mui/material/styles';
+import { useEffect, useState } from 'react';
+import { ARTICLE_SANDBOX } from '../lib/article';
+import { openArticle } from '../lib/article.tauri';
+import { mainOf, type ProjectFile } from '../lib/projectFile';
+import { needsTexFiles } from '../lib/texFiles';
 
-export interface ArticleViewProps {
-  /** The reader page's URL, or null before the first load. */
-  src: string | null;
-  loading: boolean;
-  error: string | null;
-  /** False with no compiled output to read (nothing to load yet). */
-  canLoad: boolean;
-  /** True while a compile runs (the page would describe the old document). */
-  compiling: boolean;
-  zoomPercent: number;
-  onLoad: () => void;
-  /** The colour mode the article shows (the frame's own toggle hides). */
-  mode: 'light' | 'dark';
+interface ArticleViewProps {
+  /** The main file whose pdf shows; null without one. */
+  source: ProjectFile | null;
+  /** Which writing of that pdf there is. */
+  stamp: string | null;
 }
 
-export default function ArticleView({
-  src,
-  loading,
-  error,
-  canLoad,
-  compiling,
-  zoomPercent,
-  onLoad,
-  mode,
-}: ArticleViewProps) {
-  const frameRef = useRef<HTMLIFrameElement>(null);
+/** The page's address, and why there is no newer one. */
+type Page = { src?: string; error?: string };
 
-  // The app sets the article's colour mode. The post repeats briefly, and
-  // again on load: a fresh page may not have its listener yet.
-  useEffect(() => {
-    if (!src) return;
-    const msg = articleModeMessage(mode);
-    const post = () => frameRef.current?.contentWindow?.postMessage(msg, '*');
-    post();
-    const t = setInterval(post, 250);
-    const stop = setTimeout(() => clearInterval(t), 1000);
-    return () => {
-      clearInterval(t);
-      clearTimeout(stop);
-    };
-  }, [src, mode]);
-
-  // Once the page has loaded its listener is there: post the current mode,
-  // whatever the repeats above missed.
-  const onFrameLoad = () =>
-    frameRef.current?.contentWindow?.postMessage(articleModeMessage(mode), '*');
-
-  let body: React.ReactNode = null;
-  if (loading) body = <Typography variant="body1">Loading article…</Typography>;
-  if (!body && error)
-    body = (
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, p: 2 }}>
-        <Typography variant="body1" color="error">
-          {error}
-        </Typography>
-        <Box>
-          <Button size="small" onClick={onLoad} disabled={compiling}>
-            Try again
-          </Button>
-        </Box>
-      </Box>
-    );
-
-  if (!body && !src) {
-    if (compiling) body = <Typography variant="body1">Compiling…</Typography>;
-    else if (!canLoad)
-      body = <Typography variant="body1">No article yet — compile the paper first</Typography>;
-    // The tab is about to load it.
-    else body = <Typography variant="body1">Loading article…</Typography>;
+async function openPage(source: ProjectFile): Promise<Page> {
+  try {
+    const missing = await needsTexFiles();
+    return missing ? { error: missing } : { src: await openArticle(mainOf(source)) };
+  } catch (e) {
+    return { error: String(e) };
   }
+}
 
-  if (!body && src) {
-    body = (
-      <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
+export default function ArticleView({ source, stamp }: ArticleViewProps) {
+  const { mode } = useTheme().palette;
+  const [opened, setOpened] = useState<(Page & { of: ProjectFile }) | null>(null);
+  const page = opened?.of === source ? opened : null;
+  useEffect(() => {
+    if (!source) return;
+    let left = false;
+    void openPage(source).then((page) => {
+      // Without a new page the last one stays.
+      if (!left)
+        setOpened((last) => ({
+          src: last?.of === source ? last.src : undefined,
+          ...page,
+          of: source,
+        }));
+    });
+    return () => {
+      left = true;
+    };
+  }, [source, stamp]);
+
+  const text =
+    page?.error ??
+    (page ? null : source ? 'Loading article…' : 'No article yet: compile the paper first');
+  return (
+    <>
+      {text ? (
+        <Typography color={page ? 'error' : undefined} sx={{ p: 2 }}>
+          {text}
+        </Typography>
+      ) : null}
+      {page?.src ? (
         <iframe
-          ref={frameRef}
           title="Article"
           sandbox={ARTICLE_SANDBOX}
           allowFullScreen
           referrerPolicy="no-referrer"
-          src={src}
-          onLoad={onFrameLoad}
-          style={
-            {
-              width: '100%',
-              height: '100%',
-              border: 0,
-              backgroundColor: 'transparent',
-              zoom: zoomPercent / 100,
-            } as React.CSSProperties
-          }
+          // Another fragment tells the page of the mode without loading it again.
+          src={`${page.src}#m-mode=${mode}`}
+          style={{ flex: 1, minHeight: 0, border: 0 }}
         />
-      </Box>
-    );
-  }
-
-  return <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{body}</Box>;
+      ) : null}
+    </>
+  );
 }

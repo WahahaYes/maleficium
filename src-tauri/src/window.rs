@@ -10,7 +10,6 @@ use tauri::utils::config::WindowConfig;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewWindow, WebviewWindowBuilder};
 
-use crate::article::Shelf;
 use crate::closing::{self, Next};
 
 pub const MAIN: &str = "main";
@@ -137,7 +136,6 @@ pub fn closed<R: Runtime>(app: &AppHandle<R>) -> Next {
     }
     let held = main.held().take();
     drop(held);
-    app.state::<Shelf>().clear();
     leave_dock(app);
     next
 }

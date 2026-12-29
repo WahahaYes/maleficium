@@ -2,12 +2,13 @@
 //!
 //! latexml's own graphics conversion is off (we ship no ImageMagick, MuPDF or
 //! Ghostscript), so the converter hands over `<img class="ltx_graphics">`
-//! elements. [`embed`] turns each into a file or inline data:
+//! elements. [`embed`] turns each into a file of the page's folder or inline
+//! data:
 //!
-//! - raster files are inlined as `data:` URIs (single-file) or copied to
-//!   `figures/<content hash>.<ext>` (folder, deduplicated);
-//! - SVG files are inlined in both: one opened at its own address would run
-//!   its scripts as the site that hosts the folder;
+//! - raster files become `figures/<content hash>.<ext>`, one file for the same
+//!   content;
+//! - SVG files are inlined: one opened at its own address would run its scripts
+//!   as the site that hosts the folder;
 //! - a PDF figure is rasterized (first page, 150 dpi, 2400 px longest side);
 //! - EPS, other formats, missing files and remote references become a visible
 //!   placeholder plus a typed warning.
@@ -28,24 +29,8 @@ use base64::Engine;
 use mfw_project::guard;
 use mfw_structure::patterns;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-
-/// Where the figures go.
-#[derive(Debug, Clone)]
-pub enum Mode {
-    /// Inline every figure as a `data:` URI.
-    SingleFile,
-    /// Write figures into `<dir>/figures/`, but for SVG, inlined as above.
-    Folder { dir: PathBuf },
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct Options {
-    /// `\graphicspath` directories, relative to the main file's folder, in
-    /// the order LaTeX searches them after that folder.
-    pub graphics_paths: Vec<String>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FigureReason {
@@ -93,31 +78,21 @@ pub struct Embedded {
 }
 
 /// Rewrites every `ltx_graphics` image of `html`, whose paths start from
-/// `main_dir`, the main file's folder. Fails when that is not a usable
-/// directory or the folder mode cannot create `figures/`; a bad figure is a
-/// warning. Run it once: a rewritten image has no `data-graphic` left.
+/// `main_dir`, the main file's folder. `graphics_paths` are the `\graphicspath`
+/// directories, relative to it, in the order LaTeX searches them after it. Fails
+/// when that folder is not a usable directory; a bad figure is a warning. Run it
+/// once: a rewritten image has no `data-graphic` left.
 pub(crate) fn embed(
     html: &str,
     main_dir: &Path,
-    mode: &Mode,
-    opts: &Options,
+    graphics_paths: &[String],
 ) -> Result<Embedded, String> {
-    let main_dir = guard::canonical_root(&main_dir.to_string_lossy())?;
     let mut warnings = Vec::new();
-    let figures_dir = match mode {
-        Mode::Folder { dir } => {
-            let d = dir.join("figures");
-            std::fs::create_dir_all(&d)
-                .map_err(|e| format!("cannot create {}: {e}", d.display()))?;
-            Some(d)
-        }
-        Mode::SingleFile => None,
-    };
     let mut figures = Figures {
-        main_dir,
-        graphics_paths: opts.graphics_paths.clone(),
-        figures_dir,
-        cache: HashMap::new(),
+        main_dir: guard::canonical_root(&main_dir.to_string_lossy())?,
+        graphics_paths: graphics_paths.to_vec(),
+        files: BTreeMap::new(),
+        read: HashMap::new(),
     };
 
     let mut out = String::with_capacity(html.len());
@@ -157,41 +132,28 @@ pub(crate) fn embed(
     })
 }
 
-#[derive(Clone)]
-struct Embedding {
-    /// `figures/<hash>.<ext>` for a raster in folder mode, else the data URI.
-    src: String,
-}
-
 /// The figure files embedded so far.
 pub struct Figures {
     main_dir: PathBuf,
     graphics_paths: Vec<String>,
-    figures_dir: Option<PathBuf>,
-    /// By canonical source path, so a figure used twice is read and
-    /// rendered once.
-    cache: HashMap<PathBuf, Result<std::rc::Rc<Embedding>, FigureReason>>,
+    /// What the page's folder holds of them, by address in it.
+    pub(crate) files: BTreeMap<String, Vec<u8>>,
+    /// The `src` of each file read, by canonical path, so a figure used twice is
+    /// read and rendered once.
+    pub(crate) read: HashMap<PathBuf, Result<String, FigureReason>>,
 }
 
 impl Figures {
-    /// Every file read, by its canonical path.
-    pub(crate) fn into_files(self) -> impl Iterator<Item = PathBuf> {
-        self.cache.into_keys()
-    }
-
     /// The `src` of the file `graphic` names, as `\includegraphics` would
     /// find it.
     pub(crate) fn figure(&mut self, graphic: &str) -> Result<String, FigureReason> {
         let path = self.resolve(graphic)?;
-        let emb = match self.cache.get(&path) {
-            Some(r) => r.clone(),
-            None => {
-                let r = self.build(&path).map(std::rc::Rc::new);
-                self.cache.insert(path.clone(), r.clone());
-                r
-            }
-        }?;
-        Ok(emb.src.clone())
+        if let Some(src) = self.read.get(&path) {
+            return src.clone();
+        }
+        let src = self.build(&path);
+        self.read.insert(path, src.clone());
+        src
     }
 
     /// The file `graphic` names, the way LaTeX looks for it: the main file's
@@ -212,14 +174,18 @@ impl Figures {
             .ok_or(FigureReason::Missing)
     }
 
-    fn build(&self, path: &Path) -> Result<Embedding, FigureReason> {
+    fn build(&mut self, path: &Path) -> Result<String, FigureReason> {
         let bytes = std::fs::read(path)
             .map_err(|e| FigureReason::Failed(format!("cannot read the file: {e}")))?;
-        let (bytes, kind) = match sniff(&bytes) {
-            Kind::Raster(k) => (bytes, k),
+        let (bytes, ext) = match sniff(&bytes) {
+            Kind::Raster(ext) => (bytes, ext),
+            Kind::Svg => {
+                let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                return Ok(format!("data:image/svg+xml;base64,{data}"));
+            }
             Kind::Pdf => {
                 let png = crate::raster::pdf_first_page_png(bytes).map_err(FigureReason::Failed)?;
-                (png, RasterKind::Png)
+                (png, "png")
             }
             Kind::Eps => return Err(FigureReason::Eps),
             Kind::Other => {
@@ -234,26 +200,10 @@ impl Figures {
                 }));
             }
         };
-        let src = match (&self.figures_dir, kind.file_ext()) {
-            (Some(dir), Some(ext)) => {
-                let hash = hex(&Sha256::digest(&bytes));
-                let name = format!("{}.{ext}", &hash[..24]);
-                let target = dir.join(&name);
-                if !target.exists() {
-                    let tmp = dir.join(format!("{name}.part"));
-                    std::fs::write(&tmp, &bytes)
-                        .and_then(|_| std::fs::rename(&tmp, &target))
-                        .map_err(|e| FigureReason::Failed(format!("cannot write {name}: {e}")))?;
-                }
-                format!("figures/{name}")
-            }
-            _ => format!(
-                "data:{};base64,{}",
-                kind.mime(),
-                base64::engine::general_purpose::STANDARD.encode(&bytes)
-            ),
-        };
-        Ok(Embedding { src })
+        let hash = hex(&Sha256::digest(&bytes));
+        let address = format!("figures/{}.{ext}", &hash[..24]);
+        self.files.insert(address.clone(), bytes);
+        Ok(address)
     }
 }
 
@@ -272,39 +222,10 @@ fn candidate_names(graphic: &str) -> Vec<String> {
     v
 }
 
-#[derive(Clone, Copy)]
-enum RasterKind {
-    Png,
-    Jpeg,
-    Gif,
-    Webp,
-    Svg,
-}
-
-impl RasterKind {
-    fn mime(self) -> &'static str {
-        match self {
-            RasterKind::Png => "image/png",
-            RasterKind::Jpeg => "image/jpeg",
-            RasterKind::Gif => "image/gif",
-            RasterKind::Webp => "image/webp",
-            RasterKind::Svg => "image/svg+xml",
-        }
-    }
-    /// The extension of its file in `figures/`; an SVG gets none.
-    fn file_ext(self) -> Option<&'static str> {
-        match self {
-            RasterKind::Png => Some("png"),
-            RasterKind::Jpeg => Some("jpg"),
-            RasterKind::Gif => Some("gif"),
-            RasterKind::Webp => Some("webp"),
-            RasterKind::Svg => None,
-        }
-    }
-}
-
 enum Kind {
-    Raster(RasterKind),
+    /// The extension of its file in `figures/`.
+    Raster(&'static str),
+    Svg,
     Pdf,
     Eps,
     Other,
@@ -313,19 +234,19 @@ enum Kind {
 /// The format by magic bytes. A name can lie; the content decides.
 fn sniff(b: &[u8]) -> Kind {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Kind::Raster(RasterKind::Png)
+        Kind::Raster("png")
     } else if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Kind::Raster(RasterKind::Jpeg)
+        Kind::Raster("jpg")
     } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
-        Kind::Raster(RasterKind::Gif)
+        Kind::Raster("gif")
     } else if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
-        Kind::Raster(RasterKind::Webp)
+        Kind::Raster("webp")
     } else if b.starts_with(b"%PDF-") {
         Kind::Pdf
     } else if b.starts_with(b"%!PS") || b.starts_with(&[0xC5, 0xD0, 0xD3, 0xC6]) {
         Kind::Eps
     } else if looks_like_svg(b) {
-        Kind::Raster(RasterKind::Svg)
+        Kind::Svg
     } else {
         Kind::Other
     }
