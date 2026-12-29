@@ -9,7 +9,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 /// A file a new project gets: its path in the project and its bytes.
-pub type File = (&'static str, &'static [u8]);
+type File = (&'static str, &'static [u8]);
 
 /// The files of folders under `templates/`, each at its path in its folder.
 macro_rules! files {
@@ -64,6 +64,12 @@ const WELCOME: Template = Template {
 /// What every template gets.
 const FOOTER: &[File] = files!("shared": "maleficium-footer.sty", "maleficium-mark.pdf");
 
+/// The interactive package, which every template gets too: its name and bytes.
+pub const INTERACTIVE: (&str, &[u8]) = (
+    "maleficium-interactive.sty",
+    include_bytes!("../../../embed-runtime/tex/maleficium-interactive.sty"),
+);
+
 /// A project made from a template.
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct Created {
@@ -112,15 +118,13 @@ fn new_folder(parent: &str, name: &str) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
-/// Make a project from the template `id`, with the file `package` in it:
-/// `parent/name`, or `parent/id` without a `name`. Without a `parent` it is
+/// Make a project from the template `id`: `parent/name`, or `parent/id` without a `name`. Without a `parent` it is
 /// the welcome project, kept in the data dir and written once.
 pub fn create(
     dirs: &Dirs,
     id: &str,
     parent: Option<&str>,
     name: Option<&str>,
-    package: File,
 ) -> Result<Created, String> {
     let template = TEMPLATES
         .into_iter()
@@ -138,7 +142,7 @@ pub fn create(
     };
     let written = parent.is_some() || !dest.exists();
     if written {
-        for (rel, bytes) in template.files.iter().chain(FOOTER).chain([&package]) {
+        for (rel, bytes) in template.files.iter().chain(FOOTER).chain([&INTERACTIVE]) {
             write(&dest.join(rel), bytes).map_err(|e| format!("cannot write {rel}: {e}"))?;
         }
     }

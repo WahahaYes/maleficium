@@ -18,7 +18,7 @@ use mfw_project::outputs::OutputStamp;
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
-use mfw_project::templates::{Created, TEMPLATES, Template};
+use mfw_project::templates::{self, Created, TEMPLATES, Template};
 use mfw_project::tex::{self, TexRemoval};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
@@ -672,7 +672,7 @@ fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<Vec<Template>,
 }
 
 fn template_create(cx: &Service, p: TemplateCreateParams) -> Result<Created, String> {
-    mfw_papers::package::create_project(
+    templates::create(
         cx.dirs(),
         &p.template,
         p.parent.as_deref(),

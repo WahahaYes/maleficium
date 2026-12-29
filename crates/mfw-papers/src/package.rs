@@ -1,27 +1,14 @@
 //! The interactive package, `maleficium-interactive.sty`, in a project: one
 //! made from a template holds it, and any other can be given it.
 
-use mfw_project::templates::{self, Created};
+use mfw_project::templates::INTERACTIVE;
 use mfw_project::watch::OwnWrites;
-use mfw_project::{Dirs, Project, fs};
+use mfw_project::{Project, fs};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
-
-const PACKAGE: &str = "maleficium-interactive.sty";
-const STY: &[u8] = include_bytes!("../../../embed-runtime/tex/maleficium-interactive.sty");
-
-/// Makes a project from a template ([`templates::create`]), with the package.
-pub fn create_project(
-    dirs: &Dirs,
-    template: &str,
-    parent: Option<&str>,
-    name: Option<&str>,
-) -> Result<Created, String> {
-    templates::create(dirs, template, parent, name, (PACKAGE, STY))
-}
 
 /// Where the package of `main_rel` goes, root-relative.
 pub fn beside(main_rel: &Utf8UnixPath) -> Utf8UnixPathBuf {
-    fs::main_dir(main_rel).join(PACKAGE)
+    fs::main_dir(main_rel).join(INTERACTIVE.0)
 }
 
 /// Writes the package beside `main_rel` and returns its root-relative path;
@@ -34,6 +21,6 @@ pub fn add(p: &Project, own: &OwnWrites, main_rel: &Utf8UnixPath) -> Result<Stri
     if fs::resolve_write(p, rel.as_str())?.exists() {
         return Err(format!("{rel} already exists; it is left as it is"));
     }
-    fs::save(p, own, &rel, STY, None)?;
+    fs::save(p, own, &rel, INTERACTIVE.1, None)?;
     Ok(rel.into_string())
 }
