@@ -189,7 +189,7 @@ A widget may load anything from any site, and its links, forms and dialogs work.
 
 ### In the Article tab
 
-The app's Article tab shows the page that **File > Preview in Browser** opens, but hides its "Download PDF" link: the PDF is in the tab beside it. A widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
+The app's Article tab shows the page that its **Open in Browser** button and **File > Preview in Browser** open, but hides the "Download PDF" link: the PDF is in the tab beside it. It follows the app's light or dark theme, and like the page in a browser it reloads after a compile and keeps your place. A widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
 
 - A link that opens a new tab opens a web address in your browser and a `mailto:` address in your mail program, at most one a second. Any other address does nothing.
 - A page shown with `embed-open` has no origin, so YouTube and Vimeo do not play.
@@ -201,7 +201,7 @@ The app's Article tab shows the page that **File > Preview in Browser** opens, b
 | --- | --- | --- |
 | another key, an `id` with a capital letter, a `\|` in `alt`, `poster` or the folder's path, an option with no value or given twice | an error on the widget's line that stops the compile | correct the widget |
 | a widget folder with no `index.html`, a path that names no folder (`.`, `..` or `/`), or a `:` or `\` in the path | an error on the widget's line that stops the export | move or rename the folder |
-| a widget folder at the path of another file of a folder export, such as one named `paper.pdf` or `index.html` | the export stops and names the path | rename the folder |
+| a widget folder at the path of another file of the export, such as one named `paper.pdf` or `index.html` | the export stops and names the path | rename the folder |
 | a widget folder outside the project with the name of another widget's folder in the export | the export stops and names both | rename one |
 | a file that only a script, an `<a>` or an `<iframe>` names | the export's warning names it if it is in the folder, and it does not load | name it with a `<link rel="data">` |
 | a `srcset` that names files, a module script that imports files, `@import` | an export warning | use `src`, or bundle into one file |
@@ -216,7 +216,7 @@ The app's Article tab shows the page that **File > Preview in Browser** opens, b
 
 ## Preview and export
 
-Each compile that succeeds also makes the paper's web page, in the app's own folder. **File > Preview in Browser** opens that page in your browser. Leave it open: when the page of a later compile is ready, it reloads and keeps your place. A compile that fails leaves the last page as it was. After a change to a widget, a figure or the page's stylesheet alone, choose **Preview in Browser** again, or **Reload** in the Article tab: no compile is needed. To keep or share a page, export it.
+Each compile that succeeds also makes the paper's web page, in the app's own folder. **File > Preview in Browser** opens that page in your browser. Leave it open: when the page of a later compile is ready, it reloads and keeps your place. A compile that fails leaves the last page as it was. A change to a widget, a figure or the page's stylesheet alone shows after the next compile, or when you choose **Preview in Browser** again. To keep or share a page, export it.
 
 **File > Export Paper Bundle** writes it as a folder, for a web server or to open from disk, outside your project.
 
@@ -253,7 +253,7 @@ Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Malefi
 An exported bundle is a static site. Upload the folder, and let the site build add the chrome it needs. These anchors stay where they are, whatever version of Maleficium wrote the bundle:
 
 - The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description, when it has one, follows `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` from the bundle.
-- The head names what made the page: `<meta name="generator" content="Maleficium …">`, with the version and `(folder)` after it. An export replaces a folder that is not empty only when its `index.html` has that line with `(folder)` and names no other generator, and then deletes everything in it. Export to a folder of its own, and copy it into your site from there.
+- The head names what made the page: `<meta name="generator" content="Maleficium …">`, with the version after it. An export replaces a folder that is not empty only when its `index.html` has that line and names no other generator, and then deletes everything in it. Export to a folder of its own, and copy it into your site from there.
 - The page has exactly one `<main>` start tag, written `<main>` with no attributes, and one `</main>`, both children of `<body>`. Add top-of-page chrome, such as a back link or a banner, right after `<main>`, or set the page in your own layout: a masthead before `<main>`, a footer after `</main>`, a wrapper around both.
 - `<main>`'s width, margins and padding are yours to set: any rule of yours on `main` wins over the reader's. The paper lays itself out in the width `<main>` has, not the window's: a paper with its contents on the `left` sets the list beside the text once `<main>` has 62rem inside its padding, and in the text, after the abstract, below that.
 - The reader's rules style only what is inside `<main>` and the reader's own elements, whose classes start with `m-`. Chrome a host puts beside `<main>` inherits the body's font and colours and nothing else, apart from `box-sizing: border-box` on every element and smooth scrolling; set your own on your wrapper.

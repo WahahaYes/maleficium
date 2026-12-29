@@ -12,9 +12,10 @@
 //!
 //! A widget's page is folded once, however many figures name its folder.
 //!
-//! The app keeps the page of each main file's last compile, as one file
-//! ([`Export::Page`]): the browser preview opens it, where it loads itself
-//! again once a later compile replaced it, and the Article tab shows it.
+//! The app keeps such a folder of each main file's last compile
+//! ([`Export::Page`]), with [`VERSION`] in it: the browser preview and the
+//! Article tab show its page, which loads itself again once a later compile
+//! replaced the folder.
 
 pub(crate) mod fold;
 mod reader;
@@ -31,7 +32,7 @@ use mfw_structure::SHELL_ESCAPE_PACKAGES;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 use ts_rs::TS;
 use typed_path::Utf8UnixPath;
@@ -70,7 +71,7 @@ impl Export {
     pub fn dest(&self, p: &Project, main_rel: &Utf8UnixPath) -> Result<PathBuf, Refusal> {
         match self {
             Export::Bundle(dest) => check_destination(p.root(), dest),
-            Export::Page(_) => Ok(page_dir(p, main_rel)?.join(PAGE)),
+            Export::Page(_) => Ok(page_dir(p, main_rel)?.join(FOLDER)),
         }
     }
 
@@ -87,7 +88,7 @@ impl Export {
         on: &mut dyn FnMut(Install<'_>),
     ) -> Result<(BundleExported, Option<SystemTime>), String> {
         match self {
-            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, cancel, None, on)
+            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, None, cancel, on)
                 .map(|(exported, written, _)| (exported, written)),
             Export::Page(whom) => {
                 let r = page(p, engine, main_rel, cancel, on)?;
@@ -143,7 +144,7 @@ pub struct BundleWarning {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleExported {
-    /// The folder written, or the page the app keeps.
+    /// The folder written, or the page in the one the app keeps.
     pub path: String,
     /// Total bytes written.
     pub bytes: u64,
@@ -358,15 +359,6 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<String, String> {
 
 // ---- writing ------------------------------------------------------------
 
-/// Serializes JSON for a `<script type="application/json">` island: `<` is
-/// escaped so no string can close the element.
-fn island(id: &str, v: &impl Serialize) -> String {
-    let s = serde_json::to_string(v)
-        .unwrap_or_default()
-        .replace('<', "\\u003c");
-    format!("<script type=\"application/json\" id=\"{id}\">{s}</script>")
-}
-
 /// Each widget's mount unit.
 fn mounts(list: &[Widget]) -> Vec<reflow::article::Mount<'_>> {
     list.iter()
@@ -402,12 +394,12 @@ fn author_width(w: &Widget) -> Option<f64> {
         .filter(|v| v.is_finite() && *v > 0.0)
 }
 
-/// An app-owned scratch folder for one conversion (`convert/`) and its
-/// figures, removed when the run ends either way.
+/// An app-owned scratch folder for one conversion, removed when the run ends
+/// either way.
 struct Scratch(PathBuf);
 
 impl Scratch {
-    /// A fresh `<parent>/reader-export-<pid>-<n>` holding an empty `convert/`.
+    /// A fresh, empty `<parent>/reader-export-<pid>-<n>`.
     fn new(parent: &Path) -> Result<Scratch, String> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -416,7 +408,7 @@ impl Scratch {
             std::fs::remove_dir_all(&dir)
                 .map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
         }
-        std::fs::create_dir_all(dir.join("convert"))
+        std::fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         Ok(Scratch(dir))
     }
@@ -595,7 +587,7 @@ fn article_warnings(
     out
 }
 
-/// Writes `rel` of a folder export. A widget's folder may have the path of
+/// Writes `rel` of an export. A widget's folder may have the path of
 /// another file the export writes, which is refused.
 fn put(root: &Path, rel: &str, bytes: &[u8], total: &mut u64) -> Result<(), String> {
     use std::io::ErrorKind::{AlreadyExists, NotADirectory};
@@ -619,12 +611,11 @@ fn put(root: &Path, rel: &str, bytes: &[u8], total: &mut u64) -> Result<(), Stri
 /// generator ahead of the title, so an export holds it well within this.
 const HEAD_BYTES: u64 = 64 * 1024;
 
-/// Whether `dir` holds an earlier folder export: the only non-empty folder an
-/// export replaces, deleting all that is in it. Its `index.html` is a file,
-/// not a link, whose head has one generator: [`reader::GENERATOR`], a version
-/// and [`reader::FOLDER_MARK`], which the page the app keeps lacks.
+/// Whether `dir` holds an earlier export: the only non-empty folder an export
+/// replaces, deleting all that is in it. Its `index.html` is a file, not a link,
+/// whose head has one generator: [`reader::GENERATOR`] and a version.
 fn is_earlier_bundle(dir: &Path) -> bool {
-    let page = dir.join("index.html");
+    let page = dir.join(PAGE);
     if !std::fs::symlink_metadata(&page).is_ok_and(|m| m.is_file()) {
         return false;
     }
@@ -642,7 +633,6 @@ fn is_earlier_bundle(dir: &Path) -> bool {
     match generators.as_slice() {
         [one] => one
             .strip_prefix(reader::GENERATOR)
-            .and_then(|rest| rest.strip_suffix(reader::FOLDER_MARK))
             .is_some_and(|version| version.starts_with(' ')),
         _ => false,
     }
@@ -683,7 +673,7 @@ fn check_replaceable(out: &Path, overwrite: bool) -> Result<(), Refusal> {
     }
     if !is_earlier_bundle(out) {
         return Err(format!(
-            "export destination is not empty, and its index.html is not the page of a folder export by Maleficium: {}. Pass a path that does not exist yet (it is created). If the folder is an export of an older version, delete it first",
+            "export destination is not empty, and its index.html is not the page of an export by Maleficium: {}. Pass a path that does not exist yet (it is created). If the folder is an export of an older version, delete it first",
             out.display()
         )
         .into());
@@ -754,13 +744,15 @@ fn clear_stage(stage: &Path) -> Result<(), String> {
     removed.map_err(|e| format!("cannot clear {}: {e}", stage.display()))
 }
 
-/// What a page's folder holds: the page, the script an open page reads to learn
-/// which one is there now, and its [`Kept`].
+/// The page of an export.
 const PAGE: &str = "index.html";
+/// The script by which an open page the app keeps learns which one is there now.
 const VERSION: &str = "version.js";
+/// What the app keeps of a main file: the export, and its [`Kept`].
+const FOLDER: &str = "page";
 const KEPT: &str = "page.json";
 
-/// The page in a folder, and what it was made from.
+/// The export the app keeps, and what it was made from.
 #[derive(Serialize, Deserialize)]
 struct Kept {
     /// The app's version.
@@ -785,22 +777,19 @@ fn written_at(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// The page in `dir`, when this version of the app made it of the PDF written
+/// The export in `dir`, when this version of the app made it of the PDF written
 /// at `pdf` and no file it names was written, added or removed since.
 fn kept(dir: &Path, pdf: Option<SystemTime>) -> Option<BundleExported> {
     let text = std::fs::read_to_string(dir.join(KEPT)).ok()?;
     let kept: Kept = serde_json::from_str(&text).ok()?;
-    let page = dir.join(PAGE);
+    let page = dir.join(FOLDER).join(PAGE);
     let of_this =
         kept.app == env!("CARGO_PKG_VERSION") && pdf.is_some() && kept.pdf == pdf.and_then(nanos);
     let same = |(file, there): &(PathBuf, bool)| match written_at(file) {
         Some(at) => *there && nanos(at).is_some_and(|at| at < kept.begun),
         None => !there,
     };
-    (of_this && page.is_file() && kept.files.iter().all(same)).then(|| BundleExported {
-        path: page.to_string_lossy().into_owned(),
-        ..kept.exported
-    })
+    (of_this && page.is_file() && kept.files.iter().all(same)).then_some(kept.exported)
 }
 
 /// `<data dir>/pages/<project id>/<main file>`.
@@ -810,7 +799,7 @@ fn page_dir(p: &Project, main_rel: &Utf8UnixPath) -> Result<PathBuf, String> {
     Ok(of_project.join(main.as_str()))
 }
 
-/// The page of `main_rel`'s last compile: the one in its folder when that
+/// The page of `main_rel`'s last compile: the one the app keeps when that
 /// compile's and its files are as they were, else a new one in its place. A
 /// failure leaves the page there is.
 fn page(
@@ -820,28 +809,25 @@ fn page(
     cancel: &CancelToken,
     on: &mut dyn FnMut(Install<'_>),
 ) -> Result<(BundleExported, Option<SystemTime>), String> {
-    let (root, dir) = (p.root(), page_dir(p, main_rel)?);
+    let dir = page_dir(p, main_rel)?;
     let o = outputs::outputs_of(p, main_rel)?;
     let written = written_at(&o.outdir.join(&o.pdf_name));
     if let Some(there) = kept(&dir, written) {
         return Ok((there, written));
     }
-    if guard::within(&dir, root)? || guard::within(root, &dir)? {
-        return Err(format!(
-            "the page folder {} overlaps the project: refusing to write there",
-            dir.display()
-        ));
-    }
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("cannot create the page folder {}: {e}", dir.display()))?;
     let dest = BundleDest {
-        path: dir.join(PAGE).to_string_lossy().into_owned(),
+        path: dir.join(FOLDER).to_string_lossy().into_owned(),
         overwrite: true,
     };
     let begun = nanos(SystemTime::now()).ok_or("the computer's clock is before 1970")?;
-    let version = begun.to_string();
-    let live = Some(version.as_str());
-    let (exported, written, files) = export_with(p, engine, main_rel, &dest, cancel, live, on)?;
+    let (mut exported, written, files) =
+        export_with(p, engine, main_rel, &dest, Some(begun), cancel, on)?;
+    exported.path = Path::new(&exported.path)
+        .join(PAGE)
+        .to_string_lossy()
+        .into_owned();
     let kept = Kept {
         app: env!("CARGO_PKG_VERSION").to_owned(),
         pdf: written.and_then(nanos),
@@ -850,36 +836,42 @@ fn page(
         exported,
     };
     let record = serde_json::to_string(&kept).map_err(|e| e.to_string())?;
-    // An open page loads itself again on the script: it comes last.
-    let script = format!("mfwPage(\"{version}\");\n");
-    for (name, text) in [(KEPT, record), (VERSION, script)] {
-        let path = dir.join(name);
-        std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    }
+    let path = dir.join(KEPT);
+    std::fs::write(&path, record).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok((kept.exported, written))
+}
+
+/// The file at `address`, percent-encoded, in the export at `folder`, with its
+/// media type; none outside the folder.
+pub fn file_of(folder: &Path, address: &str) -> Option<(&'static str, Vec<u8>)> {
+    let rel = PathBuf::from(fold::percent_decode(address));
+    // Before the disk is asked: Windows would contact the host of a share.
+    if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    // A link in the folder may lead out of it.
+    let file = guard::resolved(&folder.join(rel));
+    if !file.starts_with(guard::resolved(folder)) {
+        return None;
+    }
+    let bytes = std::fs::read(&file).ok()?;
+    Some((fold::mime_for(address), bytes))
 }
 
 /// Exports a paper bundle of `main_rel`'s last compile to `dest`, outside the
 /// project. `cancel` kills the HTML conversion; the export then fails as
-/// cancelled. With a `version` it writes the page the app keeps
-/// ([`Export::Page`]) as one file, which follows the one that takes its place
-/// and carries the PDF only when the paper links it. Returns the files it read
-/// too, but for the PDF and the LaTeX sources.
+/// cancelled. With a `version` its page follows the one that takes its place.
+/// Returns the files it read too, but for the PDF and the LaTeX sources.
 fn export_with(
     p: &Project,
     engine: &EngineCfg,
     main_rel: &Utf8UnixPath,
     dest: &BundleDest,
+    version: Option<u64>,
     cancel: &CancelToken,
-    version: Option<&str>,
     on: &mut dyn FnMut(Install<'_>),
 ) -> Result<(BundleExported, Option<SystemTime>, Vec<PathBuf>), String> {
-    let single = version.is_some();
-    let out = if single {
-        PathBuf::from(&dest.path)
-    } else {
-        check_destination(p.root(), dest)?
-    };
+    let out = check_destination(p.root(), dest)?;
 
     // The compiled paper and its pdf; reading them fails when the main file
     // was never compiled. Both are read under the outputs flock, so a compile
@@ -935,8 +927,7 @@ fn export_with(
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| format!("{main_rel} has no folder"))?;
-    let conversion =
-        reflow::convert::article(engine, &main_canon, &scratch.0.join("convert"), cancel, on);
+    let conversion = reflow::convert::article(engine, &main_canon, &scratch.0, cancel, on);
     let converted = conversion.html.map_err(|e| {
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;
@@ -947,13 +938,6 @@ fn export_with(
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
         main_dir: &main_dir,
-        mode: if single {
-            reflow::figures::Mode::SingleFile
-        } else {
-            reflow::figures::Mode::Folder {
-                dir: scratch.0.clone(),
-            }
-        },
         paper: &compiled,
         mounts: &mount_units,
         contents: reader_flags.contents,
@@ -972,70 +956,35 @@ fn export_with(
     let stage = export::hidden_beside(&out, "partial");
     let mut total = 0u64;
 
-    // The reader page: the one the app keeps carries the pdf, a folder links it.
-    let page = |pdf: Option<&[u8]>, islands: &str| {
-        reader::render(&reader::Reader {
-            title: &front.title,
-            head: &head,
-            article: &article.html,
-            full_width: reader_flags.full_width,
-            pdf,
-            islands,
-            theme_css: &theme_css,
-            author_css: &author_css,
-            version,
-        })
-    };
+    let html = reader::render(&reader::Reader {
+        title: &front.title,
+        head: &head,
+        article: &article.html,
+        full_width: reader_flags.full_width,
+        theme_css: &theme_css,
+        author_css: &author_css,
+        version,
+    });
     let written = (|| -> Result<(), String> {
-        if single {
-            let html = page(Some(&pdf_bytes), &island("mfw-widgets", &plan.pages));
-            std::fs::write(&stage, html.as_bytes())
-                .map_err(|e| format!("cannot write {}: {e}", stage.display()))?;
-            total = html.len() as u64;
-        } else {
-            std::fs::create_dir_all(&stage)
-                .map_err(|e| format!("cannot create {}: {e}", stage.display()))?;
-            put(&stage, "paper.pdf", &pdf_bytes, &mut total)?;
-            for (page, doc) in &plan.pages {
-                put(&stage, page, doc.as_bytes(), &mut total)?;
-            }
-            // The figures the article references, written by the pipeline
-            // into the scratch folder (content-addressed names).
-            let figures = scratch.0.join("figures");
-            if figures.is_dir() {
-                let entries = std::fs::read_dir(&figures)
-                    .map_err(|e| format!("cannot list {}: {e}", figures.display()))?;
-                for e in entries.flatten() {
-                    let name = e.file_name().to_string_lossy().to_string();
-                    if name.ends_with(".part") {
-                        continue;
-                    }
-                    let bytes = std::fs::read(e.path())
-                        .map_err(|err| format!("cannot read {}: {err}", e.path().display()))?;
-                    put(&stage, &format!("figures/{name}"), &bytes, &mut total)?;
-                }
-            }
-            let html = page(None, "");
-            put(&stage, "index.html", html.as_bytes(), &mut total)?;
+        std::fs::create_dir_all(&stage)
+            .map_err(|e| format!("cannot create {}: {e}", stage.display()))?;
+        put(&stage, "paper.pdf", &pdf_bytes, &mut total)?;
+        for (page, doc) in &plan.pages {
+            put(&stage, page, doc.as_bytes(), &mut total)?;
         }
-        Ok(())
+        for (figure, bytes) in &article.figures {
+            put(&stage, figure, bytes, &mut total)?;
+        }
+        if let Some(version) = version {
+            let script = format!("mfwPage(\"{version}\");\n");
+            put(&stage, VERSION, script.as_bytes(), &mut total)?;
+        }
+        put(&stage, PAGE, html.as_bytes(), &mut total)
     })();
     let files = std::mem::take(&mut plan.files);
     let mut used = files.clone();
     used.push(p.root().to_path_buf());
-    if single {
-        // The old script beside the new page would have that load itself again.
-        outputs::clear(&out.with_file_name(VERSION))?;
-    }
-    let placed = written.and_then(|()| {
-        if single {
-            return std::fs::rename(&stage, &out)
-                .map(|()| None)
-                .map_err(|e| format!("cannot place the page at {}: {e}", out.display()));
-        }
-        place(&stage, &out, dest.overwrite, &used)
-    });
-    match placed {
+    match written.and_then(|()| place(&stage, &out, dest.overwrite, &used)) {
         Ok(None) => {}
         Ok(Some(left)) => plan.warn(
             BundleWarningKind::LeftoverFolder,

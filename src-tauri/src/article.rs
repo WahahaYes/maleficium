@@ -6,15 +6,16 @@
 //! script would never run. A document loaded from its own URL has only the
 //! policy of its own bytes, the same as the exported bundle in a browser.
 //!
-//! [`article_open`] shelves the page of the last compile under a fresh token, and
-//! [`protocol`] serves it at `/<token>`. The frame's sandbox gives it an
-//! opaque origin (`ARTICLE_SANDBOX` in `src/lib/article.ts`).
+//! [`article_open`] gives the folder of a project's page a token, and
+//! [`protocol`] serves the files in it at `/<token>/`. The frame's sandbox gives
+//! it an opaque origin (`ARTICLE_SANDBOX` in `src/lib/article.ts`).
 
-use mfw_project::RootId;
+use mfw_papers::bundle;
 use mfw_service::Attached;
 use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer};
 use std::collections::HashMap;
-use std::hash::{BuildHasher, RandomState};
+use std::hash::BuildHasher;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::http::{Request, Response};
 use tauri::{Manager, Runtime, State, UriSchemeContext};
@@ -27,75 +28,51 @@ use crate::window::Main;
 /// download of a listing is.
 pub const SCHEME: &str = "maleficium-article";
 
-/// The latest page per project id: `(token, html)`.
+/// The folders served, by token: a hash of the folder nobody can guess, as it is
+/// keyed at random.
 #[derive(Default)]
-pub struct Shelf(Mutex<HashMap<RootId, (String, String)>>);
+pub struct Shelf(Mutex<HashMap<String, PathBuf>>);
 
-/// 32 hex characters nobody can guess.
-fn fresh_token() -> String {
-    let keyed = RandomState::new();
-    format!("{:016x}{:016x}", keyed.hash_one(0), keyed.hash_one(1))
-}
-
-impl Shelf {
-    /// Shelves `html` in place of the project's last page; its token.
-    fn put(&self, root_id: RootId, html: String) -> String {
-        let token = fresh_token();
-        let mut pages = mfw_project::lock(&self.0);
-        pages.insert(root_id, (token.clone(), html));
-        token
-    }
-
-    /// Drops every page, once no window shows one.
-    pub fn clear(&self) {
-        let mut pages = mfw_project::lock(&self.0);
-        pages.clear();
-    }
-
-    fn get(&self, token: &str) -> Option<String> {
-        let pages = mfw_project::lock(&self.0);
-        let page = pages.values().find(|(t, _)| t == token);
-        page.map(|(_, html)| html.clone())
-    }
-}
-
-/// Shelve the page of a project's last compile for the frame, once it is made.
-/// Only the token it is served under is returned.
+/// Has the frame's scheme serve the page of a project's last compile, once it is
+/// made. Returns the token of its folder, the same one each time.
 #[tauri::command(async)]
 pub async fn article_open(
     main: State<'_, Main>,
     shelf: State<'_, Shelf>,
     params: ArticleBuildParams,
 ) -> Result<String, String> {
-    let root_id = params.root_id;
     let build = |client: Attached| client.call(Op::ArticleBuild(params));
-    let Answer::ArticleBuild(html) = main.run(build).await? else {
+    let Answer::ArticleBuild(page) = main.run(build).await? else {
         return Err("the article was not built".to_owned());
     };
-    Ok(shelf.put(root_id, html))
+    let folder = Path::new(&page).parent().ok_or("the page has no folder")?;
+    let mut folders = mfw_project::lock(&shelf.0);
+    let token = format!("{:016x}", folders.hasher().hash_one(folder));
+    folders.insert(token.clone(), folder.to_owned());
+    Ok(token)
 }
 
-fn reply(status: u16, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
+/// `GET /<token>/<address>`: a file of the folder, else 404.
+pub fn protocol<R: Runtime>(
+    ctx: UriSchemeContext<'_, R>,
+    req: Request<Vec<u8>>,
+) -> Response<Vec<u8>> {
+    let path = req.uri().path().trim_start_matches('/');
+    let file = path.split_once('/').and_then(|(token, address)| {
+        let folder = mfw_project::lock(&ctx.app_handle().state::<Shelf>().0)
+            .get(token)
+            .cloned()?;
+        bundle::file_of(&folder, address)
+    });
+    let (status, (mime, body)) = match file {
+        Some(file) => (200, file),
+        None => (404, ("text/plain", Vec::new())),
+    };
     Response::builder()
         .status(status)
         .header("Content-Type", mime)
         .header("Cache-Control", "no-store")
         .header("X-Content-Type-Options", "nosniff")
         .body(body)
-        .unwrap_or_else(|_| Response::new(Vec::new()))
-}
-
-/// `GET /<token>`: the shelved page, else 404.
-pub fn protocol<R: Runtime>(
-    ctx: UriSchemeContext<'_, R>,
-    req: Request<Vec<u8>>,
-) -> Response<Vec<u8>> {
-    if req.method() != "GET" {
-        return reply(404, "text/plain", Vec::new());
-    }
-    let token = req.uri().path().trim_start_matches('/');
-    match ctx.app_handle().state::<Shelf>().get(token) {
-        Some(html) => reply(200, "text/html; charset=utf-8", html.into_bytes()),
-        None => reply(404, "text/plain", b"no such article".to_vec()),
-    }
+        .unwrap_or_default()
 }

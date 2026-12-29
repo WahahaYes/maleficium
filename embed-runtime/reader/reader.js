@@ -5,39 +5,33 @@
  *    over?: HTMLIFrameElement | null, height?: number, sizing?: boolean, applied?: number}} Frame */
 (function () {
   'use strict';
-  var FOLDER = __FOLDER__;
   var body = document.body;
-  // A missing or malformed island reads as empty: the page then shows its
-  // posters, it never throws.
-  /** @param {string} id @returns {object} */
-  function island(id) {
-    var el = document.querySelector('script#' + id);
-    if (!el) return {};
-    try {
-      var v = JSON.parse(el.textContent || '');
-      return v && typeof v === 'object' ? v : {};
-    } catch (_) {
-      return {};
-    }
-  }
   // What a widget's frame may do: never act as the page's site
   // (allow-same-origin).
   var SANDBOX =
     'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals';
-  // The single-file widget documents are read on the first mount, not at
-  // load: a page whose widgets stay off screen never parses them.
-  /** @type {Record<string, unknown> | null} */
-  var docs = null;
   var dark = window.matchMedia('(prefers-color-scheme: dark)');
   // The colour mode is the reader's choice, kept in this browser: system
   // (prefers-color-scheme), light or dark. A host page with a control of
-  // its own sets `data-m-mode` on <html> before the reader starts, and an
-  // app framing the page sends an `article-mode` message; either way the
+  // its own sets `data-m-mode` on <html> before the reader starts: the
   // page's toggle steps aside and nothing is stored (see below).
   var MODES = ['system', 'light', 'dark'];
   var MODE_KEY = 'mfw-reader-mode';
   var HOST_MODE = 'data-m-mode';
   var root = document.documentElement;
+  // The app's Article tab is such a host. It names the mode in the fragment of
+  // the page's address, and again when it changes. The fragment is taken out at
+  // once: Back must not find an old mode there.
+  var tabMode = '';
+  function readTabMode() {
+    var named = /^#m-mode=(light|dark)/.exec(window.location.hash);
+    if (!named) return;
+    tabMode = named[0];
+    window.history.replaceState(null, '', '#' + window.location.hash.slice(tabMode.length));
+    root.setAttribute(HOST_MODE, named[1]);
+  }
+  readTabMode();
+  window.addEventListener('hashchange', readTabMode);
   var hostMode = root.getAttribute(HOST_MODE) || '';
   var hosted = MODES.indexOf(hostMode) >= 0;
   var choice = 'system';
@@ -61,23 +55,23 @@
   }
   paint();
   // The app's own page of a paper names which one it is, and a later compile
-  // puts another in its place. In a browser it then loads itself again. The
-  // app's Article tab frames it beside the PDF: the page drops its PDF link
-  // there, and the app loads the next one.
+  // puts another in its place: it then loads itself again. The app's Article
+  // tab frames it beside the PDF, so the page drops its PDF link there.
   var version = body.getAttribute('data-version');
-  if (version && window.parent !== window) {
+  var PLACES = 'main .ltx_para[id], main figure[id]';
+  if (version) follow(version);
+  if (tabMode) {
     var pdf = document.querySelector('.m-pdf-link');
     if (pdf) pdf.remove();
-  } else if (version) {
-    follow(version);
   }
   /** @param {string} own */
   function follow(own) {
-    // `version.js` calls this. A page opened from disk may run a script beside
-    // it, but not fetch a file.
+    // `version.js` calls this. A page without an origin, in the tab or opened
+    // from disk, may run a script beside it, but not fetch a file.
     /** @type {{mfwPage?: (there: string) => void}} */ (window).mfwPage = function (there) {
       if (there === own) return;
-      keepPlace();
+      var at = placeNow();
+      window.location.replace((tabMode || (at && window.location.hash) || '#') + at);
       window.location.reload();
     };
     returnToPlace();
@@ -91,32 +85,48 @@
       document.head.appendChild(ask);
     }, 1000);
   }
-  // Where the reader is goes over a reload as the last element with an id that
-  // begins above the window's top, and how far above: a pixel count is wrong
-  // once the text or a widget above it has another height.
-  function keepPlace() {
-    var at = null;
-    Array.prototype.forEach.call(document.querySelectorAll('main [id]'), function (el) {
+  // Where the reader is goes over a reload in the fragment: Chromium drops
+  // `history.state` when a sandboxed frame reloads, and WebKit the window's name
+  // when a page from disk does. It is the last paragraph or figure that begins
+  // above the window's top, and how far above: a pixel count is wrong once the
+  // text or a widget above it has another height. Ids hold numbers, which shift
+  // when a section goes in above, so it is found by how it begins, and one that
+  // begins like another is passed over.
+  /** @param {Element} el */
+  function beginning(el) {
+    var text = (el.textContent || '').replace(/[\d\s]+/g, ' ');
+    // By character: a half of one cannot go in an address.
+    return Array.from(text).slice(0, 60).join('');
+  }
+  function placeNow() {
+    var all = Array.from(document.querySelectorAll(PLACES));
+    var starts = all.map(beginning);
+    var at = '';
+    all.forEach(function (el, i) {
       var box = el.getBoundingClientRect();
-      if (box.height && box.top <= 0) at = { id: el.id, top: box.top };
+      if (!box.height || box.top > 0) return;
+      if (starts.indexOf(starts[i]) !== starts.lastIndexOf(starts[i])) return;
+      at = '&m-place=' + [box.top, el.id, starts[i]].map(encodeURIComponent).join();
     });
-    window.history.scrollRestoration = 'manual';
-    window.history.replaceState({ mfwPlace: at }, '');
+    return at;
   }
   // The widgets take their heights after the load: the place is held until
   // they had time to, or the reader moves.
   function returnToPlace() {
-    var state = window.history.state;
-    if (!state || !('mfwPlace' in state)) return;
-    window.history.replaceState(null, '');
-    var at = state.mfwPlace;
-    var el = at && document.getElementById(at.id);
-    if (!el) {
-      window.history.scrollRestoration = 'auto';
-      return;
-    }
+    var at = /^(#.*)&m-place=([^,]+),([^,]+),(.*)$/.exec(window.location.hash);
+    if (!at) return;
+    window.history.replaceState(null, '', at[1]);
+    var top = Number(at[2]);
+    var text = decodeURIComponent(at[4]);
+    var found =
+      Array.from(document.querySelectorAll(PLACES)).find(function (el) {
+        return beginning(el) === text;
+      }) || document.getElementById(decodeURIComponent(at[3]));
+    if (!found) return;
+    var el = found;
+    window.history.scrollRestoration = 'manual';
     function hold() {
-      window.scrollBy({ top: el.getBoundingClientRect().top - at.top, behavior: 'instant' });
+      window.scrollBy({ top: el.getBoundingClientRect().top - top, behavior: 'instant' });
     }
     var sizes = new ResizeObserver(hold);
     sizes.observe(body);
@@ -336,42 +346,6 @@
       choice = m;
       applyMode();
     }).observe(root, { attributes: true, attributeFilter: [HOST_MODE] });
-  // An embedding app (the in-app Article tab) sets the mode itself; only
-  // the parent is heard, and its choice is not stored here.
-  window.addEventListener('message', function (e) {
-    var d = e.data;
-    if (parent === window || e.source !== parent || !d || d.mfw !== 1) return;
-    if (d.type !== 'article-mode' || MODES.indexOf(d.mode) < 0) return;
-    toggle.hidden = true;
-    if (d.mode === choice) return;
-    choice = d.mode;
-    applyMode();
-  });
-  // A widget this copy holds no page for keeps its poster and says so.
-  /** @param {Element} fig */
-  function posterOnly(fig) {
-    fig.setAttribute('data-state', 'poster-only');
-    var p = document.createElement('p');
-    p.className = 'm-widget-note';
-    p.textContent = 'Interactive version unavailable in this copy.';
-    fig.appendChild(p);
-  }
-  // The address of a folder's page, one for every figure that shows it: the
-  // bundle's own file, or a blob of a single file's document.
-  /** @type {Record<string, string>} */
-  var pages = {};
-  /** @param {string} folder @returns {string | null} */
-  function pageOf(folder) {
-    var path = folder + '/index.html';
-    if (FOLDER) return path.split('/').map(encodeURIComponent).join('/');
-    if (!pages[path]) {
-      docs = docs || /** @type {Record<string, unknown>} */ (island('mfw-widgets'));
-      var doc = docs[path];
-      if (typeof doc !== 'string') return null;
-      pages[path] = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
-    }
-    return pages[path];
-  }
   // Widgets mount lazily: each figure shows its poster until it comes near
   // the screen (half a screen ahead) while the page is visible, and only
   // then gets its frame. Once mounted a widget stays
@@ -385,15 +359,7 @@
     if (i < 0) return;
     waiting.splice(i, 1);
     if (io) io.unobserve(item.fig);
-    try {
-      mount(item.fig);
-    } catch (_) {
-      try {
-        posterOnly(item.fig);
-      } catch (_e) {
-        /* the poster stays as it is */
-      }
-    }
+    mount(item.fig);
   }
   function flush() {
     if (document.visibilityState === 'hidden') return;
@@ -429,16 +395,13 @@
   /** @param {Element} fig */
   function mount(fig) {
     var id = fig.getAttribute('data-widget') || '';
-    var folder = fig.getAttribute('data-folder');
+    var folder = fig.getAttribute('data-folder') || '';
     var options = fig.getAttribute('data-options');
     var poster = fig.querySelector('.poster');
     var alt = (poster && (poster.getAttribute('alt') || poster.getAttribute('aria-label'))) || '';
-    var page = folder && pageOf(folder);
+    var page = folder.split('/').map(encodeURIComponent).join('/') + '/index.html';
     var frame = fig.querySelector('.frame');
-    if (!page || !frame) {
-      posterOnly(fig);
-      return;
-    }
+    if (!frame) return;
     fig.removeAttribute('data-state');
     var f = document.createElement('iframe');
     // The whole screen and the pointer are the browser's to give, on a click

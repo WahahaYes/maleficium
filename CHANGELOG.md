@@ -49,7 +49,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **One command sets up the page.** `\maleficiumpage{contents=top, width=full, pdflink=on}` places the contents list, sets the text's width and adds a link to the PDF; `style=`, `description=` and `language=` are options too. There is no PDF link by default, and the line about the version of record is gone. An unknown option or value is an error that names the ones there are, in `\interactive` too.
 - **TikZ drawings show in the exported page,** and so do figures from outside the project. `\graphicspath` and the page's description and language work from any file of the paper.
 - **Proofs read as plain text.** They no longer start folded.
-- **The Article tab no longer follows the editor's caret.**
+- **The Article tab is a plain view of the page.** It reloads by itself after a compile and keeps your place, and it follows the app's light or dark theme. Its one button is **Open in Browser**. The reload button, the zoom and its own colour mode are gone, and it no longer follows the editor's caret. A changed widget shows after the next compile.
 - **A folder export opens from disk,** widgets included.
 - **A site can put an exported paper between its own header and footer.** See [Hosting a bundle](docs/INTERACTIVE-PAPERS.md#hosting-a-bundle).
 - **A reader stylesheet's variables take any CSS value.** The chart palette and the figure colours are gone from them.

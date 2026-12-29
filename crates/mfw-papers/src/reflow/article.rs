@@ -2,7 +2,7 @@
 //! reader pipeline, in the contract's order.
 //!
 //! 1. (the caller converted the main file: [`super::convert`])
-//! 2. [`figures::embed`] makes every figure a bundle file or inline data;
+//! 2. [`figures::embed`] makes every figure a file of the page's folder or inline data;
 //! 3. [`join`] pairs the widget placeholders with the sidecar and
 //!    [`join::join`] leaves a `<!--mount:ID-->` marker in each one's place;
 //! 4. the markers become mount units ([`mount_unit`]), their posters
@@ -38,8 +38,8 @@ pub struct Mount<'a> {
     /// The author's `width=` as a fraction of the line (`--fw`), when it is
     /// less than the full line.
     pub fraction: Option<f64>,
-    /// Its folder, from the project root. The page is `<folder>/index.html`, a
-    /// file of a folder export and a document of a single file.
+    /// The address of its folder in the export. The page is
+    /// `<folder>/index.html`.
     pub folder: &'a str,
     /// Its options, percent-encoded as `name=value&...`: the fragment of its
     /// page's address. Empty when it has none.
@@ -114,25 +114,25 @@ pub struct Input<'a> {
     pub html: &'a str,
     /// The main file's folder, which figure paths start from.
     pub main_dir: &'a Path,
-    pub mode: figures::Mode,
     /// The compiled paper: its widgets and `\graphicspath` entries
     /// (relative to `main_dir`).
     pub paper: &'a crate::widgets::Paper,
     pub mounts: &'a [Mount<'a>],
     /// Where the contents list goes, if anywhere.
     pub contents: Contents,
-    /// Whether the article holds [`PDF_LINK_SLOT`] under its title block, for
-    /// the reader to fill with the PDF download link.
+    /// Whether the article holds [`PDF_LINK`] under its title block.
     pub pdf_link: bool,
 }
 
-/// The empty paragraph the reader replaces with the PDF download link.
-pub(crate) const PDF_LINK_SLOT: &str = "<p class=\"m-pdf-link\"></p>";
+/// The download link of the PDF beside the page.
+const PDF_LINK: &str = "<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"paper.pdf\" download=\"paper.pdf\">Download PDF</a></p>";
 
 pub struct Article {
     /// The `<article>` element.
     pub html: String,
     pub issues: Vec<Issue>,
+    /// The figures and posters it shows as files, by address in the export.
+    pub figures: BTreeMap<String, Vec<u8>>,
     /// The figure and poster files read, by canonical path.
     pub files: Vec<PathBuf>,
 }
@@ -188,15 +188,10 @@ fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
     )
 }
 
-/// Runs steps 2 to 5. Fails only when the figures cannot be written at all
-/// (the main file's folder is not a directory, or `figures/`
-/// cannot be created).
+/// Runs steps 2 to 5. Fails only when the main file's folder is not a directory.
 pub fn build(input: Input) -> Result<Article, String> {
     let mut issues = Vec::new();
-    let opts = figures::Options {
-        graphics_paths: input.paper.graphics_paths.clone(),
-    };
-    let mut embedded = figures::embed(input.html, input.main_dir, &input.mode, &opts)?;
+    let mut embedded = figures::embed(input.html, input.main_dir, &input.paper.graphics_paths)?;
     issues.extend(embedded.warnings.into_iter().map(Issue::Figure));
 
     let mut html = join::join(&embedded.html, &input.paper.widgets).unwrap_or_else(|e| {
@@ -234,7 +229,8 @@ pub fn build(input: Input) -> Result<Article, String> {
     Ok(Article {
         html: post,
         issues,
-        files: embedded.figures.into_files().collect(),
+        figures: embedded.figures.files,
+        files: embedded.figures.read.into_keys().collect(),
     })
 }
 
@@ -370,15 +366,12 @@ fn post_process(
             article.add_class("m-has-contents");
         }
     }
-    // The slot is the only `.m-pdf-link`: the author's own never takes the
-    // link's place.
-    doc.select("article.ltx_document .m-pdf-link").remove();
     // Right under the title block, so before the abstract and a top list.
     if pdf_link {
         if title_block.exists() {
-            title_block.after_html(PDF_LINK_SLOT);
+            title_block.after_html(PDF_LINK);
         } else {
-            article.prepend_html(PDF_LINK_SLOT);
+            article.prepend_html(PDF_LINK);
         }
     }
 

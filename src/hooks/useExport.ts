@@ -94,13 +94,18 @@ export function useExport(deps: {
     }
   }
 
-  /** Run one export job, with its progress in the status bar. */
-  async function runJob(label: string, start: () => Promise<JobStarted>) {
+  /** Run one export job of the paper, with its progress in the status bar. */
+  async function runJob(label: string, start: (src: ProjectFile) => Promise<JobStarted>) {
+    const src = deps.pdf;
+    if (!src) return;
     try {
       const missing = await needsTexFiles();
       if (missing) return tell(missing);
       // Cancel shows only once the job has started.
-      await exportJob(start, (job) => setRun(startRun(label, job)));
+      await exportJob(
+        () => start(src),
+        (job) => setRun(startRun(label, job)),
+      );
     } catch {
       // Logged, or the user kept what was there.
     } finally {
@@ -128,15 +133,13 @@ export function useExport(deps: {
     const title = 'Export Paper Bundle: choose a parent folder';
     const to = src && (await pickFolder(title, `${stem(src)}-bundle`));
     if (!to) return;
-    const write = (overwrite: boolean) => exportBundle(src, to.dest, overwrite);
-    await runJob('paper bundle', () => writeTo(to, write));
+    await runJob('paper bundle', (src) =>
+      writeTo(to, (overwrite) => exportBundle(src, to.dest, overwrite)),
+    );
   }
 
   /** Open the page of the last compile in the browser. */
-  async function previewBundle() {
-    const src = deps.pdf;
-    if (src) await runJob('browser preview', () => exportPreview(src));
-  }
+  const previewBundle = () => runJob('browser preview', exportPreview);
 
   return {
     exportPdfAs,

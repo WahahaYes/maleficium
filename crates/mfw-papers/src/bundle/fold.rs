@@ -69,7 +69,7 @@ pub fn text(s: &str) -> String {
 
 /// The media type the extension of `path` stands for; without one, or with an
 /// unknown one, it is opaque bytes.
-fn mime_for(path: &str) -> &'static str {
+pub(crate) fn mime_for(path: &str) -> &'static str {
     let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     match ext.to_ascii_lowercase().as_str() {
         "png" => "image/png",
@@ -324,7 +324,7 @@ impl Page<'_> {
     }
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
