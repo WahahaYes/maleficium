@@ -203,8 +203,8 @@ fn front_matter(html: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> Fr
 }
 
 /// The reader page's head from the paper's meta lines: the description
-/// as plain text, else the abstract; the language as written, `en` when
-/// empty or absent.
+/// as plain text, else the abstract; the language as written, `en` when empty
+/// or absent.
 fn head(meta: &crate::widgets::Meta, abstract_text: Option<&str>) -> reader::Head {
     let description = meta
         .description

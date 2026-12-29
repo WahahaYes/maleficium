@@ -61,7 +61,7 @@ const WELCOME_FILES: &[File] = files!("welcome": "welcome.tex"; "shared": "malef
 const FOOTER: &[File] = files!("shared": "maleficium-footer.sty", "maleficium-mark.pdf");
 
 /// The interactive package, which every template gets too: its name and bytes.
-pub const INTERACTIVE: (&str, &[u8]) = (
+pub const INTERACTIVE: File = (
     "maleficium-interactive.sty",
     include_bytes!("../../../embed-runtime/tex/maleficium-interactive.sty"),
 );
@@ -114,8 +114,9 @@ fn new_folder(parent: &str, name: &str) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
-/// Make a project from the template `id`: `parent/name`, or `parent/id` without a `name`. Without a `parent` it is
-/// the welcome project, kept in the data dir and written once.
+/// Make a project from the template `id`: `parent/name`, or `parent/id` without
+/// a `name`. Without a `parent` it is the welcome project, kept in the data dir
+/// and written once.
 pub fn create(
     dirs: &Dirs,
     id: &str,
