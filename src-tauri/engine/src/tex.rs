@@ -307,10 +307,11 @@ fn unpack(part: &Path, tmp: &Path) -> Result<(), String> {
     let mut done = 0;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(bad)?;
-        if !is_plain(entry.name()) {
-            return Err(format!("the zip holds a bad file name: {:?}", entry.name()));
+        let name = entry.name().map_err(bad)?.into_owned();
+        if !is_plain(&name) {
+            return Err(format!("the zip holds a bad file name: {name:?}"));
         }
-        let path = tmp.join(entry.name());
+        let path = tmp.join(name);
         done += File::create(&path)
             .and_then(|mut out| io::copy(&mut entry, &mut out))
             .map_err(|e| failed(&path, e))?;
