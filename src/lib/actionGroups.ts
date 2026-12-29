@@ -58,8 +58,6 @@ export interface ActionGroups {
     /** The mounted editor's handle, read when a command runs. */
     viewport: { readonly current: Viewport | null };
     goToDefinition: Run;
-    pickSection: (line: number) => void;
-    togglePick: (line: number) => void;
   };
   /** useCompile plus the preview's SyncTeX and zoom. */
   compile: {

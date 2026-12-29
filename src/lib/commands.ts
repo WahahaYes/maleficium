@@ -47,10 +47,6 @@ export interface MenuContext {
   preset: ViewPreset;
   logCollapsed: boolean;
   outlineVisible: boolean;
-  /** Outline section lines for the Go to Section and Pick Sections submenus. */
-  outlineLines: { line: number; title: string }[];
-  /** Currently multi-picked outline lines. */
-  outlinePicks: number[];
   /** The project-relative file that Undo Delete restores, or null. */
   undoDelete: string | null;
   /** The last project replace can still be undone. */
@@ -88,7 +84,6 @@ function menuCommand(row: TableRow, ctx: MenuContext, g: () => ActionGroups): Me
     ...(row.items?.(ctx) ?? []).map((item): MenuCommand => ({
       id: row.id,
       label: item.label,
-      checked: item.checked,
       enabled: true,
       run: () => void item.run(g()),
     })),

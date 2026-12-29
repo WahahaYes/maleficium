@@ -47,7 +47,6 @@ export interface Chord {
 interface CommandItem {
   key: string;
   label: string;
-  checked?: boolean;
   run: (g: ActionGroups) => unknown;
 }
 
@@ -76,11 +75,7 @@ interface CommandRow {
 const hasProject = (ctx: MenuContext) => ctx.hasProject;
 const pdfOpen = (ctx: MenuContext) => ctx.pdfOpen;
 const editorReady = (ctx: MenuContext) => ctx.editorReady;
-const hasOutline = (ctx: MenuContext) => ctx.editorReady && ctx.outlineLines.length > 0;
 const idle = (ctx: MenuContext) => !ctx.compiling;
-
-/** Outline submenus cap at 25 rows; the full outline lives in the tree column. */
-const PICK_CAP = 25;
 
 const COMMANDS = [
   {
@@ -345,38 +340,6 @@ const COMMANDS = [
     chord: { key: 'F12' },
     enabled: (ctx) => ctx.editorReady && ctx.hasProject,
     run: (g) => g.editor.goToDefinition(),
-  },
-  {
-    id: 'selection.pick-one',
-    section: 'selection',
-    group: 'go',
-    label: 'Go to Section…',
-    enabled: hasOutline,
-    items: (ctx) =>
-      ctx.outlineLines.slice(0, PICK_CAP).map((o) => ({
-        key: String(o.line),
-        label: `${o.line}: ${o.title}`.slice(0, 60),
-        run: (g) => g.editor.pickSection(o.line),
-      })),
-  },
-  {
-    id: 'selection.pick-many',
-    section: 'selection',
-    group: 'go',
-    label: (ctx) =>
-      `Pick Sections${ctx.outlinePicks.length > 0 ? ` (${ctx.outlinePicks.length})` : ''}…`,
-    enabled: hasOutline,
-    items: (ctx) =>
-      ctx.outlineLines.slice(0, PICK_CAP).map((o) => {
-        const picked = ctx.outlinePicks.includes(o.line);
-        const anyPicked = ctx.outlinePicks.length > 0;
-        return {
-          key: String(o.line),
-          label: `${picked ? '✓ ' : ''}${o.line}: ${o.title}`.slice(0, anyPicked ? 62 : 60),
-          checked: anyPicked ? picked : undefined,
-          run: (g) => g.editor.togglePick(o.line),
-        };
-      }),
   },
   {
     id: 'view.command-palette',

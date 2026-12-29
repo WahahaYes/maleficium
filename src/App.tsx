@@ -214,9 +214,6 @@ export default function App({
     preset: shell.preset,
     logCollapsed,
     outlineVisible: shell.outlineVisible,
-    // Selection submenus navigate sections only.
-    outlineLines: outline.sections,
-    outlinePicks: outline.picks,
     undoDelete: deleted[0]?.rel ?? null,
     canUndoReplace: lastReplace != null,
     theme: themeMode,
@@ -253,8 +250,6 @@ export default function App({
     editor: {
       viewport: viewportRef,
       goToDefinition: nav.goToDefinition,
-      pickSection: setCurrentLine,
-      togglePick: outline.togglePick,
     },
     compile: {
       compile,
