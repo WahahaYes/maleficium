@@ -33,7 +33,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **A bar offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.
 - **Filter files finds a file in any folder.**
 - **With no project to reopen, the app opens the Welcome project.**
-- **Save Project as Template and Import Folder as Template are gone.** The gallery lists the templates that ship with the app.
+- **Three templates are left: journal paper, book and resume.** Article, report, letter, assignment, slides and CV are gone, and so are Save Project as Template and Import Folder as Template.
 
 **Widgets and exported pages**
 
@@ -70,7 +70,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **Folders in the file tree open with one click and follow their files.**
 - **The app takes less memory.** Every PDF you had opened stayed in memory until the app closed.
 - **Preview in Browser follows your compiles.** Leave the page open: after each compile that succeeds it reloads by itself and keeps your place. The Article tab shows the same page.
-- **The pages of the starter templates are fixed.** They showed raw commands, stray widths, words run together and two contents lists. `beamer` slides have their title and bullets, and citations follow the paper's own style.
+- **The pages of the starter templates are fixed.** They showed raw commands, stray widths, words run together and two contents lists. Citations follow the paper's own style.
 - **The exported page is closer to the paper.** It shows `\rule`, keeps side-by-side widgets clear of the text, shows no alt text as a caption, gives a short abstract the full width, leaves space after the date, and draws a template's math in dark mode. The arrow on a listing downloads it.
 - **Text in non-Latin scripts is no longer cut inside a character,** which broke the Article tab and the export.
 - **Windows:** jumping between the source and the PDF works on a network share, and when the main file's name has an accent. The installer removes the old `maleficium-mcp.exe`.

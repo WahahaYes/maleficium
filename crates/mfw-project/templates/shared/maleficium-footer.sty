@@ -25,9 +25,7 @@
 \newlength{\mlFooterRight}
 \AddToShipoutPictureFG{%
   \AtPageLowerLeft{%
-    \@ifundefined{beamer@rightmargin}{%
-      \setlength{\mlFooterRight}{\dimexpr1in+\ifodd\value{page}\oddsidemargin\else\evensidemargin\fi+\textwidth\relax}}{%
-      \setlength{\mlFooterRight}{\dimexpr\paperwidth-\beamer@rightmargin\relax}}%
+    \setlength{\mlFooterRight}{\dimexpr1in+\ifodd\value{page}\oddsidemargin\else\evensidemargin\fi+\textwidth\relax}%
     \put(\LenToUnit{\mlFooterRight},\LenToUnit{0.32in}){\makebox(0,0)[br]{\mlFooterMark}}}}
 
 \endinput

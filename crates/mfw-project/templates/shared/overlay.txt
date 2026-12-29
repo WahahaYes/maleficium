@@ -6,7 +6,6 @@
 # A file lands at the project root under its own name.
 maleficium-footer.sty: *
 maleficium-mark.pdf: *
-maleficium-doc.sty: article assignment book letter report welcome
-maleficium-cv.sty: cv resume
-maleficium-slides.sty: beamer
+maleficium-doc.sty: book welcome
+maleficium-resume.sty: resume
 maleficium-links.sty: journal
