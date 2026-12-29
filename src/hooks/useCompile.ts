@@ -35,7 +35,7 @@ interface UseCompileDeps {
   /** Gives the index the unsaved buffers as they are now. */
   syncOverlays: () => Promise<void>;
   /** Tells the session which file shows, by which it picks the main file. */
-  reportView: () => Promise<void>;
+  reportView: () => Promise<unknown>;
 }
 
 export function useCompile({ mainFile, syncOverlays, reportView }: UseCompileDeps) {
