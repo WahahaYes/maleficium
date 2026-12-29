@@ -35,17 +35,15 @@ pub enum Disk {
 }
 
 /// A place in the project: root-relative file and 1-based line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Loc {
-    #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
 }
 
 /// One macro definition and where it is.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MacroDef {
-    #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
     pub command: String,
@@ -323,8 +321,6 @@ fn macro_def(rel: &str, d: &MacroAt) -> MacroDef {
 pub(crate) fn declarations(cfg: &ts_rs::Config) -> Vec<String> {
     vec![
         Source::decl(cfg),
-        Loc::decl(cfg),
-        MacroDef::decl(cfg),
         ProjectMacro::decl(cfg),
         search::Query::decl(cfg),
         search::Hit::decl(cfg),

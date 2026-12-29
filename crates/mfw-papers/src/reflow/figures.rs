@@ -16,8 +16,7 @@
 //! `\includegraphics{...}` in a `data-graphic` attribute on the `<img>`.
 //! Today latexml's HTML does not: it emits `src=""` with
 //! `ltx_missing ltx_missing_image` and drops the path, the options and the
-//! graphicspath (see `fixtures/figures-probe.frag`). An `ltx_graphics` image
-//! with no `data-graphic` therefore becomes a placeholder with a
+//! graphicspath. An `ltx_graphics` image with no `data-graphic` therefore becomes a placeholder with a
 //! [`FigureReason::NoSource`] warning, never a silent hole.
 //!
 //! A path is taken from the main file's folder, as TeX takes it, so it may be

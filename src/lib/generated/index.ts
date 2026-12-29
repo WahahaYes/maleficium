@@ -4,10 +4,6 @@
 
 export type Source = "disk" | "buffer";
 
-export type Loc = { rel: string, line: number, };
-
-export type MacroDef = { rel: string, line: number, command: string, params: number | null, body: string, };
-
 export type ProjectMacro = { 
 /**
  * With its backslash, as written.
