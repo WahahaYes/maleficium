@@ -10,7 +10,7 @@ export interface AppearancePrefs {
   /** Of the default theme. */
   mode: ThemeMode;
   editorSize: number;
-  /** A theme of the catalog by its id, or `default`. */
+  /** A bundled theme by its id, or `default`. */
   accent: string;
   /** Whether a dark theme shows PDF pages dimmed, not as printed. */
   dimPages: boolean;

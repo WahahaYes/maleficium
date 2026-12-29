@@ -14,7 +14,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 import type { AppearancePrefs } from '../lib/appearance';
-import { THEME_CATALOG } from '../lib/themeCatalog';
+import { THEMES } from '../lib/theme';
 
 function SwitchRow({
   label,
@@ -68,7 +68,7 @@ export default function SettingsDialog({
           sx={{ my: 2 }}
         >
           <MenuItem value="default">Default</MenuItem>
-          {THEME_CATALOG.map(({ id, name }) => (
+          {THEMES.map(({ id, name }) => (
             <MenuItem key={id} value={id}>
               {name}
             </MenuItem>
