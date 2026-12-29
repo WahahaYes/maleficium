@@ -6,7 +6,6 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{anyhow, bail};
-use mfw_papers::bundle::BundleProfile;
 use mfw_project::export::check_overwrite;
 use mfw_project::tex::{TexFiles, TexStep};
 use mfw_service::api::{
@@ -29,7 +28,6 @@ pub(crate) fn export_cli<'a>(
     };
     let mut main_rel = None;
     let mut out = None;
-    let mut profile = BundleProfile::Folder;
     let mut overwrite = false;
     let mut deny_warnings = false;
     while let Some(arg) = args.next() {
@@ -37,10 +35,6 @@ pub(crate) fn export_cli<'a>(
         let slot = match arg.as_ref() {
             "--main" => &mut main_rel,
             "--out" => &mut out,
-            "--single-file" => {
-                profile = BundleProfile::SingleFile;
-                continue;
-            }
             "--overwrite" => {
                 overwrite = true;
                 continue;
@@ -93,7 +87,6 @@ pub(crate) fn export_cli<'a>(
             Err(e) => return usage_error(&e.to_string()),
         },
         dest: dest.to_string_lossy().into_owned(),
-        profile,
         overwrite,
     };
     // The export checks this too, but only after the compile.
@@ -203,7 +196,7 @@ fn install_line(at: TexFiles) -> String {
 /// Prints the usage and `msg`; the exit code of a usage error.
 fn usage_error(msg: &str) -> anyhow::Result<ExitCode> {
     eprintln!(
-        "usage: maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--overwrite] [--deny-warnings]"
+        "usage: maleficium export <project-dir> --main <rel-tex> --out <dest> [--overwrite] [--deny-warnings]"
     );
     eprintln!("error: {msg}");
     Ok(ExitCode::from(2))

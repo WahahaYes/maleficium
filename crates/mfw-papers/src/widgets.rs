@@ -168,7 +168,7 @@ impl Measure {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PdfLink {
-    /// No link: a single-file page carries no PDF at all.
+    /// No link: the page the app keeps then carries no PDF at all.
     #[default]
     Off,
     /// Under the title block, before the abstract and a top contents list.

@@ -17,8 +17,6 @@ interface ReportGroup {
 }
 
 export interface BundleReport {
-  /** What was written, e.g. `single-file bundle`. */
-  profile: string;
   path: string;
   bytes: number;
   groups: ReportGroup[];
@@ -49,12 +47,12 @@ function groupWarnings(warnings: readonly ReportWarning[]): ReportGroup[] {
   return [...groups.values()];
 }
 
-export function makeReport(
-  profile: string,
-  exported: { path: string; bytes: number; warnings: readonly ReportWarning[] },
-): BundleReport {
+export function makeReport(exported: {
+  path: string;
+  bytes: number;
+  warnings: readonly ReportWarning[];
+}): BundleReport {
   return {
-    profile,
     path: exported.path,
     bytes: exported.bytes,
     groups: groupWarnings(exported.warnings),

@@ -218,9 +218,9 @@ The app's Article tab shows the page that **File > Preview in Browser** opens, b
 
 Each compile that succeeds also makes the paper's web page, in the app's own folder. **File > Preview in Browser** opens that page in your browser. Leave it open: when the page of a later compile is ready, it reloads and keeps your place. A compile that fails leaves the last page as it was. After a change to a widget, a figure or the page's stylesheet alone, choose **Preview in Browser** again, or **Reload** in the Article tab: no compile is needed. To keep or share a page, export it.
 
-**File > Export Paper Bundle** writes it as a folder (for a web server) or one file (for email or opening from disk). Neither writes into your project.
+**File > Export Paper Bundle** writes it as a folder, for a web server or to open from disk, outside your project.
 
-The bundle's `index.html` is the paper reflowed for the screen, with each widget in place. A folder ships `paper.pdf` beside the page; a single file carries the PDF only when the page links it. LaTeX the converter can't read shows as raw source and is listed in the export's warnings. When the compiled PDF is older than the last compile, because that one failed or was cancelled, or ended while the page was being made, the export still goes through and a warning says so.
+The bundle's `index.html` is the paper reflowed for the screen, with each widget in place. `paper.pdf` is beside the page. LaTeX the converter can't read shows as raw source and is listed in the export's warnings. When the compiled PDF is older than the last compile, because that one failed or was cancelled, or ended while the page was being made, the export still goes through and a warning says so.
 
 `\maleficiumcontents` places the reflowed article's contents list: `left` (the default) sets it beside the text when there is room and in the text, after the abstract, otherwise; `margin` does the same but keeps the text centered and hangs the list in the margin to its left, which suits a host that centers its own content around the paper (with `\maleficiummeasure{full}` the text leaves no margin, so the list stays in the text); `top` sets it in the text under the title, before the abstract; `inline` in the text after the abstract; `off` drops it. In the text the list is always open.
 
@@ -232,15 +232,15 @@ Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Malefi
 
 ## Hosting a bundle
 
-An exported bundle is a static site. Upload the folder, or the one file, and let the site build add the chrome it needs. These anchors stay where they are, whatever version of Maleficium wrote the bundle:
+An exported bundle is a static site. Upload the folder, and let the site build add the chrome it needs. These anchors stay where they are, whatever version of Maleficium wrote the bundle:
 
 - The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description, when it has one, follows `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` from the bundle.
-- The head names what made the page: `<meta name="generator" content="Maleficium …">`, with the version, and with `(folder)` after it in a folder. An export replaces a folder that is not empty only when its `index.html` has that line with `(folder)` and names no other generator, and then deletes everything in it. Export to a folder of its own, and copy it into your site from there.
+- The head names what made the page: `<meta name="generator" content="Maleficium …">`, with the version and `(folder)` after it. An export replaces a folder that is not empty only when its `index.html` has that line with `(folder)` and names no other generator, and then deletes everything in it. Export to a folder of its own, and copy it into your site from there.
 - The page has exactly one `<main>` start tag, written `<main>` with no attributes, and one `</main>`, both children of `<body>`. Add top-of-page chrome, such as a back link or a banner, right after `<main>`, or set the page in your own layout: a masthead before `<main>`, a footer after `</main>`, a wrapper around both.
 - `<main>`'s width, margins and padding are yours to set: any rule of yours on `main` wins over the reader's. The paper lays itself out in the width `<main>` has, not the window's: a paper with its contents on the `left` sets the list beside the text once `<main>` has 62rem inside its padding, and in the text, after the abstract, below that; with `margin`, from 74rem.
 - The reader's rules style only what is inside `<main>` and the reader's own elements, whose classes start with `m-`. Chrome a host puts beside `<main>` inherits the body's font and colours and nothing else, apart from `box-sizing: border-box` on every element and smooth scrolling; set your own on your wrapper.
 - A host with its own light and dark control sets `data-m-mode` on `<html>` to `light`, `dark` or `system` before the body loads, for example from a script after `</title>`. The reader then follows the attribute, page and widgets, whenever the host changes it, hides its own mode button and remembers nothing.
-- A folder ships `paper.pdf` beside `index.html` whatever the paper asks, so a host can link it itself. A page with `\maleficiumpdflink` holds one `<a id="pdf-link">`, its download link.
+- The folder holds `paper.pdf` beside `index.html` whatever the paper asks, so a host can link it itself. A page with `\maleficiumpdflink` holds one `<a id="pdf-link">`, its download link.
 - A widget can show a page of your site, in its own frame or with `embed-open`, and the browser may send the reader's cookies with it. `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'` let it in, as the paper around it is your site's too. Serve a page that no widget may show, such as one with account settings, with `X-Frame-Options: DENY` or `frame-ancestors 'none'`.
 - `<footer class="m-colophon">`, the "Made with Maleficium" line, is the last thing inside `<main>`, so chrome a host adds after `</main>` follows it. A host may remove it, for example from a feed.
 

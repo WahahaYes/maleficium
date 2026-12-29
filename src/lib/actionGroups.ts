@@ -79,7 +79,7 @@ export interface ActionGroups {
   exporter: {
     exportPdfAs: Run;
     exportZipAs: Run;
-    exportBundleAs: (kind: 'folder' | 'single-file') => unknown;
+    exportBundleAs: Run;
     previewBundle: Run;
   };
   /** Dialogs: one modal, the palette (by prefix), templates. */

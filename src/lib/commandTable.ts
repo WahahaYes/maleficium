@@ -210,26 +210,9 @@ const COMMANDS = [
     id: 'file.export-bundle',
     section: 'file',
     group: 'export',
-    label: 'Export Paper Bundle',
+    label: 'Export Paper Bundle…',
     enabled: pdfOpen,
-    children: [
-      {
-        id: 'file.export-bundle-folder',
-        section: 'file',
-        group: 'export',
-        label: 'Folder for Web Hosting…',
-        enabled: pdfOpen,
-        run: (g) => g.exporter.exportBundleAs('folder'),
-      },
-      {
-        id: 'file.export-bundle-single-file',
-        section: 'file',
-        group: 'export',
-        label: 'Single File for Email…',
-        enabled: pdfOpen,
-        run: (g) => g.exporter.exportBundleAs('single-file'),
-      },
-    ],
+    run: (g) => g.exporter.exportBundleAs(),
   },
   {
     id: 'file.preview-in-browser',

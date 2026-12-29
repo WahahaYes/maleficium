@@ -9,7 +9,7 @@
 
 use crate::{Actor, Attached, Service};
 
-use mfw_papers::bundle::{self, BundleDest, BundleProfile, Export, PageFor};
+use mfw_papers::bundle::{self, BundleDest, Export, PageFor};
 use mfw_project::export::{Exported, Refusal};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
@@ -266,7 +266,6 @@ params! {
         main_rel: Rel,
         /// An absolute path outside the project, in a folder that exists.
         dest: String,
-        profile: BundleProfile,
         /// Replace what is at `dest`: without it the export is refused there.
         #[serde(default)]
         overwrite: bool,
@@ -696,7 +695,6 @@ fn export_bundle(
 ) -> Result<ExportAnswer<JobStarted>, String> {
     let export = Export::Bundle(BundleDest {
         path: p.dest,
-        profile: p.profile,
         overwrite: p.overwrite,
     });
     let started = crate::compile::start_export(cx, p.root_id, &p.main_rel, export, actor);
@@ -1011,7 +1009,6 @@ pub fn typescript() -> String {
         crate::log::ExportWhat::decl(&cfg),
         Actor::decl(&cfg),
         crate::compile::CompileFailure::decl(&cfg),
-        BundleProfile::decl(&cfg),
         bundle::BundleWarningKind::decl(&cfg),
         bundle::BundleWarning::decl(&cfg),
         bundle::BundleExported::decl(&cfg),

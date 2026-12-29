@@ -130,8 +130,8 @@ pub(super) fn render(r: &Reader) -> String {
         }
     }
     // The colophon mirrors the PDF footer mark. It ends the paper, inside
-    // main, so a host's chrome after main follows it; it holds in every
-    // profile and prints.
+    // main, so a host's chrome after main follows it; it prints
+    // too.
     let mark = base64::engine::general_purpose::STANDARD.encode(MARK);
     page.push_str(&format!(
         "<footer class=\"m-colophon\"><a class=\"m-made-with\" href=\"{HOME}\" target=\"_blank\" rel=\"noopener noreferrer\"><img class=\"m-mark\" alt=\"Maleficium\" src=\"data:image/svg+xml;base64,{mark}\"><span class=\"m-made-with-text\">Made with Maleficium</span></a></footer>"

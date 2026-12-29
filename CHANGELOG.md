@@ -40,7 +40,8 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **A widget is a web page like any other.** Links, downloads, forms, dialogs and fullscreen work in it, and `options={name=value}` lets several figures show one folder in different ways. It gets the reader's colours, fonts and colour mode.
 - **A widget's poster is the PDF, PNG or JPEG that `poster=` names.** Without one, the PDF and the page show a box labelled "Interactive figure" until the widget runs. `alt=` is optional, with a warning.
 - **An export replaces nothing unless it is told to.** The app asks, agents pass `overwrite: true`, and the command line takes `--overwrite`.
-- **An export holds less.** A folder export has no `assets/`, `theme/` or `manifest.json`: posters are in `figures/`, and each widget is at its folder's own path. A single file no longer carries the PDF. The `hosted` profile is gone; use `folder`, which wrote the same.
+- **Every export is a folder.** The export as one file is gone, and so are `--single-file` and the choice of a profile.
+- **An export holds less.** It has no `assets/`, `theme/` or `manifest.json`: posters are in `figures/`, and each widget is at its folder's own path.
 - **`\maleficiumpdflink{top|end}` adds a link to the PDF.** There is none by default, and the line about the version of record is gone.
 - **`\maleficiumcontents` places the contents list:** `left`, `margin`, `top`, `inline` or `off`.
 - **TikZ drawings show in the exported page,** and so do figures from outside the project. `\graphicspath` and the page's description and language work from any file of the paper.

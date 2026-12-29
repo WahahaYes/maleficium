@@ -439,7 +439,7 @@ batch?: string,
  */
 count: number, } | { "type": "replaceUndone", batch: string, } | { "type": "changedOnDisk" } | { "type": "conflict" };
 
-export type ExportWhat = { "type": "pdf", dest: string, } | { "type": "zip", dest: string, } | { "type": "bundle", dest: string, profile: BundleProfile, 
+export type ExportWhat = { "type": "pdf", dest: string, } | { "type": "zip", dest: string, } | { "type": "bundle", dest: string, 
 /**
  * How many widgets and bytes it holds; none when nothing was exported.
  */
@@ -449,17 +449,15 @@ export type Actor = "user" | "agent" | "app";
 
 export type CompileFailure = "spawn-failed" | "engine-error" | "tex-files" | "missing-dependency" | "cancelled";
 
-export type BundleProfile = "folder" | "single-file";
-
 export type BundleWarningKind = "earlier-compile" | "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "reader-style" | "placeholder-poster" | "leftover-folder";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
 
 export type BundleExported = { 
 /**
- * The folder written, or for single-file the file.
+ * The folder written, or the page the app keeps.
  */
-path: string, profile: BundleProfile, 
+path: string, 
 /**
  * Total bytes written.
  */
@@ -702,7 +700,7 @@ export type ExportBundleParams = { rootId: RootId, mainRel: Rel,
 /**
  * An absolute path outside the project, in a folder that exists.
  */
-dest: string, profile: BundleProfile, 
+dest: string, 
 /**
  * Replace what is at `dest`: without it the export is refused there.
  */

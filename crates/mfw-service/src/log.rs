@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use mfw_papers::bundle::{BundleProfile, Export};
+use mfw_papers::bundle::Export;
 use mfw_project::Dirs;
 use mfw_project::RootId;
 use mfw_project::fs::Rel;
@@ -254,7 +254,6 @@ pub enum ExportWhat {
     },
     Bundle {
         dest: String,
-        profile: BundleProfile,
         /// How many widgets and bytes it holds; none when nothing was exported.
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -472,7 +471,6 @@ impl From<&Export> for ExportWhat {
         match export {
             Export::Bundle(b) => ExportWhat::Bundle {
                 dest: b.path.clone(),
-                profile: b.profile,
                 widgets: None,
                 bytes: None,
             },
@@ -744,7 +742,6 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
         Request::ExportBundle(p) => {
             let what = ExportWhat::Bundle {
                 dest: p.dest.clone(),
-                profile: p.profile,
                 widgets: None,
                 bytes: None,
             };

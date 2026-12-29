@@ -1,7 +1,6 @@
 //! Paper bundle export: a compiled main file as a page that holds its
-//! widgets, written to a destination outside the project root as a folder
-//! (the page, `paper.pdf`, `figures/` and each widget folder's page) or as
-//! one file.
+//! widgets, written to a destination outside the project root as a folder:
+//! the page, `paper.pdf`, `figures/` and each widget folder's page.
 //!
 //! The export reads project files and the compiled output; it never fetches.
 //!
@@ -9,12 +8,12 @@
 //! bundle is assembled in a sibling staging folder and moved into place, so a
 //! refusal or a failure leaves no half-written destination.
 //!
-//! Widgets are folded into one inline document each in every profile (the
+//! Widgets are folded into one inline document each (the
 //! 2026-09-30 browser export spike): see [`fold`].
 //!
 //! A widget's page is folded once, however many figures name its folder.
 //!
-//! The app keeps the single-file export of each main file's last compile
+//! The app keeps the page of each main file's last compile, as one file
 //! ([`Export::Page`]): the browser preview opens it, where it loads itself
 //! again once a later compile replaced it, and the Article tab shows it.
 
@@ -38,33 +37,12 @@ use std::time::SystemTime;
 use ts_rs::TS;
 use typed_path::Utf8UnixPath;
 
-/// The form an exported paper bundle takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum BundleProfile {
-    /// A folder, to host as a static site.
-    Folder,
-    /// One html file that holds everything.
-    SingleFile,
-}
-
-impl BundleProfile {
-    /// Its name as serialized.
-    pub fn name(self) -> &'static str {
-        match self {
-            BundleProfile::Folder => "folder",
-            BundleProfile::SingleFile => "single-file",
-        }
-    }
-}
-
 /// Where a paper bundle goes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BundleDest {
     /// An absolute path outside the project.
     pub path: String,
-    pub profile: BundleProfile,
-    /// Whether it may take the place of a file or an earlier bundle there.
+    /// Whether it may take the place of an earlier bundle there.
     pub overwrite: bool,
 }
 
@@ -166,9 +144,8 @@ pub struct BundleWarning {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleExported {
-    /// The folder written, or for single-file the file.
+    /// The folder written, or the page the app keeps.
     pub path: String,
-    pub profile: BundleProfile,
     /// Total bytes written.
     pub bytes: u64,
     pub widgets: u32,
@@ -646,8 +623,7 @@ const HEAD_BYTES: u64 = 64 * 1024;
 /// Whether `dir` holds an earlier folder export: the only non-empty folder an
 /// export replaces, deleting all that is in it. Its `index.html` is a file,
 /// not a link, whose head has one generator: [`reader::GENERATOR`], a version
-/// and [`reader::FOLDER_MARK`]. A single file saved under that name lacks the
-/// mark.
+/// and [`reader::FOLDER_MARK`], which the page the app keeps lacks.
 fn is_earlier_bundle(dir: &Path) -> bool {
     let page = dir.join("index.html");
     if !std::fs::symlink_metadata(&page).is_ok_and(|m| m.is_file()) {
@@ -675,66 +651,45 @@ fn is_earlier_bundle(dir: &Path) -> bool {
 
 /// What an export may do at `dest` before anything is written.
 fn check_destination(root: &Path, dest: &BundleDest) -> Result<PathBuf, Refusal> {
-    let ext = match dest.profile {
-        BundleProfile::SingleFile => Some(".html"),
-        BundleProfile::Folder => None,
-    };
-    let out = export::destination(root, &dest.path, ext)?;
+    let out = export::destination(root, &dest.path, None)?;
     if guard::within(root, &out)? {
         return Err(String::from(
             "export destination contains the project: choose a folder outside it",
         )
         .into());
     }
-    check_replaceable(&out, dest)?;
+    check_replaceable(&out, dest.overwrite)?;
     Ok(out)
 }
 
 /// Whether an export may take the place of what is at `out` now, if anything
 /// is; `Err` says why not. An empty folder holds nothing to overwrite.
-fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), Refusal> {
-    match std::fs::symlink_metadata(out) {
-        Err(_) => {}
-        Ok(m) => match dest.profile {
-            BundleProfile::SingleFile => {
-                if m.is_dir() {
-                    return Err(format!(
-                        "export destination is a folder: {}. The single-file profile writes one html file: pass a file path, such as {}",
-                        out.display(),
-                        out.join("paper.html").display()
-                    )
-                    .into());
-                }
-                export::check_overwrite(out, dest.overwrite)?;
-            }
-            _ => {
-                if !m.is_dir() {
-                    return Err(format!(
-                        "export destination is a file: {}. The {} profile writes a folder: pass a path that does not exist yet (it is created) or an earlier bundle to replace",
-                        out.display(),
-                        dest.profile.name()
-                    )
-                    .into());
-                }
-                let empty = std::fs::read_dir(out)
-                    .map_err(|e| format!("cannot list {}: {e}", out.display()))?
-                    .next()
-                    .is_none();
-                if empty {
-                    return Ok(());
-                }
-                if !is_earlier_bundle(out) {
-                    return Err(format!(
-                        "export destination is not empty, and its index.html is not the page of a folder export by Maleficium: {}. Pass a path that does not exist yet (it is created). If the folder is an export of an older version, delete it first",
-                        out.display()
-                    )
-                    .into());
-                }
-                export::check_overwrite(out, dest.overwrite)?;
-            }
-        },
+fn check_replaceable(out: &Path, overwrite: bool) -> Result<(), Refusal> {
+    let Ok(there) = std::fs::symlink_metadata(out) else {
+        return Ok(());
+    };
+    if !there.is_dir() {
+        return Err(format!(
+            "export destination is a file: {}. The export writes a folder: pass a path that does not exist yet (it is created) or an earlier bundle to replace",
+            out.display()
+        )
+        .into());
     }
-    Ok(())
+    let empty = std::fs::read_dir(out)
+        .map_err(|e| format!("cannot list {}: {e}", out.display()))?
+        .next()
+        .is_none();
+    if empty {
+        return Ok(());
+    }
+    if !is_earlier_bundle(out) {
+        return Err(format!(
+            "export destination is not empty, and its index.html is not the page of a folder export by Maleficium: {}. Pass a path that does not exist yet (it is created). If the folder is an export of an older version, delete it first",
+            out.display()
+        )
+        .into());
+    }
+    export::check_overwrite(out, overwrite)
 }
 
 /// Refuses, whatever `overwrite` says, a destination `out` that is one of
@@ -760,10 +715,10 @@ fn check_sources(out: &Path, files: &[PathBuf]) -> Result<(), String> {
 fn place(
     stage: &Path,
     out: &Path,
-    dest: &BundleDest,
+    overwrite: bool,
     used: &[PathBuf],
 ) -> Result<Option<PathBuf>, String> {
-    check_replaceable(out, dest)?;
+    check_replaceable(out, overwrite)?;
     let not_placed = |e| format!("cannot place the bundle at {}: {e}", out.display());
     if !out.is_dir() {
         return std::fs::rename(stage, out)
@@ -882,7 +837,6 @@ fn page(
         .map_err(|e| format!("cannot create the page folder {}: {e}", dir.display()))?;
     let dest = BundleDest {
         path: dir.join(PAGE).to_string_lossy().into_owned(),
-        profile: BundleProfile::SingleFile,
         overwrite: true,
     };
     let begun = nanos(SystemTime::now()).ok_or("the computer's clock is before 1970")?;
@@ -908,9 +862,10 @@ fn page(
 
 /// Exports a paper bundle of `main_rel`'s last compile to `dest`, outside the
 /// project. `cancel` kills the HTML conversion; the export then fails as
-/// cancelled. A single file without the PDF link carries no PDF. A page with a
-/// `version` follows the one that takes its place ([`Export::Page`]). Returns
-/// the files it read too, but for the PDF and the LaTeX sources.
+/// cancelled. With a `version` it writes the page the app keeps
+/// ([`Export::Page`]) as one file, which follows the one that takes its place
+/// and carries the PDF only when the paper links it. Returns the files it read
+/// too, but for the PDF and the LaTeX sources.
 fn export_with(
     p: &Project,
     engine: &EngineCfg,
@@ -920,8 +875,12 @@ fn export_with(
     version: Option<&str>,
     on: &mut dyn FnMut(Install<'_>),
 ) -> Result<(BundleExported, Option<SystemTime>, Vec<PathBuf>), String> {
-    let out = check_destination(p.root(), dest)?;
-    let profile = dest.profile;
+    let single = version.is_some();
+    let out = if single {
+        PathBuf::from(&dest.path)
+    } else {
+        check_destination(p.root(), dest)?
+    };
 
     // The compiled paper and its pdf; reading them fails when the main file
     // was never compiled. Both are read under the outputs flock, so a compile
@@ -967,7 +926,6 @@ fn export_with(
         w.folder =
             plan_folder(&mut plan, &w.folder).map_err(|e| format!("widget {}: {e}", w.id))?;
     }
-    let single = profile == BundleProfile::SingleFile;
 
     // The article: the main file converted to HTML, then the reader pipeline
     // (figures, widget mounts, contents). Its problems are
@@ -1023,7 +981,7 @@ fn export_with(
     let stage = export::hidden_beside(&out, "partial");
     let mut total = 0u64;
 
-    // The reader page: a single file carries the pdf, a folder links it.
+    // The reader page: the one the app keeps carries the pdf, a folder links it.
     let page = |pdf: Option<&[u8]>, islands: &str| {
         reader::render(&reader::Reader {
             title: &front.title,
@@ -1076,11 +1034,19 @@ fn export_with(
     let files = std::mem::take(&mut plan.files);
     let mut used = files.clone();
     used.push(p.root().to_path_buf());
-    if version.is_some() {
+    if single {
         // The old script beside the new page would have that load itself again.
         outputs::clear(&out.with_file_name(VERSION))?;
     }
-    match written.and_then(|()| place(&stage, &out, dest, &used)) {
+    let placed = written.and_then(|()| {
+        if single {
+            return std::fs::rename(&stage, &out)
+                .map(|()| None)
+                .map_err(|e| format!("cannot place the page at {}: {e}", out.display()));
+        }
+        place(&stage, &out, dest.overwrite, &used)
+    });
+    match placed {
         Ok(None) => {}
         Ok(Some(left)) => plan.warn(
             BundleWarningKind::LeftoverFolder,
@@ -1097,7 +1063,6 @@ fn export_with(
     }
     let exported = BundleExported {
         path: out.to_string_lossy().to_string(),
-        profile,
         bytes: total,
         // Report counts: saturate rather than fail a bundle already in place.
         widgets: u32::try_from(widgets.len()).unwrap_or(u32::MAX),

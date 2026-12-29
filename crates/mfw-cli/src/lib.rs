@@ -33,7 +33,7 @@ const USAGE: &str = "\
 usage: maleficium [options]                open the editor
        maleficium [options] --background   run without a window until no agent is connected
        maleficium [options] --mcp          serve MCP over stdio
-       maleficium [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--overwrite] [--deny-warnings]
+       maleficium [options] export <project-dir> --main <rel-tex> --out <dest> [--overwrite] [--deny-warnings]
        maleficium --version                print the version
        maleficium --help                   print this help
 options (before or after the mode):

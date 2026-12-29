@@ -1,8 +1,8 @@
 //! Folding a widget into one inline document.
 //!
-//! Every widget of an exported bundle is one self-contained html document in
-//! every profile (browser export spike, 2026-09-30): the scripts, styles and
-//! files its page names inline, nothing loaded by path, so it behaves the
+//! Every widget of an exported bundle is one self-contained html document
+//! (browser export spike, 2026-09-30): the scripts, styles and files its page
+//! names inline, nothing loaded by path, so it behaves the
 //! same for any base URL and from file://. A file only a script names cannot
 //! be seen from here; the exporter warns of every file nothing named.
 
