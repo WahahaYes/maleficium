@@ -120,7 +120,8 @@ export default function Preview({
     return d ? { width: d.w, height: d.h } : UNPROBED;
   };
   const shownPercent = percentOf(pageWidth(zoom, pane, pageSize(visible)), pageSize(visible));
-  const setZoomMode = (next: ZoomMode) => {
+  const zoomBy = (a: ZoomAction) => {
+    const next = applyZoom(a, shownPercent);
     // Keep the visible page, at the same fraction of its height, in place.
     const scroll = scrollRef.current;
     const shell = shellsRef.current.get(visibleRef.current);
@@ -136,7 +137,6 @@ export default function Preview({
     const size = pageSize(visibleRef.current);
     onZoom?.(next, percentOf(pageWidth(next, pane, size), size));
   };
-  const zoomBy = (a: ZoomAction) => setZoomMode(applyZoom(a, shownPercent));
   // Menu commands and chords zoom the shown preview through the preview bus.
   const onZoomRequested = useEffectEvent(zoomBy);
   useEffect(() => onZoomRequest((a) => onZoomRequested(a)), []);
@@ -300,7 +300,6 @@ export default function Preview({
         syncDisabled={syncDisabled}
         zoomLabel={zoomLabel(zoom, shownPercent)}
         onZoom={zoomBy}
-        onZoomMode={setZoomMode}
       />
       {/* The phase line floats over the pages: it never changes the pane size. */}
       <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex' }}>
