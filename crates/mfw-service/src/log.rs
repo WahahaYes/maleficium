@@ -12,12 +12,11 @@ use std::sync::{Mutex, MutexGuard};
 use mfw_papers::bundle::{BundleProfile, Export};
 use mfw_project::Dirs;
 use mfw_project::RootId;
-use mfw_project::fs::Rel;
 use mfw_project::proc::CancelToken;
 use mfw_project::tex::{Install, TexStep};
 use mfw_project::watch::{WatchChange, WatchEvent};
 use mfw_structure::{Diagnostic, Finding, MissingDependency, Severity};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
@@ -61,19 +60,7 @@ pub struct LogEntry {
     pub message: String,
 }
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    TS,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Info,
@@ -164,30 +151,6 @@ pub enum SessionWhat {
     Problem {
         message: String,
     },
-    /// What the window shows: a file in the editor, or how the preview took a pdf.
-    Viewing {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        rel: Option<Rel>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        preview: Option<PreviewShown>,
-    },
-}
-
-/// How the window's preview took the pdf of the main file `main`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum PreviewShown {
-    Ok {
-        main: Rel,
-        /// Which writing of the pdf it is.
-        stamp: String,
-    },
-    Failed {
-        main: Rel,
-        error: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -266,16 +229,6 @@ pub enum ExportWhat {
     Preview,
 }
 
-/// A [`LogKind`] by name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum KindName {
-    Session,
-    Compile,
-    File,
-    Export,
-}
-
 /// `all` in words, the first [`NAMED`] by name.
 fn names<T: std::fmt::Display>(all: &[T]) -> String {
     let named: Vec<String> = all.iter().take(NAMED).map(T::to_string).collect();
@@ -291,15 +244,6 @@ fn count(n: usize, what: &str) -> String {
 }
 
 impl LogKind {
-    fn name(&self) -> KindName {
-        match self {
-            LogKind::Session { .. } => KindName::Session,
-            LogKind::Compile { .. } => KindName::Compile,
-            LogKind::File { .. } => KindName::File,
-            LogKind::Export { .. } => KindName::Export,
-        }
-    }
-
     pub(crate) fn file(op: FileOp, rels: Vec<Utf8UnixPathBuf>) -> Self {
         LogKind::File { op, rels }
     }
@@ -337,16 +281,6 @@ impl LogKind {
                     SessionWhat::Problem { message } => {
                         format!("Something went wrong: {message}")
                     }
-                    SessionWhat::Viewing { rel, preview } => match (preview, rel) {
-                        (Some(PreviewShown::Ok { main, .. }), _)
-                        | (Some(PreviewShown::Failed { main, .. }), _) => {
-                            let main = main.as_str();
-                            let tried = format!("Preview of {main}");
-                            return (format!("Showing the PDF of {main}"), tried);
-                        }
-                        (None, Some(rel)) => format!("Viewing {}", rel.as_str()),
-                        (None, None) => "No file is open".to_owned(),
-                    },
                 };
                 (done.clone(), done)
             }
@@ -500,28 +434,6 @@ impl LogEntry {
     /// The session did or saw `what` by itself.
     pub(crate) fn session(root: Option<RootId>, what: SessionWhat) -> Self {
         Self::new(Actor::App, root, LogKind::Session { what })
-    }
-
-    /// The window shows the file `rel`, or its preview took a pdf as `preview` says.
-    pub(crate) fn viewing(
-        actor: Actor,
-        root: Option<RootId>,
-        rel: Option<Rel>,
-        mut preview: Option<PreviewShown>,
-    ) -> Self {
-        let failed = match &mut preview {
-            Some(PreviewShown::Failed { error, .. }) => {
-                *error = first_line(error);
-                Some(error.clone())
-            }
-            _ => None,
-        };
-        let what = SessionWhat::Viewing { rel, preview };
-        let kind = LogKind::Session { what };
-        match failed {
-            Some(reason) => Self::failed(actor, root, kind, reason),
-            None => Self::new(actor, root, kind),
-        }
     }
 
     /// `kind` was tried and failed for `reason`.
@@ -932,8 +844,6 @@ impl Log {
         let asked = held.entries.iter().rev().filter(|e| {
             p.since.is_none_or(|seq| e.seq > seq)
                 && p.root_id.is_none_or(|root| e.root_id == Some(root))
-                && p.min_level.is_none_or(|level| e.level >= level)
-                && p.kinds.as_ref().is_none_or(|k| k.contains(&e.kind.name()))
         });
         let mut tail: Vec<_> = asked.take(p.max.unwrap_or(DEFAULT_TAIL)).cloned().collect();
         tail.reverse();

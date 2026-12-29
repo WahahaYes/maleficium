@@ -61,19 +61,15 @@ async function expandDir(dir: ProjectFile, asked: boolean): Promise<TreeEntry[]>
 }
 
 export default function App({
-  themeMode = 'dark',
-  onThemeMode = () => {},
-  density = 'comfortable',
-  onDensityMode = () => {},
+  themeMode,
+  onThemeMode,
   prefs,
-  onPrefs = () => {},
+  onPrefs,
 }: {
-  themeMode?: 'dark' | 'light';
-  onThemeMode?: (m: 'dark' | 'light') => void;
-  density?: 'comfortable' | 'compact';
-  onDensityMode?: (d: 'comfortable' | 'compact') => void;
+  themeMode: 'dark' | 'light';
+  onThemeMode: (m: 'dark' | 'light') => void;
   prefs: AppearancePrefs;
-  onPrefs?: (p: AppearancePrefs) => void;
+  onPrefs: (p: AppearancePrefs) => void;
 }) {
   const shell = useShellLayout();
   // What is open lives in the workspace store; App reads it here for rendering.
@@ -102,7 +98,7 @@ export default function App({
   const history = useRevisionHistory();
 
   const syncOverlays = useBufferSync(projectId, buffers);
-  const reportView = useViewReport(fileName, !ws.active?.fellBack);
+  const reportView = useViewReport(ws.active?.fellBack ? null : fileName);
 
   const { mainFile, mainSource, mainCandidates, chooseMain } = useMainFile();
   const handleSelect = useFileSelection();
@@ -205,21 +201,20 @@ export default function App({
     pdfOpen: source !== null,
     // The editor is mounted exactly while a text document shows.
     editorReady: ws.active?.kind === 'text',
-    view: shell.view,
-    preset: shell.preset,
+    treeVisible: shell.treeVisible,
+    previewVisible: shell.previewVisible,
     logCollapsed,
     outlineVisible: shell.outlineVisible,
     undoDelete: deleted[0]?.rel ?? null,
     canUndoReplace: lastReplace != null,
     theme: themeMode,
-    density,
     recentProjects,
   };
   const actionGroups: ActionGroups = {
     app: { quit },
     active: { path: fileName, root: rootDir },
     shell,
-    appearance: { setTheme: onThemeMode, setDensity: onDensityMode },
+    appearance: { setTheme: onThemeMode },
     project: {
       open,
       openRoot,
@@ -377,7 +372,7 @@ export default function App({
               viewportRef,
               onDoubleClick: forwardSyncLine,
               buffer: activeBuffer(ws),
-              prefs,
+              fontSize: prefs.editorSize,
               definition: nav.definition,
             }}
           />
@@ -394,7 +389,7 @@ export default function App({
               void handleInverseSync(page, x, y);
             }}
             syncDisabled={compiling}
-            onHide={shell.collapsePreview}
+            onHide={shell.togglePreview}
             article={{
               src: article.src,
               loading: article.loading,

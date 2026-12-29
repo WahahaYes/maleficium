@@ -32,19 +32,19 @@ export interface FileTreeProps {
   tree: TreeEntry[];
   selected: ProjectFile | null;
   onSelect: (path: ProjectFile) => void;
-  onDoubleClick?: (path: ProjectFile) => void;
-  onDelete?: (path: ProjectFile) => void;
-  onSetMain?: (path: ProjectFile) => void;
-  onCompileFile?: (path: ProjectFile) => void;
-  onCreate?: (dirPath: ProjectFile, name: string) => void;
-  onRename?: (path: ProjectFile, newName: string) => void;
-  onExpandDir?: (dirPath: ProjectFile, asked: boolean) => Promise<TreeEntry[]>;
+  onDoubleClick: (path: ProjectFile) => void;
+  onDelete: (path: ProjectFile) => void;
+  onSetMain: (path: ProjectFile) => void;
+  onCompileFile: (path: ProjectFile) => void;
+  onCreate: (dirPath: ProjectFile, name: string) => void;
+  onRename: (path: ProjectFile, newName: string) => void;
+  onExpandDir: (dirPath: ProjectFile, asked: boolean) => Promise<TreeEntry[]>;
   /** The paths of the open folders. */
   openDirs: ReadonlySet<ProjectFile>;
   onOpenDirs: (paths: ReadonlySet<ProjectFile>) => void;
   /** The project's own folder (enables root-level New). */
-  rootDir?: ProjectFile | null;
-  mainFile?: ProjectFile | null;
+  rootDir: ProjectFile | null;
+  mainFile: ProjectFile | null;
 }
 
 const ROW_PAGE = 200;
@@ -69,16 +69,16 @@ function FileNode({
   depth: number;
   selected: ProjectFile | null;
   onSelect: (path: ProjectFile) => void;
-  onDoubleClick?: (path: ProjectFile) => void;
-  onDelete?: (path: ProjectFile) => void;
-  onSetMain?: (path: ProjectFile) => void;
-  onCompileFile?: (path: ProjectFile) => void;
-  onCreate?: (dirPath: ProjectFile, name: string) => void;
-  onRename?: (path: ProjectFile, newName: string) => void;
-  onExpandDir?: (dirPath: ProjectFile, asked: boolean) => Promise<TreeEntry[]>;
+  onDoubleClick: (path: ProjectFile) => void;
+  onDelete: (path: ProjectFile) => void;
+  onSetMain: (path: ProjectFile) => void;
+  onCompileFile: (path: ProjectFile) => void;
+  onCreate: (dirPath: ProjectFile, name: string) => void;
+  onRename: (path: ProjectFile, newName: string) => void;
+  onExpandDir: (dirPath: ProjectFile, asked: boolean) => Promise<TreeEntry[]>;
   openDirs: ReadonlySet<ProjectFile>;
   setOpen: (dir: ProjectFile, open: boolean) => void;
-  mainFile?: ProjectFile | null;
+  mainFile: ProjectFile | null;
 }) {
   const open = openDirs.has(node.path);
   const [children, setChildren] = useState<TreeEntry[] | null>(null);
@@ -91,7 +91,7 @@ function FileNode({
   // Each listing of the folder around it makes a new `node`, so an open folder
   // is listed again after every change.
   useEffect(() => {
-    if (!open || !onExpandDir) return;
+    if (!open) return;
     let stale = false;
     const listing = onExpandDir(node.path, asked.current);
     asked.current = false;
@@ -104,14 +104,14 @@ function FileNode({
   }, [open, node, onExpandDir]);
 
   if (node.type === 'file') {
-    const isMain = mainFile != null && node.path === mainFile;
+    const isMain = node.path === mainFile;
     return (
       <>
         <ListItemButton
           data-path={node.path}
           selected={selected === node.path}
           onClick={() => onSelect(node.path)}
-          onDoubleClick={() => onDoubleClick?.(node.path)}
+          onDoubleClick={() => onDoubleClick(node.path)}
           onContextMenu={(e) => {
             e.preventDefault();
             setMenu({ x: e.clientX, y: e.clientY });
@@ -134,17 +134,15 @@ function FileNode({
           anchorReference="anchorPosition"
           anchorPosition={menu ? { top: menu.y, left: menu.x } : undefined}
         >
-          {onRename ? (
-            <MenuItem
-              onClick={() => {
-                setMenu(null);
-                setNaming(true);
-              }}
-            >
-              Rename
-            </MenuItem>
-          ) : null}
-          {onSetMain && node.path.endsWith('.tex') ? (
+          <MenuItem
+            onClick={() => {
+              setMenu(null);
+              setNaming(true);
+            }}
+          >
+            Rename
+          </MenuItem>
+          {node.path.endsWith('.tex') ? (
             <MenuItem
               onClick={() => {
                 setMenu(null);
@@ -154,7 +152,7 @@ function FileNode({
               Set as main
             </MenuItem>
           ) : null}
-          {onCompileFile && node.path.endsWith('.tex') ? (
+          {node.path.endsWith('.tex') ? (
             <MenuItem
               onClick={() => {
                 setMenu(null);
@@ -164,16 +162,14 @@ function FileNode({
               Compile this file
             </MenuItem>
           ) : null}
-          {onDelete ? (
-            <MenuItem
-              onClick={() => {
-                setMenu(null);
-                setConfirmDelete(true);
-              }}
-            >
-              Delete
-            </MenuItem>
-          ) : null}
+          <MenuItem
+            onClick={() => {
+              setMenu(null);
+              setConfirmDelete(true);
+            }}
+          >
+            Delete
+          </MenuItem>
         </Menu>
         <FieldDialog
           open={naming}
@@ -182,7 +178,7 @@ function FileNode({
           initial={() => node.name}
           action="Rename"
           onClose={() => setNaming(false)}
-          onSubmit={(name) => onRename?.(node.path, name)}
+          onSubmit={(name) => onRename(node.path, name)}
         />
         <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)} maxWidth="xs">
           <DialogTitle>Delete {node.name}?</DialogTitle>
@@ -196,7 +192,7 @@ function FileNode({
               color="error"
               onClick={() => {
                 setConfirmDelete(false);
-                onDelete?.(node.path);
+                onDelete(node.path);
               }}
             >
               Delete
@@ -259,16 +255,14 @@ function FileNode({
         anchorReference="anchorPosition"
         anchorPosition={menu ? { top: menu.y, left: menu.x } : undefined}
       >
-        {onCreate ? (
-          <MenuItem
-            onClick={() => {
-              setMenu(null);
-              setNaming(true);
-            }}
-          >
-            New file here
-          </MenuItem>
-        ) : null}
+        <MenuItem
+          onClick={() => {
+            setMenu(null);
+            setNaming(true);
+          }}
+        >
+          New file here
+        </MenuItem>
       </Menu>
       <FieldDialog
         open={naming}
@@ -280,7 +274,7 @@ function FileNode({
         onClose={() => setNaming(false)}
         onSubmit={(name) => {
           setOpen(node.path, true);
-          onCreate?.(node.path, name);
+          onCreate(node.path, name);
         }}
       />
     </>
@@ -306,7 +300,6 @@ export default function FileTree({
   const [limit, setLimit] = useState(ROW_PAGE);
   const [focusIdx, setFocusIdx] = useState(0);
   const [naming, setNaming] = useState(false);
-  const rootCreate = onCreate && rootDir ? rootDir : null;
 
   const rows = tree.slice(0, limit);
   const setOpen = (dir: ProjectFile, open: boolean) => {
@@ -340,7 +333,7 @@ export default function FileTree({
         <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
           Files
         </Typography>
-        {rootCreate ? (
+        {rootDir ? (
           <Button
             size="small"
             aria-label="New file in project root"
@@ -372,7 +365,7 @@ export default function FileTree({
           />
         ))}
       </List>
-      {rootCreate ? (
+      {rootDir ? (
         <FieldDialog
           open={naming}
           title="New file in project"
@@ -381,7 +374,7 @@ export default function FileTree({
           initial={() => ''}
           action="Create"
           onClose={() => setNaming(false)}
-          onSubmit={(name) => onCreate?.(rootCreate, name)}
+          onSubmit={(name) => onCreate(rootDir, name)}
         />
       ) : null}
       {tree.length > limit ? (

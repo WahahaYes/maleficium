@@ -7,7 +7,7 @@ import Pane, { PaneSplitter } from './Pane';
 import type { useShellLayout } from '../hooks/useShellLayout';
 
 // The row under the menu bar: side column, its splitter, editor, splitter,
-// preview. A collapsed preview leaves a stub holding a show-preview icon button.
+// preview. A hidden preview leaves a stub holding a show-preview icon button.
 export default function WorkArea({
   shell,
   side,
@@ -19,7 +19,7 @@ export default function WorkArea({
   editor: ReactNode;
   preview: ReactNode;
 }) {
-  const { layout, previewVisible, editorVisible } = shell;
+  const { layout, previewVisible } = shell;
   return (
     <Box sx={{ display: 'flex', flex: 1, minHeight: 0, overflowX: 'auto' }}>
       {shell.treeVisible && side}
@@ -30,19 +30,21 @@ export default function WorkArea({
           onKeyResize={shell.nudgeSide}
         />
       ) : null}
-      {editorVisible ? (
-        <Pane label="editor" ratio={previewVisible ? layout.editorRatio : 1}>
-          {editor}
-        </Pane>
-      ) : null}
-      {editorVisible && previewVisible ? (
-        <PaneSplitter
-          label="Resize editor and preview"
-          onDrag={shell.dragSplitter}
-          onKeyResize={shell.nudgeSplitter}
-        />
-      ) : null}
-      {!previewVisible ? (
+      <Pane label="editor" ratio={previewVisible ? layout.editorRatio : 1}>
+        {editor}
+      </Pane>
+      {previewVisible ? (
+        <>
+          <PaneSplitter
+            label="Resize editor and preview"
+            onDrag={shell.dragSplitter}
+            onKeyResize={shell.nudgeSplitter}
+          />
+          <Pane label="preview" ratio={1 - layout.editorRatio}>
+            {preview}
+          </Pane>
+        </>
+      ) : (
         <Box
           sx={{
             width: 36,
@@ -54,15 +56,11 @@ export default function WorkArea({
           }}
         >
           <Tooltip title="Show preview">
-            <IconButton size="small" aria-label="Show preview" onClick={shell.showPreview}>
+            <IconButton size="small" aria-label="Show preview" onClick={shell.togglePreview}>
               <ChevronLeftIcon fontSize="small" />
             </IconButton>
           </Tooltip>
         </Box>
-      ) : (
-        <Pane label="preview" ratio={editorVisible ? 1 - layout.editorRatio : 1}>
-          {preview}
-        </Pane>
       )}
     </Box>
   );

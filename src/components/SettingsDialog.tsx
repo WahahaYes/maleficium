@@ -1,73 +1,39 @@
 // SettingsDialog.tsx — appearance controls over the prefs object, plus
 // compile behavior.
 //
-// Every control writes through its callback; persistence lives with the caller. The
-// theme picker is a searchable dropdown grouped by family; each size is one
-// slider with S, M and L marks.
+// Every control writes through its callback; persistence lives with the caller.
 
-import Autocomplete from '@mui/material/Autocomplete';
-import DarkModeIcon from '@mui/icons-material/DarkMode';
-import LightModeIcon from '@mui/icons-material/LightMode';
 import Dialog from '@mui/material/Dialog';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogContent from '@mui/material/DialogContent';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import MenuItem from '@mui/material/MenuItem';
 import Slider from '@mui/material/Slider';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 import type { AppearancePrefs } from '../lib/appearance';
-import { THEME_CATALOG, type ThemeEntry } from '../lib/themeCatalog';
+import { THEMES } from '../lib/theme';
 
-type ThemeOption = Pick<ThemeEntry, 'id' | 'name' | 'type' | 'family'>;
-
-const DEFAULT_OPTION: ThemeOption = {
-  id: 'default',
-  name: 'Default',
-  type: 'dark',
-  family: 'Built-in',
-};
-
-function SizeRow({
+function SwitchRow({
   label,
-  value,
-  presets,
-  min,
-  max,
-  step,
-  format,
-  onPick,
+  checked,
+  onChange,
 }: {
   label: string;
-  value: number;
-  presets: [string, number][];
-  min: number;
-  max: number;
-  step: number;
-  format: (v: number) => string;
-  onPick: (v: number) => void;
+  checked: boolean;
+  onChange: (on: boolean) => void;
 }) {
-  const marks = presets.map(([name, v]) => ({ value: v, label: name }));
   return (
-    <Box sx={{ mt: 2 }}>
-      <Typography variant="caption">
-        {label} · {format(value)}
-      </Typography>
-      <Slider
-        size="small"
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        marks={marks}
-        onChange={(_, v) => onPick(v as number)}
-        aria-label={`${label} fine tune`}
-        sx={{ mt: 1, mb: 3 }}
-      />
-    </Box>
+    <FormControlLabel
+      sx={{ display: 'flex', ml: 0, mr: 0, justifyContent: 'space-between' }}
+      labelPlacement="start"
+      control={
+        <Switch size="small" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      }
+      label={<Typography variant="body2">{label}</Typography>}
+    />
   );
 }
 
@@ -92,120 +58,50 @@ export default function SettingsDialog({
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>Settings</DialogTitle>
       <DialogContent>
+        <TextField
+          select
+          fullWidth
+          size="small"
+          label="Theme"
+          value={prefs.accent}
+          onChange={(e) => set({ accent: e.target.value })}
+          sx={{ my: 2 }}
+        >
+          <MenuItem value="default">Default</MenuItem>
+          {THEMES.map(({ id, name }) => (
+            <MenuItem key={id} value={id}>
+              {name}
+            </MenuItem>
+          ))}
+        </TextField>
+        <SwitchRow
+          label="Dim PDF pages in a dark theme"
+          checked={prefs.dimPages}
+          onChange={(on) => set({ dimPages: on })}
+        />
         <Box sx={{ mt: 2 }}>
-          <Autocomplete
+          <Typography variant="caption">Editor size · {prefs.editorSize}px</Typography>
+          <Slider
             size="small"
-            disableClearable
-            disableCloseOnSelect
-            options={[
-              { ...DEFAULT_OPTION, type: prefs.mode },
-              ...[...THEME_CATALOG].sort((a, b) => a.name.localeCompare(b.name)),
+            value={prefs.editorSize}
+            min={11}
+            max={18}
+            marks={[
+              { value: 12, label: 'S' },
+              { value: 14, label: 'M' },
+              { value: 16, label: 'L' },
             ]}
-            getOptionLabel={(o) => o.name}
-            isOptionEqualToValue={(o, v) => o.id === v.id}
-            value={
-              prefs.accent === 'default'
-                ? { ...DEFAULT_OPTION, type: prefs.mode }
-                : (THEME_CATALOG.find((t) => t.id === prefs.accent) ?? {
-                    ...DEFAULT_OPTION,
-                    type: prefs.mode,
-                  })
-            }
-            onChange={(_, v) =>
-              v.id === 'default' ? set({ accent: 'default' }) : set({ accent: v.id })
-            }
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                variant="outlined"
-                label="Theme"
-                placeholder="Search themes…"
-              />
-            )}
-            renderOption={(props, o) => (
-              <li {...props} key={o.id}>
-                <Box sx={{ flexGrow: 1 }}>{o.name}</Box>
-                {o.type === 'dark' ? (
-                  <DarkModeIcon fontSize="small" color="action" />
-                ) : (
-                  <LightModeIcon fontSize="small" color="action" />
-                )}
-              </li>
-            )}
+            onChange={(_, v) => set({ editorSize: v })}
+            aria-label="Editor size"
+            sx={{ mt: 1, mb: 3 }}
           />
         </Box>
         <Box sx={{ mt: 2 }}>
-          <Typography variant="caption">Density</Typography>
-          <ToggleButtonGroup
-            exclusive
-            fullWidth
-            size="small"
-            sx={{ '& .MuiToggleButton-root': { flex: 1 } }}
-            value={prefs.density}
-            onChange={(_, v) => v && set({ density: v })}
-            aria-label="Density"
-          >
-            <ToggleButton value="comfortable">Comfortable</ToggleButton>
-            <ToggleButton value="compact">Compact</ToggleButton>
-          </ToggleButtonGroup>
-        </Box>
-        <Box sx={{ mt: 2 }}>
-          <Typography variant="caption">PDF pages in a dark theme</Typography>
-          <ToggleButtonGroup
-            exclusive
-            fullWidth
-            size="small"
-            sx={{ '& .MuiToggleButton-root': { flex: 1 } }}
-            value={prefs.pageDim}
-            onChange={(_, v) => v && set({ pageDim: v })}
-            aria-label="PDF pages in a dark theme"
-          >
-            <ToggleButton value="off">As printed</ToggleButton>
-            <ToggleButton value="dim">Dimmed</ToggleButton>
-            <ToggleButton value="invert">Inverted</ToggleButton>
-          </ToggleButtonGroup>
-        </Box>
-        <SizeRow
-          label="Interface scale"
-          value={prefs.uiScale}
-          presets={[
-            ['S', 0.875],
-            ['M', 1],
-            ['L', 1.125],
-          ]}
-          min={0.75}
-          max={1.5}
-          step={0.125}
-          format={(v) => `${Math.round(v * 100)}%`}
-          onPick={(v) => set({ uiScale: v })}
-        />
-        <SizeRow
-          label="Editor size"
-          value={prefs.editorSize}
-          presets={[
-            ['S', 12],
-            ['M', 14],
-            ['L', 16],
-          ]}
-          min={11}
-          max={18}
-          step={1}
-          format={(v) => `${v}px`}
-          onPick={(v) => set({ editorSize: v })}
-        />
-        <Box sx={{ mt: 2 }}>
           <Typography variant="caption">Compile</Typography>
-          <FormControlLabel
-            sx={{ display: 'flex', ml: 0, mr: 0, justifyContent: 'space-between' }}
-            labelPlacement="start"
-            control={
-              <Switch
-                size="small"
-                checked={precheckPopup}
-                onChange={(e) => onPrecheckPopup(e.target.checked)}
-              />
-            }
-            label={<Typography variant="body2">Show pre-compile warnings popup</Typography>}
+          <SwitchRow
+            label="Show pre-compile warnings popup"
+            checked={precheckPopup}
+            onChange={onPrecheckPopup}
           />
         </Box>
       </DialogContent>

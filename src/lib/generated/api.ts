@@ -401,19 +401,11 @@ rels: Array<string>, } | { "type": "export", job?: string,
  */
 main?: string, what: ExportWhat, };
 
-export type KindName = "session" | "compile" | "file" | "export";
-
 export type SessionWhat = { "type": "started", version: string, pid: number, dataDir: string, } | { "type": "cannotStart", reason: string, } | { "type": "crashed", message: string, 
 /**
  * The source file's name and the line.
  */
-location: string, } | { "type": "projectOpened", path: string, } | { "type": "projectClosed" } | { "type": "mainSet", rel: string, } | { "type": "agentConnected", name: string, } | { "type": "agentLeft", name: string, } | { "type": "updated" } | { "type": "texInstalling" } | { "type": "texInstalled" } | { "type": "watchUnavailable", reason: string, } | { "type": "problem", message: string, } | { "type": "viewing", rel?: Rel, preview?: PreviewShown, };
-
-export type PreviewShown = { "type": "ok", main: Rel, 
-/**
- * Which writing of the pdf it is.
- */
-stamp: string, } | { "type": "failed", main: Rel, error: string, };
+location: string, } | { "type": "projectOpened", path: string, } | { "type": "projectClosed" } | { "type": "mainSet", rel: string, } | { "type": "agentConnected", name: string, } | { "type": "agentLeft", name: string, } | { "type": "updated" } | { "type": "texInstalling" } | { "type": "texInstalled" } | { "type": "watchUnavailable", reason: string, } | { "type": "problem", message: string, };
 
 export type CompileWhat = { "type": "started", 
 /**
@@ -734,12 +726,7 @@ export type LogTailParams = {
 /**
  * Only entries with a higher `seq`.
  */
-since: number | null, kinds: Array<KindName> | null, 
-/**
- * Leaves out the entries below it. A compile that succeeded with
- * warnings is `info`.
- */
-minLevel: Level | null, 
+since: number | null, 
 /**
  * Only entries about this project.
  */
@@ -752,22 +739,13 @@ max: number | null, };
 
 export type ViewReportParams = { 
 /**
- * The file the window shows now.
+ * The file the user opened or switched to in the window.
  */
-rel: Rel | null, 
+rel: Rel, 
 /**
- * Whether the user opened it or switched to it. Without it, it shows
- * because another one closed.
+ * Its project. A report does not hold it open.
  */
-opened: boolean, 
-/**
- * How its preview took a pdf.
- */
-preview: PreviewShown | null, 
-/**
- * The project of both. A report does not hold it open.
- */
-rootId: RootId | null, };
+rootId: RootId, };
 
 export type Request = { "op": "projectOpen", "params": ProjectOpenParams } | { "op": "projectClose", "params": ProjectCloseParams } | { "op": "sessionInfo", "params": SessionInfoParams } | { "op": "mainSet", "params": MainSetParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "trashList", "params": TrashListParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "outputInfo", "params": OutputInfoParams } | { "op": "outputsClean", "params": OutputsCleanParams } | { "op": "syncForward", "params": SyncForwardParams } | { "op": "syncInverse", "params": SyncInverseParams } | { "op": "outline", "params": OutlineParams } | { "op": "fileGraph", "params": FileGraphParams } | { "op": "labelsRefs", "params": LabelsRefsParams } | { "op": "citations", "params": CitationsParams } | { "op": "definitionAt", "params": DefinitionAtParams } | { "op": "macros", "params": MacrosParams } | { "op": "searchText", "params": SearchTextParams } | { "op": "searchFiles", "params": SearchFilesParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "replacePreview", "params": ReplacePreviewParams } | { "op": "replaceApply", "params": ReplaceApplyParams } | { "op": "replaceUndo", "params": ReplaceUndoParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "templateList", "params": TemplateListParams } | { "op": "templateCreate", "params": TemplateCreateParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportPreview", "params": ExportPreviewParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "texRemovable", "params": TexRemovableParams } | { "op": "texRemove", "params": TexRemoveParams } | { "op": "bufferSync", "params": BufferSyncParams } | { "op": "logTail", "params": LogTailParams } | { "op": "viewReport", "params": ViewReportParams };
 

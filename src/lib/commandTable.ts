@@ -1,7 +1,7 @@
 // commandTable.ts — the commands, one row each, in menu order.
 //
 // A row is the only declaration of a command: its id, where it sits in the
-// menus, its label, its chord as data, when it is enabled, visible or checked,
+// menus, its label, its chord as data, when it is enabled or checked,
 // and what it runs. Menus, the palette, the chord matcher and chord labels
 // derive from the rows (commands.ts, keymap.ts). The table is static: nothing
 // in it depends on render state.
@@ -45,7 +45,6 @@ export interface Chord {
 
 /** A generated submenu row: its parent's command with an argument. */
 interface CommandItem {
-  key: string;
   label: string;
   run: (g: ActionGroups) => unknown;
 }
@@ -61,8 +60,6 @@ interface CommandRow {
   chord?: Chord;
   /** Absent means always enabled. */
   enabled?: (ctx: MenuContext) => boolean;
-  /** Absent means always visible. */
-  visible?: (ctx: MenuContext) => boolean;
   checked?: (ctx: MenuContext) => boolean;
   /** Absent on a row that only opens a submenu. */
   run?: (g: ActionGroups) => unknown;
@@ -94,7 +91,6 @@ const COMMANDS = [
     enabled: (ctx) => ctx.recentProjects.length > 0,
     items: (ctx) =>
       ctx.recentProjects.map((root) => ({
-        key: root,
         label: baseName(root) || root,
         run: (g) => g.project.openRoot(root),
       })),
@@ -104,7 +100,6 @@ const COMMANDS = [
         section: 'file',
         group: 'open',
         label: 'Clear Recents',
-        visible: (ctx) => ctx.recentProjects.length > 0,
         run: (g) => {
           pruneRecentProjects(() => false);
           g.project.setRecentProjects([]);
@@ -350,45 +345,12 @@ const COMMANDS = [
     run: (g) => g.dialogs.palette('>'),
   },
   {
-    id: 'view.layout',
-    section: 'view',
-    group: 'panels',
-    label: (ctx) =>
-      `Layout: ${ctx.preset === 'both' ? 'Editor + Preview' : ctx.preset === 'editor' ? 'Editor Only' : ctx.preset === 'preview' ? 'Preview Only' : 'Custom'}`,
-    children: [
-      {
-        id: 'view.preset-both',
-        section: 'view',
-        group: 'panels',
-        label: 'Editor + Preview',
-        checked: (ctx) => ctx.preset === 'both',
-        run: (g) => g.shell.setPreset('both'),
-      },
-      {
-        id: 'view.preset-editor',
-        section: 'view',
-        group: 'panels',
-        label: 'Editor Only',
-        checked: (ctx) => ctx.preset === 'editor',
-        run: (g) => g.shell.setPreset('editor'),
-      },
-      {
-        id: 'view.preset-preview',
-        section: 'view',
-        group: 'panels',
-        label: 'Preview Only',
-        checked: (ctx) => ctx.preset === 'preview',
-        run: (g) => g.shell.setPreset('preview'),
-      },
-    ],
-  },
-  {
     id: 'view.toggle-tree',
     section: 'view',
     group: 'panels',
     label: 'File Tree',
     chord: { key: 'b', mod: true },
-    checked: (ctx) => ctx.view.tree,
+    checked: (ctx) => ctx.treeVisible,
     run: (g) => g.shell.toggleTree(),
   },
   {
@@ -396,7 +358,7 @@ const COMMANDS = [
     section: 'view',
     group: 'panels',
     label: 'Preview Pane',
-    checked: (ctx) => ctx.view.preview,
+    checked: (ctx) => ctx.previewVisible,
     run: (g) => g.shell.togglePreview(),
   },
   {
@@ -480,30 +442,6 @@ const COMMANDS = [
         label: 'Light',
         checked: (ctx) => ctx.theme === 'light',
         run: (g) => g.appearance.setTheme('light'),
-      },
-    ],
-  },
-  {
-    id: 'view.density',
-    section: 'view',
-    group: 'appearance',
-    label: (ctx) => `Density: ${ctx.density === 'compact' ? 'Compact' : 'Comfortable'}`,
-    children: [
-      {
-        id: 'view.density-comfortable',
-        section: 'view',
-        group: 'appearance',
-        label: 'Comfortable',
-        checked: (ctx) => ctx.density === 'comfortable',
-        run: (g) => g.appearance.setDensity('comfortable'),
-      },
-      {
-        id: 'view.density-compact',
-        section: 'view',
-        group: 'appearance',
-        label: 'Compact',
-        checked: (ctx) => ctx.density === 'compact',
-        run: (g) => g.appearance.setDensity('compact'),
       },
     ],
   },

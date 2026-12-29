@@ -11,30 +11,17 @@ import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
 import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useSession, useSessionLog } from '../hooks/useSession';
 import type { LogEntry } from '../lib/generated/api';
-import { filterLog, finishOf, offersPackage, type LogFilter } from '../lib/logView';
+import { finishOf, offersPackage } from '../lib/logView';
 import { fileIn, type ProjectFile } from '../lib/projectFile';
 import { typeScale } from '../lib/theme';
 import { PaneSplitter } from './Pane';
 
-const KINDS: { id: LogFilter['kind']; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'compile', label: 'Compile' },
-  { id: 'file', label: 'Files' },
-  { id: 'export', label: 'Export' },
-];
-const TOGGLES = [
-  { id: 'agentOnly', label: 'Agent only' },
-  { id: 'troubleOnly', label: 'Errors and warnings' },
-  { id: 'allProjects', label: 'All projects' },
-] as const;
 /** How many entries are drawn, the newest. */
 const DRAWN = 100;
 
@@ -215,13 +202,11 @@ export default memo(function LogPanel({
 }) {
   const { root } = places;
   const log = useSessionLog();
-  const [filter, setFilter] = useState<LogFilter>({
-    kind: 'all',
-    agentOnly: false,
-    troubleOnly: false,
-    allProjects: false,
-  });
-  const entries = useMemo(() => filterLog(log, filter, root), [log, filter, root]);
+  /** The open project's entries, and those about none. */
+  const entries = useMemo(
+    () => log.filter((e) => e.rootId === undefined || e.rootId === root),
+    [log, root],
+  );
   const offer = useMemo(() => offersPackage(log, root), [log, root]);
   const label = collapsed ? 'Expand log' : 'Collapse log';
   return (
@@ -247,43 +232,12 @@ export default memo(function LogPanel({
           px: 1,
           pb: 0.5,
           flexShrink: 0,
-          '& .MuiToggleButton-root': { px: 1, py: 0.25, fontSize: typeScale.caption },
         }}
       >
         <Typography variant="caption">
           Log ({entries.length > DRAWN ? `last ${DRAWN} of ` : ''}
           {entries.length})
         </Typography>
-        {collapsed ? null : (
-          <>
-            <ToggleButtonGroup
-              size="small"
-              exclusive
-              aria-label="Kind of entry"
-              value={filter.kind}
-              onChange={(_, kind: LogFilter['kind'] | null) => {
-                if (kind) setFilter({ ...filter, kind });
-              }}
-            >
-              {KINDS.map((k) => (
-                <ToggleButton key={k.id} value={k.id}>
-                  {k.label}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-            {TOGGLES.map(({ id, label }) => (
-              <ToggleButton
-                key={id}
-                size="small"
-                value={id}
-                selected={filter[id]}
-                onChange={() => setFilter({ ...filter, [id]: !filter[id] })}
-              >
-                {label}
-              </ToggleButton>
-            ))}
-          </>
-        )}
         <Box sx={{ flex: 1 }} />
         <Tooltip title={label}>
           <IconButton size="small" aria-label={label} onClick={onToggleCollapse}>
@@ -292,13 +246,7 @@ export default memo(function LogPanel({
         </Tooltip>
       </Box>
       {collapsed ? null : (
-        <Entries
-          key={JSON.stringify([root, filter])}
-          entries={entries}
-          offer={offer}
-          height={height}
-          {...places}
-        />
+        <Entries key={root} entries={entries} offer={offer} height={height} {...places} />
       )}
     </Box>
   );

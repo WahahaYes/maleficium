@@ -62,7 +62,7 @@ Built-in templates live in `crates/mfw-project/templates/` and are CC0. See [cra
 
 Style only through theme tokens: palette keys, spacing multipliers, and the shape scale. No hardcoded colors, hand-written shadows, or custom CSS (the one exception is the SyncTeX highlight in `src/App.css`). Depth comes from divider borders and the flat shadow scale, not elevation.
 
-Appearance settings flow through `AppearancePrefs` into the theme factory. Bundled color themes live in `src/assets/themes/`.
+Appearance settings flow through `AppearancePrefs` into the theme factory. The bundled themes are the `THEMES` table in `src/lib/theme.ts`: a new one is a row, credited in `NOTICE`.
 
 ## Build caches
 

@@ -3,21 +3,3 @@ entries:
   - rule: 'manifest-theme-tokens-only'
     path: 'src/components/Preview.tsx'
     fingerprint: "backgroundColor: 'rgba(128, 128, 128, 0.12)',"
-  - rule: 'manifest-theme-tokens-only'
-    path: 'src/lib/vscodeTheme.ts'
-    fingerprint: "background: '#1a1b26',"
-  - rule: 'manifest-theme-tokens-only'
-    path: 'src/lib/vscodeTheme.ts'
-    fingerprint: "blue: '#7aa2f7',"
-  - rule: 'manifest-theme-tokens-only'
-    path: 'src/lib/vscodeTheme.ts'
-    fingerprint: "foreground: '#a9b1d1',"
-  - rule: 'manifest-theme-tokens-only'
-    path: 'src/lib/vscodeTheme.ts'
-    fingerprint: "green: '#9ece6a',"
-  - rule: 'manifest-theme-tokens-only'
-    path: 'src/lib/vscodeTheme.ts'
-    fingerprint: "red: '#f7768e',"
-  - rule: 'manifest-theme-tokens-only'
-    path: 'src/lib/vscodeTheme.ts'
-    fingerprint: "yellow: '#e0af68',"

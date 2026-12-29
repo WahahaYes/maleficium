@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { presetOf } from '../lib/commands';
 import { readPref, writePref } from '../lib/prefs';
 
 interface PaneLayout {
@@ -16,52 +15,32 @@ const NUDGE = 20;
 const dragSideWidth = (w: number, dx: number) => clampSideWidth(w + dx);
 const nudgeSideWidth = (w: number, dir: number) => clampSideWidth(w + dir * NUDGE);
 
-function parseLayout(raw: string | null | undefined): PaneLayout {
-  if (!raw) return DEFAULT_LAYOUT;
+/** The stored split merged over the default one. */
+function loadLayout(): PaneLayout {
   try {
-    const j = JSON.parse(raw) as Partial<PaneLayout>;
-    return {
-      editorRatio: typeof j.editorRatio === 'number' ? clampRatio(j.editorRatio) : 0.6,
-      logHeight: typeof j.logHeight === 'number' ? clampLogHeight(j.logHeight) : 160,
-      sideWidth: typeof j.sideWidth === 'number' ? clampSideWidth(j.sideWidth) : 260,
-    };
+    const stored = JSON.parse(readPref('layout') ?? '{}') as Partial<PaneLayout>;
+    return { ...DEFAULT_LAYOUT, ...stored };
   } catch {
-    return DEFAULT_LAYOUT; // corrupted prefs: defaults win
+    return DEFAULT_LAYOUT;
   }
 }
 
-// Which panes are showing and how the space is split. The View menu presets
-// own the visibility booleans; the split ratios persist per device.
+// Which panes are showing and how the space is split. The split persists per
+// device.
 export function useShellLayout() {
   const [treeVisible, setTreeVisible] = useState(true);
-  const [editorVisible, setEditorVisible] = useState(true);
-  const [previewOpen, setPreviewOpen] = useState(true);
-  const [previewCollapsed, setPreviewCollapsed] = useState(false);
+  const [previewVisible, setPreviewVisible] = useState(true);
   const [logCollapsed, setLogCollapsed] = useState(false);
   const [outlineVisible, setOutlineVisible] = useState(true);
-  const [layout, setLayout] = useState(() => parseLayout(readPref('layout')));
+  const [layout, setLayout] = useState(loadLayout);
   useEffect(() => {
     writePref('layout', JSON.stringify(layout));
   }, [layout]);
 
-  const setPreset = useCallback((preset: 'both' | 'editor' | 'preview') => {
-    setTreeVisible(preset === 'both');
-    setEditorVisible(preset !== 'preview');
-    setPreviewOpen(preset !== 'editor');
-    if (preset !== 'editor') setPreviewCollapsed(false);
-  }, []);
-  const showPreview = useCallback(() => {
-    setPreviewOpen(true);
-    setPreviewCollapsed(false);
-  }, []);
-  const togglePreview = useCallback(() => {
-    setPreviewOpen((v) => !v);
-    setPreviewCollapsed(false);
-  }, []);
+  const togglePreview = useCallback(() => setPreviewVisible((v) => !v), []);
   const toggleTree = useCallback(() => setTreeVisible((v) => !v), []);
   const toggleLog = useCallback(() => setLogCollapsed((c) => !c), []);
   const toggleOutline = useCallback(() => setOutlineVisible((v) => !v), []);
-  const collapsePreview = useCallback(() => setPreviewCollapsed(true), []);
 
   const dragSplitter = useCallback(
     (dx: number) =>
@@ -97,23 +76,15 @@ export function useShellLayout() {
 
   return {
     treeVisible,
-    editorVisible,
-    previewOpen,
-    previewCollapsed,
-    previewVisible: previewOpen && !previewCollapsed,
+    previewVisible,
     logCollapsed,
     outlineVisible,
     layout,
-    preset: presetOf({ tree: treeVisible, editor: editorVisible, preview: previewOpen }),
-    view: { tree: treeVisible, editor: editorVisible, preview: previewOpen },
     setTreeVisible,
-    setPreset,
-    showPreview,
     togglePreview,
     toggleTree,
     toggleLog,
     toggleOutline,
-    collapsePreview,
     dragSplitter,
     nudgeSplitter,
     dragSide,

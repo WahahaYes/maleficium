@@ -6,7 +6,5 @@ src-tauri/gen
 src-tauri/binaries
 examples/widgets/*/vendor
 public/*.svg
-src/assets/*.svg
-src/assets/themes/**/*.jsonc
 *.log
 src/lib/generated

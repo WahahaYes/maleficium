@@ -59,7 +59,7 @@ export function readSession(): Promise<void> {
 /** Subscribe to the session's events, again until it works. */
 function listen() {
   // What was logged, and whether the app was updated, before the events came.
-  const tail = { since: null, kinds: null, minLevel: null, rootId: null, max: LOG_HELD };
+  const tail = { since: null, rootId: null, max: LOG_HELD };
   subscribe(hear).then(
     () => {
       const rootId = workspace.get().project?.rootId;

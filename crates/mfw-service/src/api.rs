@@ -34,7 +34,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
-use crate::log::{FileOp, KindName, Level, LogEntry, LogKind, PreviewShown, answered, planned};
+use crate::log::{FileOp, Level, LogEntry, LogKind, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
 /// A file moved to the trash.
@@ -289,10 +289,6 @@ params! {
     LogTailParams {
         /// Only entries with a higher `seq`.
         since: Option<u64>,
-        kinds: Option<Vec<KindName>>,
-        /// Leaves out the entries below it. A compile that succeeded with
-        /// warnings is `info`.
-        min_level: Option<Level>,
         /// Only entries about this project.
         root_id: Option<RootId>,
         /// How many entries to return, the newest: 100 when absent. The
@@ -300,16 +296,10 @@ params! {
         max: Option<usize>,
     },
     ViewReportParams {
-        /// The file the window shows now.
-        rel: Option<Rel>,
-        /// Whether the user opened it or switched to it. Without it, it shows
-        /// because another one closed.
-        #[serde(default)]
-        opened: bool,
-        /// How its preview took a pdf.
-        preview: Option<PreviewShown>,
-        /// The project of both. A report does not hold it open.
-        root_id: Option<RootId>,
+        /// The file the user opened or switched to in the window.
+        rel: Rel,
+        /// Its project. A report does not hold it open.
+        root_id: RootId,
     },
 }
 
@@ -528,7 +518,7 @@ operations! {
         TexRemove via tex_remove(TexRemoveParams) -> (),
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
         LogTail via log_tail(LogTailParams) -> Vec<LogEntry>,
-        ViewReport via view_report(ViewReportParams, actor) -> (),
+        ViewReport via view_report(ViewReportParams) -> (),
     }
     blob {
         FileReadBytes via file_read_bytes(FileReadBytesParams),
@@ -592,12 +582,8 @@ fn log_tail(cx: &Service, p: LogTailParams) -> Result<Vec<LogEntry>, String> {
     Ok(cx.log().tail(&p))
 }
 
-fn view_report(cx: &Service, p: ViewReportParams, actor: Actor) -> Result<(), String> {
-    if let (true, Some(root), Some(rel)) = (p.opened, p.root_id, &p.rel) {
-        crate::session::viewed(cx, root, rel);
-    }
-    let entry = LogEntry::viewing(actor, p.root_id, p.rel, p.preview);
-    cx.log().add(entry);
+fn view_report(cx: &Service, p: ViewReportParams) -> Result<(), String> {
+    crate::session::viewed(cx, p.root_id, &p.rel);
     Ok(())
 }
 
@@ -1003,9 +989,7 @@ pub fn typescript() -> String {
         LogEntry::decl(&cfg),
         Level::decl(&cfg),
         LogKind::decl(&cfg),
-        KindName::decl(&cfg),
         crate::log::SessionWhat::decl(&cfg),
-        PreviewShown::decl(&cfg),
         crate::log::CompileWhat::decl(&cfg),
         FileOp::decl(&cfg),
         crate::log::ExportWhat::decl(&cfg),
