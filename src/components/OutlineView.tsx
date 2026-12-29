@@ -1,7 +1,7 @@
 // OutlineView.tsx — document outline, one visual section in the side column.
 //
 // No panel chrome of its own: a caption line and rows. Click → line reveal.
-// The rows are drawn again when the outline changes, not with each key typed.
+// The rows are drawn again when typing pauses, not with each key.
 //
 // Sections own the indent hierarchy; labels / floats / inputs ride along
 // as marker rows with a kind glyph + muted meta. Markers never change a
