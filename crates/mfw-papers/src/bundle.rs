@@ -32,7 +32,7 @@ use mfw_structure::SHELL_ESCAPE_PACKAGES;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 use ts_rs::TS;
 use typed_path::Utf8UnixPath;
@@ -844,9 +844,14 @@ fn page(
 /// The file at `address`, percent-encoded, in the export at `folder`, with its
 /// media type; none outside the folder.
 pub fn file_of(folder: &Path, address: &str) -> Option<(&'static str, Vec<u8>)> {
-    let folder = guard::resolved(folder);
-    let file = guard::resolved(&folder.join(fold::percent_decode(address)));
-    if !file.starts_with(&folder) {
+    let rel = PathBuf::from(fold::percent_decode(address));
+    // Before the disk is asked: Windows would contact the host of a share.
+    if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    // A link in the folder may lead out of it.
+    let file = guard::resolved(&folder.join(rel));
+    if !file.starts_with(guard::resolved(folder)) {
         return None;
     }
     let bytes = std::fs::read(&file).ok()?;
