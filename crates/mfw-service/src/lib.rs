@@ -197,6 +197,10 @@ impl Service {
     pub(crate) fn log(&self) -> &log::Log {
         &self.0.log
     }
+    /// Whether `error` is that of an update, whose own entry is in the log.
+    pub(crate) fn refuses_updated(&self, error: &str) -> bool {
+        error.contains(mfw_project::proc::UPDATED) && self.stale().is_some()
+    }
     /// Log that something failed which no operation or job answers for, in the
     /// project `root` when it is about one.
     pub fn problem(&self, root: Option<RootId>, message: String) {

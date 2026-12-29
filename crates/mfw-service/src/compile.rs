@@ -379,15 +379,14 @@ impl Job {
     }
 
     /// The log's entry of its end. A page that the app makes for itself or its
-    /// Article tab has one only when it failed.
+    /// Article tab has none: the tab says why there is no page.
     fn ended(&self, outcome: &JobOutcome, secs: f64) -> Option<LogEntry> {
         let own = match self.task {
             Task::Export(Export::Page(PageFor::Compile)) => true,
             Task::Export(Export::Page(PageFor::Reader)) => self.actor == Actor::User,
             _ => false,
         };
-        let failed = matches!(outcome.status(), JobStatus::Failed | JobStatus::TimedOut);
-        (failed || !own).then(|| {
+        (!own).then(|| {
             let kind = self.log_kind();
             LogEntry::ended(self.actor, self.root, kind, &self.prechecks, outcome, secs)
         })
@@ -1092,13 +1091,8 @@ fn make_pages(cx: &Service, out: &MainOutputs, actor: Actor) {
             continue;
         };
         let page = Export::Page(PageFor::Compile);
-        let started = start_export(cx, p.id(), &main, page, actor);
-        if let Err(e) = started.map_err(String::from)
-            && !cx.jobs().reg().closing
-        {
-            let what = format!("The page of {main} was not made: {e}");
-            cx.problem(Some(p.id()), what);
-        }
+        // necro-allow rust/swallowed-error: a page that cannot start here is made when someone asks for it
+        let _ = start_export(cx, p.id(), &main, page, actor);
     }
 }
 
@@ -1117,7 +1111,8 @@ fn work(cx: &Service, first: Arc<Job>) {
             run_task(cx, &job, &mut began, &mut on_line)
         }))
         .unwrap_or_else(|_| job.task.ended(JobStatus::Failed, "worker lost"));
-        if let Some(entry) = job.ended(&outcome, began.elapsed().as_secs_f64()) {
+        let updated = matches!(&outcome, JobOutcome::Export(o) if cx.refuses_updated(&o.message));
+        if !updated && let Some(entry) = job.ended(&outcome, began.elapsed().as_secs_f64()) {
             cx.log().add(entry);
         }
         let mut reg = cx.jobs().reg();

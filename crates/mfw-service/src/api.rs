@@ -585,6 +585,7 @@ impl Attached {
     fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<Option<&Response>, &String>) {
         let actor = self.actor();
         let entry = match done {
+            Err(e) if self.service().refuses_updated(e) => None,
             Ok(Some(response)) => answered(actor, root, plan, response),
             Ok(None) => Some(LogEntry::new(actor, root, plan)),
             Err(e) => Some(LogEntry::failed(actor, root, plan, e.clone())),
