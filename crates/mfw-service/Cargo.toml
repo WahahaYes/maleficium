@@ -29,5 +29,5 @@ dirs = "7.0.0"
 dunce = "1.0.5"
 mfw-project = { path = "../mfw-project", features = ["test-support"] }
 # tests/papers.rs reads the pdfs' links.
-hayro = { version = "0.9", default-features = false }
+hayro = { version = "0.10", default-features = false }
 regex = "1.13.1"
