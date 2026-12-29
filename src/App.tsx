@@ -98,7 +98,7 @@ export default function App({
   const history = useRevisionHistory();
 
   const syncOverlays = useBufferSync(projectId, buffers);
-  const reportView = useViewReport(fileName, !ws.active?.fellBack);
+  const reportView = useViewReport(ws.active?.fellBack ? null : fileName);
 
   const { mainFile, mainSource, mainCandidates, chooseMain } = useMainFile();
   const handleSelect = useFileSelection();
