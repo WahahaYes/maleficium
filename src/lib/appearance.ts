@@ -6,56 +6,31 @@
 import { typeScale, type ThemeMode } from './theme';
 import { readPref, writePref } from './prefs';
 
-type ContrastStep = 'standard' | 'high';
-
 export interface AppearancePrefs {
+  /** Of the default theme. */
   mode: ThemeMode;
-  editorFont: string;
   editorSize: number;
-  lineHeight: number;
-  ligatures: boolean;
+  /** A theme of the catalog by its id, or `default`. */
   accent: string;
-  contrast: ContrastStep;
   /** Whether a dark theme shows PDF pages dimmed, not as printed. */
   dimPages: boolean;
 }
 
-export const DEFAULT_PREFS: AppearancePrefs = {
+const DEFAULT_PREFS: AppearancePrefs = {
   mode: 'dark',
-  editorFont: typeScale.editorFamily,
   editorSize: typeScale.editorMono,
-  lineHeight: 1.5,
-  ligatures: false,
   accent: 'default',
-  contrast: 'standard',
   dimPages: true,
 };
 
-/** Stored prefs merged over defaults; corrupt or missing storage wins nothing. */
+/** Stored prefs merged over defaults. */
 export function loadAppearance(): AppearancePrefs {
-  let parsed: Partial<AppearancePrefs> = {};
   try {
-    const raw = readPref('appearance');
-    if (raw) parsed = JSON.parse(raw) as Partial<AppearancePrefs>;
+    const stored = JSON.parse(readPref('appearance') ?? '{}') as Partial<AppearancePrefs>;
+    return { ...DEFAULT_PREFS, ...stored };
   } catch {
-    // Unparseable stored prefs: defaults win.
-    parsed = {};
+    return DEFAULT_PREFS;
   }
-  const num = (v: unknown, fallback: number) =>
-    typeof v === 'number' && Number.isFinite(v) ? v : fallback;
-  return {
-    mode: parsed.mode === 'light' ? 'light' : 'dark',
-    editorFont:
-      typeof parsed.editorFont === 'string' && parsed.editorFont
-        ? parsed.editorFont
-        : DEFAULT_PREFS.editorFont,
-    editorSize: num(parsed.editorSize, DEFAULT_PREFS.editorSize),
-    lineHeight: num(parsed.lineHeight, DEFAULT_PREFS.lineHeight),
-    ligatures: parsed.ligatures === true,
-    accent: typeof parsed.accent === 'string' && parsed.accent ? parsed.accent : 'default',
-    contrast: parsed.contrast === 'high' ? 'high' : 'standard',
-    dimPages: parsed.dimPages !== false,
-  };
 }
 
 /** Persist the whole prefs object under one versioned key. */

@@ -61,15 +61,15 @@ async function expandDir(dir: ProjectFile, asked: boolean): Promise<TreeEntry[]>
 }
 
 export default function App({
-  themeMode = 'dark',
-  onThemeMode = () => {},
+  themeMode,
+  onThemeMode,
   prefs,
-  onPrefs = () => {},
+  onPrefs,
 }: {
-  themeMode?: 'dark' | 'light';
-  onThemeMode?: (m: 'dark' | 'light') => void;
+  themeMode: 'dark' | 'light';
+  onThemeMode: (m: 'dark' | 'light') => void;
   prefs: AppearancePrefs;
-  onPrefs?: (p: AppearancePrefs) => void;
+  onPrefs: (p: AppearancePrefs) => void;
 }) {
   const shell = useShellLayout();
   // What is open lives in the workspace store; App reads it here for rendering.
@@ -372,7 +372,7 @@ export default function App({
               viewportRef,
               onDoubleClick: forwardSyncLine,
               buffer: activeBuffer(ws),
-              prefs,
+              fontSize: prefs.editorSize,
               definition: nav.definition,
             }}
           />
