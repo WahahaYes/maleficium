@@ -6,7 +6,7 @@
 \usepackage{tikz}
 \usepackage{maleficium-interactive}
 \input{graphics}
-\maleficiumreaderstyle{reader.css}
+\maleficiumpage{style=reader.css}
 \newtheorem{theorem}{Theorem}
 \newtheorem{lemma}[theorem]{Lemma}
 \theoremstyle{definition}
@@ -310,7 +310,7 @@ $H(X) \le -\sum_i p_i \log \tfrac{1}{n} = \log n$.
   greeting (Figure~\ref{fig:wave}).
 \item[Colours] The page gets the paper's colours and fonts as CSS variables,
   and a message when the colour mode changes (Figure~\ref{fig:bridge}).
-\item[Reader style] \verb|\maleficiumreaderstyle{reader.css}| restyles the
+\item[Reader style] \verb|\maleficiumpage{style=reader.css}| restyles the
   reader in light and dark mode alike, widgets included.
 \end{description}
 A widget's \texttt{alt=} text becomes the image description in the HTML

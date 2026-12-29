@@ -145,7 +145,7 @@ fn balanced(v: &str) -> bool {
 pub struct Theme {
     light: BTreeMap<String, String>,
     dark: BTreeMap<String, String>,
-    /// The author's reader stylesheet (`\maleficiumreaderstyle`), relative
+    /// The author's reader stylesheet (`\maleficiumpage`), relative
     /// to the main file's folder; read and checked by the exporter
     /// ([`crate::reader_style`]), never trusted from here.
     pub style: Option<String>,

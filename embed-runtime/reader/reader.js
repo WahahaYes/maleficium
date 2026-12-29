@@ -682,13 +682,8 @@
   });
 
   // Contents: the list is in the page already (the article carries its own
-  // `nav.m-contents`, which reads with scripts off, above the text). Here it
-  // gains its place and a marker on the section in view. The exporter put it
-  // in the text, before the abstract (top) or after it (left, margin and
-  // inline); left moves beside the text when main has room, and margin into
-  // the margin left of the centered text, which a full measure leaves none of.
-  // It is always open.
-  var place = document.body.getAttribute('data-contents') || 'left';
+  // `nav.m-contents`, and reader.css sets it beside the text). Here it gains a
+  // marker on the section in view.
   var nav = article.querySelector('nav.m-contents');
   if (!nav) return;
   var menu = nav;
@@ -705,9 +700,6 @@
     items.push({ id: id, h: h });
   });
   if (!items.length) return;
-  if (place === 'left') article.classList.add('m-has-contents');
-  if (place === 'margin' && document.body.getAttribute('data-measure') !== 'full')
-    document.body.classList.add('m-contents-margin');
   // Beside the text is room in the main element (a host may make it narrower
   // than the window): reader.css's container query makes the article a grid,
   // and the script follows what the stylesheet chose.

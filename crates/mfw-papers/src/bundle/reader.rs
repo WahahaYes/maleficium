@@ -4,7 +4,7 @@
 //! widget mounted where its figure sits: a sandboxed frame over its poster or
 //! placeholder, which is the pre-load and no-script view. A folder ships
 //! `paper.pdf` beside the page; a single file carries it only when the paper
-//! asks for the download link (`\\maleficiumpdflink`). One static page:
+//! asks for the download link. One static page:
 //! inline css and script, no CDN, no request beyond the bundle's own files.
 //!
 //! A widget's frame may run scripts and open links, downloads, forms and
@@ -16,7 +16,6 @@
 
 use super::fold;
 use crate::reflow::article::PDF_LINK_SLOT;
-use crate::widgets::{Contents, Measure, PdfLink};
 use base64::Engine;
 
 const CSS: &str = include_str!("../../../../embed-runtime/reader/reader.css");
@@ -33,9 +32,8 @@ pub(super) const GENERATOR: &str = "Maleficium";
 /// folder whose page has it.
 pub(super) const FOLDER_MARK: &str = " (folder)";
 
-/// The author's head defaults (`\\maleficiumlanguage`,
-/// `\\maleficiumdescription`) as written, escaped: the description goes right
-/// after `</title>`, where a host adds its own tags.
+/// The language and description `\\maleficiumpage` gives, as written, escaped:
+/// the description goes right after `</title>`, where a host adds its own tags.
 pub(super) struct Head {
     /// `<html lang>`: the author's tag, `en` when the paper names none.
     pub language: String,
@@ -46,19 +44,14 @@ pub(super) struct Head {
 pub(super) struct Reader<'a> {
     pub title: &'a str,
     pub head: &'a Head,
-    /// The `<article>`, mount units in place; unless the link is
-    /// [`PdfLink::Off`] it holds [`PDF_LINK_SLOT`] where the link goes.
+    /// The `<article>`, mount units in place, with [`PDF_LINK_SLOT`] where the
+    /// paper asks for the PDF link.
     pub article: &'a str,
-    /// Where the contents list goes, for the page script to put it there.
-    pub contents: Contents,
-    /// The article column width: a closed token, rendered as a
-    /// `data-measure` override of the theme's `--m-measure`.
-    pub measure: Measure,
+    /// The text takes the whole width of `<main>`: `data-width="full"`.
+    pub full_width: bool,
     /// The pdf bytes of a single-file bundle; `None` is a folder, which
     /// ships `paper.pdf` beside the page.
     pub pdf: Option<&'a [u8]>,
-    /// Where the page offers the PDF as a download.
-    pub pdf_link: PdfLink,
     /// The widgets' documents, as the `<script type="application/json">`
     /// island a single file's page reads; empty in a folder.
     pub islands: &'a str,
@@ -109,25 +102,17 @@ pub(super) fn render(r: &Reader) -> String {
     page.push_str(CSS);
     page.push_str(r.author_css);
     page.push_str("</style></head><body class=\"m-reader\"");
-    // Only what is not the default rides along, as its closed token. The
-    // widths of the measures live in reader.css: `default` is the theme's
-    // 68ch.
-    if r.contents != Contents::default() {
-        page.push_str(&format!(" data-contents=\"{}\"", r.contents.token()));
-    }
-    if r.measure != Measure::default() {
-        page.push_str(&format!(" data-measure=\"{}\"", r.measure.token()));
+    if r.full_width {
+        page.push_str(" data-width=\"full\"");
     }
     if let Some(version) = r.version {
         page.push_str(&format!(" data-version=\"{}\"", fold::attr(version)));
     }
     page.push_str("><main>");
     page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures do not run.</p></noscript>");
-    match r.pdf_link {
-        PdfLink::Off => page.push_str(r.article),
-        PdfLink::Top | PdfLink::End => {
-            page.push_str(&r.article.replacen(PDF_LINK_SLOT, &pdf_link(r.pdf), 1));
-        }
+    match r.article.split_once(PDF_LINK_SLOT) {
+        Some((before, after)) => page.extend([before, &pdf_link(r.pdf), after]),
+        None => page.push_str(r.article),
     }
     // The colophon mirrors the PDF footer mark. It ends the paper, inside
     // main, so a host's chrome after main follows it; it prints too.
