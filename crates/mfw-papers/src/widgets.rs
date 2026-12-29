@@ -199,13 +199,12 @@ pub struct ReaderFlags {
 }
 
 /// The reader page's head as the document gives it, from its `meta|`
-/// lines: the description as plain text, the others as TeX wrote them,
+/// lines: the description as plain text, the language as TeX wrote it,
 /// each absent when not given.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Meta {
     pub description: Option<String>,
     pub language: Option<String>,
-    pub canonical: Option<String>,
 }
 
 /// One compiled paper: its sidecar, parsed once.
@@ -282,10 +281,9 @@ impl Paper {
                 let slot = match kv.next() {
                     Some("description") => &mut meta.description,
                     Some("language") => &mut meta.language,
-                    Some("canonical") => &mut meta.canonical,
                     _ => {
                         return Err(format!(
-                            "widget sidecar line {n}: a meta record names description, language or canonical"
+                            "widget sidecar line {n}: a meta record names description or language"
                         ));
                     }
                 };

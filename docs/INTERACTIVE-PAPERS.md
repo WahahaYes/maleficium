@@ -226,7 +226,7 @@ The bundle's `index.html` is the paper reflowed for the screen, with each widget
 
 `\maleficiumpdflink` adds a "Download PDF" link to the page: `top` sets it under the title, before the abstract and a top contents list; `end` at the end of the article, just before the colophon; `off`, the default, shows none.
 
-Three optional commands fill the page's head for search and sharing. `\maleficiumdescription{...}` sets its description, which is otherwise the abstract. `\maleficiumlanguage{pt-BR}` sets its language tag, `en` when absent. `\maleficiumcanonical{https://example.org/posts/paper/}` adds a canonical link, for a paper you post at one address; write `%` in it as `\%`. The PDF ignores all three. The page uses the language and url as written.
+Two optional commands fill the page's head for search and sharing. `\maleficiumdescription{...}` sets its description, which is otherwise the abstract. `\maleficiumlanguage{pt-BR}` sets its language tag, `en` when absent. The PDF ignores both. The page uses the language as written.
 
 Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Maleficium, such as a site's build, and the export is reproducible: the same sources give a byte-identical bundle, PDF included. The PDF's dates and `\today` then show that moment. Without it, each compile stamps the PDF with the time it ran.
 
@@ -234,7 +234,7 @@ Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Malefi
 
 An exported bundle is a static site. Upload the folder, or the one file, and let the site build add the chrome it needs. These anchors stay where they are, whatever version of Maleficium wrote the bundle:
 
-- The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description and canonical link, when it has them, follow `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` and `link[rel="canonical"]` from the bundle.
+- The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description, when it has one, follows `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` from the bundle.
 - The head names what made the page: `<meta name="generator" content="Maleficium …">`, with the version, and with `(folder)` after it in a folder. An export replaces a folder that is not empty only when its `index.html` has that line with `(folder)` and names no other generator, and then deletes everything in it. Export to a folder of its own, and copy it into your site from there.
 - The page has exactly one `<main>` start tag, written `<main>` with no attributes, and one `</main>`, both children of `<body>`. Add top-of-page chrome, such as a back link or a banner, right after `<main>`, or set the page in your own layout: a masthead before `<main>`, a footer after `</main>`, a wrapper around both.
 - `<main>`'s width, margins and padding are yours to set: any rule of yours on `main` wins over the reader's. The paper lays itself out in the width `<main>` has, not the window's: a paper with its contents on the `left` sets the list beside the text once `<main>` has 62rem inside its padding, and in the text, after the abstract, below that; with `margin`, from 74rem.

@@ -225,19 +225,9 @@ fn front_matter(html: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> Fr
     }
 }
 
-/// A url as written in a TeX argument: the escapes TeX needs (`\%`, `\#`,
-/// `\_`, `\&`) undone, nothing else touched.
-fn tex_url(s: &str) -> String {
-    s.trim()
-        .replace("\\%", "%")
-        .replace("\\#", "#")
-        .replace("\\_", "_")
-        .replace("\\&", "&")
-}
-
 /// The reader page's head from the paper's meta lines: the description
-/// as plain text, else the abstract; the language and canonical url as
-/// written, an empty one as absent.
+/// as plain text, else the abstract; the language as written, `en` when
+/// empty or absent.
 fn head(meta: &crate::widgets::Meta, abstract_text: Option<&str>) -> reader::Head {
     let description = meta
         .description
@@ -252,15 +242,9 @@ fn head(meta: &crate::widgets::Meta, abstract_text: Option<&str>) -> reader::Hea
         .filter(|l| !l.is_empty())
         .unwrap_or("en")
         .to_string();
-    let canonical = meta
-        .canonical
-        .as_deref()
-        .map(tex_url)
-        .filter(|c| !c.is_empty());
     reader::Head {
         language,
         description,
-        canonical,
     }
 }
 

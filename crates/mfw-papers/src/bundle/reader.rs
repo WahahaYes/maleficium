@@ -34,15 +34,13 @@ pub(super) const GENERATOR: &str = "Maleficium";
 pub(super) const FOLDER_MARK: &str = " (folder)";
 
 /// The author's head defaults (`\\maleficiumlanguage`,
-/// `\\maleficiumdescription`, `\\maleficiumcanonical`) as written,
-/// escaped: written right after `</title>`, where a host adds its own tags.
+/// `\\maleficiumdescription`) as written, escaped: the description goes right
+/// after `</title>`, where a host adds its own tags.
 pub(super) struct Head {
     /// `<html lang>`: the author's tag, `en` when the paper names none.
     pub language: String,
     /// `<meta name="description">`: the author's text, else the abstract.
     pub description: Option<String>,
-    /// `<link rel="canonical">`: the author's url.
-    pub canonical: Option<String>,
 }
 
 pub(super) struct Reader<'a> {
@@ -104,12 +102,6 @@ pub(super) fn render(r: &Reader) -> String {
         page.push_str(&format!(
             "<meta name=\"description\" content=\"{}\">",
             fold::attr(d)
-        ));
-    }
-    if let Some(c) = &r.head.canonical {
-        page.push_str(&format!(
-            "<link rel=\"canonical\" href=\"{}\">",
-            fold::attr(c)
         ));
     }
     page.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>");
