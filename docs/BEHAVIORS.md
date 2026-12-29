@@ -500,6 +500,6 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `network-only-when-asked`
 
-**Scenario:** Given the app in use, when the author writes, compiles and exports, then the app contacts no server, except to download the TeX files the author agreed to. A paper's own widgets may.
+**Scenario:** Given the app in use, when the author writes, compiles and exports, then the app contacts no server, except to download the TeX files once someone asks for them or for a first compile. A paper's own widgets may.
 
 **Cost:** an annoyance
