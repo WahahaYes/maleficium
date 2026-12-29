@@ -22,3 +22,16 @@ updates:
       cargo:
         patterns: ['*']
         update-types: ['minor', 'patch']
+  # The engine has its own lockfile. Its crates pin each other's exact versions,
+  # so they move in one PR.
+  - package-ecosystem: 'cargo'
+    directory: '/src-tauri/engine'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '08:00'
+    open-pull-requests-limit: 5
+    groups:
+      engine:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
