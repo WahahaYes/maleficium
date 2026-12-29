@@ -89,6 +89,8 @@ open_pr() {
         git -C "$ROOT" worktree add --quiet --detach "$WT" origin/main
     fi
     ln -s "$ROOT/node_modules" "$WT/node_modules"
+    # The hooks also check the app crate, which builds only with the engine there.
+    sh "$WT/scripts/fetch-engine.sh"
     # This script's own release-meta.py, run against the worktree.
     meta() { RELEASE_ROOT="$WT" python3 "$ROOT/scripts/release-meta.py" "$@"; }
 
