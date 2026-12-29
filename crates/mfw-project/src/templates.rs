@@ -53,13 +53,9 @@ pub const TEMPLATES: [Template; 3] = [
     },
 ];
 
-/// The first-run tour.
-const WELCOME: Template = Template {
-    id: "welcome",
-    name: "Welcome to Maleficium",
-    description: "A short tour of the editor, compiled from this document.",
-    files: files!("welcome": "welcome.tex"; "shared": "maleficium-doc.sty"),
-};
+/// The id of the first-run tour, and its files.
+const WELCOME: &str = "welcome";
+const WELCOME_FILES: &[File] = files!("welcome": "welcome.tex"; "shared": "maleficium-doc.sty");
 
 /// What every template gets.
 const FOOTER: &[File] = files!("shared": "maleficium-footer.sty", "maleficium-mark.pdf");
@@ -126,14 +122,15 @@ pub fn create(
     parent: Option<&str>,
     name: Option<&str>,
 ) -> Result<Created, String> {
-    let template = TEMPLATES
-        .into_iter()
-        .chain([WELCOME])
-        .find(|t| t.id == id)
+    let files = TEMPLATES
+        .iter()
+        .map(|t| (t.id, t.files))
+        .chain([(WELCOME, WELCOME_FILES)])
+        .find_map(|(of, files)| (of == id).then_some(files))
         .ok_or_else(|| format!("no template named {id}"))?;
     let dest = match parent {
         Some(parent) => new_folder(parent, name.unwrap_or(id))?,
-        None if id == WELCOME.id => dirs.data().join("maleficium-welcome"),
+        None if id == WELCOME => dirs.data().join("maleficium-welcome"),
         None => {
             return Err(format!(
                 "{id} needs `parent`: the absolute folder the new project goes in"
@@ -142,7 +139,7 @@ pub fn create(
     };
     let written = parent.is_some() || !dest.exists();
     if written {
-        for (rel, bytes) in template.files.iter().chain(FOOTER).chain([&INTERACTIVE]) {
+        for (rel, bytes) in files.iter().chain(FOOTER).chain([&INTERACTIVE]) {
             write(&dest.join(rel), bytes).map_err(|e| format!("cannot write {rel}: {e}"))?;
         }
     }
