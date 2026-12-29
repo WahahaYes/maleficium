@@ -45,6 +45,8 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **`\maleficiumpdflink{top|end}` adds a link to the PDF.** There is none by default, and the line about the version of record is gone.
 - **`\maleficiumcontents` places the contents list:** `left`, `margin`, `top`, `inline` or `off`.
 - **TikZ drawings show in the exported page,** and so do figures from outside the project. `\graphicspath` and the page's description and language work from any file of the paper.
+- **Proofs read as plain text.** They no longer start folded.
+- **The Article tab stays where you scrolled it.** It no longer follows the editor's caret.
 - **A folder export opens from disk,** widgets included.
 - **A site can put an exported paper between its own header and footer.** See [Hosting a bundle](docs/INTERACTIVE-PAPERS.md#hosting-a-bundle).
 - **A reader stylesheet's variables take any CSS value.** The chart palette and the figure colours are gone from them.
