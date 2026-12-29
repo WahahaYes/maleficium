@@ -13,7 +13,7 @@
 use mfw_papers::bundle;
 use mfw_service::Attached;
 use mfw_service::api::{ExportPreviewParams, JobPollParams, Request as Op, Response as Answer};
-use mfw_service::compile::JobOutcome;
+use mfw_service::compile::{JobOutcome, JobState};
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
@@ -45,8 +45,9 @@ fn made(client: &Attached, params: ExportPreviewParams) -> Result<String, String
             wait_ms: Some(60_000),
             tail: None,
         });
-        if let Answer::JobPoll(record) = client.call(poll)?
-            && let Some(JobOutcome::Export(ended)) = record.outcome
+        if let Answer::JobPoll(polled) = client.call(poll)?
+            && let JobState::Ended { outcome } = polled.job.state
+            && let JobOutcome::Export(ended) = outcome
         {
             return Ok(ended.exported.ok_or(ended.message)?.path);
         }

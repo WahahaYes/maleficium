@@ -34,7 +34,7 @@ pub use serde_json::Value as Json;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
-use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
+use crate::compile::{JobStarted, OutputInfo, PolledJob, outdated};
 use crate::log::{FileOp, Level, LogEntry, LogKind, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
@@ -492,7 +492,7 @@ operations! {
         TrashList via trash_list(TrashListParams) -> Vec<fs::TrashEntry>,
         FileUndoTrash via file_undo_trash(FileUndoTrashParams, client) -> String,
         CompileStart via compile_start(CompileStartParams, actor) -> JobStarted,
-        JobPoll via job_poll(JobPollParams) -> JobRecord,
+        JobPoll via job_poll(JobPollParams) -> PolledJob,
         JobCancel via job_cancel(JobCancelParams) -> (),
         OutputInfo via output_info(OutputInfoParams) -> OutputInfo,
         OutputsClean via outputs_clean(OutputsCleanParams) -> usize,
@@ -640,7 +640,7 @@ fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<Jo
 
 /// Blocks up to `wait_ms` for a running job: adapters call it off their
 /// event loop.
-fn job_poll(cx: &Service, p: JobPollParams) -> Result<JobRecord, String> {
+fn job_poll(cx: &Service, p: JobPollParams) -> Result<PolledJob, String> {
     crate::compile::poll(cx, &p.job, p.wait_ms.unwrap_or(0), p.tail.unwrap_or(50))
 }
 
@@ -997,7 +997,7 @@ pub fn typescript() -> String {
         crate::compile::CompileOutcome::decl(&cfg),
         crate::compile::ExportOutcome::decl(&cfg),
         crate::compile::JobOutcome::decl(&cfg),
-        JobRecord::decl(&cfg),
+        PolledJob::decl(&cfg),
         SessionEvent::decl(&cfg),
         crate::session::JobKind::decl(&cfg),
         crate::compile::JobInfo::decl(&cfg),

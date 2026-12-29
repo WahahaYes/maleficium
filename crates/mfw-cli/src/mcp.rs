@@ -139,7 +139,7 @@ const GROUPS: &[Group] = &[
             action(
                 "poll",
                 RequestKind::JobPoll,
-                "reports a compile or export job: `outcome` is null while it runs, then holds `status`, `message` and, for a compile, `pdfPath` and `diagnostics` (100 at most, `truncated` counts the rest), or for an export `exported`, whose `path` is what it wrote. While the job installs the TeX files, `progress` has the `phase` `tex-files` and in `texFiles` the step and its bytes `done` and `total`.",
+                "reports a compile or export job, with the `lines` it printed. Its `state` has the `type` `waiting`, `running` or `ended`. An ended one has the `outcome`, which holds `status`, `message` and, for a compile, `pdfPath` and `diagnostics` (100 at most, `truncated` counts the rest), or for an export `exported`, whose `path` is what it wrote. While the job installs the TeX files, `progress` has the `phase` `tex-files` and in `texFiles` the step and its bytes `done` and `total`.",
             ),
             action(
                 "cancel",
@@ -303,7 +303,7 @@ const GROUPS: &[Group] = &[
             action(
                 "preview",
                 RequestKind::ExportPreview,
-                "makes the web page of the last compile in the app's own folder, if it is not there yet; the finished job's `outcome.exported.path` is the page. `open` true then shows it in the user's browser, where its widgets may load from any site. In the app's session each good compile replaces the page, and one open in a browser loads itself again.",
+                "makes the web page of the last compile in the app's own folder, if it is not there yet; the ended job's `state.outcome.exported.path` is the page. `open` true then shows it in the user's browser, where its widgets may load from any site. In the app's session each good compile replaces the page, and one open in a browser loads itself again.",
             ),
         ],
         annotations: Annotations {

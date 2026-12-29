@@ -174,17 +174,6 @@ impl JobOutcome {
     }
 }
 
-/// What a poll returns: the job's lines and progress so far, and its
-/// outcome once it finished.
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct JobRecord {
-    /// Every line once finished; the last few while running.
-    pub lines: Vec<String>,
-    pub progress: Progress,
-    pub outcome: Option<JobOutcome>,
-}
-
 /// A job as every client sees it.
 ///
 /// A [`SessionEvent::Job`] carries the whole of it each time it moves on, to
@@ -233,6 +222,16 @@ pub enum JobState {
     Ended {
         outcome: JobOutcome,
     },
+}
+
+/// What a poll returns: the job, and its lines so far.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PolledJob {
+    #[serde(flatten)]
+    pub job: JobInfo,
+    /// Every line once it ended; the last few before.
+    pub lines: Vec<String>,
 }
 
 /// How far a job got: the latest phase its lines signalled, or the install of
@@ -409,17 +408,15 @@ impl Tracked {
         }
     }
 
-    /// Every line once finished; the last `tail` while running.
-    fn record(&self, tail: usize) -> JobRecord {
-        let outcome = self.outcome().cloned();
-        let start = match outcome {
+    /// Every line once it ended; the last `tail` before.
+    fn polled(&self, tail: usize) -> PolledJob {
+        let start = match self.outcome() {
             Some(_) => 0,
             None => self.lines.len().saturating_sub(tail.max(1)),
         };
-        JobRecord {
+        PolledJob {
+            job: self.info(),
             lines: self.lines[start..].to_vec(),
-            progress: self.progress.clone(),
-            outcome,
         }
     }
 
@@ -1185,7 +1182,7 @@ pub(crate) fn clean(
     Ok(removed)
 }
 
-/// A job's record, waiting up to `wait_ms` (at most [`MAX_POLL_WAIT_MS`])
+/// A job and its lines, waiting up to `wait_ms` (at most [`MAX_POLL_WAIT_MS`])
 /// for it to finish: every line once finished, the last `tail` while
 /// running.
 pub(crate) fn poll(
@@ -1193,7 +1190,7 @@ pub(crate) fn poll(
     job: &str,
     wait_ms: u64,
     tail: usize,
-) -> Result<JobRecord, String> {
+) -> Result<PolledJob, String> {
     let jobs = cx.jobs();
     let until = Instant::now() + Duration::from_millis(wait_ms.min(MAX_POLL_WAIT_MS));
     let mut reg = jobs.reg();
@@ -1201,7 +1198,7 @@ pub(crate) fn poll(
         let tracked = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
         let left = until.saturating_duration_since(Instant::now());
         if tracked.outcome().is_some() || left.is_zero() {
-            return Ok(tracked.record(tail));
+            return Ok(tracked.polled(tail));
         }
         reg = jobs
             .settled
