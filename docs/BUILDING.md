@@ -61,10 +61,9 @@ Every build output has a tier, a fresh size, and a command that removes it:
 | `maleficium-tex/` in the system's local app-data folder | input, pinned by `pins.toml`, one directory per pin, shared by every checkout | 3.1 GB | the next compile (1.5 GB to download) |
 | `node_modules/` | cache | ~480 MB | `npm ci` (~15 s warm) |
 | `target/`, `src-tauri/engine/target/` | cache | ~1.6 GB after `cargo check` | rebuilt on demand |
-| `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 8 MB | `git checkout` (media bits: `python3 e2e/fixtures/gen-media.py`) |
+| `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 8 MB | `git checkout` |
 | `dist/` | intermediate | — | `npm run build` (before every `tauri build`) |
 | `out/` | intermediate | — | `sh scripts/package.sh` (CI app legs: ~11–32 min per OS) |
-| `coverage/` | intermediate | — | `npx vitest run --coverage` |
 
 `npm run clean` removes the intermediates; `npm run clean-cache` also removes the caches (`--all` removes `target/` and `node_modules` outright; `--dry-run` sizes first). Neither touches the pinned inputs above.
 
@@ -75,20 +74,18 @@ On Linux, `package.sh` repacks the AppImage without the `libwayland-*` libraries
 ## Checking
 
 ```sh
-npm run check                     # lint, format, types, vitest, cargo fmt/clippy/test
-python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
+make check   # the crate graph, every commit hook, types, lint, format, cargo fmt and clippy
 ```
 
-`package-smoke.py` installs the packages the way a user would, compiles through the installed engine, and checks that the app starts and stays up. On Linux it installs them in a fresh container. See [e2e/README.md](../e2e/README.md).
+`scripts/crate-graph.sh` holds a row per crate with what it may depend on, and a new crate needs one. `src/lib/generated/` holds the TypeScript types of what the window sends and receives. A commit hook writes it from the Rust types, with `cargo run -p mfw-service --example typescript`.
 
 ## CI
 
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) runs on pull requests and on pushes to `main`. It skips the jobs a change cannot affect, based on the paths it touches.
 
-- Every run: `lint` (every prek hook), `rust` (fmt, clippy, `make test-rust`, clippy for Windows), `native` (`make test-native`'s steps on Windows and macOS) and `web` (vitest). None but `lint` needs WebKit or the engine; `make test-rust` and `make test-native` run the same tests locally. `make test-rust` starts with `make crate-graph`: `scripts/crate-graph.sh` holds a row per crate with what it may depend on, and a new crate needs one.
-- `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint`, the app legs and the papers job fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS and runs the papers job.
-- Each release target builds on its own OS: `package.sh`, then `package-smoke.py`; the Linux leg also clippies the app crate and runs its tests (`cargo test -p maleficium`), which `make test-rust` leaves out. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch.
-- The papers job runs `make test-papers` when `embed-runtime/`, any crate, the fixtures, the examples or the papers' drivers change.
+- Every run: `lint` (every prek hook, the crate graph, clippy for Windows).
+- `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint` and the app legs fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS.
+- Each release target builds on its own OS with `package.sh`, and uploads its packages; the Linux leg also clippies the app crate. Only toolchain setup differs between them.
 - A final `ci` job passes only if every job the change needed passed.
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs when a `vX.Y.Z` tag is pushed. It checks that the tag is on `main` and that the manifests and `CHANGELOG.md` are at X.Y.Z, runs `build.yml` on the tagged commit, and publishes the GitHub release with every package attached and the CHANGELOG section as its notes. A failed run can be rerun from the Actions tab.
@@ -117,4 +114,4 @@ Options and behavior:
 - Rerunning resumes where a run stopped. On a failed check it prints the failing steps and says whether to rerun or fix.
 - It refuses a version number written into app source or docs (`scripts/release-meta.py stale`, also run in CI). The app reads its version from `package.json` at build time.
 
-`sh scripts/release.sh build [--out DIR]` builds this checkout's Linux packages on this machine, to smoke with `e2e/package-smoke.py` before a release. It publishes nothing.
+`sh scripts/release.sh build [--out DIR]` builds this checkout's Linux packages on this machine. It publishes nothing.

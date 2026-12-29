@@ -16,7 +16,7 @@ npm run dev:desktop            # the app, with hot reload
 
 A debug build keeps its data and cache apart from an installed app's: one folder per checkout under `io.github.wahahayes.maleficium.dev/` in the system's app-data and cache folders, so a new checkout starts empty. To choose the folder, pass `--data-dir <dir>` or set `MFW_DATA_DIR`; `npm run dev:desktop` reads the variable. `--cache-dir <dir>` or `MFW_CACHE_DIR` moves the cache alone. The TeX files are apart from both: every checkout and the installed app share one folder, which the first compile installs (1.5 GB to download, 3.1 GB on disk). `--tex <dir>` or `MFW_TEX` names another. A folder you make yourself must hold the `SHA256SUM` file of its Tectonic bundle, as the installed one does.
 
-`sh scripts/playground.sh` fills an ignored `playground/` with projects to open by hand: one per built-in template, plus the e2e fixtures. It keeps projects that already exist; delete one to get a fresh copy. See [scripts/playground.sh](../scripts/playground.sh).
+`sh scripts/playground.sh` fills an ignored `playground/` with projects to open by hand: one per built-in template, plus the sample papers of `e2e/fixtures/`. It keeps projects that already exist; delete one to get a fresh copy. See [scripts/playground.sh](../scripts/playground.sh).
 
 Recommended: `prek install` (prek shims the `pre-commit` command) runs the formatters, linters, type checks and a gitleaks secret scan on each commit, and checks each commit message. False positives go in `.gitleaks.toml`.
 
@@ -25,7 +25,7 @@ Recommended: `prek install` (prek shims the `pre-commit` command) runs the forma
 Run these from the repo root:
 
 ```sh
-npm run check   # types, lint, format, vitest, cargo fmt, clippy and test
+npm run check   # types, lint, format, cargo fmt and clippy
 npm run build   # the production frontend build
 ```
 
@@ -64,8 +64,6 @@ Style only through theme tokens: palette keys, spacing multipliers, and the shap
 
 Appearance settings flow through `AppearancePrefs` into the theme factory. Bundled color themes live in `src/assets/themes/`.
 
-## Tests and harnesses
+## Build caches
 
-Tests are product code: unit tests sit beside their modules (`*.test.ts`) and in `src/test/`; end-to-end harnesses live in `e2e/`. Harness output stays outside the repo and is never committed. Each harness says in its header what it proves and how to run it; [e2e/README.md](../e2e/README.md) covers the conventions.
-
-Rust build caches grow without limit. `npm run clean` removes the intermediates (`dist/`, `out/`, `coverage/`); `npm run clean-cache` also removes the caches (cargo incremental sessions, the harness target dir). Either takes `-- --dry-run` to see sizes first; `clean-cache -- --all` removes the target dirs and `node_modules` outright. The engine sidecar and format dumps are pinned inputs: clean never touches them. See "Generated files" in [BUILDING.md](./BUILDING.md).
+Rust build caches grow without limit. `npm run clean` removes the intermediates (`dist/`, `out/`); `npm run clean-cache` also removes the caches (cargo incremental sessions). Either takes `-- --dry-run` to see sizes first; `clean-cache -- --all` removes the target dirs and `node_modules` outright. The engine sidecar and format dumps are pinned inputs: clean never touches them. See "Generated files" in [BUILDING.md](./BUILDING.md).

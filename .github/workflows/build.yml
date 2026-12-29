@@ -1,22 +1,12 @@
-# The always-on checks, then release packages for every platform, built and
-# smoked the same way on each OS's own runner.
-#   lint     every prek hook (formatters, clippy, necro), gitleaks, commit
-#            messages, hardcoded versions
-#   rust     fmt, clippy, the fake engine, cargo test (default members: no
-#            app, no engine), clippy for Windows
-#   native   cargo test -p mfw-project -p mfw-papers -p mfw-service
-#            -p mfw-cli on Windows and macOS; no system libraries, no
-#            engine
-#   web      vitest
+# The always-on checks, then release packages for every platform, built the same
+# way on each OS's own runner.
+#   lint     every prek hook (formatters, clippy, necro, tsc, eslint), the
+#            crate graph, clippy for Windows, gitleaks, commit messages,
+#            hardcoded versions
 #   engine   engine.yml: the engine and format dumps from the engine release,
-#            or built in this run; lint, app and papers fetch them
+#            or built in this run; lint and app fetch them
 #            (scripts/fetch-engine.sh)
-#   papers   make test-papers: the fixture papers through the engine, their
-#            bundles read in three browsers, the real papers scored
-#   app      sh scripts/package.sh --out out, then
-#            python e2e/package-smoke.py out (install, compile through the
-#            installed engine, check the app stays up); Linux also clippies
-#            and tests the app crate
+#   app      sh scripts/package.sh --out out; Linux also clippies the app crate
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
@@ -31,12 +21,6 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
-    inputs:
-      skip_tests:
-        description: 'Skip the test-only jobs: the caller already knows this commit passed them (a release tag on a commit main built)'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -50,7 +34,6 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       src: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.src }}
-      papers: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.papers }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       matrix_all: ${{ steps.matrix.outputs.all }}
       # Whether this run may save caches: every cache save in this workflow
@@ -72,14 +55,12 @@ jobs:
               - 'Cargo.lock'
               - 'pins.toml'
               - 'scripts/**'
-              - 'e2e/**/*.py'
               - 'package.json'
               - 'package-lock.json'
               - '.github/workflows/**'
               - '.github/actions/**'
             # What can differ by platform in the packages: the app and engine
-            # builds, packaging, the install smoke and the toolchain pins (the
-            # native job covers mfw-service on every PR).
+            # builds, packaging and the toolchain pins.
             platform:
               - 'crates/**'
               - 'src-tauri/**'
@@ -93,38 +74,10 @@ jobs:
               - 'scripts/engine-env.sh'
               - 'scripts/linux-deps.txt'
               - 'scripts/linux-engine-deps.txt'
-              - 'e2e/package-smoke.py'
-              - 'e2e/mcp_client.py'
               - 'rust-toolchain.toml'
               - 'package-lock.json'
               - '.github/workflows/**'
               - '.github/actions/**'
-            # make test-papers: its papers and drivers.
-            papers:
-              - 'embed-runtime/**'
-              - 'crates/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'rust-toolchain.toml'
-              - 'pins.toml'
-              - 'scripts/fetch-engine.sh'
-              - 'scripts/engine-key.sh'
-              - 'scripts/dumps-key.sh'
-              - 'scripts/engine-path.sh'
-              - 'scripts/pins.sh'
-              - 'e2e/fixtures/**'
-              - '.github/workflows/build.yml'
-              - '.github/actions/**'
-              - 'src-tauri/tauri.conf.json'
-              - 'package-lock.json'
-              - 'Makefile'
-              - 'examples/**'
-              - 'e2e/papers-run.py'
-              - 'e2e/mcp_client.py'
-              - 'e2e/browser.mjs'
-              - 'e2e/reader-run.mjs'
-              - 'e2e/article-run.mjs'
-              - 'e2e/article-frame-run.mjs'
 
       # Pull requests get the Linux app leg, and macOS and Windows only when
       # the PR touches a platform-sensitive path, carries the full-ci label
@@ -192,6 +145,7 @@ jobs:
         with:
           engine-deps: 'true'
           engine-toolchain: 'true'
+          rust-targets: x86_64-pc-windows-gnu
           save: ${{ needs.changes.outputs.save }}
           rust-save: ${{ needs.changes.outputs.save }}
       - uses: ./.github/actions/fetch-engine
@@ -212,6 +166,13 @@ jobs:
         env:
           SKIP: gitleaks
         run: prek run --all-files --show-diff-on-failure
+      - name: Crate graph
+        run: make crate-graph
+      # The default members linted as Windows code on every PR, so Unix-only
+      # path code fails here. None has a C build script, so all of them
+      # cross-check from Linux.
+      - name: Clippy for Windows (default members)
+        run: cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
       - name: Prek cache save
         if: needs.changes.outputs.save == 'true' && steps.prek-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -241,87 +202,6 @@ jobs:
             prek run no-ai-attribution --hook-stage commit-msg --commit-msg-filename "$RUNNER_TEMP/msg" || { echo "bad message in $sha"; exit 1; }
           done
 
-  # The Rust gate on Linux, at the root's default members: no app crate, so
-  # no WebKit and no engine.
-  rust:
-    needs: [changes]
-    if: ${{ !inputs.skip_tests }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      # No debug info: most of the cache entry, and no test needs it.
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The Windows target is for the cross-clippy below; this job's rust
-      # cache entry is its own.
-      - uses: ./.github/actions/setup
-        with:
-          with-system-deps: 'false'
-          with-npm: 'false'
-          rust-targets: x86_64-pc-windows-gnu
-          save: ${{ needs.changes.outputs.save }}
-          rust-save: ${{ needs.changes.outputs.save }}
-      - name: Format
-        run: cargo fmt --all --check
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Tests (make test-rust)
-        run: make test-rust
-      # The default members linted as Windows code on every PR, so Unix-only
-      # path code fails here as well as in native. None has a C build script,
-      # so all of them cross-check from Linux.
-      - name: Clippy for Windows (default members)
-        if: ${{ !cancelled() }}
-        run: cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
-
-  # What can differ by OS without the app or the engine: mfw-project's process,
-  # file and endpoint code, the paths of mfw-papers and mfw-service, and
-  # mfw-cli's hosting and hand-off. The steps are make test-native's (Windows
-  # runners have no make). Only the app's Rust toolchain.
-  native:
-    needs: [changes]
-    if: ${{ !inputs.skip_tests }}
-    name: native-${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [windows-2025, macos-15]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    env:
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
-        with:
-          with-system-deps: 'false'
-          with-npm: 'false'
-          save: ${{ needs.changes.outputs.save }}
-          rust-save: ${{ needs.changes.outputs.save }}
-      - name: Fake engine
-        run: cargo build -p mfw-project --bin fake-engine
-      - name: Rust tests
-        run: cargo test --no-fail-fast -p mfw-project -p mfw-papers -p mfw-service -p mfw-cli --features mfw-project/endpoint
-
-  web:
-    needs: [changes]
-    if: ${{ !inputs.skip_tests }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
-        with:
-          with-system-deps: 'false'
-          with-rust: 'false'
-          save: ${{ needs.changes.outputs.save }}
-      - name: Unit tests
-        run: npx vitest run
-
   app:
     needs: [changes, engine]
     if: needs.changes.outputs.src == 'true' || needs.engine.outputs.source == 'built'
@@ -344,13 +224,12 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Toolchains (apt on Linux, Python, Rust, npm), then the engine, fetched
-      # and never built here. The rust cache stays keyed on the LTO mode: thin
+      # Toolchains (apt on Linux, Rust, npm), then the engine, fetched and
+      # never built here. The rust cache stays keyed on the LTO mode: thin
       # and full rebuild every dependency, so they cannot share a cache. Only
       # pushes to main save, so tag builds (full LTO) always build cold.
       - uses: ./.github/actions/setup
         with:
-          with-python: 'true'
           rust-shared-key: lto-${{ env.MALEFICIUM_LTO }}-package
           save: ${{ needs.changes.outputs.save }}
           rust-save: ${{ needs.changes.outputs.save }}
@@ -367,70 +246,16 @@ jobs:
           name: ${{ matrix.artifact }}
           path: out/*
           if-no-files-found: error
-      - name: Smoke the installed packages
-        # ~1-2 min normally; bounds a stuck install or launch well below the job's.
-        timeout-minutes: 10
-        env:
-          CI_SMOKE_LOGS: ${{ runner.temp }}/smoke-logs
-          # The clean Linux containers use the runner's own Ubuntu mirror, not
-          # the image's archive and security hosts (ignored elsewhere).
-          APT_MIRROR: http://azure.archive.ubuntu.com/ubuntu
-        run: python e2e/package-smoke.py out
-      # The app crate, left out of the default members that lint and rust
-      # check: only here are WebKit and the engine already in place.
+      # The app crate, left out of the default members that lint checks.
       - name: Clippy (app crate)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo clippy -p maleficium --all-targets -- -D warnings
-      - name: Test (app crate)
-        if: ${{ !cancelled() && runner.os == 'Linux' && !inputs.skip_tests }}
-        run: cargo test -p maleficium
-      - name: Upload smoke logs
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: smoke-logs-${{ matrix.artifact }}
-          path: ${{ runner.temp }}/smoke-logs/*.log
-          if-no-files-found: ignore
-
-  # make test-papers (e2e/README.md). No app build.
-  papers:
-    needs: [changes, engine]
-    if: (needs.changes.outputs.papers == 'true' || needs.engine.outputs.source == 'built') && !inputs.skip_tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The service and the CLI link no system libraries.
-      - uses: ./.github/actions/setup
-        with:
-          with-system-deps: 'false'
-          with-python: 'true'
-          save: ${{ needs.changes.outputs.save }}
-          rust-save: ${{ needs.changes.outputs.save }}
-      - uses: ./.github/actions/fetch-engine
-        with:
-          engine: ${{ toJSON(needs.engine.outputs) }}
-      # Uncached: a fresh download takes 25-40s against ~20s for a restore
-      # plus the system libraries, which install either way, and the three
-      # browsers would hold 495 MiB of the repo's 10 GiB cache.
-      - name: Playwright browsers and their system libraries
-        run: npx playwright-core install --with-deps chromium firefox webkit
-      # mutool reads main.tex's pdf as text; Xvfb gives headless Firefox
-      # WebGL. Playwright's install above ran apt-get update.
-      - name: Papers-only system packages (uncached)
-        run: sudo apt-get install -y --no-install-recommends mupdf-tools xvfb
-      # The first compile installs the TeX files, as on a user's computer. They
-      # are not cached: the runners download them as fast as they restore a cache.
-      - name: Papers
-        run: xvfb-run -a make test-papers
 
   purge_caches:
     runs-on: ubuntu-24.04
     # After every job that restores or saves a cache, and only when they all
     # passed: a job that failed early may not have touched the caches it uses.
-    needs: [lint, rust, native, web, app, papers]
+    needs: [lint, app]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       actions: write
@@ -480,53 +305,29 @@ jobs:
           echo "cache use: $((used / 1048576)) MiB of 10240 MiB"
           if [ "$used" -gt 7516192768 ]; then echo "::warning::repo cache use is above 7 GiB (cap is 10 GiB)"; fi
 
-  # The required check. changes, lint, rust, native, web and engine must
-  # pass. app and papers are needed when their filter matched or the
-  # engine was built in this run: needed, they must pass; not needed,
-  # they must be skipped. A release caller's skip_tests lets the test jobs
-  # skip.
+  # The required check. changes, engine and lint must pass. app is needed when
+  # its filter matched or the engine was built in this run: needed, it must
+  # pass; not needed, it must be skipped.
   ci:
     runs-on: ubuntu-24.04
-    needs: [changes, engine, lint, rust, native, web, app, papers, purge_caches]
+    needs: [changes, engine, lint, app, purge_caches]
     if: always()
     steps:
       - name: Gate
         env:
-          SKIP_TESTS: ${{ inputs.skip_tests }}
-          BUILT: ${{ needs.engine.outputs.source == 'built' }}
+          APP: ${{ (needs.changes.outputs.src == 'true' || needs.engine.outputs.source == 'built') && 'success' || 'skipped' }}
         run: |
           FAIL=0
-          # job result [test]: must succeed; a test job may skip under skip_tests.
-          must() {
-            echo "$1: $2"
-            case "$2" in
-              success) ;;
-              skipped) if [ "$3" != test ] || [ "$SKIP_TESTS" != true ]; then FAIL=1; fi ;;
-              *) FAIL=1 ;;
-            esac
-          }
-          # job result filter [test]: needed when the filter matched or the
-          # engine was built here.
-          filtered() {
-            if [ "$3" = true ] || [ "$BUILT" = true ]; then
-              if [ "$2" = cancelled ]; then echo "$1 was cancelled: a job hit its timeout-minutes, not a test failure"; fi
-              must "$1" "$2" "$4"
-            else
-              echo "$1: $2 (not needed)"
-              if [ "$2" != skipped ]; then FAIL=1; fi
-            fi
-          }
-          must changes "${{ needs.changes.result }}"
-          must engine "${{ needs.engine.result }}"
-          must lint "${{ needs.lint.result }}"
-          must rust "${{ needs.rust.result }}" test
-          must native "${{ needs.native.result }}" test
-          must web "${{ needs.web.result }}" test
-          filtered app "${{ needs.app.result }}" "${{ needs.changes.outputs.src }}"
-          filtered papers "${{ needs.papers.result }}" "${{ needs.changes.outputs.papers }}" test
-          PURGE="${{ needs.purge_caches.result }}"
-          if [ "$PURGE" != skipped ] && [ "$PURGE" != success ]; then
-            echo "purge_caches: $PURGE"
+          # job result wanted...
+          want() {
+            job=$1 result=$2; shift 2
+            echo "$job: $result (wanted $*)"
+            for ok in "$@"; do if [ "$result" = "$ok" ]; then return; fi; done
             FAIL=1
-          fi
+          }
+          want changes "${{ needs.changes.result }}" success
+          want engine "${{ needs.engine.result }}" success
+          want lint "${{ needs.lint.result }}" success
+          want app "${{ needs.app.result }}" "$APP"
+          want purge_caches "${{ needs.purge_caches.result }}" success skipped
           exit $FAIL

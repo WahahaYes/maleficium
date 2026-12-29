@@ -1,15 +1,12 @@
-# One shared setup for the CI jobs that build or test the app: system
-# libraries, Python, the Rust toolchains and npm. Each job used to copy these
-# steps, drifting apart; the job keeps only what is truly its (the engine
-# fetch, vcpkg on Windows, prek hooks, playwright).
+# One shared setup for the CI jobs that build or lint the app: system
+# libraries, the Rust toolchains and npm. The job keeps only what is truly its
+# (the engine fetch, vcpkg on Windows, prek hooks).
 #  - system libraries: apt on Linux, Homebrew on macOS. The app's list lives
 #    in scripts/linux-deps.txt; the engine's, for jobs that build or lint
 #    src-tauri/engine (engine-deps), in scripts/linux-engine-deps.txt and
 #    scripts/macos-brew.txt. The cache
 #    restores and saves only when save is passed, so other runs install the
-#    same lists uncached and can never orphan a package-list key. Jobs needing extra
-#    packages install them uncached in their own steps (the papers job does
-#    this), keeping a single shared apt cache key.
+#    same lists uncached and can never orphan a package-list key.
 #  - rust: dtolnay installs the pinned channels (read from the two
 #    rust-toolchain.toml files, so the pins stay single-sourced) before
 #    Swatinem/rust-cache, which needs the toolchains in place.
@@ -17,19 +14,13 @@
 # pushes to main); other runs restore what those seeded, except
 # the system libraries, which other runs install uncached (see below).
 name: setup
-description: System libraries, Python, Rust toolchains and npm
+description: System libraries, Rust toolchains and npm
 inputs:
-  with-system-deps:
-    description: Install OS system libraries (apt on Linux, Homebrew on macOS; Windows uses actions/vcpkg)
-    default: 'true'
   with-app-deps:
     description: On Linux, include the app's libraries (scripts/linux-deps.txt) in the system libraries
     default: 'true'
   engine-deps:
     description: Install the engine's libraries (Linux scripts/linux-engine-deps.txt, macOS scripts/macos-brew.txt), for jobs that build or lint src-tauri/engine
-    default: 'false'
-  with-python:
-    description: Set up CPython 3.12
     default: 'false'
   with-npm:
     description: Set up Node and install npm dependencies (see actions/npm)
@@ -46,9 +37,6 @@ inputs:
   rust-targets:
     description: Extra targets for the app's toolchain, comma-separated (empty for the host only)
     default: ''
-  with-rust:
-    description: Install the Rust toolchains and restore the rust cache (a job running only npm passes 'false')
-    default: 'true'
   engine-toolchain:
     description: Install the engine's nightly toolchain and cache its workspace too (only jobs that build or lint src-tauri/engine need it)
     default: 'false'
@@ -80,7 +68,6 @@ runs:
         } >> "$GITHUB_OUTPUT"
     - name: System package lists
       id: syspkgs
-      if: inputs.with-system-deps == 'true'
       shell: bash
       env:
         WITH_APP: ${{ inputs.with-app-deps }}
@@ -98,8 +85,7 @@ runs:
           pkgs=$(xargs < scripts/macos-brew.txt)
         fi
         echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
-    # Every apt download on the runner (this step, a job's own packages,
-    # Playwright's system libraries) retries before it fails the job.
+    # Every apt download on the runner retries before it fails the job.
     - name: Apt retries
       if: runner.os == 'Linux'
       shell: bash
@@ -122,7 +108,7 @@ runs:
           echo HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
         } >> "$GITHUB_ENV"
     - name: Linux system libraries
-      if: inputs.with-system-deps == 'true' && runner.os == 'Linux'
+      if: runner.os == 'Linux'
       uses: gerlero/apt-install@c0fa73fe5c4a22deecf6d629565be92a15dd2026 # v1.3.12
       with:
         packages: ${{ steps.syspkgs.outputs.packages }}
@@ -140,19 +126,14 @@ runs:
         packages: ${{ steps.syspkgs.outputs.packages }}
         # Same save gate as the apt step above: no save-if upstream.
         cache: ${{ inputs.save }}
-    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-      if: inputs.with-python == 'true'
-      with:
-        python-version: '3.12'
     - name: Rust toolchain (rust-toolchain.toml)
-      if: inputs.with-rust == 'true'
       uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
       with:
         toolchain: ${{ steps.pins.outputs.channel }}
         components: ${{ steps.pins.outputs.components }}
         targets: ${{ inputs.rust-targets }}
     - name: Engine toolchain (src-tauri/engine/rust-toolchain.toml)
-      if: inputs.with-rust == 'true' && inputs.engine-toolchain == 'true'
+      if: inputs.engine-toolchain == 'true'
       uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
       with:
         toolchain: ${{ steps.pins.outputs.engine-channel }}
@@ -160,7 +141,6 @@ runs:
     # rust-cache keys on every installed toolchain, so the runner image's own
     # stable Rust would change the key with each image rollout.
     - name: Keep only the pinned toolchains
-      if: inputs.with-rust == 'true'
       shell: bash
       env:
         CHANNEL: ${{ steps.pins.outputs.channel }}
@@ -174,7 +154,6 @@ runs:
         done
         rustup toolchain list
     - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      if: inputs.with-rust == 'true'
       with:
         workspaces: ${{ steps.pins.outputs.workspaces }}
         shared-key: ${{ inputs.rust-shared-key }}
