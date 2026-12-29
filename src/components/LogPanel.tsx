@@ -5,7 +5,17 @@
 // moves under them: new entries come below, and the rows they started from stay
 // as long as the window holds them.
 
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from 'react';
+import { flushSync } from 'react-dom';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
@@ -33,11 +43,9 @@ interface Places {
   onAddPackage: (target: ProjectFile) => void;
 }
 
-interface Shows {
-  /** The entry to scroll to. */
-  shows: number | null;
-  /** Called once it is in view. */
-  onShown: () => void;
+export interface LogHandle {
+  /** Scrolls to the entry `seq`. */
+  show: (seq: number) => void;
 }
 
 /** What the engine printed for a compile, as far as the window still has it. */
@@ -148,10 +156,14 @@ function Entries({
   entries,
   offer,
   height,
-  shows,
-  onShown,
+  ref,
   ...places
-}: Places & Shows & { entries: readonly LogEntry[]; offer: number | null; height: number }) {
+}: Places & {
+  entries: readonly LogEntry[];
+  offer: number | null;
+  height: number;
+  ref: Ref<LogHandle>;
+}) {
   const scroller = useRef<HTMLDivElement>(null);
   /** The first entry drawn while the user reads further up; null while the list follows. */
   const [from, setFrom] = useState<number | null>(null);
@@ -159,16 +171,6 @@ function Entries({
     () => (from === null ? entries.slice(-DRAWN) : entries.filter((e) => e.seq >= from)),
     [entries, from],
   );
-  const [shown, setShown] = useState<number | null>(null);
-  if (shows !== shown) {
-    setShown(shows);
-    if (shows !== null) setFrom(Math.min(rows[0]?.seq ?? shows, shows));
-  }
-  useLayoutEffect(() => {
-    if (shown === null) return;
-    scroller.current?.querySelector(`[data-seq="${shown}"]`)?.scrollIntoView();
-    onShown();
-  }, [shown, onShown]);
   /** The first entry drawn: a ref, so `look` stays the same and no row redraws. */
   const first = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -176,6 +178,12 @@ function Entries({
     const el = scroller.current;
     if (el && from === null) el.scrollTop = el.scrollHeight;
   }, [rows, from, height]);
+  useImperativeHandle(ref, () => ({
+    show: (seq) => {
+      flushSync(() => setFrom(Math.min(first.current ?? seq, seq)));
+      scroller.current?.querySelector(`[data-seq="${seq}"]`)?.scrollIntoView();
+    },
+  }));
   const look = useCallback(() => {
     const el = scroller.current;
     if (el) setFrom(el.scrollHeight - el.scrollTop - el.clientHeight > 4 ? first.current : null);
@@ -222,17 +230,16 @@ export default memo(function LogPanel({
   onKeyResize,
   collapsed,
   onToggleCollapse,
-  shows,
-  onShown,
+  ref,
   ...places
-}: Places &
-  Shows & {
-    height: number;
-    onDrag: (dy: number) => void;
-    onKeyResize: (dir: 1 | -1) => void;
-    collapsed: boolean;
-    onToggleCollapse: () => void;
-  }) {
+}: Places & {
+  ref: Ref<LogHandle>;
+  height: number;
+  onDrag: (dy: number) => void;
+  onKeyResize: (dir: 1 | -1) => void;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+}) {
   const { root } = places;
   const log = useSessionLog();
   /** The open project's entries, and those about none. */
@@ -276,15 +283,7 @@ export default memo(function LogPanel({
         </Tooltip>
       </Box>
       {collapsed ? null : (
-        <Entries
-          key={root}
-          entries={entries}
-          offer={offer}
-          height={height}
-          shows={shows}
-          onShown={onShown}
-          {...places}
-        />
+        <Entries key={root} entries={entries} offer={offer} height={height} ref={ref} {...places} />
       )}
     </Box>
   );

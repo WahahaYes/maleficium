@@ -28,7 +28,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 **The window**
 
 - **The app follows changes on disk as they happen.**
-- **What went wrong stays on the screen.** A failed save or an export with warnings shows as a notice above the status bar until you close it, and is in the log. What worked is in the log only. The dialog after an export is gone: **Show** in the notice opens the export's warnings in the log.
+- **What went wrong stays on the screen.** A failed save or an export with warnings shows as a notice above the log until you close it, and is in the log. What worked is in the log only. The dialog after an export is gone: **Show** in the notice opens the export's warnings in the log.
 - **A compile has one list of problems** in the log: what the checks before it found, its errors and its warnings. The number in the status bar opens it. The pre-compile panel is gone, with its menu row and its setting.
 - **Deleting a file offers Undo** for ten seconds.
 - **A command that cannot run is greyed out,** such as Compile in a project without a main file.

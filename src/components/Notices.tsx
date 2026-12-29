@@ -1,4 +1,4 @@
-// Notices.tsx — the log entries on show above the status bar, each with its
+// Notices.tsx — the log entries on show, in rows above the log, each with its
 // sentence and at most one button. One stays until it is closed, except that a
 // delete leaves by itself and an update cannot be closed.
 
@@ -6,7 +6,6 @@ import { useEffect } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
-import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import CloseIcon from '@mui/icons-material/Close';
 import { closeNotice, useNotices } from '../hooks/useSession';
@@ -46,16 +45,13 @@ function Notice({ entry, onShow, onUndo }: Actions & { entry: LogEntry }) {
     </Button>
   );
   return (
-    <Paper
-      elevation={8}
+    <Box
       sx={{
         display: 'flex',
         alignItems: 'center',
         gap: 1,
-        pl: 1.5,
-        pr: 0.5,
-        py: 0.5,
-        border: 1,
+        px: 1,
+        borderTop: 1,
         borderColor: 'divider',
       }}
     >
@@ -70,7 +66,7 @@ function Notice({ entry, onShow, onUndo }: Actions & { entry: LogEntry }) {
           <CloseIcon fontSize="small" />
         </IconButton>
       )}
-    </Paper>
+    </Box>
   );
 }
 
@@ -80,18 +76,8 @@ export default function Notices({ root, ...actions }: Actions & { root: string |
   return (
     <Box
       role="status"
-      sx={{
-        position: 'fixed',
-        right: 16,
-        bottom: 40,
-        width: 'min(440px, calc(100vw - 32px))',
-        maxHeight: '50vh',
-        overflowY: 'auto',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 1,
-        zIndex: 'snackbar',
-      }}
+      aria-atomic="false"
+      sx={{ flexShrink: 0, maxHeight: '30vh', overflowY: 'auto', bgcolor: 'background.paper' }}
     >
       {notices.map((e) => (
         <Notice key={e.seq} entry={e} {...actions} />

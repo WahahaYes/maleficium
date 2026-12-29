@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import Box from '@mui/material/Box';
 import CompileButton from './components/CompileButton';
-import LogPanel from './components/LogPanel';
+import LogPanel, { type LogHandle } from './components/LogPanel';
 import MenuBar from './components/MenuBar';
 import { type EditorViewportHandle } from './components/EditorViewport';
 import EditorPane from './components/EditorPane';
@@ -110,6 +111,12 @@ export default function App({
   };
 
   const { logCollapsed } = shell;
+  const logRef = useRef<LogHandle>(null);
+  const showInLog = (seq: number) => {
+    // A collapsed log has no list to scroll.
+    flushSync(shell.openLog);
+    logRef.current?.show(seq);
+  };
   const {
     view,
     running,
@@ -382,15 +389,15 @@ export default function App({
           />
         }
       />
+      <Notices root={projectId} onShow={showInLog} onUndo={() => void handleUndo()} />
       <LogPanel
+        ref={logRef}
         root={projectId}
         height={shell.layout.logHeight}
         onDrag={shell.dragLog}
         onKeyResize={shell.nudgeLog}
         collapsed={logCollapsed}
         onToggleCollapse={shell.toggleLog}
-        shows={shell.logShows}
-        onShown={shell.logShown}
         onJump={nav.openFinding}
         onAddPackage={addPackage}
       />
@@ -400,11 +407,10 @@ export default function App({
         running={running}
         root={projectId}
         view={view && relOf(view)}
-        onShow={shell.showInLog}
+        onShow={showInLog}
         run={exporter.run}
         onCancelExport={() => void exporter.cancelExport()}
       />
-      <Notices root={projectId} onShow={shell.showInLog} onUndo={() => void handleUndo()} />
       <AppDialogs
         dialogs={dialogs}
         file={{
