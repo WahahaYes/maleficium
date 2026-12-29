@@ -20,7 +20,7 @@ pub(crate) mod fold;
 mod reader;
 
 use crate::reflow;
-use crate::widgets::{Contents, Widget};
+use crate::widgets::Widget;
 use mfw_project::engine::EngineCfg;
 use mfw_project::export::{self, Refusal};
 use mfw_project::proc::{self, CancelToken};
@@ -943,7 +943,6 @@ fn export_with(
     let front = front_matter(&converted, &stem, &mut plan.warnings);
     let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
-    let pdf_link = reader_flags.pdf_link;
     let mount_units = mounts(&widgets);
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
@@ -957,15 +956,8 @@ fn export_with(
         },
         paper: &compiled,
         mounts: &mount_units,
-        // `contents: off` omits the nav (not-emit), rather than hiding it.
-        contents: match reader_flags.contents {
-            Contents::Top => reflow::article::ContentsAt::BeforeAbstract,
-            Contents::Left | Contents::Margin | Contents::Inline => {
-                reflow::article::ContentsAt::AfterAbstract
-            }
-            Contents::Off => reflow::article::ContentsAt::Nowhere,
-        },
-        pdf_link,
+        contents: reader_flags.contents,
+        pdf_link: reader_flags.pdf_link,
     })?;
     plan.warnings.extend(article_warnings(
         &conversion.log,
@@ -986,10 +978,8 @@ fn export_with(
             title: &front.title,
             head: &head,
             article: &article.html,
-            contents: reader_flags.contents,
-            measure: reader_flags.measure,
+            full_width: reader_flags.full_width,
             pdf,
-            pdf_link,
             islands,
             theme_css: &theme_css,
             author_css: &author_css,
