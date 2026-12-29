@@ -451,30 +451,6 @@ const COMMANDS = [
     ],
   },
   {
-    id: 'view.density',
-    section: 'view',
-    group: 'appearance',
-    label: (ctx) => `Density: ${ctx.density === 'compact' ? 'Compact' : 'Comfortable'}`,
-    children: [
-      {
-        id: 'view.density-comfortable',
-        section: 'view',
-        group: 'appearance',
-        label: 'Comfortable',
-        checked: (ctx) => ctx.density === 'comfortable',
-        run: (g) => g.appearance.setDensity('comfortable'),
-      },
-      {
-        id: 'view.density-compact',
-        section: 'view',
-        group: 'appearance',
-        label: 'Compact',
-        checked: (ctx) => ctx.density === 'compact',
-        run: (g) => g.appearance.setDensity('compact'),
-      },
-    ],
-  },
-  {
     id: 'appearance.settings',
     section: 'view',
     group: 'appearance',

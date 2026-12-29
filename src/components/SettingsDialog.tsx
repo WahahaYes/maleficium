@@ -135,21 +135,6 @@ export default function SettingsDialog({
           />
         </Box>
         <Box sx={{ mt: 2 }}>
-          <Typography variant="caption">Density</Typography>
-          <ToggleButtonGroup
-            exclusive
-            fullWidth
-            size="small"
-            sx={{ '& .MuiToggleButton-root': { flex: 1 } }}
-            value={prefs.density}
-            onChange={(_, v) => v && set({ density: v })}
-            aria-label="Density"
-          >
-            <ToggleButton value="comfortable">Comfortable</ToggleButton>
-            <ToggleButton value="compact">Compact</ToggleButton>
-          </ToggleButtonGroup>
-        </Box>
-        <Box sx={{ mt: 2 }}>
           <Typography variant="caption">PDF pages in a dark theme</Typography>
           <ToggleButtonGroup
             exclusive

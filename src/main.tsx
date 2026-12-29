@@ -37,8 +37,6 @@ export function Root() {
               : 'dark'
         }
         onThemeMode={(m) => updatePrefs({ ...prefs, accent: 'default', mode: m })}
-        density={prefs.density}
-        onDensityMode={(d) => updatePrefs({ ...prefs, density: d })}
         prefs={prefs}
         onPrefs={updatePrefs}
       />

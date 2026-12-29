@@ -1,7 +1,6 @@
-// theme.ts — single source for palette, type scale, density.
+// theme.ts — single source for palette and type scale.
 //
-// Scalars only. Dark default; `light` ships in the same factory. One
-// density knob (comfortable/compact), no per-component density props.
+// Scalars only. Dark default; `light` ships in the same factory.
 
 import { createTheme, lighten } from '@mui/material';
 import type { Shadows } from '@mui/material/styles';
@@ -9,7 +8,6 @@ import type { AppearancePrefs } from './appearance';
 import { THEME_CATALOG } from './themeCatalog';
 import { parseVscodeTheme, resolveTier1 } from './vscodeTheme';
 
-export type Density = 'comfortable' | 'compact';
 export type ThemeMode = 'dark' | 'light';
 /** How PDF pages render in a dark theme: as printed, dimmed, or inverted. */
 export type PageDim = 'off' | 'dim' | 'invert';
@@ -65,7 +63,6 @@ function tier1For(accent: string) {
 
 /** App theme factory: prefs in, MUI theme out. */
 export function createAppTheme(prefs: AppearancePrefs) {
-  const { density } = prefs;
   const t1 = tier1For(prefs.accent);
   const dark = t1 ? t1.isDark : prefs.mode === 'dark';
   const background = {
@@ -106,7 +103,6 @@ export function createAppTheme(prefs: AppearancePrefs) {
       fontWeightMedium: 500,
       fontWeightBold: 700,
     },
-    spacing: density === 'compact' ? 4 : 8,
     shape: { borderRadius: 8 },
     shadows: flatShadows,
     transitions: {

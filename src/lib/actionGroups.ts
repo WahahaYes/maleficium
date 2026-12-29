@@ -4,7 +4,6 @@
 // list. Also the dialog names.
 
 import type { ProjectFile } from './projectFile';
-import type { Density } from './theme';
 import type { ZoomAction } from './zoom';
 
 /** Modal dialogs the menus open; one shows at a time. */
@@ -31,7 +30,7 @@ export interface ActionGroups {
     toggleLog: Run;
     toggleOutline: Run;
   };
-  appearance: { setTheme: (m: 'dark' | 'light') => void; setDensity: (d: Density) => void };
+  appearance: { setTheme: (m: 'dark' | 'light') => void };
   /** useProjectTree plus project-wide search. */
   project: {
     open: Run;

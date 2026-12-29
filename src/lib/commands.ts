@@ -18,8 +18,6 @@ import { chordLabel } from './keymap';
 /** The id of every command, submenu rows included. */
 export type CommandId = TableCommandId;
 
-import type { Density } from './theme';
-
 export interface MenuContext {
   hasProject: boolean;
   /** A document is open (text, preview or large-file placeholder). */
@@ -42,7 +40,6 @@ export interface MenuContext {
   /** The last project replace can still be undone. */
   canUndoReplace: boolean;
   theme: 'dark' | 'light';
-  density: Density;
   /** Most-recent-first project roots for File > Open Recent. */
   recentProjects: string[];
 }

@@ -3,14 +3,13 @@
 // One object describes the look: the settings dialog edits it and the theme
 // factory consumes it.
 
-import { typeScale, type Density, type PageDim, type ThemeMode } from './theme';
+import { typeScale, type PageDim, type ThemeMode } from './theme';
 import { readPref, writePref } from './prefs';
 
 type ContrastStep = 'standard' | 'high';
 
 export interface AppearancePrefs {
   mode: ThemeMode;
-  density: Density;
   uiScale: number;
   editorFont: string;
   editorSize: number;
@@ -24,7 +23,6 @@ export interface AppearancePrefs {
 
 export const DEFAULT_PREFS: AppearancePrefs = {
   mode: 'dark',
-  density: 'comfortable',
   uiScale: 1,
   editorFont: typeScale.editorFamily,
   editorSize: typeScale.editorMono,
@@ -49,7 +47,6 @@ export function loadAppearance(): AppearancePrefs {
     typeof v === 'number' && Number.isFinite(v) ? v : fallback;
   return {
     mode: parsed.mode === 'light' ? 'light' : 'dark',
-    density: parsed.density === 'compact' ? 'compact' : 'comfortable',
     uiScale: num(parsed.uiScale, DEFAULT_PREFS.uiScale),
     editorFont:
       typeof parsed.editorFont === 'string' && parsed.editorFont

@@ -63,15 +63,11 @@ async function expandDir(dir: ProjectFile, asked: boolean): Promise<TreeEntry[]>
 export default function App({
   themeMode = 'dark',
   onThemeMode = () => {},
-  density = 'comfortable',
-  onDensityMode = () => {},
   prefs,
   onPrefs = () => {},
 }: {
   themeMode?: 'dark' | 'light';
   onThemeMode?: (m: 'dark' | 'light') => void;
-  density?: 'comfortable' | 'compact';
-  onDensityMode?: (d: 'comfortable' | 'compact') => void;
   prefs: AppearancePrefs;
   onPrefs?: (p: AppearancePrefs) => void;
 }) {
@@ -212,14 +208,13 @@ export default function App({
     undoDelete: deleted[0]?.rel ?? null,
     canUndoReplace: lastReplace != null,
     theme: themeMode,
-    density,
     recentProjects,
   };
   const actionGroups: ActionGroups = {
     app: { quit },
     active: { path: fileName, root: rootDir },
     shell,
-    appearance: { setTheme: onThemeMode, setDensity: onDensityMode },
+    appearance: { setTheme: onThemeMode },
     project: {
       open,
       openRoot,
