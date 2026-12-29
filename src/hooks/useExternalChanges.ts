@@ -93,6 +93,8 @@ export function useExternalChanges() {
       const path = conflicts[0];
       if (!path) return;
       await inTurn(path, async () => {
+        holdWrites(path, false);
+        setConflicts((c) => c.filter((p) => p !== path));
         let onDisk: string;
         try {
           onDisk = await loadTex(path);
@@ -100,8 +102,6 @@ export function useExternalChanges() {
           workspace.setStatus('reload failed: ' + errorText(e, 120));
           return;
         }
-        holdWrites(path, false);
-        setConflicts((c) => c.filter((p) => p !== path));
         if (choice === 'reload') {
           workspace.reload(path, onDisk);
           workspace.setStatus('reloaded ' + relOf(path));
