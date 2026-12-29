@@ -4,8 +4,7 @@ import { partsOf, type ProjectFile } from '../lib/projectFile';
 import { request } from '../lib/service.tauri';
 
 // The active buffer's outline, debounced 500ms. Full-fidelity entries
-// (parse cap 1000); the view slices to 100 per filter (filter-first,
-// cap-second). `sections` feeds the Selection submenus and article sync;
+// (parse cap 1000). `sections` feeds the Selection submenus and article sync;
 // `picks` is the Selection > Pick Sections multi-pick set.
 export function useOutline(tex: string, fileName: ProjectFile | null) {
   const [entries, setEntries] = useState<OutlineEntry[]>([]);

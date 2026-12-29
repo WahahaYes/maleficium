@@ -1,32 +1,23 @@
 // OutlineView.tsx — document outline, one visual section in the side column.
 //
-// No panel chrome of its own: a caption line, a search field, and rows.
-// Entries are searched, filtered by kind segment, then sliced to a 100-row
-// view (search narrows first so the cap never eats the match; the `100+`
-// count line keeps the cut honest). Click → line reveal.
+// No panel chrome of its own: a caption line and rows. Click → line reveal.
+// The rows are drawn again when the outline changes, not with each key typed.
 //
 // Sections own the indent hierarchy; labels / floats / inputs ride along
 // as marker rows with a kind glyph + muted meta. Markers never change a
 // section's level, so the indent column stays a pure section tree.
 
-import { useState } from 'react';
+import { memo } from 'react';
 import Box from '@mui/material/Box';
 import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemIcon from '@mui/material/ListItemIcon';
-import TextField from '@mui/material/TextField';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import TagIcon from '@mui/icons-material/Tag';
 import ImageIcon from '@mui/icons-material/Image';
 import TableChartIcon from '@mui/icons-material/TableChart';
 import InputIcon from '@mui/icons-material/Input';
 import type { OutlineEntry, OutlineKind } from '../lib/generated/structure';
-import { filterOutline, searchOutline, type OutlineFilter } from '../lib/outline.view';
-import { typeScale } from '../lib/theme';
-
-const VIEW_CAP = 100;
 
 function KindGlyph({ kind }: { kind: OutlineKind }) {
   // Sections need no glyph (indent is their signal); markers get one small
@@ -48,9 +39,7 @@ function KindGlyph({ kind }: { kind: OutlineKind }) {
 function RowMeta({ entry }: { entry: OutlineEntry }) {
   // One muted word per marker: label key / file path / input path. Sections
   // show nothing (their title is the whole row).
-  if (entry.kind === 'section') return null;
-  const meta =
-    entry.kind === 'label' ? entry.detail : entry.kind === 'input' ? entry.detail : entry.detail;
+  const meta = entry.detail;
   if (!meta || meta === entry.title) return null;
   return (
     <Typography
@@ -64,27 +53,13 @@ function RowMeta({ entry }: { entry: OutlineEntry }) {
   );
 }
 
-const SEGMENTS: { id: OutlineFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'sections', label: '§' },
-  { id: 'labels', label: '#' },
-  { id: 'figures', label: 'Fig' },
-  { id: 'inputs', label: 'In' },
-];
-
-export default function OutlineView({
+export default memo(function OutlineView({
   entries,
   onJump,
 }: {
   entries: OutlineEntry[];
   onJump: (line: number) => void;
 }) {
-  const [filter, setFilter] = useState<OutlineFilter>('all');
-  const [query, setQuery] = useState('');
-  const searched = searchOutline(entries, query);
-  const filtered = filterOutline(searched, filter);
-  const shown = filtered.slice(0, VIEW_CAP);
-  const totalLabel = filtered.length > VIEW_CAP ? `${VIEW_CAP}+` : String(filtered.length);
   return (
     <Box sx={{ mt: 1 }}>
       <Typography
@@ -92,45 +67,15 @@ export default function OutlineView({
         color="text.secondary"
         sx={{ display: 'block', px: 1, pb: 0.5 }}
       >
-        Outline ({totalLabel})
+        Outline ({entries.length})
       </Typography>
-      <Box sx={{ display: 'flex', gap: 0.5, px: 1, pb: 0.5 }}>
-        <TextField
-          size="small"
-          placeholder="Filter"
-          aria-label="Filter symbols"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          sx={{
-            flex: 1,
-            minWidth: 0,
-            '& .MuiInputBase-input': { py: 0.5, fontSize: typeScale.dense },
-          }}
-        />
-        <ToggleButtonGroup
-          size="small"
-          exclusive
-          value={filter}
-          onChange={(_, v: OutlineFilter | null) => {
-            if (v) setFilter(v);
-          }}
-          aria-label="Symbol kind"
-          sx={{ flexShrink: 0, '& .MuiToggleButton-root': { px: 0.75, py: 0.5, fontSize: 11 } }}
-        >
-          {SEGMENTS.map((s) => (
-            <ToggleButton key={s.id} value={s.id} aria-label={s.id} title={s.id}>
-              {s.label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-      </Box>
-      {shown.length === 0 ? (
+      {entries.length === 0 ? (
         <Typography variant="caption" color="text.secondary" sx={{ px: 2 }}>
-          {entries.length === 0 ? 'No sections in this file.' : 'No matches.'}
+          No sections in this file.
         </Typography>
       ) : (
         <List dense disablePadding>
-          {shown.map((e, i) => (
+          {entries.map((e, i) => (
             <ListItemButton
               key={`${e.line}-${i}`}
               onClick={() => onJump(e.line)}
@@ -152,4 +97,4 @@ export default function OutlineView({
       )}
     </Box>
   );
-}
+});

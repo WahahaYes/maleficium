@@ -349,7 +349,7 @@ export default function App({
               mainFile,
             }}
             outlineVisible={shell.outlineVisible}
-            outline={{ entries: outline.entries, onJump: (line) => setCurrentLine(line) }}
+            outline={{ entries: outline.entries, onJump: setCurrentLine }}
             width={shell.layout.sideWidth}
             onOpenProject={() => runMenuCommand('file.open-project')}
             onNewFromTemplate={() => runMenuCommand('file.new-from-template')}
