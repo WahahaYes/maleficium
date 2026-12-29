@@ -188,6 +188,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bindgen"
+version = "0.73.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "787ef8ef523575546b106a58213d6e6b06198a05c2f757258c68a74273670cfa"
+dependencies = [
+ "bitflags 2.13.2",
+ "cexpr",
+ "clang-sys",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "rustc-hash",
+ "shlex 2.0.1",
+ "syn 3.0.6",
+]
+
+[[package]]
 name = "bitflags"
 version = "1.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1828,9 +1845,9 @@ dependencies = [
 
 [[package]]
 name = "kpathsea"
-version = "0.3.4"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c573f825f32403aef75bbd955c3427d55e8230e40f0d9b0a98330637b5c8fe1f"
+checksum = "18d35effc29fc66e386858397bfee2463c7cbe40b747a54653268f4ad256bb7f"
 dependencies = [
  "kpathsea_sys",
  "which",
@@ -1878,12 +1895,12 @@ dependencies = [
  "flate2",
  "glob",
  "indexmap",
- "latexml_codegen",
+ "latexml_codegen 0.4.2",
  "latexml_contrib",
- "latexml_core",
- "latexml_engine",
+ "latexml_core 0.6.0",
+ "latexml_engine 0.7.0",
  "latexml_math_parser",
- "latexml_package",
+ "latexml_package 0.7.0",
  "latexml_post",
  "libc",
  "libmimalloc-sys",
@@ -1908,8 +1925,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "968f7fa375a1d03ee3dc8cc6bcf9a4fc57f36e3cda39203cb251b40fdedda64b"
 dependencies = [
  "glob",
- "latexml_core",
+ "latexml_core 0.6.0",
  "once_cell",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "syn 3.0.6",
+]
+
+[[package]]
+name = "latexml_codegen"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b09e54839cb9a1ae25b72298c16e2d68d09a6d68f6a54052aa031b44befe681"
+dependencies = [
+ "glob",
+ "latexml_core 0.7.0",
  "proc-macro2",
  "quote",
  "regex",
@@ -1922,10 +1953,10 @@ version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa695635f5ee4a492e5c4a53910ea109d913caeac4c9e1e21c0938f91d21b1e"
 dependencies = [
- "latexml_codegen",
- "latexml_core",
- "latexml_engine",
- "latexml_package",
+ "latexml_codegen 0.4.2",
+ "latexml_core 0.6.0",
+ "latexml_engine 0.7.0",
+ "latexml_package 0.7.0",
  "libxml",
  "log",
  "regex",
@@ -1959,6 +1990,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "latexml_core"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f188e8f0abd86a94d20825bea26967b5bb6a217db2323df879d0c979f7493f5"
+dependencies = [
+ "flate2",
+ "kpathsea",
+ "libc",
+ "libxml",
+ "log",
+ "mach2",
+ "memchr",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "rustc-hash",
+ "rustix",
+ "serde",
+ "stacker",
+ "string-interner",
+ "unicode-normalization",
+ "unidecode",
+ "windows-sys 0.61.2",
+ "winnow",
+]
+
+[[package]]
 name = "latexml_engine"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1966,11 +2024,28 @@ checksum = "4cfe151cac6a6a3be9d9f75834d6d0c4350c0ac4fb2f6de880769996f95704dd"
 dependencies = [
  "chrono",
  "flate2",
- "latexml_codegen",
- "latexml_core",
+ "latexml_codegen 0.4.2",
+ "latexml_core 0.6.0",
  "libxml",
  "log",
  "once_cell",
+ "regex",
+ "rustc-hash",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "latexml_engine"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "baaee772afd314d1c85ab4bd878a5ddca6b7f0b76e5248c189f9ec83cbf063d7"
+dependencies = [
+ "chrono",
+ "flate2",
+ "latexml_codegen 0.5.0",
+ "latexml_core 0.7.0",
+ "libxml",
+ "log",
  "regex",
  "rustc-hash",
  "unicode-normalization",
@@ -1982,7 +2057,7 @@ version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ac77def968909c73943098d0599021f445fc217a42c7fd88959da15b6fa2335"
 dependencies = [
- "latexml_core",
+ "latexml_core 0.6.0",
  "libxml",
  "marpa-asf",
  "once_cell",
@@ -1997,9 +2072,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73e789bead300ff72a0fd9838015e7f1531e4f27b2e05847566725ce36a40d89"
 dependencies = [
  "base64",
- "latexml_codegen",
- "latexml_core",
- "latexml_engine",
+ "latexml_codegen 0.4.2",
+ "latexml_core 0.6.0",
+ "latexml_engine 0.7.0",
+ "libxml",
+ "regex",
+ "rustc-hash",
+ "winnow",
+]
+
+[[package]]
+name = "latexml_package"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15ed1c5c0f3f4bfa5a5b26c7aa94e246196651365d86298e8880bd11b35b0309"
+dependencies = [
+ "base64",
+ "latexml_codegen 0.5.0",
+ "latexml_core 0.7.0",
+ "latexml_engine 0.8.0",
  "libxml",
  "regex",
  "rustc-hash",
@@ -2014,7 +2105,7 @@ checksum = "f0c6fda15ca4bd191727cd9d146ef925187228eb26897e4be78827ec37d06512"
 dependencies = [
  "flate2",
  "imagesize",
- "latexml_core",
+ "latexml_core 0.6.0",
  "libc",
  "libxml",
  "libxslt",
@@ -2037,9 +2128,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "libc"
-version = "0.2.190"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
@@ -2063,7 +2154,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4be0ed6bb30ec1634e29a487f980294da98885cec3a14a364aa2c98bf3bc9c1b"
 dependencies = [
- "bindgen",
+ "bindgen 0.72.1",
  "cc",
  "flate2",
  "libc",
@@ -2102,11 +2193,11 @@ dependencies = [
 
 [[package]]
 name = "libxml"
-version = "0.3.21"
+version = "0.3.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0aba96591171f24c6909906eb05895902a49bbe2a6ff15bf8ff48d95774d67b"
+checksum = "7204718b82c01bba243ef1f83679a8266a0e907e26d9fcf284c4bcd0e6db13ec"
 dependencies = [
- "bindgen",
+ "bindgen 0.73.2",
  "libc",
  "pkg-config",
  "vcpkg",
@@ -2169,14 +2260,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "mach2"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b0d28e293f2b8c9d2b2d1c0193bd3c1cbdc0d2cf396888dc01162f7cf9d6c3f3"
+
+[[package]]
 name = "maleficium-engine"
 version = "0.3.0"
 dependencies = [
  "cc",
  "latexml",
  "latexml_contrib",
- "latexml_core",
- "latexml_package",
+ "latexml_core 0.6.0",
+ "latexml_package 0.8.0",
  "latexml_post",
  "libc",
  "libz-sys",
@@ -3141,9 +3238,9 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.5"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
