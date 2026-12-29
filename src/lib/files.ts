@@ -115,7 +115,7 @@ export async function saveTex(path: ProjectFile, content: string, expected: stri
   await sendText(path, () => request('fileSave', params));
 }
 
-/** The status line of a save that failed. */
+/** Why a file still has unsaved text, for the question whether to close. */
 export function saveFailure(path: ProjectFile, e: unknown): string {
   return `save failed: ${relOf(path)} (${errorText(e, 120)})`;
 }

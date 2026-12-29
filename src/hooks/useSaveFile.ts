@@ -1,6 +1,5 @@
 import { useCallback, useEffect } from 'react';
-import { saveFailure } from '../lib/files';
-import { relOf, type ProjectFile } from '../lib/projectFile';
+import type { ProjectFile } from '../lib/projectFile';
 import { saveOpen } from '../lib/saveOpen';
 import { activeText, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
@@ -15,24 +14,17 @@ export function useSaveFile(compileAfterSave: (path: ProjectFile) => void) {
 
   const save = useCallback(async () => {
     const { active } = workspace.get();
-    if (!active) return;
-    const fileName = active.path;
-    if (active.kind === 'large') {
-      workspace.setStatus('save blocked: large placeholder file is not loaded');
-      return;
-    }
     // A preview holds no text to save.
-    if (active.kind !== 'text') return;
+    if (active?.kind !== 'text') return;
+    const fileName = active.path;
     try {
       const changed = await saveOpen(fileName);
       // Renamed, deleted or closed while it waited for its turn.
       if (!workspace.get().buffers.has(fileName)) return;
-      workspace.setStatus('saved ' + relOf(fileName));
       if (changed) compileAfterSave(fileName);
-    } catch (e) {
-      // Refused (held for a conflict, or the file changed on disk) or failed:
-      // the buffer stays dirty, and the user is told instead of nothing happening.
-      workspace.setStatus(saveFailure(fileName, e));
+    } catch {
+      // The buffer stays dirty. A dialog asks about a conflict, and the log
+      // says why any other save failed.
     }
   }, [compileAfterSave]);
 
@@ -44,11 +36,9 @@ export function useSaveFile(compileAfterSave: (path: ProjectFile) => void) {
           .then((changed) => {
             if (!workspace.get().buffers.has(fileName)) return;
             if (changed) compileAfterSave(fileName);
-            workspace.setStatus('autosaved ' + new Date().toTimeString().slice(0, 8));
           })
-          .catch((e) => {
+          .catch(() => {
             // The dirty flag stays, so the next edit retries.
-            workspace.setStatus(saveFailure(fileName, e));
           });
       }
     }, 1200);

@@ -13,7 +13,7 @@ import { mainFileTip } from './lib/mainFileTip';
 import { paletteCommands } from './lib/palette';
 import type { AppearancePrefs } from './lib/appearance';
 import StatusBar from './components/StatusBar';
-import UpdateBanner from './components/UpdateBanner';
+import Notices from './components/Notices';
 import { useExternalChanges } from './hooks/useExternalChanges';
 import { useAddInteractivePackage } from './hooks/useAddInteractivePackage';
 import { listDir1Level, TreeEntry } from './lib/files';
@@ -21,6 +21,7 @@ import { activeBuffer, activeText, workspace, type WorkspaceState } from './lib/
 import { useWorkspace } from './hooks/useWorkspace';
 import { requestZoom } from './lib/preview-bus';
 import { errorText } from './lib/errorText';
+import { tell } from './lib/tell';
 import { useExport } from './hooks/useExport';
 import { buildMenus, runCommand, type MenuContext } from './lib/commands';
 import { quit } from './lib/quit.tauri';
@@ -55,7 +56,7 @@ async function expandDir(dir: ProjectFile, asked: boolean): Promise<TreeEntry[]>
   try {
     return await listDir1Level(dir);
   } catch (e) {
-    if (asked) workspace.setStatus(`could not list ${relOf(dir)}: ${errorText(e, 120)}`);
+    if (asked) tell(`Could not list ${relOf(dir)}: ${errorText(e)}`);
     return [];
   }
 }
@@ -111,7 +112,7 @@ export default function App({
   const { logCollapsed } = shell;
   const {
     view,
-    status,
+    running,
     mainCompiling,
     compile,
     cancel,
@@ -120,15 +121,9 @@ export default function App({
     compileAfterSave,
     warmCompile,
     handleCompileFile,
-    precheck,
-    precheckOpen,
-    openPrecheck,
-    closePrecheck,
-    precheckPopup,
-    setPrecheckPopup,
   } = useCompile({ mainFile, syncOverlays, reportView });
   const save = useSaveFile(compileAfterSave);
-  const compiling = status.phase === 'compiling' || status.phase === 'installing';
+  const compiling = running !== null;
   const texFiles = useTexFiles({
     canCompile: mainFile !== null,
     compiling: mainCompiling,
@@ -199,7 +194,6 @@ export default function App({
     dirty: fileName != null && !!buffers.get(fileName)?.dirty,
     compiling,
     autoCompile,
-    precheckCount: precheck?.findings.length ?? 0,
     pdfOpen: source !== null,
     // The editor is mounted exactly while a text document shows.
     editorReady: ws.active?.kind === 'text',
@@ -247,7 +241,6 @@ export default function App({
       compile,
       cancel,
       handleCompileFile,
-      openPrecheck,
       autoCompile,
       setAutoCompile,
       forwardSync: handleForwardSync,
@@ -289,7 +282,6 @@ export default function App({
           />
         }
       />
-      <UpdateBanner />
       <WorkArea
         shell={shell}
         side={
@@ -397,16 +389,22 @@ export default function App({
         onKeyResize={shell.nudgeLog}
         collapsed={logCollapsed}
         onToggleCollapse={shell.toggleLog}
+        shows={shell.logShows}
+        onShown={shell.logShown}
         onJump={nav.openFinding}
         onAddPackage={addPackage}
       />
       <StatusBar
         mainFile={mainFile && relOf(mainFile)}
         deletedCount={deleted.length}
-        status={status}
-        warnings={precheck?.findings.length ?? 0}
-        onOpenWarnings={openPrecheck}
+        running={running}
+        root={projectId}
+        view={view && relOf(view)}
+        onShow={shell.showInLog}
+        run={exporter.run}
+        onCancelExport={() => void exporter.cancelExport()}
       />
+      <Notices root={projectId} onShow={shell.showInLog} onUndo={() => void handleUndo()} />
       <AppDialogs
         dialogs={dialogs}
         file={{
@@ -423,22 +421,13 @@ export default function App({
           commands: paletteCommands(menuSections, ['file.quick-open', 'view.command-palette']),
           onOpenFile: nav.openFileRel,
         }}
-        settings={{ prefs, onPrefs, precheckPopup, onPrecheckPopup: setPrecheckPopup }}
+        settings={{ prefs, onPrefs }}
         history={history}
-        exporter={exporter}
         texFiles={texFiles}
         templates={{ openRoot }}
         conflicts={{
           files: conflicts,
           resolve: (c) => void resolveExternal(c),
-        }}
-        precheck={{
-          findings: precheck,
-          open: precheckOpen,
-          popup: precheckPopup,
-          close: closePrecheck,
-          onJump: nav.openFinding,
-          onAddPackage: (target) => void addPackage(target),
         }}
       />
     </Box>

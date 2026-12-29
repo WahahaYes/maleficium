@@ -61,7 +61,6 @@ export interface ActionGroups {
     compile: Run;
     cancel: () => Promise<void>;
     handleCompileFile: (path: ProjectFile) => unknown;
-    openPrecheck: Run;
     autoCompile: boolean;
     setAutoCompile: (on: boolean) => void;
     forwardSync: Run;

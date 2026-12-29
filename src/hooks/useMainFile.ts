@@ -1,19 +1,17 @@
-import { errorText } from '../lib/errorText';
-import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
+import { fileIn, partsOf, type ProjectFile } from '../lib/projectFile';
 import { request } from '../lib/service.tauri';
-import { inOpenProject, workspace } from '../lib/workspace';
+import { inOpenProject } from '../lib/workspace';
 import { heardMain, useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
-/** Choose `file` as the open project's main file, and say so. */
+/** Choose `file` as the open project's main file. */
 async function chooseMain(file: ProjectFile) {
   // Another project was opened since the file was picked.
   if (!inOpenProject(file)) return;
   try {
     heardMain(partsOf(file).rootId, await request('mainSet', partsOf(file)));
-    workspace.setStatus('main file: ' + relOf(file));
-  } catch (e) {
-    workspace.setStatus(`main file not recorded: ${relOf(file)} (${errorText(e, 120)})`);
+  } catch {
+    // The log says why.
   }
 }
 

@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react';
-import { errorText } from '../lib/errorText';
 import { loadTex } from '../lib/files';
 import type { BufferEdit, Query } from '../lib/generated/index';
 import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
@@ -93,8 +92,6 @@ export function useProjectReplace({
   const undoReplace = useCallback(async () => {
     if (!projectId || !lastReplace) return;
     const { batch } = lastReplace;
-    let restored: number;
-    let skipped: string[];
     try {
       const res = await changeFiles(async () => {
         const undone = await request('replaceUndo', {
@@ -107,17 +104,9 @@ export function useProjectReplace({
       });
       setLastReplace((last) => (last?.batch === batch ? null : last));
       await checkExternal(res.restored.map((f) => fileIn(projectId, f.rel)));
-      restored = res.restored.length + res.edits.length;
-      skipped = res.skipped.map((s) => `${s.rel} (${s.reason})`);
-    } catch (e) {
-      workspace.setStatus('undo replace failed: ' + errorText(e, 120));
-      return;
+    } catch {
+      // The log says why.
     }
-    workspace.setStatus(
-      skipped.length === 0
-        ? `undid replace in ${restored} files. Any later edits you had saved in them are in File History`
-        : `undo replace restored ${restored} files, not ${skipped.join(', ')}. Any later edits you had saved in the restored files are in File History`,
-    );
   }, [projectId, lastReplace, checkExternal]);
   // A replace belongs to the project it ran in.
   const [replaceProject, setReplaceProject] = useState(projectId);

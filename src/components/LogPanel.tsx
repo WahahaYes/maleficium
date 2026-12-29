@@ -17,7 +17,7 @@ import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useSession, useSessionLog } from '../hooks/useSession';
 import type { LogEntry } from '../lib/generated/api';
-import { finishOf, offersPackage } from '../lib/logView';
+import { finishOf, isAbout, offersPackage } from '../lib/logView';
 import { fileIn, type ProjectFile } from '../lib/projectFile';
 import { typeScale } from '../lib/theme';
 import { PaneSplitter } from './Pane';
@@ -31,6 +31,13 @@ interface Places {
   onJump: (file: ProjectFile, line: number) => void;
   /** Adds the missing interactive package beside the compiled main file. */
   onAddPackage: (target: ProjectFile) => void;
+}
+
+interface Shows {
+  /** The entry to scroll to. */
+  shows: number | null;
+  /** Called once it is in view. */
+  onShown: () => void;
 }
 
 /** What the engine printed for a compile, as far as the window still has it. */
@@ -76,11 +83,22 @@ const Row = memo(function Row({
   );
   if (kind.type === 'compile' && kind.what.type === 'started')
     return <Divider textAlign="left">{text}</Divider>;
+  if (kind.type === 'export')
+    return (
+      <div data-seq={entry.seq}>
+        {text}
+        {kind.warnings.map((w, i) => (
+          <div key={i} className="problem warning">
+            {w}
+          </div>
+        ))}
+      </div>
+    );
   const finish = finishOf(entry);
   if (kind.type !== 'compile' || !finish) return <div>{text}</div>;
   const { job, main } = kind;
   return (
-    <div>
+    <div data-seq={entry.seq}>
       {text}
       {offers && root !== null && main !== undefined ? (
         <Button
@@ -130,8 +148,10 @@ function Entries({
   entries,
   offer,
   height,
+  shows,
+  onShown,
   ...places
-}: Places & { entries: readonly LogEntry[]; offer: number | null; height: number }) {
+}: Places & Shows & { entries: readonly LogEntry[]; offer: number | null; height: number }) {
   const scroller = useRef<HTMLDivElement>(null);
   /** The first entry drawn while the user reads further up; null while the list follows. */
   const [from, setFrom] = useState<number | null>(null);
@@ -139,6 +159,16 @@ function Entries({
     () => (from === null ? entries.slice(-DRAWN) : entries.filter((e) => e.seq >= from)),
     [entries, from],
   );
+  const [shown, setShown] = useState<number | null>(null);
+  if (shows !== shown) {
+    setShown(shows);
+    if (shows !== null) setFrom(Math.min(rows[0]?.seq ?? shows, shows));
+  }
+  useLayoutEffect(() => {
+    if (shown === null) return;
+    scroller.current?.querySelector(`[data-seq="${shown}"]`)?.scrollIntoView();
+    onShown();
+  }, [shown, onShown]);
   /** The first entry drawn: a ref, so `look` stays the same and no row redraws. */
   const first = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -192,21 +222,21 @@ export default memo(function LogPanel({
   onKeyResize,
   collapsed,
   onToggleCollapse,
+  shows,
+  onShown,
   ...places
-}: Places & {
-  height: number;
-  onDrag: (dy: number) => void;
-  onKeyResize: (dir: 1 | -1) => void;
-  collapsed: boolean;
-  onToggleCollapse: () => void;
-}) {
+}: Places &
+  Shows & {
+    height: number;
+    onDrag: (dy: number) => void;
+    onKeyResize: (dir: 1 | -1) => void;
+    collapsed: boolean;
+    onToggleCollapse: () => void;
+  }) {
   const { root } = places;
   const log = useSessionLog();
   /** The open project's entries, and those about none. */
-  const entries = useMemo(
-    () => log.filter((e) => e.rootId === undefined || e.rootId === root),
-    [log, root],
-  );
+  const entries = useMemo(() => log.filter((e) => isAbout(e, root)), [log, root]);
   const offer = useMemo(() => offersPackage(log, root), [log, root]);
   const label = collapsed ? 'Expand log' : 'Collapse log';
   return (
@@ -246,7 +276,15 @@ export default memo(function LogPanel({
         </Tooltip>
       </Box>
       {collapsed ? null : (
-        <Entries key={root} entries={entries} offer={offer} height={height} {...places} />
+        <Entries
+          key={root}
+          entries={entries}
+          offer={offer}
+          height={height}
+          shows={shows}
+          onShown={onShown}
+          {...places}
+        />
       )}
     </Box>
   );

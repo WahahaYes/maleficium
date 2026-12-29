@@ -8,10 +8,8 @@
 
 import type { ActionGroups } from './actionGroups';
 import type { MenuContext } from './commands';
-import { errorText } from './errorText';
 import { baseName } from './paths';
 import { pruneRecentProjects } from './recentProjects';
-import { workspace } from './workspace';
 
 /** The menus, in menu-bar order: id and title. */
 export const SECTIONS = [
@@ -123,7 +121,6 @@ const COMMANDS = [
     enabled: hasProject,
     run: (g) => {
       if (g.active.root) return g.files.handleCreate(g.active.root, 'untitled.tex');
-      workspace.setStatus('New File needs an open project');
     },
   },
   {
@@ -259,10 +256,7 @@ const COMMANDS = [
     group: 'file',
     label: 'Rename…',
     enabled: (ctx) => ctx.hasDocument,
-    run: (g) => {
-      if (g.active.path) g.dialogs.show('rename');
-      else workspace.setStatus('Rename needs an open file');
-    },
+    run: (g) => g.dialogs.show('rename'),
   },
   {
     id: 'edit.delete',
@@ -460,11 +454,7 @@ const COMMANDS = [
     group: 'compile',
     label: 'Cancel Compile',
     enabled: (ctx) => ctx.compiling,
-    run: (g) => {
-      void g.compile
-        .cancel()
-        .catch((e) => workspace.setStatus('cancel failed: ' + errorText(e, 120)));
-    },
+    run: (g) => g.compile.cancel(),
   },
   {
     id: 'tools.auto-compile',
@@ -473,14 +463,6 @@ const COMMANDS = [
     label: 'Auto-Compile on Save',
     checked: (ctx) => ctx.autoCompile,
     run: (g) => g.compile.setAutoCompile(!g.compile.autoCompile),
-  },
-  {
-    id: 'tools.precheck-warnings',
-    section: 'tools',
-    group: 'project',
-    label: 'Show Pre-compile Warnings',
-    enabled: (ctx) => ctx.precheckCount > 0,
-    run: (g) => g.compile.openPrecheck(),
   },
   {
     id: 'tools.forward-sync',

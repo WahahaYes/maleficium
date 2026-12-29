@@ -12,7 +12,7 @@ import {
   type FileHistory,
 } from '../lib/history.view';
 import { sendText } from '../lib/files';
-import { partsOf, relOf, type ProjectFile } from '../lib/projectFile';
+import { partsOf, type ProjectFile } from '../lib/projectFile';
 import { changeFiles, inTurn } from '../lib/saveOpen';
 import { blob, request } from '../lib/service.tauri';
 import { inOpenProject, workspace } from '../lib/workspace';
@@ -56,7 +56,6 @@ export function useRevisionHistory() {
     async (file: ProjectFile, rev: string) => {
       // The dialog of the project before still takes a click while it fades.
       if (!inOpenProject(file)) return;
-      const rel = relOf(file);
       setRestoringRev(rev);
       try {
         const buffer = () => workspace.get().buffers.get(file);
@@ -68,16 +67,15 @@ export function useRevisionHistory() {
           const text = new TextDecoder().decode(bytes);
           if (buffer()?.value === sent?.value) {
             workspace.reload(file, text);
-            return 'restored ' + rel;
+          } else {
+            // Typed while the request ran: the next save keeps the revision in history.
+            workspace.acknowledgeDisk(file, text);
           }
-          // Typed while the request ran: the next save keeps the revision in history.
-          workspace.acknowledgeDisk(file, text);
-          return `restored ${rel} on disk; the editor keeps what you typed since`;
         };
-        workspace.setStatus(await changeFiles(() => inTurn(file, restore)));
+        await changeFiles(() => inTurn(file, restore));
         await openHistory();
-      } catch (e) {
-        workspace.setStatus(`${rel} not restored: ${String(e)}`);
+      } catch {
+        // The log says why.
       } finally {
         setRestoringRev(null);
       }

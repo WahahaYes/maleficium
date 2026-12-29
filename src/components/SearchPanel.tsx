@@ -131,18 +131,13 @@ export default function SearchPanel({
   const applyPlan = () => {
     if (!plan) return;
     setApplying(true);
+    // The log says why one failed.
     runApply(plan.token)
-      .then(
-        () => {
-          setPlan(null);
-          setError(null);
-        },
-        (e: unknown) => {
-          setPlan(null);
-          setError(String(e));
-        },
-      )
-      .finally(() => setApplying(false));
+      .catch(() => {})
+      .finally(() => {
+        setPlan(null);
+        setApplying(false);
+      });
   };
 
   useEffect(() => {

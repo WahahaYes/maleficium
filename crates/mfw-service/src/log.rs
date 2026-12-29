@@ -15,7 +15,7 @@ use mfw_project::RootId;
 use mfw_project::proc::CancelToken;
 use mfw_project::tex::{Install, TexStep};
 use mfw_project::watch::{WatchChange, WatchEvent};
-use mfw_structure::{Diagnostic, Finding, MissingDependency, Severity};
+use mfw_structure::{CheckKind, Diagnostic, Finding, MissingDependency, Severity};
 use serde::Serialize;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
@@ -29,7 +29,7 @@ use crate::{Actor, Service};
 const HELD: usize = 1000;
 /// How many entries a tail returns when it names no `max`.
 const DEFAULT_TAIL: usize = 100;
-/// How many problems, prechecks or files an entry lists.
+/// How many problems, warnings or files an entry lists.
 const LISTED: usize = 50;
 /// How many files a message names.
 const NAMED: usize = 3;
@@ -101,6 +101,8 @@ pub enum LogKind {
         #[ts(as = "Option<String>", optional)]
         main: Option<Utf8UnixPathBuf>,
         what: ExportWhat,
+        /// What to check in what was exported: the first 50.
+        warnings: Vec<String>,
     },
 }
 
@@ -144,6 +146,7 @@ pub enum SessionWhat {
     TexInstalling,
     /// Or not: the message says that it was cancelled, or `error` why it failed.
     TexInstalled,
+    TexRemoved,
     WatchUnavailable {
         reason: String,
     },
@@ -156,14 +159,12 @@ pub enum SessionWhat {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CompileWhat {
-    Started {
-        /// The first 50.
-        prechecks: Vec<Finding>,
-    },
+    Started,
     Finished {
         status: JobStatus,
         secs: f64,
-        /// The first 50.
+        /// What the checks before it found, then its errors and warnings: the
+        /// first 50.
         problems: Vec<Diagnostic>,
         /// How many problems are left out.
         more: usize,
@@ -202,6 +203,8 @@ pub enum FileOp {
     },
     /// By something outside the session. No files: some changes were missed.
     ChangedOnDisk,
+    /// What the compiles of a main file left was deleted.
+    Cleaned,
     /// Changed from outside while a client held unsaved text of them.
     Conflict,
 }
@@ -235,6 +238,27 @@ fn names<T: std::fmt::Display>(all: &[T]) -> String {
     match all.len().saturating_sub(NAMED) {
         0 => named,
         more => format!("{named} and {more} more"),
+    }
+}
+
+/// `f` as a problem of the compile it was found before.
+fn check(f: &Finding) -> Diagnostic {
+    let name = &f.name;
+    let mut message = match f.kind {
+        CheckKind::NotInBundle => format!("neither the project nor the TeX files have {name}"),
+        CheckKind::ExternalTool => format!("{name} is needed, which Maleficium does not have"),
+        CheckKind::ShellEscape => format!("{name} needs shell escape, which is always off"),
+        CheckKind::SystemFont => format!("the font {name} is not on this computer"),
+    };
+    if let Some(suggestion) = &f.suggestion {
+        message.push_str(&format!(": {suggestion}"));
+    }
+    Diagnostic {
+        path: Some(f.path.clone()),
+        line: f.line,
+        message,
+        severity: Severity::Warning,
+        external: false,
     }
 }
 
@@ -274,12 +298,14 @@ impl LogKind {
                         let tried = "Install of the TeX files".to_owned();
                         return ("Installed the TeX files".to_owned(), tried);
                     }
+                    SessionWhat::TexRemoved => {
+                        let tried = "Removal of the TeX files".to_owned();
+                        return ("Removed the TeX files".to_owned(), tried);
+                    }
                     SessionWhat::WatchUnavailable { reason } => {
                         format!("Changes on disk are not noticed: {reason}")
                     }
-                    SessionWhat::Problem { message } => {
-                        format!("Something went wrong: {message}")
-                    }
+                    SessionWhat::Problem { message } => message.clone(),
                 };
                 (done.clone(), done)
             }
@@ -307,7 +333,7 @@ impl LogKind {
                         };
                         format!("Compiled {main} in {secs:.1} s{colon}{found}{rest}")
                     }
-                    CompileWhat::Started { .. } | CompileWhat::Refused => {
+                    CompileWhat::Started | CompileWhat::Refused => {
                         format!("Compiling {main}")
                     }
                 };
@@ -344,6 +370,13 @@ impl LogKind {
                         (format!("{missed}: any file may have changed"), missed)
                     }
                     FileOp::ChangedOnDisk => (format!("{files} changed on disk"), "Change of"),
+                    FileOp::Cleaned => {
+                        let output = "the build output of";
+                        (
+                            format!("Cleaned {output} {files}"),
+                            "Clean of the build output of",
+                        )
+                    }
                     FileOp::Conflict => {
                         let them = if rels.len() == 1 { "it" } else { "them" };
                         let done = format!("{files} changed on disk while you were editing {them}");
@@ -387,14 +420,14 @@ impl LogKind {
         match self {
             LogKind::File { rels, .. } => rels.truncate(LISTED),
             LogKind::Compile { what, .. } => match what {
-                CompileWhat::Started { prechecks } => prechecks.truncate(LISTED),
                 CompileWhat::Finished { problems, more, .. } => {
                     *more += problems.len().saturating_sub(LISTED);
                     problems.truncate(LISTED);
                 }
-                CompileWhat::Refused => {}
+                CompileWhat::Started | CompileWhat::Refused => {}
             },
-            LogKind::Session { .. } | LogKind::Export { .. } => {}
+            LogKind::Export { warnings, .. } => warnings.truncate(LISTED),
+            LogKind::Session { .. } => {}
         }
     }
 }
@@ -478,22 +511,27 @@ impl LogEntry {
         entry
     }
 
-    /// The job `kind` ended as `outcome` after `secs`.
+    /// The job `kind` ended as `outcome` after `secs`. `prechecks` is what the
+    /// checks before it found: the problem that stopped it is told once.
     pub(crate) fn ended(
         actor: Actor,
         root: RootId,
         mut kind: LogKind,
+        prechecks: &[Finding],
         outcome: &JobOutcome,
         secs: f64,
     ) -> Self {
-        let (mut warnings, root) = (0, Some(root));
+        let (mut found, root) = (0, Some(root));
         let reason = match outcome {
             JobOutcome::Compile(o) => {
                 if let LogKind::Compile { what, .. } = &mut kind {
+                    let stopped =
+                        |f: &&Finding| o.missing.as_ref().is_some_and(|m| m.file == f.name);
+                    let checks = prechecks.iter().filter(|f| !stopped(f)).map(check);
                     *what = CompileWhat::Finished {
                         status: o.status,
                         secs,
-                        problems: o.diagnostics.clone(),
+                        problems: checks.chain(o.diagnostics.iter().cloned()).collect(),
                         more: o.truncated,
                         missing: o.missing.clone(),
                     };
@@ -502,13 +540,12 @@ impl LogEntry {
             }
             JobOutcome::Export(o) => {
                 if let Some(wrote) = &o.exported {
-                    warnings = wrote.warnings.len();
-                    if let LogKind::Export {
-                        what: ExportWhat::Bundle { widgets, bytes, .. },
-                        ..
-                    } = &mut kind
-                    {
-                        (*widgets, *bytes) = (Some(wrote.widgets), Some(wrote.bytes));
+                    found = wrote.warnings.len();
+                    if let LogKind::Export { what, warnings, .. } = &mut kind {
+                        *warnings = wrote.warnings.iter().map(|w| w.message.clone()).collect();
+                        if let ExportWhat::Bundle { widgets, bytes, .. } = what {
+                            (*widgets, *bytes) = (Some(wrote.widgets), Some(wrote.bytes));
+                        }
                     }
                 }
                 first_line(&o.message)
@@ -520,8 +557,8 @@ impl LogEntry {
                 ..Self::new(actor, root, kind)
             },
             JobStatus::Failed | JobStatus::TimedOut => Self::failed(actor, root, kind, reason),
-            JobStatus::Success if warnings > 0 => Self::new(actor, root, kind)
-                .say(&format!(": {}", count(warnings, "warning")))
+            JobStatus::Success if found > 0 => Self::new(actor, root, kind)
+                .say(&format!(": {}", count(found, "warning")))
                 .warn(),
             JobStatus::Success => Self::new(actor, root, kind),
         }
@@ -596,6 +633,7 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
         job: None,
         main: main.map(|m| m.clone().into()),
         what,
+        warnings: Vec::new(),
     };
     Some(match req {
         Request::MainSet(p) => LogKind::Session {
@@ -625,6 +663,10 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
             let rel = mfw_project::fs::trashed_rel(&p.token);
             LogKind::file(FileOp::Untrashed, rel.into_iter().collect())
         }
+        Request::OutputsClean(p) => file(FileOp::Cleaned, &p.main_rel),
+        Request::TexRemove(_) => LogKind::Session {
+            what: SessionWhat::TexRemoved,
+        },
         Request::CompileStart(p) => LogKind::Compile {
             job: None,
             main: p.main_rel.clone().map(Into::into),

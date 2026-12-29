@@ -1,5 +1,5 @@
-// exportProgress.ts — the state of a running paper export job, for its
-// Cancel button. A cancelled export ends cancelled and writes nothing.
+// exportProgress.ts — the state of a running paper export job, for the
+// status bar. A cancelled export ends cancelled and writes nothing.
 
 export type ExportRun = {
   /** What is being made, e.g. `paper bundle` or `browser preview`. */

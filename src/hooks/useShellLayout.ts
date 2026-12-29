@@ -31,6 +31,8 @@ export function useShellLayout() {
   const [treeVisible, setTreeVisible] = useState(true);
   const [previewVisible, setPreviewVisible] = useState(true);
   const [logCollapsed, setLogCollapsed] = useState(false);
+  /** The entry the log has yet to scroll to. */
+  const [logShows, setLogShows] = useState<number | null>(null);
   const [outlineVisible, setOutlineVisible] = useState(true);
   const [layout, setLayout] = useState(loadLayout);
   useEffect(() => {
@@ -40,6 +42,11 @@ export function useShellLayout() {
   const togglePreview = useCallback(() => setPreviewVisible((v) => !v), []);
   const toggleTree = useCallback(() => setTreeVisible((v) => !v), []);
   const toggleLog = useCallback(() => setLogCollapsed((c) => !c), []);
+  const showInLog = useCallback((seq: number) => {
+    setLogCollapsed(false);
+    setLogShows(seq);
+  }, []);
+  const logShown = useCallback(() => setLogShows(null), []);
   const toggleOutline = useCallback(() => setOutlineVisible((v) => !v), []);
 
   const dragSplitter = useCallback(
@@ -78,12 +85,15 @@ export function useShellLayout() {
     treeVisible,
     previewVisible,
     logCollapsed,
+    logShows,
+    logShown,
     outlineVisible,
     layout,
     setTreeVisible,
     togglePreview,
     toggleTree,
     toggleLog,
+    showInLog,
     toggleOutline,
     dragSplitter,
     nudgeSplitter,

@@ -30,8 +30,6 @@ export interface MenuContext {
   compiling: boolean;
   /** Compile on save is on. */
   autoCompile: boolean;
-  /** Pre-compile findings of the latest run. */
-  precheckCount: number;
   pdfOpen: boolean;
   /** Live editor mounted (viewport bridge assigned) — Selection enabled. */
   editorReady: boolean;

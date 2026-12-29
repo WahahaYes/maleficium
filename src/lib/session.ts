@@ -27,8 +27,6 @@ export interface SessionProject {
 interface Compile {
   job: JobInfo;
   rev: number;
-  /** The `moment` an event told of it; 0 when none did. */
-  at: number;
   /** The last lines that the engine printed. */
   lines: readonly string[];
 }
@@ -78,13 +76,9 @@ export function compileOf(
   return which('running') ?? which('waiting') ?? which('ended');
 }
 
-/** `s` after `e`, heard at the moment `at`. */
-export function reduceSession(
-  s: SessionState,
-  e: SessionEvent | OwnEvent,
-  at: number,
-): SessionState {
-  if (e.event === 'updated' || e.event === 'log') return s;
+/** `s` after `e`. */
+export function reduceSession(s: SessionState, e: SessionEvent | OwnEvent): SessionState {
+  if (e.event === 'log') return s;
   const project = s.get(e.rootId) ?? HEARD_NOTHING;
   const becomes = (now: Partial<SessionProject>) =>
     new Map(s).set(e.rootId, { ...project, ...now });
@@ -112,7 +106,7 @@ export function reduceSession(
     case 'job': {
       if (e.job.kind !== 'compile' || e.rev <= project.rev) return s;
       const lines = project.compiles.find((c) => c.job.id === e.job.id)?.lines ?? [];
-      const compile = { job: e.job, rev: e.rev, at, lines };
+      const compile = { job: e.job, rev: e.rev, lines };
       return becomes({ compiles: withCompile(project.compiles, compile) });
     }
     case 'jobLine':
@@ -125,7 +119,7 @@ export function reduceSession(
       if (e.rev < project.rev) return s;
       const read = e.compiles.map((job) => {
         const known = project.compiles.find((c) => c.job.id === job.id);
-        return { job, rev: e.rev, at: known?.at ?? 0, lines: known?.lines ?? [] };
+        return { job, rev: e.rev, lines: known?.lines ?? [] };
       });
       const since = project.compiles.filter((c) => c.rev > e.rev);
       return becomes({ compiles: since.reduce(withCompile, read), rev: e.rev });

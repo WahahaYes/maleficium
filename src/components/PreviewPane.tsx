@@ -38,7 +38,6 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import BrightnessAutoIcon from '@mui/icons-material/BrightnessAuto';
 import LightModeIcon from '@mui/icons-material/LightMode';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
-import { workspace } from '../lib/workspace';
 
 type PreviewTab = 'pdf' | 'article';
 
@@ -55,7 +54,7 @@ export interface ArticlePaneProps {
   onLoad: () => void;
 }
 
-export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, 'onZoom'> {
+export interface PreviewPaneProps extends ComponentProps<typeof Preview> {
   /** Each project starts with a fresh PDF view. */
   projectId: string | null;
   article: ArticlePaneProps;
@@ -194,15 +193,7 @@ export default function PreviewPane({ projectId, article, onHide, ...pdf }: Prev
         </Tooltip>
       </Box>
       {tab === 'pdf' ? (
-        <Preview
-          key={projectId}
-          {...pdf}
-          onZoom={(mode, percent) =>
-            workspace.setStatus(
-              `preview zoom ${mode.kind === 'percent' ? '' : mode.kind + ' '}${Math.round(percent)}%`,
-            )
-          }
-        />
+        <Preview key={projectId} {...pdf} />
       ) : (
         <ArticleView
           src={article.src}

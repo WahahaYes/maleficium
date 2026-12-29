@@ -1,6 +1,6 @@
 // TemplateGallery.tsx — New Project from Template.
 //
-// A failure is said in the status bar; a new project opens through the
+// The log says why a project was not made; a new one opens through the
 // caller's open path.
 
 import { useEffect, useState } from 'react';
@@ -17,7 +17,7 @@ import { errorText } from '../lib/errorText';
 import type { Template } from '../lib/generated/api';
 import { joinPath } from '../lib/paths';
 import { request } from '../lib/service.tauri';
-import { workspace } from '../lib/workspace';
+import { tell } from '../lib/tell';
 import { FormDialog } from './SimpleDialogs';
 
 export default function TemplateGallery({
@@ -53,7 +53,7 @@ export default function TemplateGallery({
         () => undefined,
       );
       request('templateList', {}).then(setTemplates, (e: unknown) =>
-        workspace.setStatus('templates unavailable: ' + errorText(e)),
+        tell(`Could not list the templates: ${errorText(e)}`),
       );
     }
   }, [open]);
@@ -79,8 +79,8 @@ export default function TemplateGallery({
       });
       onClose();
       await openRoot(path);
-    } catch (e) {
-      workspace.setStatus(`could not create from ${picked.name}: ` + errorText(e));
+    } catch {
+      // Logged.
     } finally {
       setBusy(false);
     }

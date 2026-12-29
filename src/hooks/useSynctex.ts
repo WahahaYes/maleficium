@@ -17,6 +17,7 @@ import {
   syncAvailable,
 } from '../lib/synctex';
 import { fileIn, partsOf, type ProjectFile } from '../lib/projectFile';
+import { tell } from '../lib/tell';
 import { inOpenProject, workspace } from '../lib/workspace';
 
 interface UseSynctexDeps {
@@ -38,36 +39,31 @@ export function useSynctex(deps: UseSynctexDeps) {
   const [pageNumber, setPageNumber] = useState(1);
   const pageNumberRef = useLatest(pageNumber);
 
-  /** Forward query for `file`: the target page, or null after saying why. */
+  /** Forward query for `file`: the target page, or null. `asked` tells when there is none. */
   async function forwardPage(
     source: ProjectFile,
     file: ProjectFile,
     line: number,
+    asked: boolean,
   ): Promise<number | null> {
     const result = await forward_sync(source, file, line);
     if (!result.ok) {
-      workspace.setStatus(`SyncTeX query failed (${errorText(result.error)})`);
+      tell(`SyncTeX failed: ${errorText(result.error)}`);
       return null;
     }
-    if (result.page == null) {
-      workspace.setStatus('SyncTeX: no match for this line');
-    }
+    if (result.page == null && asked) tell('This line has no place in the PDF');
     return result.page;
   }
 
   async function handleForwardSync() {
-    if (!source) return;
-    if (!syncAvailable(source, compiling)) {
-      workspace.setStatus('SyncTeX is unavailable while compiling');
-      return;
-    }
+    if (!source || !syncAvailable(source, compiling)) return;
     // The caret may have moved since the last jump: read the live line from
     // the viewport bridge (currentLine only tracks jumps, not caret moves).
     const file = workspace.get().active?.path;
     if (!file) return;
     const liveLine = viewportRef.current?.caretLine() ?? currentLineRef.current;
     if (liveLine !== currentLineRef.current) setCurrentLine(liveLine);
-    const target = await forwardPage(source, file, liveLine);
+    const target = await forwardPage(source, file, liveLine, true);
     // Preamble/untagged lines resolve to a same-page rect with no movement:
     // arriving without moving is noise, not navigation — stay silent.
     if (!shouldTurnPage(target, pageNumberRef.current)) return;
@@ -75,16 +71,12 @@ export function useSynctex(deps: UseSynctexDeps) {
   }
 
   async function handleInverseSync(page: number, x: number, y: number) {
-    if (!source) return;
-    if (!syncAvailable(source, compiling)) {
-      workspace.setStatus('SyncTeX is unavailable while compiling');
-      return;
-    }
+    if (!source || !syncAvailable(source, compiling)) return;
     const result = await inverse_sync(source, page, x, y);
     // Another project was opened meanwhile.
     if (!inOpenProject(source)) return;
     if (!result.ok) {
-      workspace.setStatus(`SyncTeX query failed (${errorText(result.error)})`);
+      tell(`SyncTeX failed: ${errorText(result.error)}`);
       return;
     }
     const { line } = result;
@@ -101,8 +93,6 @@ export function useSynctex(deps: UseSynctexDeps) {
       }
       setCurrentLine(line);
       setSynctexFlash((f) => f + 1);
-    } else {
-      workspace.setStatus('SyncTeX: no match at this position');
     }
   }
 
@@ -110,7 +100,7 @@ export function useSynctex(deps: UseSynctexDeps) {
   const forwardSyncLine = (file: ProjectFile, line: number) => {
     if (!source || !syncAvailable(source, compiling)) return;
     if (line !== currentLineRef.current) setCurrentLine(line);
-    void forwardPage(source, file, line).then((target) => {
+    void forwardPage(source, file, line, false).then((target) => {
       if (!shouldTurnPage(target, pageNumberRef.current)) return;
       setPageNumber(target);
     });

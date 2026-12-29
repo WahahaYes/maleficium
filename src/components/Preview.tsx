@@ -46,8 +46,6 @@ export interface PreviewProps {
   /** Inverse SyncTeX: canvas click → editor line (disabled while compiling). */
   onInverse?: (page: number, x: number, y: number) => void;
   syncDisabled?: boolean;
-  /** The zoom changed: the mode and the percent a page now shows at. */
-  onZoom?: (mode: ZoomMode, percent: number) => void;
 }
 
 /** Page size (PDF points) assumed before a page is probed: A4. */
@@ -61,7 +59,6 @@ export default function Preview({
   onSync,
   onInverse,
   syncDisabled,
-  onZoom,
 }: PreviewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const shellsRef = useRef(new Map<number, HTMLDivElement>());
@@ -134,8 +131,6 @@ export default function Preview({
     }
     setZoom(next);
     writePref('previewZoom', JSON.stringify(next));
-    const size = pageSize(visibleRef.current);
-    onZoom?.(next, percentOf(pageWidth(next, pane, size), size));
   };
   // Menu commands and chords zoom the shown preview through the preview bus.
   const onZoomRequested = useEffectEvent(zoomBy);

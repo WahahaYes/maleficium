@@ -1,12 +1,12 @@
 // useTexFiles.ts — asks once to download the TeX files, and removes them.
 
 import { useEffect, useState } from 'react';
-import { confirm, refuse } from '../lib/dialogs.tauri';
+import { confirm } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
-import type { TexInstall } from '../lib/generated/api';
+import type { TexInstall, TexRemoval } from '../lib/generated/api';
 import { request } from '../lib/service.tauri';
 import { amount, texInstall } from '../lib/texFiles';
-import { workspace } from '../lib/workspace';
+import { tell } from '../lib/tell';
 
 export function useTexFiles({
   canCompile,
@@ -29,27 +29,22 @@ export function useTexFiles({
   if (compiling && asked) setAsked(null);
 
   async function remove() {
+    let removable: TexRemoval;
     try {
-      const { folder, bytes } = await request('texRemovable', {});
-      const removes = await confirm({
-        title: 'Remove TeX Files',
-        message: `This deletes Maleficium's TeX files, ${amount(bytes)} in ${folder}. The next compile has to download them again.`,
-        okLabel: 'Remove',
-      });
-      if (!removes) return;
-      workspace.setStatus('removing the TeX files…');
-      try {
-        await request('texRemove', {});
-      } finally {
-        // One that failed may have taken the folder away first.
-        setAsked(await texInstall());
-      }
-      workspace.setStatus('removed the TeX files');
+      removable = await request('texRemovable', {});
     } catch (e) {
-      workspace.setStatus('the TeX files were not removed');
-      // A running compile's progress would take the status line at once.
-      await refuse({ title: 'TeX Files Not Removed', message: errorText(e, 500) });
+      tell(`The TeX files cannot be removed: ${errorText(e)}`);
+      return;
     }
+    const removes = await confirm({
+      title: 'Remove TeX Files',
+      message: `This deletes Maleficium's TeX files, ${amount(removable.bytes)} in ${removable.folder}. The next compile has to download them again.`,
+      okLabel: 'Remove',
+    });
+    if (!removes) return;
+    // The log says how it went. One that failed may have taken the folder away.
+    await request('texRemove', {}).catch(() => {});
+    setAsked(await texInstall());
   }
 
   return {

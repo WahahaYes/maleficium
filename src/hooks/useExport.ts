@@ -1,5 +1,5 @@
 // useExport.ts — export the shown pdf, or the project's sources as a zip, to
-// a place the user picks outside the project.
+// a place the user picks outside the project. The log says how each one ended.
 
 import { useState } from 'react';
 import {
@@ -11,13 +11,12 @@ import {
   exportZip,
 } from '../lib/compile';
 import { confirm, pickDirectory, pickSaveFile } from '../lib/dialogs.tauri';
-import { errorText } from '../lib/errorText';
-import type { ExportAnswer, Exported, ExportOutcome, JobStarted } from '../lib/generated/api';
-import { makeReport, type BundleReport } from '../lib/bundleReport';
+import type { ExportAnswer, JobStarted } from '../lib/generated/api';
 import { baseName, joinPath, withExtension } from '../lib/paths';
-import { relOf, type ProjectFile } from '../lib/projectFile';
+import type { ProjectFile } from '../lib/projectFile';
+import { tell } from '../lib/tell';
 import { needsTexFiles } from '../lib/texFiles';
-import { workspace, type Project } from '../lib/workspace';
+import type { Project } from '../lib/workspace';
 import { saveAll } from './useBufferManager';
 import { cancelRun, canCancel, startRun, type ExportRun } from '../lib/exportProgress';
 
@@ -57,13 +56,10 @@ async function pickFolder(title: string, name: string): Promise<Dest | null> {
   return parent ? { dest: joinPath(parent, name), asked: false } : null;
 }
 
-/** The user chose to keep what is at the destination. */
-class Kept extends Error {}
-
 /**
  * Export to `dest`. What is there is replaced once the user has said so: in
  * the save dialog (`asked`), or here when the service finds it there. Rejects
- * with `Kept` when they do not.
+ * when they do not.
  */
 async function writeTo<T extends object>(
   { asked }: Dest,
@@ -77,7 +73,7 @@ async function writeTo<T extends object>(
       message: `${answer.taken} already exists. Replacing it deletes what it holds now.`,
       okLabel: 'Replace',
     });
-    if (!replace) throw new Kept();
+    if (!replace) throw new Error('kept');
   }
 }
 
@@ -86,7 +82,6 @@ export function useExport(deps: {
   pdf: ProjectFile | null;
   project: Project | null;
 }) {
-  const [bundleReport, setBundleReport] = useState<BundleReport | null>(null);
   const [run, setRun] = useState<ExportRun | null>(null);
 
   async function cancelExport() {
@@ -99,120 +94,48 @@ export function useExport(deps: {
     }
   }
 
-  /** Run one export job under the progress bar: how it ended, or null when the user kept what was there. */
-  async function runJob(
-    label: string,
-    start: () => Promise<JobStarted>,
-  ): Promise<ExportOutcome | null> {
+  /** Run one export job, with its progress in the status bar. */
+  async function runJob(label: string, start: () => Promise<JobStarted>) {
     try {
       const missing = await needsTexFiles();
-      if (missing) return { status: 'failed', message: missing, exported: null };
+      if (missing) return tell(missing);
       // Cancel shows only once the job has started.
-      return await exportJob(start, (job) => setRun(startRun(label, job)));
-    } catch (err) {
-      if (err instanceof Kept) return null;
-      return { status: 'failed', message: errorText(err, 300), exported: null };
+      await exportJob(start, (job) => setRun(startRun(label, job)));
+    } catch {
+      // Logged, or the user kept what was there.
     } finally {
       setRun(null);
     }
   }
 
-  /** Say how an export the service answers at once ended. */
-  const report = (kind: 'pdf' | 'zip', r: Promise<Exported>) =>
-    r.then(
-      (e) =>
-        workspace.setStatus(
-          `exported ${kind} to ${e.path} (${e.bytes} bytes)` + (e.warning ? `: ${e.warning}` : ''),
-        ),
-      (err: unknown) => {
-        if (err instanceof Kept) return;
-        workspace.setStatus(`export ${kind} failed: ` + errorText(err));
-      },
-    );
-
   async function exportPdfAs() {
     const src = deps.pdf;
-    if (!src) {
-      await report('pdf', Promise.reject(new Error('no compiled pdf to export: compile first')));
-      return;
-    }
-    const to = await pickFile('Export PDF', stem(src), 'PDF', 'pdf');
-    if (!to) return;
-    const write = (overwrite: boolean) => exportPdf(src, to.dest, overwrite);
-    await report('pdf', writeTo(to, write));
+    const to = src && (await pickFile('Export PDF', stem(src), 'PDF', 'pdf'));
+    if (to) await writeTo(to, (overwrite) => exportPdf(src, to.dest, overwrite)).catch(() => {});
   }
 
   async function exportZipAs() {
     const p = deps.project;
-    if (!p) {
-      await report('zip', Promise.reject(new Error('open a project to export it')));
-      return;
-    }
-    const to = await pickFile('Export Project as Zip', stem(p.root), 'Zip archive', 'zip');
-    if (!to) return;
+    const to = p && (await pickFile('Export Project as Zip', stem(p.root), 'Zip archive', 'zip'));
     // The zip holds what is on disk.
-    const [unsaved] = await saveAll();
-    if (unsaved) {
-      workspace.setStatus('export zip failed: ' + unsaved);
-      return;
-    }
-    await report(
-      'zip',
-      writeTo(to, (overwrite) => exportZip(p.rootId, to.dest, overwrite)),
-    );
+    if (!to || (await saveAll()).length > 0) return;
+    await writeTo(to, (overwrite) => exportZip(p.rootId, to.dest, overwrite)).catch(() => {});
   }
-
-  /** Say that a bundle or preview, named by `label`, wrote nothing. */
-  const failed = (label: string, error: string) =>
-    workspace.setStatus(`${label} failed: ${error}`.slice(0, 240));
-
-  /** What a finished run wrote, or null once its end has been said. */
-  const written = (label: string, o: ExportOutcome) => {
-    if (o.status === 'cancelled') {
-      workspace.setStatus(`${label}: ${o.message}; nothing was written`);
-      return null;
-    }
-    if (!o.exported) failed(label, o.message);
-    return o.exported;
-  };
 
   /** Ask for a parent folder and make `<name>-bundle` in it. */
   async function exportBundleAs() {
     const src = deps.pdf;
-    const label = 'paper bundle export';
-    if (!src) {
-      failed(label, 'no compiled pdf to export: compile first');
-      return;
-    }
     const title = 'Export Paper Bundle: choose a parent folder';
-    const to = await pickFolder(title, `${stem(src)}-bundle`);
+    const to = src && (await pickFolder(title, `${stem(src)}-bundle`));
     if (!to) return;
     const write = (overwrite: boolean) => exportBundle(src, to.dest, overwrite);
-    const o = await runJob('paper bundle', () => writeTo(to, write));
-    if (!o) return;
-    const r = written(label, o);
-    if (!r) return;
-    const notes = r.warnings.map((w) => w.message).join('; ');
-    if (r.warnings.length > 0) setBundleReport(makeReport(r));
-    workspace.setStatus(
-      `exported a paper bundle to ${r.path} (${r.bytes} bytes)` +
-        (notes ? `: ${notes}` : '').slice(0, 400),
-    );
+    await runJob('paper bundle', () => writeTo(to, write));
   }
 
   /** Open the page of the last compile in the browser. */
   async function previewBundle() {
     const src = deps.pdf;
-    if (!src) {
-      failed('preview', 'no compiled pdf to preview: compile first');
-      return;
-    }
-    const o = await runJob('browser preview', () => exportPreview(src));
-    if (!o) return;
-    const r = written('preview', o);
-    if (!r) return;
-    if (r.warnings.length > 0) setBundleReport(makeReport(r));
-    workspace.setStatus(`opened a preview of ${relOf(src)} in the browser (${r.path})`);
+    if (src) await runJob('browser preview', () => exportPreview(src));
   }
 
   return {
@@ -220,9 +143,7 @@ export function useExport(deps: {
     exportZipAs,
     exportBundleAs,
     previewBundle,
-    bundleReport,
     run,
     cancelExport,
-    closeBundleReport: () => setBundleReport(null),
   };
 }

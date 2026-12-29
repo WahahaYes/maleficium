@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { message } from '@tauri-apps/plugin-dialog';
 import { errorText } from './errorText';
-import { workspace } from './workspace';
+import { tell } from './tell';
 
 const CLOSE = 'Close Without Saving';
 /** How long the saves may take before the user is asked. */
@@ -37,7 +37,7 @@ async function end(how: 'quit' | 'restart'): Promise<void> {
   try {
     await invoke(how);
   } catch (e) {
-    workspace.setStatus(`could not ${how}: ${errorText(e)}`);
+    tell(`Could not ${how}: ${errorText(e)}`);
   }
 }
 

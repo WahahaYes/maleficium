@@ -1,6 +1,6 @@
-// workspace.ts — what is open: the project, the documents, the one showing,
-// and the status line. A plain store outside React; components read it
-// through `useWorkspace` and async code reads `workspace.get()`.
+// workspace.ts — what is open: the project, the documents and the one
+// showing. A plain store outside React; components read it through
+// `useWorkspace` and async code reads `workspace.get()`.
 //
 // State is immutable: an action replaces the fields it changes. Each action is
 // a whole user-level change.
@@ -15,7 +15,6 @@ import {
   updateBuffer,
   type BufferState,
 } from './buffers';
-import { moment } from './moment';
 import { partsOf, type ProjectFile } from './projectFile';
 
 export interface Project {
@@ -38,10 +37,6 @@ export interface WorkspaceState {
    * because another one closed: the user did not open it.
    */
   active: { path: ProjectFile; kind: ViewKind; fellBack?: true } | null;
-  /** What was last said in the status line. */
-  status: string;
-  /** The `moment` it was said. */
-  statusAt: number;
 }
 
 /** The active document's text; empty for a preview, a large-file placeholder or no document. */
@@ -65,8 +60,6 @@ let state: WorkspaceState = {
   project: null,
   buffers: new Map(),
   active: null,
-  status: 'ready',
-  statusAt: 0,
 };
 const listeners = new Set<() => void>();
 
@@ -153,13 +146,6 @@ export const workspace = {
       buffers,
       active: last === undefined ? null : { path: last, kind: 'text', fellBack: true },
     });
-  },
-
-  setStatus: (status: string) => apply({ ...state, status, statusAt: moment() }),
-
-  /** Take back `status`, unless something else was said since. */
-  unsay: (status: string) => {
-    if (state.status === status) apply({ ...state, status: 'ready' });
   },
 };
 

@@ -211,8 +211,6 @@ pub struct JobInfo {
     pub main: Utf8UnixPathBuf,
     /// Who asked for it.
     pub actor: Actor,
-    /// What the prechecks found as it was last asked for; an export has none.
-    pub prechecks: Vec<Finding>,
     pub progress: Progress,
     pub state: JobState,
 }
@@ -365,13 +363,17 @@ impl Job {
         let (job, main) = (Some(self.id.clone()), Some(self.main.clone()));
         match &self.task {
             Task::Compile(_) => {
-                let prechecks = self.prechecks.clone();
-                let what = CompileWhat::Started { prechecks };
+                let what = CompileWhat::Started;
                 LogKind::Compile { job, main, what }
             }
             Task::Export(export) => {
-                let what = export.into();
-                LogKind::Export { job, main, what }
+                let (what, warnings) = (export.into(), Vec::new());
+                LogKind::Export {
+                    job,
+                    main,
+                    what,
+                    warnings,
+                }
             }
         }
     }
@@ -385,8 +387,10 @@ impl Job {
             _ => false,
         };
         let failed = matches!(outcome.status(), JobStatus::Failed | JobStatus::TimedOut);
-        (failed || !own)
-            .then(|| LogEntry::ended(self.actor, self.root, self.log_kind(), outcome, secs))
+        (failed || !own).then(|| {
+            let kind = self.log_kind();
+            LogEntry::ended(self.actor, self.root, kind, &self.prechecks, outcome, secs)
+        })
     }
 }
 
@@ -427,7 +431,6 @@ impl Tracked {
             kind: job.task.kind(),
             main: job.main.clone(),
             actor: job.actor,
-            prechecks: job.prechecks.clone(),
             progress: self.progress.clone(),
             state: self.state.clone(),
         }
@@ -742,7 +745,7 @@ fn sequence(
         Err(e) if whole => outcome = CompileOutcome::failed(CompileFailure::EngineError, e),
         Err(e) => cx.problem(
             Some(p.id()),
-            format!("the run of {main_rel} was not cleared: {e}"),
+            format!("The run of {main_rel} was not cleared: {e}"),
         ),
         Ok(()) => {}
     }
@@ -974,11 +977,8 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     }
     if let Some(job) = own {
         if job.task == new.task && job.main == new.main {
-            if job.prechecks != new.prechecks
-                && let Some(tracked) = reg.jobs.get_mut(&job.id)
-            {
+            if let Some(tracked) = reg.jobs.get_mut(&job.id) {
                 Arc::make_mut(&mut tracked.job).prechecks = new.prechecks.clone();
-                reg.tell(&job.id, cx.bus());
             }
             return Ok((job.id.clone(), true));
         }
@@ -1096,7 +1096,7 @@ fn make_pages(cx: &Service, out: &MainOutputs, actor: Actor) {
         if let Err(e) = started.map_err(String::from)
             && !cx.jobs().reg().closing
         {
-            let what = format!("the page of {main} was not made: {e}");
+            let what = format!("The page of {main} was not made: {e}");
             cx.problem(Some(p.id()), what);
         }
     }

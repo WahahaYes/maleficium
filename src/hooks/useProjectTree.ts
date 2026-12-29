@@ -20,6 +20,7 @@ import { fileIn, type ProjectFile } from '../lib/projectFile';
 import { touched } from '../lib/externalChange';
 import type { TrashEntry, Watch } from '../lib/generated/api';
 import { request } from '../lib/service.tauri';
+import { tell } from '../lib/tell';
 import { openPaths, workspace } from '../lib/workspace';
 import {
   changesSeen,
@@ -72,7 +73,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         if (!left()) setDeleted(deleted);
       },
       (e: unknown) => {
-        if (!left()) workspace.setStatus('could not list deleted files: ' + errorText(e, 120));
+        if (!left()) tell(`Could not list the deleted files: ${errorText(e)}`);
       },
     );
     let t: TreeEntry[];
@@ -81,7 +82,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     } catch (e) {
       if (left()) return false;
       setTree([]);
-      workspace.setStatus(`could not list ${root}: ${errorText(e, 120)}`);
+      tell(`Could not list ${root}: ${errorText(e)}`);
       return false;
     }
     if (left()) return false;
@@ -131,7 +132,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     const grant = await openProjectRoot(r);
     if (!grant.ok || !grant.path || !grant.rootId) {
       const reason = (grant.error ?? 'grant failed').slice(0, 200);
-      if (!late(turn)) workspace.setStatus('open refused: ' + reason);
+      if (!late(turn)) tell(`Could not open ${r}: ${reason}`);
       return;
     }
     newest.current = Math.max(newest.current, turn);
@@ -139,7 +140,6 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // one that cannot be saved stays open and the switch is called off.
     const unsaved = late(turn) ? null : await closeAll();
     if (unsaved !== null || late(turn)) {
-      if (!late(turn)) workspace.setStatus('open cancelled: ' + unsaved);
       // Opening it dropped this window's unsaved text there, and it may be
       // the project that stays open.
       await closeProjectRoot(grant.rootId);
@@ -167,9 +167,6 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     if (!(await reloadTree())) return;
     const mainRel = heardOf(grant.rootId)?.main?.rel;
     const m = mainRel ? fileIn(grant.rootId, mainRel) : null;
-    workspace.setStatus(
-      m ? `opened ${canon} (main: ${mainRel})` : `opened ${canon} (no main file found)`,
-    );
     // Open the main file on project select. No main → no document open:
     // the editor shows its empty pane.
     if (m) await handleSelect(m);
@@ -183,11 +180,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
 
   async function open() {
     const r = await pickDirectory();
-    if (r) {
-      await openRoot(r);
-    } else {
-      workspace.setStatus('open cancelled');
-    }
+    if (r) await openRoot(r);
   }
 
   /** Open the welcome tour (written into app data the first time); `compile` builds it. */
@@ -199,8 +192,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         name: null,
       });
       await openRoot(path, { compile, turn });
-    } catch (e) {
-      if (!late(turn)) workspace.setStatus('welcome project unavailable: ' + errorText(e));
+    } catch {
+      // The log says why.
     }
   }
 
