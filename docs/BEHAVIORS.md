@@ -2,7 +2,7 @@
 
 What Maleficium promises to the people and agents who write with it. Each entry has a name, one scenario, and what it costs when it breaks and nobody notices:
 
-- **lost work**: text or files are gone or replaced, or something acts in the author's place.
+- **lost work**: text or files are gone or replaced, or something acts without the author's say.
 - **wrong output**: a PDF, a page, an export or an answer differs from what the source says.
 - **an annoyance**: the author sees it and can go on.
 
@@ -22,15 +22,9 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 **Cost:** lost work
 
-### `leaving-saves-first`
+### `text-is-saved-by-itself`
 
-**Scenario:** Given unsaved text, when the author switches files, closes the tab, opens another project or closes the window, then the text is saved first. When it cannot be saved the file stays open, and the window closes only if the author confirms closing without saving.
-
-**Cost:** lost work
-
-### `typing-is-saved`
-
-**Scenario:** Given a file in the editor, when the author stops typing for a moment or presses the save key, then the text is on disk and the tab no longer shows it as unsaved.
+**Scenario:** Given unsaved text, when the author stops typing for a moment, presses the save key, switches files, closes the tab, opens another project or closes the window, then the text is on disk. When it cannot be saved the file stays open and unsaved, and the window closes only if the author confirms closing without saving.
 
 **Cost:** lost work
 
@@ -55,6 +49,12 @@ The costliest entries of each area come first. An entry holds for the window, ag
 ### `files-keep-links-and-permissions`
 
 **Scenario:** Given a source file that is a link or has its own permissions, when it is saved, then the link still points to the same file, that file has the new text, and its permissions are unchanged.
+
+**Cost:** lost work
+
+### `save-changes-only-the-edits`
+
+**Scenario:** Given a text file, when the author edits and saves it, then only the edited text differs on disk, line endings included. A file that is not text, or is too large for the editor, is shown or named, and opening it never changes it.
 
 **Cost:** lost work
 
@@ -118,31 +118,19 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `search-finds-every-match`
 
-**Scenario:** Given a project with unsaved text, when someone searches it with letter case, whole words or a regular expression, then every match in the text as it is now is listed with its file and line, and opening one selects it in the editor.
+**Scenario:** Given a project with unsaved text, when someone searches it with letter case, whole words or a regular expression, then every match in the text files up to 2 MB, as they are now, is listed with its file and line, or counted when there are too many to list. Opening one selects it in the editor.
 
 **Cost:** wrong output
 
 ### `structure-matches-source`
 
-**Scenario:** Given a paper split over several files, when someone asks for its outline, labels, citations or included files, then the answer names what the current text holds, with the right file and line.
+**Scenario:** Given a paper split over several files, when someone asks for its outline, labels, citations or included files, or goes to the definition of a label, citation, macro or included file, then the answer names what the current text holds, with the right file and line, or says there is none.
 
 **Cost:** wrong output
 
-### `definition-is-found`
+### `editor-finds-what-is-typed`
 
-**Scenario:** Given the caret on a label, citation, macro or included file, when the author goes to its definition, then the editor opens the file and line that define it, or says there is none.
-
-**Cost:** an annoyance
-
-### `file-find-and-replace`
-
-**Scenario:** Given a file in the editor, when the author finds and replaces in it, then the matches are counted and marked, and only the chosen ones change.
-
-**Cost:** an annoyance
-
-### `finder-and-palette-run-the-pick`
-
-**Scenario:** Given the file finder or the command palette, when the author types part of a name and confirms, then the picked file opens or the picked command runs.
+**Scenario:** Given part of a text, a file name or a command, when the author types it in the find bar, the file finder or the command palette, then the matches are shown, and only the one picked is replaced, opened or run.
 
 **Cost:** an annoyance
 
@@ -160,6 +148,12 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 **Cost:** lost work
 
+### `tex-files-can-be-removed`
+
+**Scenario:** Given downloaded TeX files, when the author removes them after seeing their size, then the space is free and the next compile downloads them again. A folder of TeX files the user named is never removed, and removal is refused during a compile.
+
+**Cost:** lost work
+
 ### `compile-builds-the-saved-paper`
 
 **Scenario:** Given a paper with unsaved edits, when the author compiles it, then the edits are saved and the PDF shows them. An agent's compile reads the saved files and names the ones with unsaved text.
@@ -168,7 +162,7 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `one-main-file-for-everyone`
 
-**Scenario:** Given a project, when the window, an agent or a later session asks for its main file, then all get the same one. It is the author's choice, or else the one that a root comment or a document class points to.
+**Scenario:** Given a project, when the window and an agent ask for its main file, then both get the same one: the author's choice, also in later sessions, or else the one that a root comment or a document class points to. Compiling another file by hand does not change it.
 
 **Cost:** wrong output
 
@@ -186,7 +180,7 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `problems-name-file-and-line`
 
-**Scenario:** Given a paper with an error, an undefined reference, an undefined citation or a duplicate label, when it compiles, then each problem is listed once with its file and line, included files too, and choosing one goes there.
+**Scenario:** Given a paper with an error, an undefined reference, an undefined citation or a duplicate label, when it compiles, then each problem is listed once with its file and line, included files too, or counted beyond the first hundred, and choosing one goes there.
 
 **Cost:** wrong output
 
@@ -210,13 +204,7 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `tex-files-download-once`
 
-**Scenario:** Given a computer without the TeX files, when the first compile is asked for, then the window asks before it downloads them. A stopped download goes on where it was, and later compiles work without a network.
-
-**Cost:** an annoyance
-
-### `tex-files-can-be-removed`
-
-**Scenario:** Given downloaded TeX files, when the author removes them after seeing their size, then the space is free and the next compile asks again. A folder of TeX files the user named is never removed, and removal is refused during a compile.
+**Scenario:** Given a computer without the TeX files, when a project with a main file is open, then the window offers to download them once. Only that yes, a compile the author asks for, or an agent's or the command line's compile or export starts the download. A stopped download goes on where it was, and later compiles work without a network.
 
 **Cost:** an annoyance
 
@@ -224,19 +212,13 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `pdf-shows-latest-compile`
 
-**Scenario:** Given a PDF in view, when a compile by the author or an agent succeeds, then the new PDF is shown at the same page and zoom.
+**Scenario:** Given a PDF that the author has scrolled, paged and zoomed, when a compile by the author or an agent succeeds, then the new PDF is shown sharp, at the same page and zoom, and the page number shown is the page in view.
 
 **Cost:** wrong output
 
 ### `jump-between-source-and-pdf`
 
-**Scenario:** Given a compiled paper, when the author double-clicks in the source or the PDF, then the other side shows the matching place, included files too.
-
-**Cost:** an annoyance
-
-### `pdf-pages-and-zoom`
-
-**Scenario:** Given a PDF of several pages, when the author scrolls, enters a page, zooms or fits the width or page, then the page shown and its number agree and the text stays sharp.
+**Scenario:** Given a compiled paper, when the author double-clicks in the source or the PDF, or an agent asks for the matching place, then the answer is that place, included files too.
 
 **Cost:** an annoyance
 
@@ -256,25 +238,25 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `pdf-export-is-the-compiled-pdf`
 
-**Scenario:** Given a compiled paper, when its PDF is exported, then the file is the PDF of the last compile that succeeded, with a warning when a later compile failed.
+**Scenario:** Given a compiled paper, when its PDF is exported, then the file is the PDF of the last compile that succeeded, with a warning when a later compile failed. Dimmed pages in the window never change it.
 
 **Cost:** wrong output
 
 ### `zip-holds-current-sources`
 
-**Scenario:** Given a project with unsaved text, when the author exports it as a zip, then the zip holds the sources in the file tree with that text, and no build output.
+**Scenario:** Given a project with unsaved text, when the author exports it as a zip, then the zip holds the project's own source files that the file tree shows with that text, links left out, and no build output.
 
 **Cost:** wrong output
 
 ### `page-export-reports-what-it-lost`
 
-**Scenario:** Given a paper with a figure, widget file or piece of LaTeX that the page cannot show, when the page is exported, then the page marks the place and the export lists a warning that names it.
+**Scenario:** Given a paper with a picture, a command or a widget file that the page cannot carry, when the page is exported, then the export lists a warning that names it, and the page shows a placeholder or the raw LaTeX in place of a picture or command.
 
 **Cost:** wrong output
 
 ### `page-export-repeats-exactly`
 
-**Scenario:** Given the same sources and the same fixed date, when the page is exported twice, then both folders have the same bytes.
+**Scenario:** Given the same sources and the same fixed date, when the page is exported twice, then both folders have the same bytes. A paper that loads hyperxmp is excepted.
 
 **Cost:** an annoyance
 
@@ -282,13 +264,13 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `widget-in-pdf-shows-poster`
 
-**Scenario:** Given a widget in a paper, when the paper compiles, then the PDF shows its poster at the size asked for. Without a usable poster it shows a labelled box of that size, and a warning says why.
+**Scenario:** Given a widget in a paper, when the paper compiles, then the PDF shows its poster within the size asked for. Without a usable poster it shows a labelled box of that size, and a warning says why.
 
 **Cost:** wrong output
 
 ### `wrong-option-stops-compile`
 
-**Scenario:** Given an unknown option or value for a widget or for the page, when the paper compiles, then the compile stops at that line and names the valid ones.
+**Scenario:** Given an unknown option or value for a widget or for the page, when the paper compiles, then the compile stops at that line and names the valid ones or the rule.
 
 **Cost:** wrong output
 
@@ -300,7 +282,7 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `widget-problems-are-warned`
 
-**Scenario:** Given a widget without alternative text, or with a file in its folder that its page never names, when the paper compiles or is exported, then a warning names the widget and the problem.
+**Scenario:** Given a widget without alternative text, when the paper compiles, then a warning names it. Given a file in a widget's folder that its page never names, when the page is exported, then a warning names the folder and the file.
 
 **Cost:** wrong output
 
@@ -326,7 +308,7 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `widget-runs-with-its-files-and-options`
 
-**Scenario:** Given a widget folder with scripts, styles, data and options, when a reader comes to it on the page, then it runs with the files its page names and the options of that figure.
+**Scenario:** Given a widget folder with scripts, styles, data and options, when a reader comes to it on the page, then it runs with the files its page names and the options of that figure, and an https site it asks to show appears inside it.
 
 **Cost:** wrong output
 
@@ -350,15 +332,9 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `page-takes-author-style`
 
-**Scenario:** Given a stylesheet that sets the documented theme values, when the page is exported, then the page and its widgets use them in both light and dark mode.
+**Scenario:** Given a paper with its own fonts, its own page colour behind figures and a stylesheet that sets the documented theme values, when the page is in light or dark mode, by the reader's switch, the site around it or the app's theme, then the page and its running widgets show those values in that mode, and the reader's choice is kept.
 
 **Cost:** wrong output
-
-### `page-theme-reaches-widgets`
-
-**Scenario:** Given a page, when the reader switches between light, dark and system or the host site sets the mode, then the page and its running widgets change together and the reader's choice is kept.
-
-**Cost:** an annoyance
 
 ### `widget-fits-its-content`
 
@@ -392,13 +368,13 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 **Cost:** wrong output
 
-### `article-tab-follows-app-theme`
-
-**Scenario:** Given the page in the Article tab, when the app's theme is light, dark or changes between them, then the page and its widgets follow.
-
-**Cost:** an annoyance
-
 ## Agents
+
+### `agent-stays-in-the-project`
+
+**Scenario:** Given an agent with a project open, when a call names a project file outside it, by `..`, an absolute path or a link that leads out, then the call is refused and nothing outside is read or changed. Deleting such a link removes only the link.
+
+**Cost:** lost work
 
 ### `agents-share-the-open-project`
 
@@ -448,13 +424,7 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `workspace-comes-back`
 
-**Scenario:** Given an open project and chosen panes, sizes, theme, text size and page dimming, when the app is started again, then the project and the choices are back. Without a last project the welcome project is offered.
-
-**Cost:** an annoyance
-
-### `theme-covers-the-window`
-
-**Scenario:** Given a chosen theme, when the author looks at the editor, panes, dialogs and dimmed PDF pages, then all are readable in that theme, and dimming never changes an exported PDF.
+**Scenario:** Given an open project and chosen panes, sizes, theme, text size and page dimming, when the app is started again, then the project and the choices are back, and every part of the window is readable in the theme. Without a last project the welcome project opens.
 
 **Cost:** an annoyance
 
@@ -471,6 +441,12 @@ The costliest entries of each area come first. An entry holds for the window, ag
 ### `uninstall-keeps-the-authors-files`
 
 **Scenario:** Given an installed app, when it is uninstalled, then the author's projects are untouched.
+
+**Cost:** lost work
+
+### `network-only-when-asked`
+
+**Scenario:** Given the app in use, when the author writes, compiles and exports, then the app contacts no server, except to download the TeX files once someone asks for them or for a first compile. A paper's own widgets may.
 
 **Cost:** lost work
 
@@ -494,12 +470,6 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 ### `installs-with-nothing-else`
 
-**Scenario:** Given a computer without TeX or developer tools, when the package for Linux, macOS or Windows is installed, then the app starts and compiles a template. An app that cannot start says why.
-
-**Cost:** an annoyance
-
-### `network-only-when-asked`
-
-**Scenario:** Given the app in use, when the author writes, compiles and exports, then the app contacts no server, except to download the TeX files once someone asks for them or for a first compile. A paper's own widgets may.
+**Scenario:** Given a computer without TeX or developer tools, when the package for Linux, macOS or Windows is installed, then the app starts and compiles a template once the TeX files are downloaded. An app that cannot start says why.
 
 **Cost:** an annoyance
