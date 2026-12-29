@@ -773,7 +773,10 @@ fn drop_toc(toc: &dom_query::NodeRef) {
         .filter(|p| p.has_name("section") && p.id_attr().is_none());
     toc.remove_from_parent();
     if let Some(slide) = slide
-        && slide.element_children().len() <= 1
+        && slide
+            .element_children()
+            .iter()
+            .all(|left| left.has_class("ltx_title"))
     {
         slide.remove_from_parent();
     }
