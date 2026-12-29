@@ -20,12 +20,14 @@
   var HOST_MODE = 'data-m-mode';
   var root = document.documentElement;
   // The app's Article tab is such a host. It names the mode in the fragment of
-  // the page's address, and again when it changes.
+  // the page's address, and again when it changes. The fragment is taken out at
+  // once: Back must not find an old mode there.
   var tabMode = '';
   function readTabMode() {
     var named = /^#m-mode=(light|dark)/.exec(window.location.hash);
     if (!named) return;
     tabMode = named[0];
+    window.history.replaceState(null, '', '#' + window.location.hash.slice(tabMode.length));
     root.setAttribute(HOST_MODE, named[1]);
   }
   readTabMode();

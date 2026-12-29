@@ -12,7 +12,7 @@
 
 import Typography from '@mui/material/Typography';
 import { useTheme } from '@mui/material/styles';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ARTICLE_SANDBOX } from '../lib/article';
 import { openArticle } from '../lib/article.tauri';
 import { mainOf, type ProjectFile } from '../lib/projectFile';
@@ -58,6 +58,14 @@ export default function ArticleView({ source, stamp }: ArticleViewProps) {
     };
   }, [source, stamp]);
 
+  // Not the `src` attribute, whose every change is a step for Back to undo.
+  // Another fragment tells the page of the mode without loading it again.
+  const frame = useRef<HTMLIFrameElement>(null);
+  const src = page?.src;
+  useEffect(() => {
+    if (src) frame.current?.contentWindow?.location.replace(`${src}#m-mode=${mode}`);
+  }, [src, mode]);
+
   const text =
     page?.error ??
     (page ? null : source ? 'Loading article…' : 'No article yet: compile the paper first');
@@ -68,14 +76,12 @@ export default function ArticleView({ source, stamp }: ArticleViewProps) {
           {text}
         </Typography>
       ) : null}
-      {page?.src ? (
+      {src ? (
         <iframe
+          ref={frame}
           title="Article"
           sandbox={ARTICLE_SANDBOX}
           allowFullScreen
-          referrerPolicy="no-referrer"
-          // Another fragment tells the page of the mode without loading it again.
-          src={`${page.src}#m-mode=${mode}`}
           style={{ flex: 1, minHeight: 0, border: 0 }}
         />
       ) : null}
