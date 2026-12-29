@@ -14,7 +14,7 @@
 // figure numbers come from there, never from this binding.
 //
 // Macros of the .sty and what they become here:
-//   \interactive        placeholder, arguments read verbatim and dropped
+//   \interactive        placeholder, arguments dropped
 //   \maleficiumreaderstyle, \maleficiumcontents, \maleficiummeasure,
 //   \maleficiumpdflink,
 //   \maleficiumdescription, \maleficiumlanguage,
@@ -46,4 +46,5 @@ DefMacro("\\maleficiumlanguage Semiverbatim", |x| "");
 DefMacro("\\maleficiumcanonical Semiverbatim", |x| "");
 DefMacro("\\mfwSlash", || "");
 
-DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget\"/>");
+DefMacro("\\interactive [] Semiverbatim", |options, folder| "\\mfw@widget");
+DefConstructor("\\mfw@widget", "<ltx:text class=\"m-widget\"/>");

@@ -186,6 +186,11 @@ fn summary(done: &Converted) -> String {
     lines.join("\n")
 }
 
+/// Kernel commands latexml's tikz binding calls, which its format dumps lack: the
+/// TeX files' LaTeX is older than they are. They say that the document has no
+/// `\DocumentMetadata`, as the kernel does by default.
+const KERNEL: &str = r"\ifdefined\IfDocumentMetadataTF\else\long\def\IfDocumentMetadataTF#1#2{#2}\long\def\IfDocumentMetadataT#1{}\long\def\IfDocumentMetadataF#1{#1}\fi ";
+
 /// Runs the whole pipeline on latexml's 256 MiB-stack worker thread (the
 /// engine is a thread-local singleton; deeply nested math overflows the
 /// default stack) and frees the thread's engine before it exits.
@@ -224,7 +229,8 @@ fn convert(source: String, out: &Path, source_dir: &Path, bindings: &Path) -> Co
         if let Err(e) = converter.prepare_session(&opts) {
             return failed(format!("Fatal:session could not prepare: {e}"));
         }
-        let core = converter.convert(format!("literal:{source}"));
+        // On the source's first line, so the log's line numbers hold.
+        let core = converter.convert(format!("literal:{KERNEL}{source}"));
         let Some(xml) = core.result else {
             return Converted {
                 html: String::new(),
@@ -235,33 +241,15 @@ fn convert(source: String, out: &Path, source_dir: &Path, bindings: &Path) -> Co
         };
         let post_opts = PostOptions {
             pmml: true,
-            cmml: false,
-            keep_xmath: false,
             stylesheet: post::default_stylesheet(Some("html5")),
+            is_html: Some(true),
             destination: Some(&out),
             source_directory: Some(&source_dir),
-            site_directory: None,
-            search_paths: &[],
-            nodefaultresources: false,
-            css_files: &[],
-            js_files: &[],
-            noinvisibletimes: false,
-            plane1: true,
-            hackplane1: false,
-            mathtex: false,
-            url_style: latexml_post::crossref::UrlStyle::File,
-            navigationtoc: None,
-            schemadocs: false,
-            split: false,
-            split_xpath: None,
-            split_naming: None,
-            xslt_parameters: &[],
-            graphics_svg_threshold_kb: 0,
             // No image tools are assumed: figures keep their references.
             graphicimages: false,
-            timestamp: None,
-            icon: None,
-            whatsout: latexml_post::extract::Whatsout::Document,
+            // Its cache would be a file beside the output.
+            nocache: true,
+            ..PostOptions::default()
         };
         let post = post::run_post_processing_logged(&xml, &post_opts);
         let status_code = core.status_code.max(post.status_code);
