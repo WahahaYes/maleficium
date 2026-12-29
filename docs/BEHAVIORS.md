@@ -1,0 +1,505 @@
+# Behaviors
+
+What Maleficium promises to the people and agents who write with it. Each entry has a name, one scenario, and what it costs when it breaks and nobody notices:
+
+- **lost work**: text or files are gone or replaced, or something acts in the author's place.
+- **wrong output**: a PDF, a page, an export or an answer differs from what the source says.
+- **an annoyance**: the author sees it and can go on.
+
+The costliest entries of each area come first. An entry holds for the window, agents and the command line alike, unless it names one of them.
+
+## Text and files
+
+### `save-refuses-changed-file`
+
+**Scenario:** Given a file that changed on disk after it was last read, when someone saves over it, then the save is refused and the file on disk stays as it is.
+
+**Cost:** lost work
+
+### `outside-change-asks-over-unsaved-text`
+
+**Scenario:** Given an open file, when another program changes it on disk, then a file without unsaved text shows the new text, and one with unsaved text asks whether to keep the edits or reload, and writes nothing until the author answers.
+
+**Cost:** lost work
+
+### `leaving-saves-first`
+
+**Scenario:** Given unsaved text, when the author switches files, closes the tab, opens another project or closes the window, then the text is saved first. When it cannot be saved the file stays open, and the window closes only if the author confirms closing without saving.
+
+**Cost:** lost work
+
+### `typing-is-saved`
+
+**Scenario:** Given a file in the editor, when the author stops typing for a moment or presses the save key, then the text is on disk and the tab no longer shows it as unsaved.
+
+**Cost:** lost work
+
+### `failed-save-keeps-both-texts`
+
+**Scenario:** Given a file that cannot be written, when it is saved, then the author is told why, the file on disk keeps its earlier text, and the editor keeps the unsaved text.
+
+**Cost:** lost work
+
+### `file-operations-keep-unsaved-text`
+
+**Scenario:** Given unsaved text in any open file, when a file is created, renamed, deleted, restored or replaced, then no open file loses its unsaved text. An operation that would drop it is refused or saves it first.
+
+**Cost:** lost work
+
+### `names-are-never-overwritten`
+
+**Scenario:** Given a file with some name, when another file is created, renamed or restored to that name, then the operation is refused and both files stay as they are.
+
+**Cost:** lost work
+
+### `files-keep-links-and-permissions`
+
+**Scenario:** Given a source file that is a link or has its own permissions, when it is saved, then the link still points to the same file, that file has the new text, and its permissions are unchanged.
+
+**Cost:** lost work
+
+### `project-folder-stays-clean`
+
+**Scenario:** Given a project folder, when the author opens it, writes, compiles and previews, then the only files that change in it are the ones the author changed. Build output, history and logs are kept elsewhere.
+
+**Cost:** an annoyance
+
+### `rename-carries-open-file`
+
+**Scenario:** Given an open file, when it is renamed, then its tab and the choice of main file follow the new name. A rename that changes only letter case also works.
+
+**Cost:** an annoyance
+
+### `tree-follows-disk`
+
+**Scenario:** Given an open project, when files are added, renamed or removed by the author, an agent or another program, then the file tree shows the sources that are there, without build output.
+
+**Cost:** an annoyance
+
+## History and undo
+
+### `delete-can-be-undone`
+
+**Scenario:** Given a deleted file, when the author chooses to undo the delete, also after a restart, then it is back at its place with the text it had, unsaved text included.
+
+**Cost:** lost work
+
+### `saves-are-kept-as-revisions`
+
+**Scenario:** Given a text file up to 2 MB, when it is saved or replaced by the author or an agent, then its history holds the text from before and after. Only the oldest revisions are dropped once the file or the project reaches its limit.
+
+**Cost:** lost work
+
+### `restore-writes-only-the-listed-file`
+
+**Scenario:** Given the history of one file, when the author restores a revision, then that file and no other gets the old text, whichever file the editor shows. The replaced text, unsaved text included, becomes a revision.
+
+**Cost:** lost work
+
+### `undo-stays-in-its-file`
+
+**Scenario:** Given edits in several open files, when the author presses undo in one, then only that file's own edits are undone, also after switching away and back.
+
+**Cost:** lost work
+
+### `agent-delete-needs-confirmation`
+
+**Scenario:** Given an agent that deletes, when its call does not confirm the delete or names a folder, then nothing is deleted and the answer says why.
+
+**Cost:** lost work
+
+## Search, replace and navigation
+
+### `replace-applies-and-undoes-as-one`
+
+**Scenario:** Given a previewed replacement across the project, when it is applied, then exactly the previewed matches change, and no file changes when one of them differs from the preview or cannot be written. Undoing it puts every file back at once and names any it left alone.
+
+**Cost:** lost work
+
+### `search-finds-every-match`
+
+**Scenario:** Given a project with unsaved text, when someone searches it with letter case, whole words or a regular expression, then every match in the text as it is now is listed with its file and line, and opening one selects it in the editor.
+
+**Cost:** wrong output
+
+### `structure-matches-source`
+
+**Scenario:** Given a paper split over several files, when someone asks for its outline, labels, citations or included files, then the answer names what the current text holds, with the right file and line.
+
+**Cost:** wrong output
+
+### `definition-is-found`
+
+**Scenario:** Given the caret on a label, citation, macro or included file, when the author goes to its definition, then the editor opens the file and line that define it, or says there is none.
+
+**Cost:** an annoyance
+
+### `file-find-and-replace`
+
+**Scenario:** Given a file in the editor, when the author finds and replaces in it, then the matches are counted and marked, and only the chosen ones change.
+
+**Cost:** an annoyance
+
+### `finder-and-palette-run-the-pick`
+
+**Scenario:** Given the file finder or the command palette, when the author types part of a name and confirms, then the picked file opens or the picked command runs.
+
+**Cost:** an annoyance
+
+### `math-preview-shows-formula`
+
+**Scenario:** Given the caret in a formula, when the author looks above it, then the formula is shown rendered with the project's own macros, and Escape hides it.
+
+**Cost:** an annoyance
+
+## Main file and compiling
+
+### `clean-removes-only-build-output`
+
+**Scenario:** Given a compiled paper, when its build output is cleaned, then the output is gone, the sources are untouched and the next compile works. It is refused while a compile runs.
+
+**Cost:** lost work
+
+### `compile-builds-the-saved-paper`
+
+**Scenario:** Given a paper with unsaved edits, when the author compiles it, then the edits are saved and the PDF shows them. An agent's compile reads the saved files and names the ones with unsaved text.
+
+**Cost:** wrong output
+
+### `one-main-file-for-everyone`
+
+**Scenario:** Given a project, when the window, an agent or a later session asks for its main file, then all get the same one. It is the author's choice, or else the one that a root comment or a document class points to.
+
+**Cost:** wrong output
+
+### `failed-compile-keeps-last-pdf`
+
+**Scenario:** Given a paper that compiled before, when a compile fails or is cancelled, then the last good PDF stays in view and the compile is shown as failed or cancelled.
+
+**Cost:** wrong output
+
+### `queued-compile-reads-latest-text`
+
+**Scenario:** Given a compile that is running, when the text is saved and a compile is asked for again, then a compile that starts after the save follows, and the PDF ends with the latest text.
+
+**Cost:** wrong output
+
+### `problems-name-file-and-line`
+
+**Scenario:** Given a paper with an error, an undefined reference, an undefined citation or a duplicate label, when it compiles, then each problem is listed once with its file and line, included files too, and choosing one goes there.
+
+**Cost:** wrong output
+
+### `missing-dependency-is-named`
+
+**Scenario:** Given a paper that needs a package, a font or a program that is not there, when it compiles, then the problem list names what is missing, and a paper that can compile without it still does.
+
+**Cost:** wrong output
+
+### `cancel-stops-the-compile`
+
+**Scenario:** Given a running compile, when it is cancelled or runs past its time limit, then the engine stops, the reason is shown, and the next compile can start.
+
+**Cost:** an annoyance
+
+### `compile-on-save-can-be-off`
+
+**Scenario:** Given the setting to compile on save, when a file is saved, then the paper compiles if the setting is on and does not if it is off, also after a restart.
+
+**Cost:** an annoyance
+
+### `tex-files-download-once`
+
+**Scenario:** Given a computer without the TeX files, when the first compile is asked for, then the window asks before it downloads them. A stopped download goes on where it was, and later compiles work without a network.
+
+**Cost:** an annoyance
+
+### `tex-files-can-be-removed`
+
+**Scenario:** Given downloaded TeX files, when the author removes them after seeing their size, then the space is free and the next compile asks again. A folder of TeX files the user named is never removed, and removal is refused during a compile.
+
+**Cost:** an annoyance
+
+## PDF
+
+### `pdf-shows-latest-compile`
+
+**Scenario:** Given a PDF in view, when a compile by the author or an agent succeeds, then the new PDF is shown at the same page and zoom.
+
+**Cost:** wrong output
+
+### `jump-between-source-and-pdf`
+
+**Scenario:** Given a compiled paper, when the author double-clicks in the source or the PDF, then the other side shows the matching place, included files too.
+
+**Cost:** an annoyance
+
+### `pdf-pages-and-zoom`
+
+**Scenario:** Given a PDF of several pages, when the author scrolls, enters a page, zooms or fits the width or page, then the page shown and its number agree and the text stays sharp.
+
+**Cost:** an annoyance
+
+## Exporting
+
+### `export-asks-before-replacing`
+
+**Scenario:** Given something at the chosen destination, when a PDF, zip or web page is exported there, then it is replaced only after an explicit yes, and a folder only when it is an earlier export of Maleficium. A destination inside the project is refused.
+
+**Cost:** lost work
+
+### `failed-export-keeps-the-earlier-one`
+
+**Scenario:** Given an earlier export at the destination, when a new export fails or is cancelled, then the earlier one is still whole.
+
+**Cost:** lost work
+
+### `pdf-export-is-the-compiled-pdf`
+
+**Scenario:** Given a compiled paper, when its PDF is exported, then the file is the PDF of the last compile that succeeded, with a warning when a later compile failed.
+
+**Cost:** wrong output
+
+### `zip-holds-current-sources`
+
+**Scenario:** Given a project with unsaved text, when the author exports it as a zip, then the zip holds the sources in the file tree with that text, and no build output.
+
+**Cost:** wrong output
+
+### `page-export-reports-what-it-lost`
+
+**Scenario:** Given a paper with a figure, widget file or piece of LaTeX that the page cannot show, when the page is exported, then the page marks the place and the export lists a warning that names it.
+
+**Cost:** wrong output
+
+### `page-export-repeats-exactly`
+
+**Scenario:** Given the same sources and the same fixed date, when the page is exported twice, then both folders have the same bytes.
+
+**Cost:** an annoyance
+
+## Interactive papers
+
+### `widget-in-pdf-shows-poster`
+
+**Scenario:** Given a widget in a paper, when the paper compiles, then the PDF shows its poster at the size asked for. Without a usable poster it shows a labelled box of that size, and a warning says why.
+
+**Cost:** wrong output
+
+### `wrong-option-stops-compile`
+
+**Scenario:** Given an unknown option or value for a widget or for the page, when the paper compiles, then the compile stops at that line and names the valid ones.
+
+**Cost:** wrong output
+
+### `page-options-shape-the-page`
+
+**Scenario:** Given a paper that sets the page's contents list, width, PDF link, description or language, when it is exported, then the page follows each one and the PDF is unchanged.
+
+**Cost:** wrong output
+
+### `widget-problems-are-warned`
+
+**Scenario:** Given a widget without alternative text, or with a file in its folder that its page never names, when the paper compiles or is exported, then a warning names the widget and the problem.
+
+**Cost:** wrong output
+
+### `missing-package-can-be-added`
+
+**Scenario:** Given a paper that lacks the interactive package, when the author chooses to add it, then it is placed beside the main file and the paper compiles again. A copy already there is never replaced, and one too old for the app stops the export with a message.
+
+**Cost:** an annoyance
+
+## The exported page
+
+### `widget-cannot-act-as-the-site`
+
+**Scenario:** Given a published page, when one of its widgets runs, in the page or at its own address, then it cannot read or change the page around it or the site's stored data.
+
+**Cost:** lost work
+
+### `page-carries-the-paper`
+
+**Scenario:** Given a paper with sections, math, figures, tables, citations, footnotes and cross-references, when it is exported, then the page holds all of them with the numbers of the PDF, and each link leads to its target.
+
+**Cost:** wrong output
+
+### `widget-runs-with-its-files-and-options`
+
+**Scenario:** Given a widget folder with scripts, styles, data and options, when a reader comes to it on the page, then it runs with the files its page names and the options of that figure.
+
+**Cost:** wrong output
+
+### `page-stands-alone`
+
+**Scenario:** Given an exported folder, when it is opened from disk without a network or from any address of a website, then the text, figures and widgets are all there. Only what a widget itself loads from the network is missing.
+
+**Cost:** wrong output
+
+### `page-reads-without-scripts`
+
+**Scenario:** Given a page with widgets, when it is read with scripts off or printed, then the whole text is there and each widget shows its poster.
+
+**Cost:** wrong output
+
+### `page-host-hooks-are-stable`
+
+**Scenario:** Given a website that reads an exported page, when it looks for the documented title, main part, generator, description, language and class names, then it finds them, and the page's own style rules do not reach the site around it.
+
+**Cost:** wrong output
+
+### `page-takes-author-style`
+
+**Scenario:** Given a stylesheet that sets the documented theme values, when the page is exported, then the page and its widgets use them in both light and dark mode.
+
+**Cost:** wrong output
+
+### `page-theme-reaches-widgets`
+
+**Scenario:** Given a page, when the reader switches between light, dark and system or the host site sets the mode, then the page and its running widgets change together and the reader's choice is kept.
+
+**Cost:** an annoyance
+
+### `widget-fits-its-content`
+
+**Scenario:** Given a running widget, when its content grows or shrinks, then its frame takes the new height and the text the reader is on stays in place.
+
+**Cost:** an annoyance
+
+### `page-helps-the-reader`
+
+**Scenario:** Given a long page, when the reader uses the contents list, a citation or a footnote, then the list shows the current section, the citation shows its reference in place, and the page can be read on a narrow screen.
+
+**Cost:** an annoyance
+
+## Preview in the app and the browser
+
+### `previewed-page-cannot-reach-the-app`
+
+**Scenario:** Given the page in the Article tab, when the page or one of its widgets runs any script, then it cannot call the app, and it gets no file outside the page's own folder.
+
+**Cost:** lost work
+
+### `preview-is-the-exported-page`
+
+**Scenario:** Given a compiled paper, when it is shown in the Article tab, opened in the browser from there and exported, then all three show the same text, figures and widgets.
+
+**Cost:** wrong output
+
+### `preview-follows-compiles`
+
+**Scenario:** Given the page open in the Article tab or the browser, when a compile succeeds, then the page shows the new text and any changed widget, and keeps the reader's place. A failed compile leaves the page as it was.
+
+**Cost:** wrong output
+
+### `article-tab-follows-app-theme`
+
+**Scenario:** Given the page in the Article tab, when the app's theme is light, dark or changes between them, then the page and its widgets follow.
+
+**Cost:** an annoyance
+
+## Agents
+
+### `agents-share-the-open-project`
+
+**Scenario:** Given a project open in the window, when an agent edits it, compiles it or changes its main file, then the window shows the result and the log says an agent did it. The agent sees the author's unsaved text in searches.
+
+**Cost:** wrong output
+
+### `agent-calls-answer-truthfully`
+
+**Scenario:** Given any agent tool, when a call cannot do what it asked, then the answer is an error with the reason and never reads as a success. An unknown field is refused, and the tools describe their own fields.
+
+**Cost:** wrong output
+
+### `agent-waits-for-long-work`
+
+**Scenario:** Given a compile or export that an agent started, when the agent asks for it again, then it gets the state, the problems and the result, also when the work outlasts one call.
+
+**Cost:** wrong output
+
+### `agent-starts-the-app`
+
+**Scenario:** Given no open app, when an agent connects, then the app starts without a window, or the agent gets a session of its own that says why it cannot. When the app quits during a call, the call is answered with an error that says to retry, and the next call starts the app again.
+
+**Cost:** an annoyance
+
+## Command line
+
+### `command-export-reports-by-exit-code`
+
+**Scenario:** Given a build server without a display, when it exports a project's page from the command line, then the exit code tells success, a failed export, a wrong command and denied warnings apart, and the error output gives the reason and one line for each warning.
+
+**Cost:** wrong output
+
+## Window, notices and settings
+
+### `keys-reach-only-what-is-in-front`
+
+**Scenario:** Given an open dialog or menu, or a command that cannot run now, when the author presses keys, then nothing behind the dialog changes and the greyed-out command does not run.
+
+**Cost:** lost work
+
+### `failure-stays-in-view`
+
+**Scenario:** Given something the author asked for, when it fails or ends with warnings, then a notice or the status bar says what happened until the author has dealt with it, and the log keeps it.
+
+**Cost:** wrong output
+
+### `workspace-comes-back`
+
+**Scenario:** Given an open project and chosen panes, sizes, theme, text size and page dimming, when the app is started again, then the project and the choices are back. Without a last project the welcome project is offered.
+
+**Cost:** an annoyance
+
+### `theme-covers-the-window`
+
+**Scenario:** Given a chosen theme, when the author looks at the editor, panes, dialogs and dimmed PDF pages, then all are readable in that theme, and dimming never changes an exported PDF.
+
+**Cost:** an annoyance
+
+## Templates
+
+### `template-starts-a-project`
+
+**Scenario:** Given a template, when a project is made from it in a new or empty folder, then it has the interactive package and compiles without an error. A folder that holds files is refused.
+
+**Cost:** lost work
+
+## Install, start, update and quit
+
+### `uninstall-keeps-the-authors-files`
+
+**Scenario:** Given an installed app, when it is uninstalled, then the author's projects are untouched.
+
+**Cost:** lost work
+
+### `update-offers-restart`
+
+**Scenario:** Given an open app that was replaced by another version, when the author goes on, then text can still be saved, a notice offers a restart, and no compile runs with parts of two versions.
+
+**Cost:** wrong output
+
+### `quit-leaves-nothing-running`
+
+**Scenario:** Given a running compile, when the app quits, crashes or is killed, then no engine keeps running and the project compiles at the next start.
+
+**Cost:** an annoyance
+
+### `closing-the-window-keeps-agents-working`
+
+**Scenario:** Given connected agents, when the author closes the window, then the agents' work goes on, and a new launch shows the window of the same app. The app ends by itself soon after its last user leaves, and a quit from the menu ends everything at once.
+
+**Cost:** an annoyance
+
+### `installs-with-nothing-else`
+
+**Scenario:** Given a computer without TeX or developer tools, when the package for Linux, macOS or Windows is installed, then the app starts and compiles a template. An app that cannot start says why.
+
+**Cost:** an annoyance
+
+### `network-only-when-asked`
+
+**Scenario:** Given the app in use, when the author writes, compiles and exports, then the app contacts no server, except to download the TeX files the author agreed to. A paper's own widgets may.
+
+**Cost:** an annoyance
