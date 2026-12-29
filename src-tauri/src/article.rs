@@ -11,10 +11,10 @@
 //! it an opaque origin (`ARTICLE_SANDBOX` in `src/lib/article.ts`).
 
 use mfw_papers::bundle;
-use mfw_project::dirs::path_hash;
 use mfw_service::Attached;
 use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer};
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::http::{Request, Response};
@@ -28,7 +28,8 @@ use crate::window::Main;
 /// download of a listing is.
 pub const SCHEME: &str = "maleficium-article";
 
-/// The folders served, by token.
+/// The folders served, by token: a hash of the folder nobody can guess, as it is
+/// keyed at random.
 #[derive(Default)]
 pub struct Shelf(Mutex<HashMap<String, PathBuf>>);
 
@@ -45,8 +46,9 @@ pub async fn article_open(
         return Err("the article was not built".to_owned());
     };
     let folder = Path::new(&page).parent().ok_or("the page has no folder")?;
-    let token = format!("{:032x}", u128::from_be_bytes(path_hash(folder)));
-    mfw_project::lock(&shelf.0).insert(token.clone(), folder.to_owned());
+    let mut folders = mfw_project::lock(&shelf.0);
+    let token = format!("{:016x}", folders.hasher().hash_one(folder));
+    folders.insert(token.clone(), folder.to_owned());
     Ok(token)
 }
 
