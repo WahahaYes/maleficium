@@ -636,11 +636,26 @@ body.m-reader {
 .m-reader :where(main) .ltx_LaTeX_logo {
   letter-spacing: -0.1em !important;
 }
-/* A box's own width, as the paper sets it. */
-.m-reader :where(main) .ltx_p > .ltx_text.ltx_inline-block[style*='--ltx-box-width:'] {
+/* A box's own width, as the paper sets it. One in a line is a block there, and
+   so is each paragraph in it. A box of a line's text grows with the text. */
+.m-reader :where(main) .ltx_p > .ltx_text.ltx_inline-block[style*='--ltx-box-width:'],
+.m-reader :where(main) .ltx_p > .ltx_minipage,
+.m-reader :where(main) .ltx_p > .ltx_parbox {
   display: inline-block;
 }
-.m-reader :where(main) .ltx_inline-block[style*='--ltx-box-width:'],
+.m-reader :where(main) span.ltx_p {
+  display: block;
+}
+.m-reader :where(main) .ltx_p > .ltx_align_middle {
+  vertical-align: middle;
+}
+.m-reader :where(main) .ltx_p > .ltx_align_top {
+  vertical-align: top;
+}
+.m-reader :where(main) .ltx_text.ltx_inline-block[style*='--ltx-box-width:'] {
+  min-width: min(var(--ltx-box-width), 100%);
+  max-width: 100%;
+}
 .m-reader :where(main) .ltx_minipage[style*='--ltx-box-width:'],
 .m-reader :where(main) .ltx_parbox[style*='--ltx-box-width:'] {
   width: var(--ltx-box-width);

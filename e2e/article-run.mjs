@@ -269,7 +269,7 @@ const proofsOf = (page) =>
     JSON.stringify(d),
   );
   const marks = await page.evaluate(() =>
-    [...document.querySelectorAll('.ltx_p svg.ltx_picture, figcaption svg.ltx_picture')].map(
+    [...document.querySelectorAll('.ltx_p > * > svg.ltx_picture, figcaption svg.ltx_picture')].map(
       (svg) => {
         const mark = svg.closest('.ltx_inline-block');
         const text = mark.previousSibling ?? mark.nextSibling;
