@@ -75,7 +75,6 @@ interface CommandRow {
 
 const hasProject = (ctx: MenuContext) => ctx.hasProject;
 const pdfOpen = (ctx: MenuContext) => ctx.pdfOpen;
-const reloadPending = (ctx: MenuContext) => ctx.reloadPending;
 const editorReady = (ctx: MenuContext) => ctx.editorReady;
 const hasOutline = (ctx: MenuContext) => ctx.editorReady && ctx.outlineLines.length > 0;
 const idle = (ctx: MenuContext) => !ctx.compiling;
@@ -173,22 +172,6 @@ const COMMANDS = [
     run: (g) => {
       if (g.active.path) return g.files.setMain(g.active.path);
     },
-  },
-  {
-    id: 'file.reload',
-    section: 'file',
-    group: 'file',
-    label: 'Reload from Disk',
-    visible: reloadPending,
-    run: (g) => g.files.resolveExternal('reload'),
-  },
-  {
-    id: 'file.keep-mine',
-    section: 'file',
-    group: 'file',
-    label: 'Keep Mine',
-    visible: reloadPending,
-    run: (g) => g.files.resolveExternal('keep'),
   },
   {
     id: 'file.export-pdf',

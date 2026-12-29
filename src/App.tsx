@@ -219,7 +219,6 @@ export default function App({
     outlinePicks: outline.picks,
     undoDelete: deleted[0]?.rel ?? null,
     canUndoReplace: lastReplace != null,
-    reloadPending: conflicts.length > 0,
     theme: themeMode,
     density,
     recentProjects,
@@ -249,7 +248,6 @@ export default function App({
       closeBuffer: handleCloseBuffer,
       save,
       setMain: chooseMain,
-      resolveExternal,
       openHistory: history.openHistory,
     },
     editor: {

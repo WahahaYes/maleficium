@@ -55,7 +55,6 @@ export interface MenuContext {
   undoDelete: string | null;
   /** The last project replace can still be undone. */
   canUndoReplace: boolean;
-  reloadPending: boolean;
   theme: 'dark' | 'light';
   density: Density;
   /** Most-recent-first project roots for File > Open Recent. */

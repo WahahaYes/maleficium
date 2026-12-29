@@ -52,7 +52,6 @@ export interface ActionGroups {
     closeBuffer: (path: ProjectFile) => unknown;
     save: Run;
     setMain: (path: ProjectFile) => unknown;
-    resolveExternal: (choice: 'reload' | 'keep') => unknown;
     openHistory: Run;
   };
   editor: {
