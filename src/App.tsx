@@ -95,7 +95,7 @@ export default function App({
   // Viewport bridge assigned via viewportRef prop. Without it
   // selectAll/expand/shrink/goToLine no-op.
   const viewportRef = useRef<EditorViewportHandle | null>(null);
-  const { handleCloseBuffer, handleCloseOthers, handleCloseAll } = useBufferManager();
+  const { handleCloseBuffer, handleCloseAll } = useBufferManager();
   const { conflicts, checkExternal, resolveExternal } = useExternalChanges();
 
   // Revision history: app-local.
@@ -376,12 +376,6 @@ export default function App({
               },
               onClose: (p) => {
                 void handleCloseBuffer(p);
-              },
-              onCloseOthers: (k) => {
-                void handleCloseOthers(k);
-              },
-              onCloseAll: () => {
-                void handleCloseAll();
               },
             }}
             largeFile={largeFile}

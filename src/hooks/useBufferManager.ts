@@ -52,28 +52,17 @@ export function useBufferManager() {
     return null;
   }
 
-  /** Close the files `which` picks, up to the first that could not be saved, and return why it could not. */
-  async function closeMany(which: (path: ProjectFile) => boolean): Promise<string | null> {
+  /** Close every file, up to the first that could not be saved, and return why it could not. */
+  async function handleCloseAll(): Promise<string | null> {
     // Until none is left: one may open, or get another name, while another is saved.
     for (;;) {
       await changesEnded();
-      const next = [...workspace.get().buffers.keys()].find(which);
+      const [next] = workspace.get().buffers.keys();
       if (next === undefined) return null;
       const failure = await handleCloseBuffer(next);
       if (failure !== null) return failure;
     }
   }
 
-  /** Close the files open now but `keep`. */
-  async function handleCloseOthers(keep: ProjectFile): Promise<string | null> {
-    await changesEnded();
-    const others = [...workspace.get().buffers.keys()].filter((path) => path !== keep);
-    return closeMany((path) => others.includes(path));
-  }
-
-  return {
-    handleCloseBuffer,
-    handleCloseOthers,
-    handleCloseAll: () => closeMany(() => true),
-  };
+  return { handleCloseBuffer, handleCloseAll };
 }
