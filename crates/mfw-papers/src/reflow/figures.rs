@@ -44,7 +44,7 @@ pub enum FigureReason {
     Eps,
     /// A format we do not embed, or content that is not an image.
     Unsupported(String),
-    /// Reading, rendering or writing failed.
+    /// Reading or rendering failed.
     Failed(String),
 }
 
