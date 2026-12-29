@@ -1,6 +1,6 @@
 // Generated from crates/mfw-structure. Do not edit:
 // change the Rust types, then run
-//   MALEFICIUM_WRITE_TS=1 cargo test
+//   cargo run -p mfw-service --example typescript
 
 export type Source = "disk" | "buffer";
 

@@ -1058,7 +1058,7 @@ pub fn typescript() -> String {
     let mut out = String::from(
         "// Generated from crates/mfw-service. Do not edit:\n\
          // change the Rust types, then run\n\
-         //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
+         //   cargo run -p mfw-service --example typescript\n\n\
          import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
          import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
     );
@@ -1084,23 +1084,6 @@ mod tests {
     use crate::testing::call;
     use crate::{ClientKind, ServiceConfig};
     use serde_json::json;
-
-    #[test]
-    fn typescript_bindings_are_fresh() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/generated/api.ts");
-        let want = typescript();
-        if std::env::var_os("MALEFICIUM_WRITE_TS").is_some() {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, &want).unwrap();
-        }
-        let have = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            have == want,
-            "{} is stale: run MALEFICIUM_WRITE_TS=1 cargo test",
-            path.display()
-        );
-    }
 
     /// The operations every adapter sees: adding, renaming or cutting one is
     /// a change here.

@@ -54,6 +54,12 @@ repos:
         language: system
         types: [rust]
         pass_filenames: false
+      - id: typescript-types
+        name: src/lib/generated from the Rust types
+        entry: sh -c 'PATH="$HOME/.cargo/bin:$PATH" exec cargo run --quiet -p mfw-service --example typescript'
+        language: system
+        files: ^(crates/.*\.rs|src/lib/generated/.*)$
+        pass_filenames: false
   - repo: local
     hooks:
       - id: tsc-noemit

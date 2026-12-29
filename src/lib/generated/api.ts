@@ -1,6 +1,6 @@
 // Generated from crates/mfw-service. Do not edit:
 // change the Rust types, then run
-//   MALEFICIUM_WRITE_TS=1 cargo test
+//   cargo run -p mfw-service --example typescript
 
 import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
 import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';

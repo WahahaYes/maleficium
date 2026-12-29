@@ -70,7 +70,7 @@ fn module(decls: &[String]) -> String {
     let mut out = String::from(
         "// Generated from crates/mfw-structure. Do not edit:\n\
          // change the Rust types, then run\n\
-         //   MALEFICIUM_WRITE_TS=1 cargo test\n",
+         //   cargo run -p mfw-service --example typescript\n",
     );
     for d in decls {
         out.push_str("\nexport ");
@@ -104,25 +104,6 @@ pub fn revision<'a>(parts: impl IntoIterator<Item = (&'a str, &'a str)>) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[expect(clippy::disallowed_methods, reason = "reads the generated files")]
-    fn typescript_bindings_are_fresh() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/generated");
-        for (name, want) in typescript() {
-            let path = dir.join(name);
-            if std::env::var_os("MALEFICIUM_WRITE_TS").is_some() {
-                std::fs::create_dir_all(&dir).unwrap();
-                std::fs::write(&path, &want).unwrap();
-            }
-            let have = std::fs::read_to_string(&path).unwrap_or_default();
-            assert!(
-                have == want,
-                "{} is stale: run MALEFICIUM_WRITE_TS=1 cargo test",
-                path.display()
-            );
-        }
-    }
 
     #[test]
     fn revision_is_stable_and_content_sensitive() {
