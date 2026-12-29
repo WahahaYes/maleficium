@@ -1,7 +1,5 @@
-// compileStatus.ts — what the status bar says: a compile's progress or result,
-// or whatever else was said last.
+// compileStatus.ts — what the status bar says of a compile that runs.
 
-import { compileLogText } from './compile';
 import type { JobInfo, Progress, TexFiles } from './generated/api';
 import { amount } from './texFiles';
 
@@ -40,57 +38,28 @@ function progressLabel(p: Progress): string | null {
   }
 }
 
-export interface StatusLine {
-  /** A compile that is `installing` gets the TeX files first. */
-  phase: 'idle' | 'installing' | 'compiling' | 'success' | 'failure';
-  /** When the compile that runs began, in milliseconds since 1970; null while it installs. */
+/** A compile that runs. One that is `installing` gets the TeX files first. */
+export interface Running {
+  phase: 'installing' | 'compiling';
+  /** When it began, in milliseconds since 1970; null while it installs. */
   since: number | null;
   message: string;
-  /** The pdf's path, beside the result that left it. */
-  title?: string;
 }
 
 /**
- * The status line over the compile `job` of the document on view, last heard of
- * at the moment `jobAt`. The newer of the compile and what was `said` has the
- * message. That a compile runs shows beside either, its result beside its own
- * message alone.
+ * What the compile `job` of the document on view does now; null when it ended.
+ * `starting` says that one was asked for that the session has not told of.
  */
-export function statusLine({
-  starting,
-  job,
-  jobAt,
-  said,
-  saidAt,
-}: {
-  /** A compile was asked for that the session has not told of. */
-  starting: boolean;
-  job: JobInfo | undefined;
-  jobAt: number;
-  said: string;
-  saidAt: number;
-}): StatusLine {
-  const state = job?.state;
-  if (job && state && state.type !== 'ended') {
-    const now =
-      state.type === 'waiting'
-        ? 'waiting for another compile to end'
-        : (progressLabel(job.progress) ?? job.main);
-    const installing = job.progress.phase === 'tex-files';
-    return {
-      phase: installing ? 'installing' : 'compiling',
-      since: state.type === 'running' && !installing ? state.sinceMs : null,
-      message: jobAt > saidAt ? now : said,
-    };
-  }
-  if (starting) return { phase: 'compiling', since: null, message: said };
-  const outcome = state?.type === 'ended' ? state.outcome : null;
-  if (!job || jobAt <= saidAt || outcome?.kind !== 'compile')
-    return { phase: 'idle', since: null, message: said };
+export function runningOf(starting: boolean, job: JobInfo | undefined): Running | null {
+  if (!job || job.state.type === 'ended')
+    return starting ? { phase: 'compiling', since: null, message: '' } : null;
+  const installing = job.progress.phase === 'tex-files';
   return {
-    phase: outcome.status === 'success' ? 'success' : 'failure',
-    since: null,
-    message: compileLogText(outcome, job.main),
-    title: outcome.pdfPath ?? undefined,
+    phase: installing ? 'installing' : 'compiling',
+    since: job.state.type === 'running' && !installing ? job.state.sinceMs : null,
+    message:
+      job.state.type === 'waiting'
+        ? 'waiting for another compile to end'
+        : (progressLabel(job.progress) ?? job.main),
   };
 }

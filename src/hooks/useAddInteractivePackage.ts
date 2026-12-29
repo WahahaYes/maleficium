@@ -3,13 +3,10 @@
 // missed it for, the file tree shows it, and the document compiles again.
 
 import { useCallback } from 'react';
-import { addInteractivePackage, INTERACTIVE_PACKAGE } from '../lib/compile';
-import { errorText } from '../lib/errorText';
+import { addInteractivePackage } from '../lib/compile';
 import type { ProjectFile } from '../lib/projectFile';
-import { inOpenProject, workspace } from '../lib/workspace';
+import { inOpenProject } from '../lib/workspace';
 import { useLatest } from './useLatest';
-
-const couldNot = `could not add ${INTERACTIVE_PACKAGE}`;
 
 export function useAddInteractivePackage(deps: {
   compile: () => Promise<void>;
@@ -20,8 +17,8 @@ export function useAddInteractivePackage(deps: {
     async (target: ProjectFile) => {
       try {
         await addInteractivePackage(target);
-      } catch (e) {
-        workspace.setStatus(`${couldNot}: ${errorText(e, 120)}`);
+      } catch {
+        // The log says why.
         return;
       }
       if (!inOpenProject(target)) return;

@@ -1,35 +1,24 @@
 import { blob, request, subscribe } from './service.tauri';
 import { mainOf, type ProjectFile } from './projectFile';
-import type {
-  CompileOutcome,
-  ExportAnswer,
-  ExportOutcome,
-  Exported,
-  JobOutcome,
-  JobStarted,
-} from './generated/api';
+import type { ExportAnswer, Exported, JobStarted } from './generated/api';
 
-/** Start an export job with `start`, tell its id, and follow it to its outcome. */
+/** Start an export job with `start`, tell its id, and follow it to its end. */
 export async function exportJob(
   start: () => Promise<JobStarted>,
   started: (job: string) => void,
-): Promise<ExportOutcome> {
-  const ended = new Map<string, JobOutcome>();
+): Promise<void> {
+  const ended = new Set<string>();
   let look = () => {};
   // Subscribed before the start: a short job can end before it answers.
   const off = await subscribe((e) => {
     if (e.event !== 'job' || e.job.state.type !== 'ended') return;
-    ended.set(e.job.id, e.job.state.outcome);
+    ended.add(e.job.id);
     look();
   });
   try {
     const { job } = await start();
     started(job);
-    for (;;) {
-      const outcome = ended.get(job);
-      if (outcome?.kind === 'export') return outcome;
-      await new Promise<void>((resolve) => (look = resolve));
-    }
+    while (!ended.has(job)) await new Promise<void>((resolve) => (look = resolve));
   } finally {
     off();
   }
@@ -54,12 +43,6 @@ export function canAddPackage(reason: string, file: string): boolean {
  */
 export async function addInteractivePackage(main: ProjectFile): Promise<string> {
   return await request('packageAddInteractive', mainOf(main));
-}
-
-/** How a compile of `main` ended, in words. The pdf path is app-internal, so it stays out. */
-export function compileLogText(r: CompileOutcome, main: string): string {
-  if (r.status === 'success') return 'compiled ' + main;
-  return r.failure === 'spawn-failed' ? r.message + ' (engine sidecar failed to start)' : r.message;
 }
 
 /** The compiled pdf of `main`; rejects before any compile left one. */
@@ -119,14 +102,7 @@ export async function outputsFresh(main: ProjectFile): Promise<boolean> {
   }
 }
 
-type CleanResult = { ok: boolean; removed: number; error: string | null };
-
 /** Remove the main file's build artifacts. Sources are never touched. */
-export async function outputsClean(main: ProjectFile): Promise<CleanResult> {
-  try {
-    const removed = await request('outputsClean', mainOf(main));
-    return { ok: true, removed, error: null };
-  } catch (e) {
-    return { ok: false, removed: 0, error: String(e) };
-  }
+export async function outputsClean(main: ProjectFile): Promise<void> {
+  await request('outputsClean', mainOf(main));
 }

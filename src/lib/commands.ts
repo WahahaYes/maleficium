@@ -22,12 +22,14 @@ export interface MenuContext {
   hasProject: boolean;
   /** A document is open (text, preview or large-file placeholder). */
   hasDocument: boolean;
+  /** That document is a `.tex` file. */
+  hasTex: boolean;
+  /** The project has a main file. */
+  hasMain: boolean;
   dirty: boolean;
   compiling: boolean;
   /** Compile on save is on. */
   autoCompile: boolean;
-  /** Pre-compile findings of the latest run. */
-  precheckCount: number;
   pdfOpen: boolean;
   /** Live editor mounted (viewport bridge assigned) — Selection enabled. */
   editorReady: boolean;

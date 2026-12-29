@@ -211,8 +211,6 @@ pub struct JobInfo {
     pub main: Utf8UnixPathBuf,
     /// Who asked for it.
     pub actor: Actor,
-    /// What the prechecks found as it was last asked for; an export has none.
-    pub prechecks: Vec<Finding>,
     pub progress: Progress,
     pub state: JobState,
 }
@@ -365,28 +363,33 @@ impl Job {
         let (job, main) = (Some(self.id.clone()), Some(self.main.clone()));
         match &self.task {
             Task::Compile(_) => {
-                let prechecks = self.prechecks.clone();
-                let what = CompileWhat::Started { prechecks };
+                let what = CompileWhat::Started;
                 LogKind::Compile { job, main, what }
             }
             Task::Export(export) => {
-                let what = export.into();
-                LogKind::Export { job, main, what }
+                let (what, warnings) = (export.into(), Vec::new());
+                LogKind::Export {
+                    job,
+                    main,
+                    what,
+                    warnings,
+                }
             }
         }
     }
 
     /// The log's entry of its end. A page that the app makes for itself or its
-    /// Article tab has one only when it failed.
+    /// Article tab has none: the tab says why there is no page.
     fn ended(&self, outcome: &JobOutcome, secs: f64) -> Option<LogEntry> {
         let own = match self.task {
             Task::Export(Export::Page(PageFor::Compile)) => true,
             Task::Export(Export::Page(PageFor::Reader)) => self.actor == Actor::User,
             _ => false,
         };
-        let failed = matches!(outcome.status(), JobStatus::Failed | JobStatus::TimedOut);
-        (failed || !own)
-            .then(|| LogEntry::ended(self.actor, self.root, self.log_kind(), outcome, secs))
+        (!own).then(|| {
+            let kind = self.log_kind();
+            LogEntry::ended(self.actor, self.root, kind, &self.prechecks, outcome, secs)
+        })
     }
 }
 
@@ -427,7 +430,6 @@ impl Tracked {
             kind: job.task.kind(),
             main: job.main.clone(),
             actor: job.actor,
-            prechecks: job.prechecks.clone(),
             progress: self.progress.clone(),
             state: self.state.clone(),
         }
@@ -742,7 +744,7 @@ fn sequence(
         Err(e) if whole => outcome = CompileOutcome::failed(CompileFailure::EngineError, e),
         Err(e) => cx.problem(
             Some(p.id()),
-            format!("the run of {main_rel} was not cleared: {e}"),
+            format!("The run of {main_rel} was not cleared: {e}"),
         ),
         Ok(()) => {}
     }
@@ -974,11 +976,8 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     }
     if let Some(job) = own {
         if job.task == new.task && job.main == new.main {
-            if job.prechecks != new.prechecks
-                && let Some(tracked) = reg.jobs.get_mut(&job.id)
-            {
+            if let Some(tracked) = reg.jobs.get_mut(&job.id) {
                 Arc::make_mut(&mut tracked.job).prechecks = new.prechecks.clone();
-                reg.tell(&job.id, cx.bus());
             }
             return Ok((job.id.clone(), true));
         }
@@ -1092,13 +1091,8 @@ fn make_pages(cx: &Service, out: &MainOutputs, actor: Actor) {
             continue;
         };
         let page = Export::Page(PageFor::Compile);
-        let started = start_export(cx, p.id(), &main, page, actor);
-        if let Err(e) = started.map_err(String::from)
-            && !cx.jobs().reg().closing
-        {
-            let what = format!("the page of {main} was not made: {e}");
-            cx.problem(Some(p.id()), what);
-        }
+        // necro-allow rust/swallowed-error: a page that cannot start here is made when someone asks for it
+        let _ = start_export(cx, p.id(), &main, page, actor);
     }
 }
 
@@ -1117,7 +1111,8 @@ fn work(cx: &Service, first: Arc<Job>) {
             run_task(cx, &job, &mut began, &mut on_line)
         }))
         .unwrap_or_else(|_| job.task.ended(JobStatus::Failed, "worker lost"));
-        if let Some(entry) = job.ended(&outcome, began.elapsed().as_secs_f64()) {
+        let updated = matches!(&outcome, JobOutcome::Export(o) if cx.refuses_updated(&o.message));
+        if !updated && let Some(entry) = job.ended(&outcome, began.elapsed().as_secs_f64()) {
             cx.log().add(entry);
         }
         let mut reg = cx.jobs().reg();

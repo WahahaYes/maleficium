@@ -7,21 +7,8 @@
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import { alpha, darken, getContrastRatio, lighten, type Theme } from '@mui/material/styles';
-import { typeScale } from './theme';
-
-/** WCAG AA for normal-size text. */
-const MIN_CONTRAST = 4.5;
-
-/** `color`, lightened on a dark background or darkened on a light one until
- *  it reaches MIN_CONTRAST against `background`. */
-function readable(color: string, background: string, dark: boolean): string {
-  let c = color;
-  for (let step = 0; getContrastRatio(c, background) < MIN_CONTRAST && step < 20; step += 1) {
-    c = dark ? lighten(c, 0.1) : darken(c, 0.1);
-  }
-  return c;
-}
+import { alpha, darken, lighten, type Theme } from '@mui/material/styles';
+import { readable, typeScale } from './theme';
 
 interface SyntaxColors {
   command: string;

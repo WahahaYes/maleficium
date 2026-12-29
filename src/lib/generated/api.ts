@@ -330,7 +330,7 @@ export type JobRecord = {
  */
 lines: Array<string>, progress: Progress, outcome: JobOutcome | null, };
 
-export type SessionEvent = { "event": "projectClosed", rootId: RootId, } | { "event": "mainChanged", rootId: RootId, main: MainResolution, } | { "event": "filesChanged", rootId: RootId, changes: Array<WatchEvent>, } | { "event": "outputChanged", rootId: RootId, main: string, stamp: OutputStamp | null, } | { "event": "updated" } | { "event": "job", rootId: RootId, rev: number, job: JobInfo, } | { "event": "jobLine", rootId: RootId, job: string, text: string, } | { "event": "log" } & LogEntry;
+export type SessionEvent = { "event": "projectClosed", rootId: RootId, } | { "event": "mainChanged", rootId: RootId, main: MainResolution, } | { "event": "filesChanged", rootId: RootId, changes: Array<WatchEvent>, } | { "event": "outputChanged", rootId: RootId, main: string, stamp: OutputStamp | null, } | { "event": "job", rootId: RootId, rev: number, job: JobInfo, } | { "event": "jobLine", rootId: RootId, job: string, text: string, } | { "event": "log" } & LogEntry;
 
 export type JobKind = "compile" | "bundle" | "preview";
 
@@ -342,11 +342,7 @@ main: string,
 /**
  * Who asked for it.
  */
-actor: Actor, 
-/**
- * What the prechecks found as it was last asked for; an export has none.
- */
-prechecks: Array<Finding>, progress: Progress, state: JobState, };
+actor: Actor, progress: Progress, state: JobState, };
 
 export type JobState = { "type": "waiting" } | { "type": "running", 
 /**
@@ -399,21 +395,22 @@ rels: Array<string>, } | { "type": "export", job?: string,
 /**
  * Root-relative; none for a zip.
  */
-main?: string, what: ExportWhat, };
+main?: string, what: ExportWhat, 
+/**
+ * What to check in what was exported: the first 50.
+ */
+warnings: Array<string>, };
 
 export type SessionWhat = { "type": "started", version: string, pid: number, dataDir: string, } | { "type": "cannotStart", reason: string, } | { "type": "crashed", message: string, 
 /**
  * The source file's name and the line.
  */
-location: string, } | { "type": "projectOpened", path: string, } | { "type": "projectClosed" } | { "type": "mainSet", rel: string, } | { "type": "agentConnected", name: string, } | { "type": "agentLeft", name: string, } | { "type": "updated" } | { "type": "texInstalling" } | { "type": "texInstalled" } | { "type": "watchUnavailable", reason: string, } | { "type": "problem", message: string, };
+location: string, } | { "type": "projectOpened", path: string, } | { "type": "projectClosed" } | { "type": "mainSet", rel: string, } | { "type": "agentConnected", name: string, } | { "type": "agentLeft", name: string, } | { "type": "updated" } | { "type": "texInstalling" } | { "type": "texInstalled" } | { "type": "texRemoved" } | { "type": "watchUnavailable", reason: string, } | { "type": "problem", message: string, };
 
-export type CompileWhat = { "type": "started", 
+export type CompileWhat = { "type": "started" } | { "type": "finished", status: JobStatus, secs: number, 
 /**
- * The first 50.
- */
-prechecks: Array<Finding>, } | { "type": "finished", status: JobStatus, secs: number, 
-/**
- * The first 50.
+ * What the checks before it found, then its errors and warnings: the
+ * first 50.
  */
 problems: Array<Diagnostic>, 
 /**
@@ -421,7 +418,11 @@ problems: Array<Diagnostic>,
  */
 more: number, missing?: MissingDependency, } | { "type": "refused" };
 
-export type FileOp = { "type": "saved" } | { "type": "created" } | { "type": "renamed", to: string, } | { "type": "trashed" } | { "type": "untrashed" } | { "type": "restored", rev: string, } | { "type": "replaced", 
+export type FileOp = { "type": "saved" } | { "type": "created" } | { "type": "renamed", to: string, } | { "type": "trashed", 
+/**
+ * What `FileUndoTrash` takes to restore it; none when it failed.
+ */
+token?: string, } | { "type": "untrashed" } | { "type": "restored", rev: string, } | { "type": "replaced", 
 /**
  * None was made when it failed.
  */
@@ -429,7 +430,7 @@ batch?: string,
 /**
  * How many matches.
  */
-count: number, } | { "type": "replaceUndone", batch: string, } | { "type": "changedOnDisk" } | { "type": "conflict" };
+count: number, } | { "type": "replaceUndone", batch: string, } | { "type": "changedOnDisk" } | { "type": "cleaned" } | { "type": "conflict" };
 
 export type ExportWhat = { "type": "pdf", dest: string, } | { "type": "zip", dest: string, } | { "type": "bundle", dest: string, 
 /**
@@ -731,6 +732,16 @@ rootId: RootId | null,
  */
 max: number | null, };
 
+export type ProblemReportParams = { 
+/**
+ * What went wrong, or needs a look, in a sentence.
+ */
+message: string, 
+/**
+ * The project it is about. A report does not hold it open.
+ */
+rootId: RootId | null, };
+
 export type ViewReportParams = { 
 /**
  * The file the user opened or switched to in the window.
@@ -741,9 +752,9 @@ rel: Rel,
  */
 rootId: RootId, };
 
-export type Request = { "op": "projectOpen", "params": ProjectOpenParams } | { "op": "projectClose", "params": ProjectCloseParams } | { "op": "sessionInfo", "params": SessionInfoParams } | { "op": "mainSet", "params": MainSetParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "trashList", "params": TrashListParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "outputInfo", "params": OutputInfoParams } | { "op": "outputsClean", "params": OutputsCleanParams } | { "op": "syncForward", "params": SyncForwardParams } | { "op": "syncInverse", "params": SyncInverseParams } | { "op": "outline", "params": OutlineParams } | { "op": "fileGraph", "params": FileGraphParams } | { "op": "labelsRefs", "params": LabelsRefsParams } | { "op": "citations", "params": CitationsParams } | { "op": "definitionAt", "params": DefinitionAtParams } | { "op": "macros", "params": MacrosParams } | { "op": "searchText", "params": SearchTextParams } | { "op": "searchFiles", "params": SearchFilesParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "replacePreview", "params": ReplacePreviewParams } | { "op": "replaceApply", "params": ReplaceApplyParams } | { "op": "replaceUndo", "params": ReplaceUndoParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "templateList", "params": TemplateListParams } | { "op": "templateCreate", "params": TemplateCreateParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportPreview", "params": ExportPreviewParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "texRemovable", "params": TexRemovableParams } | { "op": "texRemove", "params": TexRemoveParams } | { "op": "bufferSync", "params": BufferSyncParams } | { "op": "logTail", "params": LogTailParams } | { "op": "viewReport", "params": ViewReportParams };
+export type Request = { "op": "projectOpen", "params": ProjectOpenParams } | { "op": "projectClose", "params": ProjectCloseParams } | { "op": "sessionInfo", "params": SessionInfoParams } | { "op": "mainSet", "params": MainSetParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "trashList", "params": TrashListParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "outputInfo", "params": OutputInfoParams } | { "op": "outputsClean", "params": OutputsCleanParams } | { "op": "syncForward", "params": SyncForwardParams } | { "op": "syncInverse", "params": SyncInverseParams } | { "op": "outline", "params": OutlineParams } | { "op": "fileGraph", "params": FileGraphParams } | { "op": "labelsRefs", "params": LabelsRefsParams } | { "op": "citations", "params": CitationsParams } | { "op": "definitionAt", "params": DefinitionAtParams } | { "op": "macros", "params": MacrosParams } | { "op": "searchText", "params": SearchTextParams } | { "op": "searchFiles", "params": SearchFilesParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "replacePreview", "params": ReplacePreviewParams } | { "op": "replaceApply", "params": ReplaceApplyParams } | { "op": "replaceUndo", "params": ReplaceUndoParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "templateList", "params": TemplateListParams } | { "op": "templateCreate", "params": TemplateCreateParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportPreview", "params": ExportPreviewParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "texRemovable", "params": TexRemovableParams } | { "op": "texRemove", "params": TexRemoveParams } | { "op": "bufferSync", "params": BufferSyncParams } | { "op": "logTail", "params": LogTailParams } | { "op": "problemReport", "params": ProblemReportParams } | { "op": "viewReport", "params": ViewReportParams };
 
-export type Response = { "op": "projectOpen", "result": ProjectInfo } | { "op": "projectClose", "result": null } | { "op": "sessionInfo", "result": SessionInfo } | { "op": "mainSet", "result": MainResolution } | { "op": "fileRead", "result": string } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileSave", "result": Saved } | { "op": "fileRename", "result": null } | { "op": "fileTrash", "result": Trashed } | { "op": "trashList", "result": Array<TrashEntry> } | { "op": "fileUndoTrash", "result": string } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": JobRecord } | { "op": "jobCancel", "result": null } | { "op": "outputInfo", "result": OutputInfo } | { "op": "outputsClean", "result": number } | { "op": "syncForward", "result": ForwardHit } | { "op": "syncInverse", "result": InverseHit } | { "op": "outline", "result": OutlineDoc } | { "op": "fileGraph", "result": FileGraph } | { "op": "labelsRefs", "result": LabelsRefs } | { "op": "citations", "result": Citations } | { "op": "definitionAt", "result": Lookup | null } | { "op": "macros", "result": Array<ProjectMacro> } | { "op": "searchText", "result": SearchResult } | { "op": "searchFiles", "result": Array<FileMatch> } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "replacePreview", "result": ReplacePreview } | { "op": "replaceApply", "result": ReplaceApplied } | { "op": "replaceUndo", "result": ReplaceUndone } | { "op": "historyList", "result": FileRevisions } | { "op": "templateList", "result": Array<Template> } | { "op": "templateCreate", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "exportPdf", "result": ExportAnswer<Exported> } | { "op": "exportZip", "result": ExportAnswer<Exported> } | { "op": "exportBundle", "result": ExportAnswer<JobStarted> } | { "op": "exportPreview", "result": JobStarted } | { "op": "articleBuild", "result": string } | { "op": "texRemovable", "result": TexRemoval } | { "op": "texRemove", "result": null } | { "op": "bufferSync", "result": null } | { "op": "logTail", "result": Array<LogEntry> } | { "op": "viewReport", "result": null };
+export type Response = { "op": "projectOpen", "result": ProjectInfo } | { "op": "projectClose", "result": null } | { "op": "sessionInfo", "result": SessionInfo } | { "op": "mainSet", "result": MainResolution } | { "op": "fileRead", "result": string } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileSave", "result": Saved } | { "op": "fileRename", "result": null } | { "op": "fileTrash", "result": Trashed } | { "op": "trashList", "result": Array<TrashEntry> } | { "op": "fileUndoTrash", "result": string } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": JobRecord } | { "op": "jobCancel", "result": null } | { "op": "outputInfo", "result": OutputInfo } | { "op": "outputsClean", "result": number } | { "op": "syncForward", "result": ForwardHit } | { "op": "syncInverse", "result": InverseHit } | { "op": "outline", "result": OutlineDoc } | { "op": "fileGraph", "result": FileGraph } | { "op": "labelsRefs", "result": LabelsRefs } | { "op": "citations", "result": Citations } | { "op": "definitionAt", "result": Lookup | null } | { "op": "macros", "result": Array<ProjectMacro> } | { "op": "searchText", "result": SearchResult } | { "op": "searchFiles", "result": Array<FileMatch> } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "replacePreview", "result": ReplacePreview } | { "op": "replaceApply", "result": ReplaceApplied } | { "op": "replaceUndo", "result": ReplaceUndone } | { "op": "historyList", "result": FileRevisions } | { "op": "templateList", "result": Array<Template> } | { "op": "templateCreate", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "exportPdf", "result": ExportAnswer<Exported> } | { "op": "exportZip", "result": ExportAnswer<Exported> } | { "op": "exportBundle", "result": ExportAnswer<JobStarted> } | { "op": "exportPreview", "result": JobStarted } | { "op": "articleBuild", "result": string } | { "op": "texRemovable", "result": TexRemoval } | { "op": "texRemove", "result": null } | { "op": "bufferSync", "result": null } | { "op": "logTail", "result": Array<LogEntry> } | { "op": "problemReport", "result": null } | { "op": "viewReport", "result": null };
 
 export type BlobRequest = { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "outputPdfBytes", "params": OutputPdfBytesParams } | { "op": "historyRestore", "params": HistoryRestoreParams };
 

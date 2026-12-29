@@ -5,6 +5,7 @@ import type { Hit, ProjectMacro } from '../lib/generated/index';
 import type { EditorPlace } from '../lib/project-index';
 import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { request } from '../lib/service.tauri';
+import { tell } from '../lib/tell';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -27,7 +28,7 @@ interface EditorReveal {
 
 // Taking the user to a place in the project: go to definition (F12 /
 // Ctrl+click) and its hover over the project index, the file finder,
-// search hits, and pre-compile findings. Files switch through `select`.
+// search hits, and a compile's problems. Files switch through `select`.
 export function useNavigation({
   mainFile,
   select,
@@ -64,18 +65,17 @@ export function useNavigation({
       if (!projectId) return;
       const l = await lookupAt(place).catch(() => null);
       if (!l) {
-        workspace.setStatus('nothing to go to here');
+        tell('There is no definition to go to here');
         return;
       }
       const found = l.definitions.length;
       const d = l.definitions[0];
       if (!d) {
-        workspace.setStatus(hoverText(l) ?? `${l.ref.key} is built in or from a package`);
+        tell(hoverText(l) ?? `${l.ref.key} is built in or from a package`);
         return;
       }
       await revealAt(fileIn(projectId, d.rel), d.line);
-      if (found > 1)
-        workspace.setStatus(`${l.ref.key}: ${found} definitions (duplicate) — showing the first`);
+      if (found > 1) tell(`${l.ref.key} has ${found} definitions, and this is the first`);
     },
     [projectId, lookupAt, revealAt],
   );

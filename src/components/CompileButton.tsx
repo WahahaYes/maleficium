@@ -22,17 +22,24 @@ export default function CompileButton({
   onCancel: () => void;
 }) {
   const label =
-    compiling !== null ? `Cancel ${compiling}` : `Compile ${mainRel ?? 'the main file'}`;
+    compiling !== null
+      ? `Cancel ${compiling}`
+      : mainRel
+        ? `Compile ${mainRel}`
+        : 'No main file to compile';
   return (
     <Tooltip title={label} placement="bottom">
-      <IconButton
-        size="small"
-        color={compiling !== null ? 'error' : 'primary'}
-        aria-label={label}
-        onClick={() => (compiling !== null ? onCancel() : onCompile())}
-      >
-        {compiling !== null ? <StopIcon fontSize="small" /> : <PlayArrowIcon fontSize="small" />}
-      </IconButton>
+      <span>
+        <IconButton
+          size="small"
+          color={compiling !== null ? 'error' : 'primary'}
+          aria-label={label}
+          disabled={compiling === null && mainRel === null}
+          onClick={() => (compiling !== null ? onCancel() : onCompile())}
+        >
+          {compiling !== null ? <StopIcon fontSize="small" /> : <PlayArrowIcon fontSize="small" />}
+        </IconButton>
+      </span>
     </Tooltip>
   );
 }

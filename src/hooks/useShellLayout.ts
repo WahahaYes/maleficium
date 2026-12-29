@@ -40,6 +40,7 @@ export function useShellLayout() {
   const togglePreview = useCallback(() => setPreviewVisible((v) => !v), []);
   const toggleTree = useCallback(() => setTreeVisible((v) => !v), []);
   const toggleLog = useCallback(() => setLogCollapsed((c) => !c), []);
+  const openLog = useCallback(() => setLogCollapsed(false), []);
   const toggleOutline = useCallback(() => setOutlineVisible((v) => !v), []);
 
   const dragSplitter = useCallback(
@@ -84,6 +85,7 @@ export function useShellLayout() {
     togglePreview,
     toggleTree,
     toggleLog,
+    openLog,
     toggleOutline,
     dragSplitter,
     nudgeSplitter,

@@ -12,6 +12,7 @@ import { getPdfJs, openPdfSource } from '../lib/pdfjs';
 import type { PdfDoc, TextLayerCtor } from '../lib/pdfjs';
 import { clampPage } from '../lib/previewNav';
 import type { ProjectFile } from '../lib/projectFile';
+import { tell } from '../lib/tell';
 import { JUMP_LOCK_MS } from './useSyncLock';
 
 interface PdfDocumentParams {
@@ -197,7 +198,9 @@ export function usePdfDocument({
         void probeDims(pdf, pdf.numPages, () => !cancelled && docRef.current?.key === key);
       } catch (e) {
         if (!cancelled) {
-          setError(`Failed to load PDF: ${String(e)}`);
+          const failure = `The PDF did not load: ${String(e)}`;
+          setError(failure);
+          tell(failure);
           setPhase('');
         }
       }

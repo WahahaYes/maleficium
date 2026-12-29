@@ -28,9 +28,12 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 **The window**
 
 - **The app follows changes on disk as they happen.**
-- **The status bar says what the app did,** failed saves and exports included, and names a file by its path in the project.
+- **What went wrong stays on the screen.** A failed save or an export with warnings shows as a notice above the log until you close it, and is in the log. What worked is in the log only. The dialog after an export is gone: **Show** in the notice opens the export's warnings in the log.
+- **A compile has one list of problems** in the log: what the checks before it found, its errors and its warnings. The number in the status bar opens it. The pre-compile panel is gone, with its menu row and its setting.
+- **Deleting a file offers Undo** for ten seconds.
+- **A command that cannot run is greyed out,** such as Compile in a project without a main file.
 - **A compile asked for while one runs waits its turn,** and reads the files as they are when it begins.
-- **A bar offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.
+- **A notice offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.
 - **With no project to reopen, the app opens the Welcome project.**
 - **Three templates are left: journal paper, book and resume.** Article, report, letter, assignment, slides and CV are gone, and so are Save Project as Template and Import Folder as Template.
 - **The window has less in it.** Gone are the close-tabs menu, Go to Section, Pick Sections, the filters of the file tree and the outline, the revision count in the status bar, the fixed zoom percentages, the layout presets, density, interface scale, inverted PDF pages and video in the file preview. Themes are the default and six others: GitHub Light and Dark, Catppuccin Latte and Mocha, Nord and Solarized Light. When a file changes outside Maleficium under unsaved text, a dialog asks which one to keep; the menu rows for that are gone.

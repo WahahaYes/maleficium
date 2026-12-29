@@ -146,7 +146,7 @@ pub(crate) fn opened(cx: &Service, p: &Project) -> Project {
     if let Err(e) = p.remember() {
         cx.problem(
             Some(p.id()),
-            format!("the project is open but not remembered: {e}"),
+            format!("The project is open but not remembered: {e}"),
         );
     }
     open
@@ -405,7 +405,7 @@ pub(crate) fn output_changed(cx: &Service, out: &MainOutputs) {
     let stamp = match output_stamp(out) {
         Ok(stamp) => stamp,
         Err(e) => {
-            let what = format!("the outputs of {} were not looked at: {e}", path.display());
+            let what = format!("The outputs of {} were not looked at: {e}", path.display());
             return cx.problem(None, what);
         }
     };
@@ -439,11 +439,10 @@ impl Updates {
         }
     }
 
-    /// A file that is replaced now. The clients hear of the first one found.
+    /// A file that is replaced now. The log tells of the first one found.
     pub(crate) fn check(&self) -> Option<PathBuf> {
         let changed = self.identity.changed()?;
         if self.found.set(changed.clone()).is_ok() {
-            self.log.bus.publish(&SessionEvent::Updated);
             let what = SessionWhat::Updated;
             self.log.add(LogEntry::session(None, what).warn());
         }
@@ -485,9 +484,6 @@ pub enum SessionEvent {
         main: Utf8UnixPathBuf,
         stamp: Option<OutputStamp>,
     },
-    /// Maleficium or its engine was replaced: nothing runs until a restart.
-    /// Comes once.
-    Updated,
     /// A job asked for in `root_id` moved on, to where `job` says. `rev` counts
     /// these events ([`JobInfo`]).
     Job {

@@ -4,8 +4,7 @@
 // or by polling its stat in a project the session cannot watch: a clean buffer
 // takes the disk content quietly, a dirty one raises a conflict the user
 // resolves (reload, or keep their edits). Writes to a conflicted path are held
-// until then. That the showing file, a preview included, is gone is said, until
-// it is back.
+// until then. That the showing file, a preview included, is gone is told.
 
 import { useCallback, useEffect, useState } from 'react';
 import { errorText } from '../lib/errorText';
@@ -14,6 +13,7 @@ import { loadTex } from '../lib/files';
 import { partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { inTurn } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
+import { tell } from '../lib/tell';
 import { openPaths, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -26,9 +26,8 @@ export function useExternalChanges() {
   const checkOne = useCallback(async (path: ProjectFile) => {
     if (!openPaths(workspace.get()).includes(path)) return;
     const stat = await request('fileStat', partsOf(path)).catch(() => undefined);
-    const gone = 'deleted on disk: ' + relOf(path);
-    if (stat === null && workspace.get().active?.path === path) workspace.setStatus(gone);
-    if (stat) workspace.unsay(gone);
+    if (stat === null && workspace.get().active?.path === path)
+      tell(`${relOf(path)} was deleted on disk`);
     if (stat === null || !workspace.get().buffers.has(path)) return;
     let onDisk: string;
     try {
@@ -99,18 +98,11 @@ export function useExternalChanges() {
         try {
           onDisk = await loadTex(path);
         } catch (e) {
-          workspace.setStatus('reload failed: ' + errorText(e, 120));
+          tell(`${relOf(path)} was not read again: ${errorText(e)}`);
           return;
         }
-        if (choice === 'reload') {
-          workspace.reload(path, onDisk);
-          workspace.setStatus('reloaded ' + relOf(path));
-        } else {
-          workspace.acknowledgeDisk(path, onDisk);
-          workspace.setStatus(
-            `kept your edits to ${relOf(path)}; saving will replace the disk version`,
-          );
-        }
+        if (choice === 'reload') workspace.reload(path, onDisk);
+        else workspace.acknowledgeDisk(path, onDisk);
       });
     },
     [conflicts],

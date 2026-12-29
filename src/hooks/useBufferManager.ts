@@ -18,9 +18,7 @@ async function persist(path: ProjectFile): Promise<string | null> {
     return null;
   } catch (e) {
     // Close never loses work: the file stays open and dirty.
-    const failure = saveFailure(path, e);
-    workspace.setStatus(failure);
-    return failure;
+    return saveFailure(path, e);
   }
 }
 
@@ -40,7 +38,7 @@ export async function saveAll(): Promise<string[]> {
 }
 
 export function useBufferManager() {
-  /** Close a file, or say and return why it could not be saved (it stays open). */
+  /** Close a file, or return why it could not be saved (it stays open). */
   async function handleCloseBuffer(path: ProjectFile): Promise<string | null> {
     await changesEnded();
     // Again while text is typed, or a change begins, during the save.

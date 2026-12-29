@@ -30,6 +30,7 @@ use mfw_structure::definition::Lookup;
 use mfw_structure::replace::{ReplaceApplied, ReplacePreview};
 use mfw_structure::search::{FileMatch, Query, Ranked, SearchResult};
 use serde::{Deserialize, Serialize};
+pub use serde_json::Value as Json;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
@@ -294,6 +295,12 @@ params! {
         /// session holds 1000.
         max: Option<usize>,
     },
+    ProblemReportParams {
+        /// What went wrong, or needs a look, in a sentence.
+        message: String,
+        /// The project it is about. A report does not hold it open.
+        root_id: Option<RootId>,
+    },
     ViewReportParams {
         /// The file the user opened or switched to in the window.
         rel: Rel,
@@ -517,6 +524,7 @@ operations! {
         TexRemove via tex_remove(TexRemoveParams) -> (),
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
         LogTail via log_tail(LogTailParams) -> Vec<LogEntry>,
+        ProblemReport via problem_report(ProblemReportParams) -> (),
         ViewReport via view_report(ViewReportParams) -> (),
     }
     blob {
@@ -563,10 +571,21 @@ impl Response {
 }
 
 impl Attached {
+    /// `req` as a [`Request`] or [`BlobRequest`]. Logs why one cannot be read,
+    /// such as for a file name that is refused: no operation answers for it.
+    pub fn read<T: serde::de::DeserializeOwned>(&self, req: Json) -> Result<T, String> {
+        let root = RootId::deserialize(&req["params"]["rootId"]).ok();
+        serde_json::from_value(req).map_err(|e| {
+            self.service().problem(root, format!("Refused: {e}"));
+            e.to_string()
+        })
+    }
+
     /// Log how the operation that planned `plan` ended.
     fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<Option<&Response>, &String>) {
         let actor = self.actor();
         let entry = match done {
+            Err(e) if self.service().refuses_updated(e) => None,
             Ok(Some(response)) => answered(actor, root, plan, response),
             Ok(None) => Some(LogEntry::new(actor, root, plan)),
             Err(e) => Some(LogEntry::failed(actor, root, plan, e.clone())),
@@ -579,6 +598,11 @@ impl Attached {
 
 fn log_tail(cx: &Service, p: LogTailParams) -> Result<Vec<LogEntry>, String> {
     Ok(cx.log().tail(&p))
+}
+
+fn problem_report(cx: &Service, p: ProblemReportParams) -> Result<(), String> {
+    cx.problem(p.root_id, p.message);
+    Ok(())
 }
 
 fn view_report(cx: &Service, p: ViewReportParams) -> Result<(), String> {
@@ -899,7 +923,7 @@ fn file_rename(cx: &Service, p: FileRenameParams, client: u64) -> Result<(), Str
     let project = &cx.project(p.root_id)?;
     fs::rename_path(project, &cx.owns().by(client), &p.old_rel, &p.new_rel)?;
     if let Err(e) = mainfile::follow_rename(project, &p.old_rel, &p.new_rel) {
-        let what = format!("the main file does not follow its rename: {e}");
+        let what = format!("The main file does not follow its rename: {e}");
         cx.problem(Some(p.root_id), what);
     }
     Ok(())

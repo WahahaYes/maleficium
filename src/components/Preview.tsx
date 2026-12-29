@@ -38,6 +38,8 @@ import { useSyncLock } from '../hooks/useSyncLock';
 export interface PreviewProps {
   /** The main file whose pdf this is, or a pdf of the project itself; null shows none. */
   source: ProjectFile | null;
+  /** The project has a main file to compile. */
+  canCompile?: boolean;
   /** Which writing of a main file's pdf it is: another one opens it again. Null for a pdf of the project. */
   stamp: string | null;
   pageNumber?: number;
@@ -46,8 +48,6 @@ export interface PreviewProps {
   /** Inverse SyncTeX: canvas click → editor line (disabled while compiling). */
   onInverse?: (page: number, x: number, y: number) => void;
   syncDisabled?: boolean;
-  /** The zoom changed: the mode and the percent a page now shows at. */
-  onZoom?: (mode: ZoomMode, percent: number) => void;
 }
 
 /** Page size (PDF points) assumed before a page is probed: A4. */
@@ -55,13 +55,13 @@ const UNPROBED: Size = { width: 595, height: 842 };
 
 export default function Preview({
   source,
+  canCompile,
   stamp,
   pageNumber = 1,
   onPage,
   onSync,
   onInverse,
   syncDisabled,
-  onZoom,
 }: PreviewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const shellsRef = useRef(new Map<number, HTMLDivElement>());
@@ -134,8 +134,6 @@ export default function Preview({
     }
     setZoom(next);
     writePref('previewZoom', JSON.stringify(next));
-    const size = pageSize(visibleRef.current);
-    onZoom?.(next, percentOf(pageWidth(next, pane, size), size));
   };
   // Menu commands and chords zoom the shown preview through the preview bus.
   const onZoomRequested = useEffectEvent(zoomBy);
@@ -270,7 +268,9 @@ export default function Preview({
     return (
       <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Typography variant="body1" color="text.secondary" align="center">
-          No PDF yet. Compile with Ctrl+R.
+          {canCompile
+            ? 'No PDF yet. Compile with Ctrl+R.'
+            : 'No main file yet. Open a .tex file and choose File → Set as Main File.'}
         </Typography>
       </Box>
     );

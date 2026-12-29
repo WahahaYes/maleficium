@@ -1,5 +1,4 @@
-// SettingsDialog.tsx — appearance controls over the prefs object, plus
-// compile behavior.
+// SettingsDialog.tsx — appearance controls over the prefs object.
 //
 // Every control writes through its callback; persistence lives with the caller.
 
@@ -16,42 +15,16 @@ import Box from '@mui/material/Box';
 import type { AppearancePrefs } from '../lib/appearance';
 import { THEMES } from '../lib/theme';
 
-function SwitchRow({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <FormControlLabel
-      sx={{ display: 'flex', ml: 0, mr: 0, justifyContent: 'space-between' }}
-      labelPlacement="start"
-      control={
-        <Switch size="small" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      }
-      label={<Typography variant="body2">{label}</Typography>}
-    />
-  );
-}
-
 export default function SettingsDialog({
   open,
   onClose,
   prefs,
   onChange,
-  precheckPopup,
-  onPrecheckPopup,
 }: {
   open: boolean;
   onClose: () => void;
   prefs: AppearancePrefs;
   onChange: (p: AppearancePrefs) => void;
-  /** Whether pre-compile warnings open their panel after a compile. */
-  precheckPopup: boolean;
-  onPrecheckPopup: (on: boolean) => void;
 }) {
   const set = (patch: Partial<AppearancePrefs>) => onChange({ ...prefs, ...patch });
   return (
@@ -74,10 +47,17 @@ export default function SettingsDialog({
             </MenuItem>
           ))}
         </TextField>
-        <SwitchRow
-          label="Dim PDF pages in a dark theme"
-          checked={prefs.dimPages}
-          onChange={(on) => set({ dimPages: on })}
+        <FormControlLabel
+          sx={{ display: 'flex', ml: 0, mr: 0, justifyContent: 'space-between' }}
+          labelPlacement="start"
+          control={
+            <Switch
+              size="small"
+              checked={prefs.dimPages}
+              onChange={(e) => set({ dimPages: e.target.checked })}
+            />
+          }
+          label={<Typography variant="body2">Dim PDF pages in a dark theme</Typography>}
         />
         <Box sx={{ mt: 2 }}>
           <Typography variant="caption">Editor size · {prefs.editorSize}px</Typography>
@@ -94,14 +74,6 @@ export default function SettingsDialog({
             onChange={(_, v) => set({ editorSize: v })}
             aria-label="Editor size"
             sx={{ mt: 1, mb: 3 }}
-          />
-        </Box>
-        <Box sx={{ mt: 2 }}>
-          <Typography variant="caption">Compile</Typography>
-          <SwitchRow
-            label="Show pre-compile warnings popup"
-            checked={precheckPopup}
-            onChange={onPrecheckPopup}
           />
         </Box>
       </DialogContent>

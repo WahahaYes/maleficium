@@ -190,7 +190,7 @@ fn open_outside<R: Runtime>(service: &Service, url: &Url) -> NewWindowResponse<R
             let service = service.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(e) = mfw_project::proc::open_outside(&url) {
-                    service.problem(None, format!("a link did not open: {e}"));
+                    service.problem(None, format!("A link did not open: {e}"));
                 }
             });
         }

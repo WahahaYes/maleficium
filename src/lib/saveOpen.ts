@@ -39,10 +39,7 @@ export function changeFiles<T>(work: () => Promise<T>): Promise<T> {
  */
 export async function changesEnded(): Promise<boolean> {
   if (changes.size === 0) return false;
-  const waiting = 'waiting for a replace, rename, delete or restore to finish';
-  workspace.setStatus(waiting);
   while (changes.size > 0) await Promise.allSettled(changes);
-  workspace.unsay(waiting);
   return true;
 }
 

@@ -71,10 +71,8 @@ export async function createFile(dir: ProjectFile, name: string): Promise<Projec
 
 /** A file under another name in its folder. */
 export function renamed(file: ProjectFile, newName: string): ProjectFile {
-  const clean = safeName(newName);
-  if (!clean) throw new Error('empty name');
   const { rootId, rel } = partsOf(file);
-  return inFolder(fileIn(rootId, dirName(rel)), clean);
+  return inFolder(fileIn(rootId, dirName(rel)), safeName(newName));
 }
 
 /** One folder's entries as the service lists them. Throws when unreadable. */
@@ -115,7 +113,7 @@ export async function saveTex(path: ProjectFile, content: string, expected: stri
   await sendText(path, () => request('fileSave', params));
 }
 
-/** The status line of a save that failed. */
+/** Why a file still has unsaved text, for the question whether to close. */
 export function saveFailure(path: ProjectFile, e: unknown): string {
   return `save failed: ${relOf(path)} (${errorText(e, 120)})`;
 }
