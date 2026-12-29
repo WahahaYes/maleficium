@@ -30,6 +30,11 @@ function placeAt(doc: Text, pos: number): EditorPlace {
   return { line: line.number, col: pos - line.from, text: doc.toString() };
 }
 
+/** The text of `doc` with the line ends of `before`, as its first line has them. */
+function textLike(before: string, doc: Text): string {
+  return doc.sliceString(0, doc.length, /\r?\n/.exec(before)?.[0]);
+}
+
 /**
  * The line jump and the search hit last shown. The editor unmounts for an image
  * or a large file, and does not show them again when it comes back.
@@ -189,7 +194,7 @@ function EditorViewport({
       themeCompartment.of(editorTheme(fontSizeRef.current, muiTheme)),
       EditorView.updateListener.of((u) => {
         if (hasUserEdit(u.transactions)) {
-          lastSentRef.current = u.state.doc.toString();
+          lastSentRef.current = textLike(lastSentRef.current, u.state.doc);
           onChangeRef.current(lastSentRef.current);
         }
       }),
