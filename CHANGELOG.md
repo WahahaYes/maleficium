@@ -31,9 +31,10 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **The status bar says what the app did,** failed saves and exports included, and names a file by its path in the project.
 - **A compile asked for while one runs waits its turn,** and reads the files as they are when it begins.
 - **A bar offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.
-- **Filter files finds a file in any folder.**
 - **With no project to reopen, the app opens the Welcome project.**
 - **Three templates are left: journal paper, book and resume.** Article, report, letter, assignment, slides and CV are gone, and so are Save Project as Template and Import Folder as Template.
+- **The window has less in it.** Gone are the close-tabs menu, Go to Section, Pick Sections, the filters of the file tree and the outline, the revision count in the status bar, the fixed zoom percentages and video in the file preview. When a file changes outside Maleficium under unsaved text, a dialog asks which one to keep; the menu rows for that are gone.
+- **Save Project as Template and Import Folder as Template are gone.** The gallery lists the templates that ship with the app.
 
 **Widgets and exported pages**
 

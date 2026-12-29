@@ -21,28 +21,10 @@ import { useWorkspace } from './useWorkspace';
 export function useRevisionHistory() {
   const fileName = useWorkspace((s) => s.active?.path ?? null);
 
-  const [revisionCount, setRevisionCount] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   /** What the dialog lists; null when there is nothing to list. */
   const [listed, setListed] = useState<FileHistory | null>(null);
   const [restoringRev, setRestoringRev] = useState<string | null>(null);
-  /** Count the kept revisions of `path` again, as after a save of it. */
-  const refreshRevisionCount = useCallback(async (path: ProjectFile): Promise<void> => {
-    // A call that names a closed project opens it again.
-    if (!inOpenProject(path)) return;
-    setRevisionCount((await request('historyList', partsOf(path))).revisions.length);
-  }, []);
-  // The counter follows the active file.
-  useEffect(() => {
-    if (!fileName) return;
-    let live = true;
-    void request('historyList', partsOf(fileName)).then(({ revisions }) => {
-      if (live) setRevisionCount(revisions.length);
-    });
-    return () => {
-      live = false;
-    };
-  }, [fileName]);
   // The dialog lists the file that was showing: it closes when another one does.
   useEffect(() => () => setHistoryOpen(false), [fileName]);
 
@@ -61,7 +43,6 @@ export function useRevisionHistory() {
         summary: retentionSummary(retention),
         notice: truncationNotice(rows.length, retention),
       });
-      setRevisionCount(revisions.length);
     } else {
       setListed(null);
     }
@@ -105,12 +86,10 @@ export function useRevisionHistory() {
   );
 
   return {
-    revisionCount: fileName ? revisionCount : 0,
     historyOpen,
     setHistoryOpen,
     listed,
     restoringRev,
-    refreshRevisionCount,
     openHistory,
     restoreRevision,
   };

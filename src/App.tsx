@@ -80,7 +80,7 @@ export default function App({
   const ws = useWorkspace(wholeWorkspace);
   const { buffers } = ws;
   const fileName = ws.active?.path ?? null;
-  // Non-text selection (image/video/pdf/binary): rich preview, never the editor.
+  // Non-text selection (image/pdf/binary): rich preview, never the editor.
   const previewFile = ws.active?.kind === 'preview' ? ws.active.path : null;
   const largeFile = ws.active?.kind === 'large' ? ws.active.path : null;
   const tex = activeText(ws);
@@ -95,7 +95,7 @@ export default function App({
   // Viewport bridge assigned via viewportRef prop. Without it
   // selectAll/expand/shrink/goToLine no-op.
   const viewportRef = useRef<EditorViewportHandle | null>(null);
-  const { handleCloseBuffer, handleCloseOthers, handleCloseAll } = useBufferManager();
+  const { handleCloseBuffer, handleCloseAll } = useBufferManager();
   const { conflicts, checkExternal, resolveExternal } = useExternalChanges();
 
   // Revision history: app-local.
@@ -105,9 +105,7 @@ export default function App({
   const reportView = useViewReport(fileName, !ws.active?.fellBack);
 
   const { mainFile, mainSource, mainCandidates, chooseMain } = useMainFile();
-  const handleSelect = useFileSelection({
-    refreshRevisionCount: history.refreshRevisionCount,
-  });
+  const handleSelect = useFileSelection();
   // Tree-driven main association (double-click / context menu on a .tex row).
   const selectAndSetMain = async (path: ProjectFile) => {
     await handleSelect(path);
@@ -133,10 +131,7 @@ export default function App({
     precheckPopup,
     setPrecheckPopup,
   } = useCompile({ mainFile, syncOverlays, reportView });
-  const save = useSaveFile({
-    refreshRevisionCount: history.refreshRevisionCount,
-    compileAfterSave,
-  });
+  const save = useSaveFile(compileAfterSave);
   const compiling = status.phase === 'compiling' || status.phase === 'installing';
   const texFiles = useTexFiles({
     canCompile: mainFile !== null,
@@ -145,7 +140,7 @@ export default function App({
   });
   const previewDoc = usePreviewDoc(view);
   const source = previewDoc?.source ?? null;
-  const { reloadTree, listFiles, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
+  const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
       setTree,
       setDeleted,
@@ -214,12 +209,8 @@ export default function App({
     preset: shell.preset,
     logCollapsed,
     outlineVisible: shell.outlineVisible,
-    // Selection submenus navigate sections only.
-    outlineLines: outline.sections,
-    outlinePicks: outline.picks,
     undoDelete: deleted[0]?.rel ?? null,
     canUndoReplace: lastReplace != null,
-    reloadPending: conflicts.length > 0,
     theme: themeMode,
     density,
     recentProjects,
@@ -249,14 +240,11 @@ export default function App({
       closeBuffer: handleCloseBuffer,
       save,
       setMain: chooseMain,
-      resolveExternal,
       openHistory: history.openHistory,
     },
     editor: {
       viewport: viewportRef,
       goToDefinition: nav.goToDefinition,
-      pickSection: setCurrentLine,
-      togglePick: outline.togglePick,
     },
     compile: {
       compile,
@@ -344,14 +332,13 @@ export default function App({
               onCreate: handleCreate,
               onRename: handleRename,
               onExpandDir: expandDir,
-              listFiles,
               openDirs,
               onOpenDirs: setOpenDirs,
               rootDir,
               mainFile,
             }}
             outlineVisible={shell.outlineVisible}
-            outline={{ entries: outline.entries, onJump: (line) => setCurrentLine(line) }}
+            outline={{ entries: outline.entries, onJump: setCurrentLine }}
             width={shell.layout.sideWidth}
             onOpenProject={() => runMenuCommand('file.open-project')}
             onNewFromTemplate={() => runMenuCommand('file.new-from-template')}
@@ -376,12 +363,6 @@ export default function App({
               },
               onClose: (p) => {
                 void handleCloseBuffer(p);
-              },
-              onCloseOthers: (k) => {
-                void handleCloseOthers(k);
-              },
-              onCloseAll: () => {
-                void handleCloseAll();
               },
             }}
             largeFile={largeFile}
@@ -440,11 +421,6 @@ export default function App({
       <StatusBar
         mainFile={mainFile && relOf(mainFile)}
         deletedCount={deleted.length}
-        revisionCount={history.revisionCount}
-        revisionTitle={`${history.revisionCount} revision${history.revisionCount === 1 ? '' : 's'} of ${
-          fileName ? relOf(fileName) : ''
-        } — click to open History`}
-        onOpenHistory={() => void history.openHistory()}
         status={status}
         warnings={precheck?.findings.length ?? 0}
         onOpenWarnings={openPrecheck}

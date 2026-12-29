@@ -1,4 +1,4 @@
-import { baseName, dirName, folded, safeName } from './paths';
+import { baseName, dirName, safeName } from './paths';
 import { fileIn, inFolder, partsOf, relOf, type ProjectFile } from './projectFile';
 import { TEXT_EXTENSIONS } from './generated/structure';
 import { errorText } from './errorText';
@@ -9,16 +9,20 @@ export type TreeEntry = {
   name: string;
   path: ProjectFile;
   type: 'dir' | 'file';
-  /** What a folder of a filtered tree shows; another folder is listed when it opens. */
-  children?: TreeEntry[];
 };
 
-/** Lowercased extensions that get a rich preview instead of the text editor. */
-const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.svg']);
-const VIDEO_EXT = new Set(['.mp4', '.webm', '.ogv', '.mov', '.mkv']);
-const PDF_EXT = new Set(['.pdf']);
+/** The pictures a preview shows, by lowercased extension. */
+const IMAGE_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+};
 
-type PreviewKind = 'text' | 'image' | 'video' | 'pdf' | 'binary';
+type PreviewKind = 'text' | 'image' | 'pdf' | 'binary';
 
 /** Extensions that open as editable text (everything else previews). */
 const TEXT_EXT = new Set(TEXT_EXTENSIONS);
@@ -30,34 +34,16 @@ export function extOf(path: string): string {
   return dot >= 0 ? name.slice(dot).toLowerCase() : '';
 }
 
-/** MIME type for object-URL previews. Single ext→mime table. */
-const MIME_FOR_EXT: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.bmp': 'image/bmp',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.ogv': 'video/ogg',
-  '.ogg': 'video/ogg',
-  '.mov': 'video/quicktime',
-  '.mkv': 'video/x-matroska',
-};
-
-/** MIME type for a path; unknown → application/octet-stream. */
-export function mimeFor(path: string): string {
-  return MIME_FOR_EXT[extOf(path)] ?? 'application/octet-stream';
+/** The MIME type of the picture at `path`. */
+export function imageMime(path: string): string {
+  return IMAGE_MIME[extOf(path)];
 }
 
 /** Classify a path for the editor-vs-preview decision (extension only, cheap). */
 export function previewKindFor(path: string): PreviewKind {
   const ext = extOf(path);
-  if (IMAGE_EXT.has(ext)) return 'image';
-  if (VIDEO_EXT.has(ext)) return 'video';
-  if (PDF_EXT.has(ext)) return 'pdf';
+  if (ext in IMAGE_MIME) return 'image';
+  if (ext === '.pdf') return 'pdf';
   if (!ext || TEXT_EXT.has(ext)) return 'text';
   return 'binary';
 }
@@ -67,7 +53,7 @@ export function isPreviewable(path: string): boolean {
   return previewKindFor(path) !== 'text';
 }
 
-/** Read a file as bytes for object-URL previews (images/video/pdf). */
+/** Read a picture or a PDF as bytes, for its preview. */
 export async function loadPreviewBytes(file: ProjectFile): Promise<Uint8Array> {
   return await blob('fileReadBytes', partsOf(file));
 }
@@ -99,44 +85,6 @@ export async function listDir1Level(dir: ProjectFile): Promise<TreeEntry[]> {
     path: inFolder(dir, name),
     type: entryType === 'dir' ? 'dir' : 'file',
   }));
-}
-
-/** The files of `rels` (root-relative) whose own name contains `query`, in any letter case. */
-export function matchNames(rels: readonly string[], query: string): string[] {
-  const q = folded(query.trim());
-  return rels.filter((rel) => folded(baseName(rel)).includes(q));
-}
-
-/** Letter case aside, as the service lists a folder. */
-function byName(a: TreeEntry, b: TreeEntry): number {
-  const [x, y] = [a.name.toLowerCase(), b.name.toLowerCase()];
-  if (x === y) return a.name < b.name ? -1 : 1;
-  return x < y ? -1 : 1;
-}
-
-/**
- * The tree of the folder `dir` with only the files `rels` (relative to it) and the folders that hold
- * them, folders first.
- */
-export function treeOf(dir: ProjectFile, rels: readonly string[]): TreeEntry[] {
-  const files: TreeEntry[] = [];
-  const folders = new Map<string, string[]>();
-  for (const rel of rels) {
-    const cut = rel.indexOf('/');
-    if (cut < 0) {
-      files.push({ name: rel, path: inFolder(dir, rel), type: 'file' });
-      continue;
-    }
-    const name = rel.slice(0, cut);
-    const inside = folders.get(name) ?? [];
-    inside.push(rel.slice(cut + 1));
-    folders.set(name, inside);
-  }
-  const dirs = [...folders].map(([name, inside]): TreeEntry => {
-    const path = inFolder(dir, name);
-    return { name, path, type: 'dir', children: treeOf(path, inside) };
-  });
-  return [...dirs.sort(byName), ...files.sort(byName)];
 }
 
 export async function loadTex(file: ProjectFile): Promise<string> {

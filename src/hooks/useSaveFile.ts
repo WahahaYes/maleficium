@@ -6,15 +6,9 @@ import { activeText, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
 // Saving the open file: Ctrl+S, and the autosave that follows an edit.
-// Returns the manual save.
-export function useSaveFile({
-  refreshRevisionCount,
-  compileAfterSave,
-}: {
-  refreshRevisionCount: (path: ProjectFile) => Promise<void>;
-  /** Told of each save that changed the file: one that wrote what was on disk has nothing to build. */
-  compileAfterSave: (path: ProjectFile) => void;
-}) {
+// Returns the manual save. `compileAfterSave` is told of each save that changed
+// the file: one that wrote what was on disk has nothing to build.
+export function useSaveFile(compileAfterSave: (path: ProjectFile) => void) {
   const fileName = useWorkspace((s) => s.active?.path ?? null);
   const buffers = useWorkspace((s) => s.buffers);
   const tex = useWorkspace(activeText);
@@ -33,7 +27,6 @@ export function useSaveFile({
       const changed = await saveOpen(fileName);
       // Renamed, deleted or closed while it waited for its turn.
       if (!workspace.get().buffers.has(fileName)) return;
-      await refreshRevisionCount(fileName);
       workspace.setStatus('saved ' + relOf(fileName));
       if (changed) compileAfterSave(fileName);
     } catch (e) {
@@ -41,16 +34,15 @@ export function useSaveFile({
       // the buffer stays dirty, and the user is told instead of nothing happening.
       workspace.setStatus(saveFailure(fileName, e));
     }
-  }, [refreshRevisionCount, compileAfterSave]);
+  }, [compileAfterSave]);
 
   useEffect(() => {
     if (!fileName) return;
     const t = setTimeout(() => {
       if (workspace.get().buffers.get(fileName)?.dirty) {
         saveOpen(fileName)
-          .then(async (changed) => {
+          .then((changed) => {
             if (!workspace.get().buffers.has(fileName)) return;
-            await refreshRevisionCount(fileName);
             if (changed) compileAfterSave(fileName);
             workspace.setStatus('autosaved ' + new Date().toTimeString().slice(0, 8));
           })
@@ -61,7 +53,7 @@ export function useSaveFile({
       }
     }, 1200);
     return () => clearTimeout(t);
-  }, [tex, fileName, buffers, refreshRevisionCount, compileAfterSave]);
+  }, [tex, fileName, buffers, compileAfterSave]);
 
   return save;
 }
