@@ -376,6 +376,7 @@ export default function App({
           <PreviewPane
             projectId={projectId}
             source={source}
+            canCompile={mainFile !== null}
             stamp={previewDoc?.stamp ?? null}
             pageNumber={pageNumber}
             onPage={setPageNumber}

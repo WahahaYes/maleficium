@@ -38,6 +38,8 @@ import { useSyncLock } from '../hooks/useSyncLock';
 export interface PreviewProps {
   /** The main file whose pdf this is, or a pdf of the project itself; null shows none. */
   source: ProjectFile | null;
+  /** The project has a main file to compile. */
+  canCompile?: boolean;
   /** Which writing of a main file's pdf it is: another one opens it again. Null for a pdf of the project. */
   stamp: string | null;
   pageNumber?: number;
@@ -53,6 +55,7 @@ const UNPROBED: Size = { width: 595, height: 842 };
 
 export default function Preview({
   source,
+  canCompile,
   stamp,
   pageNumber = 1,
   onPage,
@@ -265,7 +268,9 @@ export default function Preview({
     return (
       <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Typography variant="body1" color="text.secondary" align="center">
-          No PDF yet. Compile with Ctrl+R.
+          {canCompile
+            ? 'No PDF yet. Compile with Ctrl+R.'
+            : 'No main file yet. Open a .tex file and choose File → Set as Main File.'}
         </Typography>
       </Box>
     );
