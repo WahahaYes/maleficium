@@ -9,7 +9,7 @@
 
 use crate::{Actor, Attached, Service};
 
-use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export, PageFor};
+use mfw_papers::bundle::{self, BundleDest, Export, PageFor};
 use mfw_project::export::{Exported, Refusal};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
@@ -18,7 +18,7 @@ use mfw_project::outputs::OutputStamp;
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
-use mfw_project::templates::{Created, TEMPLATES, Template};
+use mfw_project::templates::{self, Created, TEMPLATES, Template};
 use mfw_project::tex::{self, TexRemoval};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
@@ -266,7 +266,6 @@ params! {
         main_rel: Rel,
         /// An absolute path outside the project, in a folder that exists.
         dest: String,
-        profile: BundleProfile,
         /// Replace what is at `dest`: without it the export is refused there.
         #[serde(default)]
         overwrite: bool,
@@ -513,7 +512,7 @@ operations! {
         ExportZip via export_zip(ExportZipParams) -> ExportAnswer<Exported>,
         ExportBundle via export_bundle(ExportBundleParams, actor) -> ExportAnswer<JobStarted>,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
-        ArticleBuild via article_build(ArticleBuildParams, actor) -> ArticleView,
+        ArticleBuild via article_build(ArticleBuildParams, actor) -> String,
         TexRemovable via tex_removable(TexRemovableParams) -> TexRemoval,
         TexRemove via tex_remove(TexRemoveParams) -> (),
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
@@ -659,7 +658,7 @@ fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<Vec<Template>,
 }
 
 fn template_create(cx: &Service, p: TemplateCreateParams) -> Result<Created, String> {
-    mfw_papers::package::create_project(
+    templates::create(
         cx.dirs(),
         &p.template,
         p.parent.as_deref(),
@@ -682,7 +681,6 @@ fn export_bundle(
 ) -> Result<ExportAnswer<JobStarted>, String> {
     let export = Export::Bundle(BundleDest {
         path: p.dest,
-        profile: p.profile,
         overwrite: p.overwrite,
     });
     let started = crate::compile::start_export(cx, p.root_id, &p.main_rel, export, actor);
@@ -708,7 +706,7 @@ fn export_preview(
     )?)
 }
 
-fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<ArticleView, String> {
+fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<String, String> {
     crate::compile::article(cx, p.root_id, &p.main_rel, actor)
 }
 
@@ -995,12 +993,9 @@ pub fn typescript() -> String {
         crate::log::ExportWhat::decl(&cfg),
         Actor::decl(&cfg),
         crate::compile::CompileFailure::decl(&cfg),
-        BundleProfile::decl(&cfg),
         bundle::BundleWarningKind::decl(&cfg),
         bundle::BundleWarning::decl(&cfg),
         bundle::BundleExported::decl(&cfg),
-        bundle::ArticleAnchor::decl(&cfg),
-        ArticleView::decl(&cfg),
         mfw_project::watch::WatchChange::decl(&cfg),
         WatchEvent::decl(&cfg),
     ];

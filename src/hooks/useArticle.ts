@@ -1,39 +1,41 @@
 // useArticle.ts — the Article tab's page.
 //
-// Loads the page the app keeps of the main file's last compile, once it is
-// made, as the URL the app shelved it under (a fresh one per load).
+// Loads the page the app keeps of the project's main file's last compile, once
+// it is made, as the URL the app shelved it under (a fresh one per load).
 
 import { useCallback, useRef, useState } from 'react';
 import { openArticle } from '../lib/article.tauri';
-import type { ArticleAnchor } from '../lib/generated/api';
 import { mainOf, type ProjectFile } from '../lib/projectFile';
 import { needsTexFiles } from '../lib/texFiles';
 import { workspace } from '../lib/workspace';
+import { usePreviewDoc } from './usePreviewDoc';
 
-export function useArticle(projectId: string | null) {
+export function useArticle(mainFile: ProjectFile | null, projectId: string | null) {
   const [src, setSrc] = useState<string | null>(null);
-  const [anchors, setAnchors] = useState<ArticleAnchor[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** The pdf's stamp when a load last began, whatever came of it. */
-  const [stamp, setStamp] = useState<string | null>(null);
+  const [triedStamp, setTriedStamp] = useState<string | null>(null);
 
   // Another project starts with no page.
   const [ofProject, setOfProject] = useState(projectId);
   if (projectId !== ofProject) {
     setOfProject(projectId);
     setSrc(null);
-    setAnchors([]);
     setLoading(false);
     setError(null);
-    setStamp(null);
+    setTriedStamp(null);
   }
 
   /** The load begun last: what comes of an earlier one is dropped. */
   const latest = useRef(0);
-  const load = useCallback(async (main: ProjectFile, atStamp: string | null) => {
-    const { rootId } = mainOf(main);
-    setStamp(atStamp);
+  /** Which writing of the main file's pdf there is; null with none to read. */
+  const stamp = usePreviewDoc(mainFile)?.stamp ?? null;
+  const onLoad = useCallback(async () => {
+    if (!mainFile) return;
+    const main = mainOf(mainFile);
+    const { rootId } = main;
+    setTriedStamp(stamp);
     setLoading(true);
     setError(null);
     const own = ++latest.current;
@@ -45,10 +47,9 @@ export function useArticle(projectId: string | null) {
         setError(missing);
         return;
       }
-      const view = await openArticle(mainOf(main));
+      const page = await openArticle(main);
       if (left()) return;
-      setSrc(view.src);
-      setAnchors(view.anchors);
+      setSrc(page);
     } catch (e) {
       if (left()) return;
       const failure = String(e);
@@ -56,7 +57,7 @@ export function useArticle(projectId: string | null) {
     } finally {
       if (!left()) setLoading(false);
     }
-  }, []);
+  }, [mainFile, stamp]);
 
-  return { src, anchors, loading, error, stamp, load };
+  return { src, loading, error, triedStamp, stamp, onLoad };
 }

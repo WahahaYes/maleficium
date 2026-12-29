@@ -4,7 +4,7 @@
 //! 1. (the caller converted the main file: [`super::convert`])
 //! 2. [`figures::embed`] makes every figure a bundle file or inline data;
 //! 3. [`join`] pairs the widget placeholders with the sidecar and
-//!    [`join::apply`] leaves a `<!--mount:ID-->` marker in each one's place;
+//!    [`join::join`] leaves a `<!--mount:ID-->` marker in each one's place;
 //! 4. the markers become mount units ([`mount_unit`]), their posters
 //!    embedded like the figures, before anything that drops comments;
 //! 5. post-processing: the article element alone (no latexml page chrome),
@@ -211,9 +211,7 @@ pub fn build(input: Input) -> Result<Article, String> {
     let mut embedded = figures::embed(input.html, input.main_dir, &input.mode, &opts)?;
     issues.extend(embedded.warnings.into_iter().map(Issue::Figure));
 
-    let joined = join::join(&embedded.html, &input.paper.widgets)
-        .and_then(|j| join::apply(&embedded.html, &j));
-    let mut html = joined.unwrap_or_else(|e| {
+    let mut html = join::join(&embedded.html, &input.paper.widgets).unwrap_or_else(|e| {
         issues.push(Issue::Join(e));
         embedded.html
     });
@@ -314,13 +312,6 @@ fn post_process(
     // instead, so the mark reads in every browser.
     for proof in doc.select("article.ltx_document .ltx_proof").nodes() {
         qed_box(proof);
-    }
-
-    // A proof folds: an open `<details>` whose summary is its run-in title,
-    // so with scripts off and in print it reads open and can still be
-    // folded by hand. The reader script folds proofs on load.
-    for proof in doc.select("article.ltx_document div.ltx_proof").nodes() {
-        fold_proof(proof);
     }
 
     // In-page links: a citation or reference to `page.html#x` becomes `#x`
@@ -713,30 +704,6 @@ fn qed_box(proof: &dom_query::NodeRef) {
     }
 }
 
-/// Turn latexml's `div.ltx_proof` into `<details class="ltx_proof" open>`
-/// with its title (`Proof.`, or the author's `Proof of ...`) as the
-/// `<summary>`. A proof latexml gave no title gets the plain one.
-fn fold_proof(proof: &dom_query::NodeRef) {
-    let title = proof
-        .first_element_child()
-        .filter(|c| c.has_class("ltx_title"))
-        .map(|t| {
-            let html = t.html().to_string();
-            t.remove_from_parent();
-            html
-        })
-        .unwrap_or_else(|| PROOF_TITLE.to_string());
-    proof.rename("details");
-    proof.set_attr("open", "");
-    proof.prepend_html(format!(
-        "<summary class=\"m-proof-summary\">{title}</summary>"
-    ));
-}
-
-/// The title latexml gives a plain `proof`, for one that arrives without.
-const PROOF_TITLE: &str =
-    "<h6 class=\"ltx_title ltx_runin ltx_font_italic ltx_title_proof\">Proof.</h6>";
-
 /// The proof-final mark latexml emits, drawn in CSS instead (`U+220E`
 /// renders as a solid box in fonts without the glyph).
 const QED: char = '\u{220e}';
@@ -830,38 +797,4 @@ fn write_entries(entries: &[Entry], out: &mut String) {
         out.push_str("</li>");
     }
     out.push_str("</ol>");
-}
-
-/// One heading anchor of a reader page, in document order: the section id
-/// the editor-to-article sync scrolls to, with its heading text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Anchor {
-    pub id: String,
-    pub text: String,
-}
-
-/// The heading anchors of a rendered reader page: the same sections the
-/// contents list links (top level plus one nesting level), flattened in
-/// document order. Reads the article element only, so the JSON islands
-/// (whose `<` bytes are escaped) can never contribute one.
-pub(crate) fn anchors_of(page_html: &str) -> Vec<Anchor> {
-    let doc = dom_query::Document::from(page_html);
-    let found = doc.select("article.ltx_document").first();
-    let Some(article) = found.nodes().first() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for e in contents(article, 0) {
-        out.push(Anchor {
-            id: e.id,
-            text: e.text,
-        });
-        for c in e.children {
-            out.push(Anchor {
-                id: c.id,
-                text: c.text,
-            });
-        }
-    }
-    out
 }

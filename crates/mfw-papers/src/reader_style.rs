@@ -1,13 +1,13 @@
 //! The author's reader stylesheet: `\maleficiumreaderstyle{reader.css}`
 //! names a CSS file that the reader page applies after the theme's tokens, in
-//! the app's article view and every export profile. It is checked before any
+//! the app's Article tab and every export. It is checked before any
 //! of it is written:
 //!
 //! - no `@import`: the file it loads would not be there offline;
 //! - nothing that leaves the `<style>` element: `</` is refused;
 //! - `url()` takes a `data:` image or font, or a file (relative to the
 //!   stylesheet), which is inlined as a `data:` URI so the page needs no
-//!   network and no extra files in any profile. A remote one is refused.
+//!   network and no extra files. A remote one is refused.
 //!
 //! A refusal is a plain message for the export's warnings; the page then
 //! keeps the theme alone.

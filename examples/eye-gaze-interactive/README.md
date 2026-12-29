@@ -21,7 +21,7 @@ The only changes to the source are the `\usepackage{maleficium-interactive}` blo
 
 1. Open this folder in Maleficium and compile `main.tex`.
 2. The Article tab shows the paper with its four figures live.
-3. File > Preview in Browser shows the reader. File > Export Paper Bundle saves it as a folder for web hosting or as one file.
+3. File > Preview in Browser shows the reader. File > Export Paper Bundle saves it as a folder for web hosting.
 
 ## Where the numbers come from
 

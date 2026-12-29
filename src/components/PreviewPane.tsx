@@ -3,11 +3,9 @@
 // where the pane is wide enough, else below it.
 //
 // The PDF tab is the SyncTeX bitmap view. The Article tab renders the last
-// compile of the main file, whichever PDF shows, in a sandboxed frame. Sync is
-// forward-only: the caret's section posts its anchor into the frame and the
-// bytes scroll there; the article never reports back. While it is
-// open, the Article tab loads once for each new pdf. It also reloads by hand,
-// except during a compile.
+// compile of the main file, whichever PDF shows, in a sandboxed frame. While
+// it is open, it loads once for each new pdf. It also reloads by hand, except
+// during a compile.
 // The article has no pages, so only zoom carries over.
 
 import type { ComponentProps } from 'react';
@@ -55,8 +53,6 @@ export interface ArticlePaneProps {
   /** A compile of the main file runs: no load begins. */
   compiling: boolean;
   onLoad: () => void;
-  /** The caret section's anchor, scrolled to inside the article frame. */
-  anchor: string | null;
 }
 
 export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, 'onZoom'> {
@@ -216,7 +212,6 @@ export default function PreviewPane({ projectId, article, onHide, ...pdf }: Prev
           compiling={compiling}
           zoomPercent={articleZoom}
           onLoad={article.onLoad}
-          anchorId={article.anchor}
           mode={resolveArticleMode(articleMode, appDark)}
         />
       )}

@@ -7,7 +7,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 ### Before you update
 
 - **Widgets from 0.5.0 must be replaced.** `\interactive` is the only widget left, and it names a folder that holds an `index.html`. `\interactiveruntime`, the built-in and custom runtimes, live equations, document params and linked selections are gone, and a paper that uses one no longer compiles or exports. [examples/widgets/](examples/widgets/) has six folders to copy: a Vega-Lite chart, a Plotly chart, a 3D model, a sortable table, a video and a YouTube video. See [A folder widget](docs/INTERACTIVE-PAPERS.md#a-folder-widget).
-- **Replace `maleficium-interactive.sty` in a paper that has it.** Delete the file and add the package again. With an older copy the PDF still compiles, but the export is refused with a message that says so. `framedomains=`, `resourcedomains=`, `\maleficiumtheme` and `\maleficiumreaderpdfnote` are gone: delete them. `\maleficiumcontents{on}` is now `{left}`.
+- **Replace `maleficium-interactive.sty` in a paper that has it.** Delete the file and add the package again. With an older copy the PDF still compiles, but the export is refused with a message that says so. `framedomains=`, `resourcedomains=`, `\maleficiumtheme`, `\maleficiumreaderpdfnote` and `\maleficiumcanonical` are gone: delete them. `\maleficiumcontents{on}` is now `{left}`.
 - **Open only papers you trust.** Widgets run without asking, in the Article tab too, and may load anything from any site. A paper can also read and write files with your permissions while it compiles.
 - **The first compile downloads the TeX files,** about 1.5 GB (3.1 GB on disk). The window asks first. After that no compile uses the network. **Help › Remove TeX Files…** deletes them.
 - **Some things start over.** File History, deleted files and the choice of main file from 0.5.0 cannot be reached, nor can saved templates, though their files stay in the app's data folder. The theme, the layout and the recent projects are reset once.
@@ -41,10 +41,13 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **A widget is a web page like any other.** Links, downloads, forms, dialogs and fullscreen work in it, and `options={name=value}` lets several figures show one folder in different ways. It gets the reader's colours, fonts and colour mode.
 - **A widget's poster is the PDF, PNG or JPEG that `poster=` names.** Without one, the PDF and the page show a box labelled "Interactive figure" until the widget runs. `alt=` is optional, with a warning.
 - **An export replaces nothing unless it is told to.** The app asks, agents pass `overwrite: true`, and the command line takes `--overwrite`.
-- **An export holds less.** A folder export has no `assets/`, `theme/` or `manifest.json`: posters are in `figures/`, and each widget is at its folder's own path. A single file no longer carries the PDF. The `hosted` profile is gone; use `folder`, which wrote the same.
+- **Every export is a folder.** The export as one file is gone, and so are `--single-file` and the choice of a profile.
+- **An export holds less.** It has no `assets/`, `theme/` or `manifest.json`: posters are in `figures/`, and each widget is at its folder's own path.
 - **`\maleficiumpdflink{top|end}` adds a link to the PDF.** There is none by default, and the line about the version of record is gone.
 - **`\maleficiumcontents` places the contents list:** `left`, `margin`, `top`, `inline` or `off`.
-- **TikZ drawings show in the exported page,** and so do figures from outside the project. `\graphicspath` and the page's description, language and canonical link work from any file of the paper.
+- **TikZ drawings show in the exported page,** and so do figures from outside the project. `\graphicspath` and the page's description and language work from any file of the paper.
+- **Proofs read as plain text.** They no longer start folded.
+- **The Article tab no longer follows the editor's caret.**
 - **A folder export opens from disk,** widgets included.
 - **A site can put an exported paper between its own header and footer.** See [Hosting a bundle](docs/INTERACTIVE-PAPERS.md#hosting-a-bundle).
 - **A reader stylesheet's variables take any CSS value.** The chart palette and the figure colours are gone from them.

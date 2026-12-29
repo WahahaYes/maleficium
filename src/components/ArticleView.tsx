@@ -7,14 +7,12 @@
 // CSP, which refuses the reader's inline script, so nothing would mount. From
 // its URL the page and its widgets run as they do in a browser, with the
 // network.
-// Editor-to-article sync is forward-only: the caret's anchor posts into the
-// frame and the bytes scroll to it; the article reports nothing back.
 
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import { useEffect, useRef } from 'react';
-import { ARTICLE_SANDBOX, articleModeMessage, articleScrollMessage } from '../lib/article';
+import { ARTICLE_SANDBOX, articleModeMessage } from '../lib/article';
 
 export interface ArticleViewProps {
   /** The reader page's URL, or null before the first load. */
@@ -27,8 +25,6 @@ export interface ArticleViewProps {
   compiling: boolean;
   zoomPercent: number;
   onLoad: () => void;
-  /** The caret section's anchor, or null when the caret names none. */
-  anchorId: string | null;
   /** The colour mode the article shows (the frame's own toggle hides). */
   mode: 'light' | 'dark';
 }
@@ -41,30 +37,12 @@ export default function ArticleView({
   compiling,
   zoomPercent,
   onLoad,
-  anchorId,
   mode,
 }: ArticleViewProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
 
-  // Forward-only sync: post the caret's anchor into the frame, where the
-  // page scrolls to it. The post repeats twice, and the frame's load posts
-  // again: a fresh page may not have its listener yet. The article never
-  // replies.
-  useEffect(() => {
-    if (!src || !anchorId) return;
-    const msg = articleScrollMessage(anchorId);
-    const post = () => frameRef.current?.contentWindow?.postMessage(msg, '*');
-    post();
-    const t = setInterval(post, 250);
-    const stop = setTimeout(() => clearInterval(t), 500);
-    return () => {
-      clearInterval(t);
-      clearTimeout(stop);
-    };
-  }, [src, anchorId]);
-
-  // The app sets the article's colour mode; like the scroll, the post
-  // repeats briefly (and again on load) so a fresh page hears it.
+  // The app sets the article's colour mode. The post repeats briefly, and
+  // again on load: a fresh page may not have its listener yet.
   useEffect(() => {
     if (!src) return;
     const msg = articleModeMessage(mode);
@@ -78,14 +56,10 @@ export default function ArticleView({
     };
   }, [src, mode]);
 
-  // Once the page has loaded its listener is there: post the current mode
-  // and caret anchor, whatever the repeats above missed.
-  const onFrameLoad = () => {
-    const win = frameRef.current?.contentWindow;
-    if (!win) return;
-    win.postMessage(articleModeMessage(mode), '*');
-    if (anchorId) win.postMessage(articleScrollMessage(anchorId), '*');
-  };
+  // Once the page has loaded its listener is there: post the current mode,
+  // whatever the repeats above missed.
+  const onFrameLoad = () =>
+    frameRef.current?.contentWindow?.postMessage(articleModeMessage(mode), '*');
 
   let body: React.ReactNode = null;
   if (loading) body = <Typography variant="body1">Loading article…</Typography>;

@@ -1,7 +1,6 @@
 import { blob, request, subscribe } from './service.tauri';
 import { mainOf, type ProjectFile } from './projectFile';
 import type {
-  BundleProfile,
   CompileOutcome,
   ExportAnswer,
   ExportOutcome,
@@ -92,15 +91,14 @@ export async function exportZip(
 
 /**
  * Start writing `main`'s paper bundle to `dest` (absolute, outside the
- * project): a folder for `folder`, one file for `single-file`.
+ * project), a folder.
  */
 export async function exportBundle(
   main: ProjectFile,
   dest: string,
-  profile: BundleProfile,
   overwrite: boolean,
 ): Promise<ExportAnswer<JobStarted>> {
-  return await request('exportBundle', { ...mainOf(main), dest, profile, overwrite });
+  return await request('exportBundle', { ...mainOf(main), dest, overwrite });
 }
 
 /**

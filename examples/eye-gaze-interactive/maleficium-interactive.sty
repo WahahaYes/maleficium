@@ -18,7 +18,6 @@
 %   \maleficiumdescription{...}               % optional: the reader page's description;
 %                                              %   the abstract by default
 %   \maleficiumlanguage{en}                    % optional: the reader page's language tag
-%   \maleficiumcanonical{https://...}          % optional: the reader page's canonical url
 %   \interactive[poster=figures/demo.png, height=8cm, alt={...}]{widgets/demo/}  % a folder with an index.html
 %   \interactive[poster=figures/b.png, alt={...}, options={sheet=goap, title={R\&D, 2026}}]{widgets/demo/}
 %
@@ -45,9 +44,9 @@
 %   reader|measure|<narrow|default|wide|full>
 %   reader|pdflink|<off|top|end>
 %   meta|description|<text>       each only when the document gives it:
-%   meta|language|<tag>           the description as plain text, the others
-%   meta|canonical|<url>          detokenized; in every meta line a # comes
-%                                 out doubled and the parser halves it
+%   meta|language|<tag>           the description as plain text, the language
+%                                 detokenized; in both a # comes out doubled
+%                                 and the parser halves it
 %   graphics|<dir>                each \graphicspath entry, in order
 % Every widget should declare its text alternative with alt= (used as the
 % HTML img alt); a widget without one compiles with a warning and an empty
@@ -147,9 +146,8 @@
 
 % The reader page's head: recorded as meta lines, ignored by the PDF. The
 % description is defined with the string layer below.
-\def\mfw@m@description{}\def\mfw@m@language{}\def\mfw@m@canonical{}
+\def\mfw@m@description{}\def\mfw@m@language{}
 \newcommand{\maleficiumlanguage}[1]{\xdef\mfw@m@language{\detokenize{#1}}}
-\newcommand{\maleficiumcanonical}[1]{\xdef\mfw@m@canonical{\detokenize{#1}}}
 % #1 key, #2 the macro holding its value: a meta line unless it is empty.
 \newcommand{\mfw@meta}[2]{%
   \ifx#2\empty\else\immediate\write\mfw@sidecar{meta|#1|#2}\fi}
@@ -614,7 +612,6 @@
   \immediate\write\mfw@sidecar{reader|pdflink|\mfw@pdflink}%
   \mfw@meta{description}\mfw@m@description
   \mfw@meta{language}\mfw@m@language
-  \mfw@meta{canonical}\mfw@m@canonical
   \mfw@write@graphics
   \ifx\mfw@r@style\empty\else
     \immediate\write\mfw@sidecar{style|\mfw@r@style}\fi

@@ -16,9 +16,8 @@
 // Macros of the .sty and what they become here:
 //   \interactive        placeholder, arguments dropped
 //   \maleficiumreaderstyle, \maleficiumcontents, \maleficiummeasure,
-//   \maleficiumpdflink,
-//   \maleficiumdescription, \maleficiumlanguage,
-//   \maleficiumcanonical   no output (the PDF compile records them in the
+//   \maleficiumpdflink, \maleficiumdescription,
+//   \maleficiumlanguage no output (the PDF compile records them in the
 //                       sidecar; the article never shows them)
 //   \mfwSlash           no output (the PDF's brand mark)
 // The package's colors are defined so \textcolor{mfwaccent} still works.
@@ -43,7 +42,6 @@ DefMacro("\\maleficiummeasure Semiverbatim", |x| "");
 DefMacro("\\maleficiumpdflink Semiverbatim", |x| "");
 DefMacro("\\maleficiumdescription Semiverbatim", |x| "");
 DefMacro("\\maleficiumlanguage Semiverbatim", |x| "");
-DefMacro("\\maleficiumcanonical Semiverbatim", |x| "");
 DefMacro("\\mfwSlash", || "");
 
 DefMacro("\\interactive [] Semiverbatim", |options, folder| "\\mfw@widget");

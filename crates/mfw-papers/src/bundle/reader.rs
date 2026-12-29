@@ -34,15 +34,13 @@ pub(super) const GENERATOR: &str = "Maleficium";
 pub(super) const FOLDER_MARK: &str = " (folder)";
 
 /// The author's head defaults (`\\maleficiumlanguage`,
-/// `\\maleficiumdescription`, `\\maleficiumcanonical`) as written,
-/// escaped: written right after `</title>`, where a host adds its own tags.
+/// `\\maleficiumdescription`) as written, escaped: the description goes right
+/// after `</title>`, where a host adds its own tags.
 pub(super) struct Head {
     /// `<html lang>`: the author's tag, `en` when the paper names none.
     pub language: String,
     /// `<meta name="description">`: the author's text, else the abstract.
     pub description: Option<String>,
-    /// `<link rel="canonical">`: the author's url.
-    pub canonical: Option<String>,
 }
 
 pub(super) struct Reader<'a> {
@@ -106,12 +104,6 @@ pub(super) fn render(r: &Reader) -> String {
             fold::attr(d)
         ));
     }
-    if let Some(c) = &r.head.canonical {
-        page.push_str(&format!(
-            "<link rel=\"canonical\" href=\"{}\">",
-            fold::attr(c)
-        ));
-    }
     page.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>");
     page.push_str(r.theme_css);
     page.push_str(CSS);
@@ -138,8 +130,7 @@ pub(super) fn render(r: &Reader) -> String {
         }
     }
     // The colophon mirrors the PDF footer mark. It ends the paper, inside
-    // main, so a host's chrome after main follows it; it holds in every
-    // profile and prints.
+    // main, so a host's chrome after main follows it; it prints too.
     let mark = base64::engine::general_purpose::STANDARD.encode(MARK);
     page.push_str(&format!(
         "<footer class=\"m-colophon\"><a class=\"m-made-with\" href=\"{HOME}\" target=\"_blank\" rel=\"noopener noreferrer\"><img class=\"m-mark\" alt=\"Maleficium\" src=\"data:image/svg+xml;base64,{mark}\"><span class=\"m-made-with-text\">Made with Maleficium</span></a></footer>"

@@ -10,7 +10,6 @@
 //! [`protocol`] serves it at `/<token>`. The frame's sandbox gives it an
 //! opaque origin (`ARTICLE_SANDBOX` in `src/lib/article.ts`).
 
-use mfw_papers::bundle::ArticleAnchor;
 use mfw_project::RootId;
 use mfw_service::Attached;
 use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer};
@@ -60,31 +59,20 @@ impl Shelf {
     }
 }
 
-/// A shelved article: the token its page is served under, and the heading
-/// anchors the editor-to-article sync scrolls to.
-#[derive(serde::Serialize)]
-pub struct Opened {
-    token: String,
-    anchors: Vec<ArticleAnchor>,
-}
-
 /// Shelve the page of a project's last compile for the frame, once it is made.
-/// Only its token and anchors are returned.
+/// Only the token it is served under is returned.
 #[tauri::command(async)]
 pub async fn article_open(
     main: State<'_, Main>,
     shelf: State<'_, Shelf>,
     params: ArticleBuildParams,
-) -> Result<Opened, String> {
+) -> Result<String, String> {
     let root_id = params.root_id;
     let build = |client: Attached| client.call(Op::ArticleBuild(params));
-    let Answer::ArticleBuild(page) = main.run(build).await? else {
+    let Answer::ArticleBuild(html) = main.run(build).await? else {
         return Err("the article was not built".to_owned());
     };
-    Ok(Opened {
-        token: shelf.put(root_id, page.html),
-        anchors: page.anchors,
-    })
+    Ok(shelf.put(root_id, html))
 }
 
 fn reply(status: u16, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {

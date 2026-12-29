@@ -11,8 +11,8 @@
 //! compile resolved ids, labels, posters and figure numbers into the
 //! `<jobname>.mfw` sidecar, and the i-th placeholder in document order is the
 //! i-th `widget|` record. [`join`] checks that the counts agree, and refuses
-//! otherwise. [`apply`] then replaces each placeholder with a [`mount_marker`], an HTML comment naming the record id,
-//! which the reader turns into its mount unit.
+//! otherwise, and replaces each placeholder with a [`mount_marker`], an HTML
+//! comment naming the record id, which the reader turns into its mount unit.
 //!
 //! The scanner is purpose-built for latexml's HTML5 output and our own
 //! placeholder markup, not a general HTML parser. It tokenizes tags properly
@@ -26,37 +26,20 @@
 //! only `span` elements are placeholders.
 
 use crate::widgets::Widget;
+use std::ops::Range;
 
 /// The class token every placeholder carries.
 const WIDGET_CLASS: &str = "m-widget";
-/// Opening of the marker [`apply`] leaves where a placeholder was.
+/// Opening of the marker [`join`] leaves where a placeholder was.
 pub(crate) const MOUNT_PREFIX: &str = "<!--mount:";
 
-/// One placeholder found in the article, in document order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Placeholder {
-    /// Byte range of the whole element (start tag through `</span>`) in the
-    /// html it was found in.
-    pub start: usize,
-    pub end: usize,
-}
-
-/// A placeholder paired with the id of the widget it stands for.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Joined {
-    pub placeholder: Placeholder,
-    pub id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum JoinError {
+pub(crate) enum JoinError {
     /// The article and the sidecar disagree on how many widgets there are:
     /// recompile the document or fix the conversion.
     CountMismatch { placeholders: usize, records: usize },
     /// A placeholder this scanner cannot read (byte offset in the html).
     Malformed { offset: usize, reason: String },
-    /// The joined placeholders do not belong to the html given to [`apply`].
-    Stale,
 }
 
 impl std::fmt::Display for JoinError {
@@ -75,21 +58,19 @@ impl std::fmt::Display for JoinError {
                     "unreadable widget placeholder at byte {offset}: {reason}"
                 )
             }
-            Self::Stale => f.write_str("the joined placeholders do not match this html"),
         }
     }
 }
 
-impl std::error::Error for JoinError {}
-
-/// The marker [`apply`] writes for a record: an HTML comment, so it nests
+/// The marker [`join`] writes for a record: an HTML comment, so it nests
 /// anywhere a span did.
 pub(crate) fn mount_marker(id: &str) -> String {
     format!("{MOUNT_PREFIX}{id}-->")
 }
 
-/// Every widget placeholder of `html`, in document order.
-fn extract_placeholders(html: &str) -> Result<Vec<Placeholder>, JoinError> {
+/// Where each widget placeholder of `html` is, start tag through `</span>`, in
+/// document order.
+fn placeholders(html: &str) -> Result<Vec<Range<usize>>, JoinError> {
     let mut out = Vec::new();
     let mut i = 0;
     while let Some((lt, tag)) = next_tag(html, i) {
@@ -99,7 +80,7 @@ fn extract_placeholders(html: &str) -> Result<Vec<Placeholder>, JoinError> {
             && class.split_ascii_whitespace().any(|t| t == WIDGET_CLASS)
         {
             let end = placeholder_end(html, &tag, lt)?;
-            out.push(Placeholder { start: lt, end });
+            out.push(lt..end);
             i = end;
         }
     }
@@ -134,44 +115,23 @@ fn next_tag(html: &str, mut i: usize) -> Option<(usize, Tag)> {
     None
 }
 
-/// Pair the placeholders of `html` with `records`, the paper's widgets in
-/// document order, by order. Refuses a count mismatch (carrying both
-/// counts).
-pub fn join(html: &str, records: &[Widget]) -> Result<Vec<Joined>, JoinError> {
-    let found = extract_placeholders(html)?;
+/// `html` with each placeholder replaced by the [`mount_marker`] of its record,
+/// paired by order with `records`, the paper's widgets in document order.
+/// Refuses a count mismatch (carrying both counts).
+pub(crate) fn join(html: &str, records: &[Widget]) -> Result<String, JoinError> {
+    let found = placeholders(html)?;
     if found.len() != records.len() {
         return Err(JoinError::CountMismatch {
             placeholders: found.len(),
             records: records.len(),
         });
     }
-    Ok(found
-        .into_iter()
-        .zip(records)
-        .map(|(placeholder, record)| Joined {
-            placeholder,
-            id: record.id.clone(),
-        })
-        .collect())
-}
-
-/// `html` with each joined placeholder replaced by its [`mount_marker`].
-/// `joined` must come from [`join`] on this same `html`.
-pub(crate) fn apply(html: &str, joined: &[Joined]) -> Result<String, JoinError> {
     let mut out = String::with_capacity(html.len());
     let mut at = 0;
-    for j in joined {
-        let p = &j.placeholder;
-        if p.start < at
-            || p.end > html.len()
-            || !html.is_char_boundary(p.start)
-            || !html.is_char_boundary(p.end)
-        {
-            return Err(JoinError::Stale);
-        }
-        out.push_str(&html[at..p.start]);
-        out.push_str(&mount_marker(&j.id));
-        at = p.end;
+    for (placeholder, record) in found.into_iter().zip(records) {
+        out.push_str(&html[at..placeholder.start]);
+        out.push_str(&mount_marker(&record.id));
+        at = placeholder.end;
     }
     out.push_str(&html[at..]);
     Ok(out)

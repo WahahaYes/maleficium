@@ -298,7 +298,7 @@ const GROUPS: &[Group] = &[
             action(
                 "bundle",
                 RequestKind::ExportBundle,
-                "writes the last compile as a web page: a folder, or with profile `single-file` one file whose name ends in `.html`. With `overwrite` a folder is replaced only when it is an earlier export.",
+                "writes the last compile as a web page: the folder `dest`. With `overwrite` a folder there is replaced only when it is an earlier export.",
             ),
             action(
                 "preview",

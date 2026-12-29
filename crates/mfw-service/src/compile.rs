@@ -26,9 +26,7 @@ use mfw_structure::{
 
 use crate::log::{self, CompileWhat, LogEntry, LogKind};
 use crate::session::{Bus, JobKind, SessionEvent};
-use mfw_papers::bundle::{
-    self, ArticleView, BundleExported, BundleWarning, BundleWarningKind, Export, PageFor,
-};
+use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export, PageFor};
 use mfw_papers::widgets::{self, Paper};
 use mfw_project::engine::{self, Ending};
 use mfw_project::export::Refusal;
@@ -1235,21 +1233,23 @@ pub(crate) fn outdated(
         })
 }
 
-/// The page of `main_rel`'s last compile for the app's Article tab, once it is
-/// made.
+/// The page of `main_rel`'s last compile for the app's Article tab, as html,
+/// once it is made.
 pub(crate) fn article(
     cx: &Service,
     root_id: RootId,
     main_rel: &Utf8UnixPath,
     actor: Actor,
-) -> Result<ArticleView, String> {
+) -> Result<String, String> {
     let page = Export::Page(PageFor::Reader);
     let job = start_export(cx, root_id, main_rel, page, actor)?.job;
     loop {
         match poll(cx, &job, MAX_POLL_WAIT_MS, 0)?.outcome {
             None => {}
             Some(JobOutcome::Export(ended)) => {
-                return bundle::article_view(&ended.exported.ok_or(ended.message)?);
+                let page = ended.exported.ok_or(ended.message)?.path;
+                return std::fs::read_to_string(&page)
+                    .map_err(|e| format!("cannot read the article {page}: {e}"));
             }
             Some(JobOutcome::Compile(_)) => return Err(format!("{job} made no page")),
         }

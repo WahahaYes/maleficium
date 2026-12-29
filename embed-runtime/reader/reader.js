@@ -548,48 +548,6 @@
     document.body.classList.add('m-notes-on');
   }
 
-  // Proofs fold. The page carries each as an open <details>, so it reads
-  // open with scripts off; here they start folded, open for print, and
-  // open when a link or the app's sync lands inside one.
-  var proofs = article.querySelectorAll('details.ltx_proof');
-  /** @param {Node} to */
-  function reveal(to) {
-    /** @type {Node | null} */
-    var n = to;
-    for (; n && n !== article; n = n.parentNode) {
-      if (n instanceof HTMLDetailsElement && !n.open) n.open = true;
-    }
-  }
-  Array.prototype.forEach.call(proofs, function (d) {
-    d.open = false;
-  });
-  var landed = null;
-  try {
-    landed = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
-  } catch (_) {
-    landed = null;
-  }
-  if (landed && article.contains(landed)) {
-    reveal(landed);
-    if (landed.scrollIntoView) landed.scrollIntoView();
-  }
-  /** @type {HTMLDetailsElement[]} */
-  var foldedForPrint = [];
-  window.addEventListener('beforeprint', function () {
-    Array.prototype.forEach.call(proofs, function (d) {
-      if (!d.open) {
-        foldedForPrint.push(d);
-        d.open = true;
-      }
-    });
-  });
-  window.addEventListener('afterprint', function () {
-    foldedForPrint.forEach(function (d) {
-      d.open = false;
-    });
-    foldedForPrint = [];
-  });
-
   // Citations preview their entry: hovering or focusing a citation link
   // shows its bibliography entry in a card beside it. The link still jumps
   // to the entry (a click, or a tap on touch), so the card is only a
@@ -720,30 +678,6 @@
     }
     var to = id ? document.getElementById(id) : null;
     if (!to) return;
-    reveal(to);
-    flash(to);
-  });
-
-  // Editor-to-article sync, forward only. The app posts the caret's section
-  // and the article scrolls to it with the same flash an in-page link gets.
-  // Only the embedding parent is heard (e.source === parent): a widget frame
-  // or a stray page cannot steer the article. The article never replies.
-  // Up here, before the contents early-return below: a single-section
-  // article has no nav, but its one anchor still syncs.
-  window.addEventListener('message', function (e) {
-    var d = e.data;
-    if (!d || d.mfw !== 1 || e.source !== parent) return;
-    if (d.type !== 'article-scroll' || typeof d.id !== 'string' || !d.id) return;
-    var to = document.getElementById(d.id);
-    if (!to) return;
-    reveal(to);
-    if (to.scrollIntoView) {
-      try {
-        to.scrollIntoView({ block: 'start' });
-      } catch (_) {
-        to.scrollIntoView();
-      }
-    }
     flash(to);
   });
 

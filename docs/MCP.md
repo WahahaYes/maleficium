@@ -101,7 +101,7 @@ An agent can open any folder your account can read. File, search and replace cal
 ### What it may change
 
 - **In an open project:** `replace` `apply` writes the changes it previewed, in the files the preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. Undoing a replace puts the old text back over later saved edits too, and what it writes over is in the file's **File History**. `add_interactive_package` adds one file and never replaces one.
-- **Where the agent says, another project included:** `scaffold` `create` makes a folder, and is refused when that folder already holds something. `export_write` can write anywhere outside the project it exports, and replaces a file or an earlier export only when the agent passes `overwrite`. A file it writes is named `.pdf`, `.zip` or `.html`, by what it holds, and it never writes over the compiled PDF. Its `preview` writes to the app's own folder and can open your browser.
+- **Where the agent says, another project included:** `scaffold` `create` makes a folder, and is refused when that folder already holds something. `export_write` can write anywhere outside the project it exports, and replaces a file or an earlier export only when the agent passes `overwrite`. A file it writes is named `.pdf` or `.zip`, by what it holds, and it never writes over the compiled PDF. Its `preview` writes to the app's own folder and can open your browser.
 - **Where the paper says:** a compile writes the files the paper names.
 - **Not offered:** saving and renaming files, the revision history, the app's settings, and changing the text you have not saved. In the app's session `structure`, `search` and a replace's `preview` read that text in place of the file's when the agent opened the same folder as you, a compile does not, a replace or a delete of a file that has some is refused, and the undo of a replace leaves that file alone.
 
@@ -112,16 +112,15 @@ Each tool carries MCP's hints, which a client may use to decide when to ask you.
 For CI and headless use, `maleficium export` compiles a project and writes a paper bundle in one command, without opening a window or needing a display.
 
 ```sh
-maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--overwrite] [--deny-warnings]
+maleficium export <project-dir> --main <rel-tex> --out <dest> [--overwrite] [--deny-warnings]
 ```
 
 | Argument | Required | Description |
 | --- | --- | --- |
 | `<project-dir>` | yes | The project root |
 | `--main <rel>` | yes | Main TeX file, relative to the project root |
-| `--out <dest>` | yes | Where to write: a folder, or with `--single-file` a file whose name ends in `.html`. Outside the project |
-| `--single-file` | no | Write one self-contained HTML file instead of a folder bundle |
-| `--overwrite` | no | Replace the file or the earlier export at `<dest>`. Without it, an export onto one is refused |
+| `--out <dest>` | yes | The folder to write, outside the project |
+| `--overwrite` | no | Replace the earlier export at `<dest>`. Without it, an export onto one is refused |
 | `--deny-warnings` | no | Exit with code 3 if any export warnings are produced |
 
 **Exit codes:**
@@ -131,20 +130,12 @@ maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [-
 - `2` — usage error
 - `3` — `--deny-warnings` set and warnings were produced
 
-**Example (folder bundle):**
+**Example:**
 
 ```sh
 maleficium export /path/to/project --main main.tex --out /path/to/bundle
 # produces: /path/to/bundle/index.html, paper.pdf, figures/,
 # and each widget folder at its own path in the project, such as widgets/demo/
-```
-
-**Example (single-file bundle):**
-
-```sh
-maleficium export /path/to/project --main main.tex --out /path/to/bundle.html --single-file
-# produces: /path/to/bundle.html (self-contained, with the PDF
-# when the paper uses \maleficiumpdflink)
 ```
 
 It uses the same compile and export path as the MCP `paper` and `export_write` actions. Each warning is one stderr line, `kind: message`.

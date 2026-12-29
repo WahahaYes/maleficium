@@ -12,13 +12,7 @@ import {
 } from '../lib/compile';
 import { confirm, pickDirectory, pickSaveFile } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
-import type {
-  BundleProfile,
-  ExportAnswer,
-  Exported,
-  ExportOutcome,
-  JobStarted,
-} from '../lib/generated/api';
+import type { ExportAnswer, Exported, ExportOutcome, JobStarted } from '../lib/generated/api';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
 import { baseName, joinPath, withExtension } from '../lib/paths';
 import { relOf, type ProjectFile } from '../lib/projectFile';
@@ -182,29 +176,26 @@ export function useExport(deps: {
     return o.exported;
   };
 
-  /** The folder profiles ask for a parent folder and make `<name>-bundle` in it. */
-  async function exportBundleAs(profile: BundleProfile) {
+  /** Ask for a parent folder and make `<name>-bundle` in it. */
+  async function exportBundleAs() {
     const src = deps.pdf;
     const label = 'paper bundle export';
     if (!src) {
       failed(label, 'no compiled pdf to export: compile first');
       return;
     }
-    const name = stem(src);
-    const to =
-      profile === 'single-file'
-        ? await pickFile('Export Paper Bundle as One File', name, 'HTML', 'html')
-        : await pickFolder('Export Paper Bundle: choose a parent folder', `${name}-bundle`);
+    const title = 'Export Paper Bundle: choose a parent folder';
+    const to = await pickFolder(title, `${stem(src)}-bundle`);
     if (!to) return;
-    const write = (overwrite: boolean) => exportBundle(src, to.dest, profile, overwrite);
-    const o = await runJob(`${profile} bundle`, () => writeTo(to, write));
+    const write = (overwrite: boolean) => exportBundle(src, to.dest, overwrite);
+    const o = await runJob('paper bundle', () => writeTo(to, write));
     if (!o) return;
     const r = written(label, o);
     if (!r) return;
     const notes = r.warnings.map((w) => w.message).join('; ');
-    if (r.warnings.length > 0) setBundleReport(makeReport(profile, r));
+    if (r.warnings.length > 0) setBundleReport(makeReport(r));
     workspace.setStatus(
-      `exported a ${profile} bundle to ${r.path} (${r.bytes} bytes)` +
+      `exported a paper bundle to ${r.path} (${r.bytes} bytes)` +
         (notes ? `: ${notes}` : '').slice(0, 400),
     );
   }
@@ -212,7 +203,6 @@ export function useExport(deps: {
   /** Open the page of the last compile in the browser. */
   async function previewBundle() {
     const src = deps.pdf;
-    const profile: BundleProfile = 'single-file';
     if (!src) {
       failed('preview', 'no compiled pdf to preview: compile first');
       return;
@@ -221,7 +211,7 @@ export function useExport(deps: {
     if (!o) return;
     const r = written('preview', o);
     if (!r) return;
-    if (r.warnings.length > 0) setBundleReport(makeReport(profile, r));
+    if (r.warnings.length > 0) setBundleReport(makeReport(r));
     workspace.setStatus(`opened a preview of ${relOf(src)} in the browser (${r.path})`);
   }
 

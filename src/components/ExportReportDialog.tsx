@@ -28,7 +28,7 @@ export default function ExportReportDialog({
         {report && (
           <>
             <Typography variant="body2" sx={{ mb: 1, wordBreak: 'break-all' }}>
-              Wrote a {report.profile} bundle to {report.path} ({report.bytes} bytes).
+              Wrote {report.path} ({report.bytes} bytes).
             </Typography>
             {n > 0 && (
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>

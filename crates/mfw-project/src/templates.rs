@@ -9,7 +9,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 /// A file a new project gets: its path in the project and its bytes.
-pub type File = (&'static str, &'static [u8]);
+type File = (&'static str, &'static [u8]);
 
 /// The files of folders under `templates/`, each at its path in its folder.
 macro_rules! files {
@@ -53,16 +53,18 @@ pub const TEMPLATES: [Template; 3] = [
     },
 ];
 
-/// The first-run tour.
-const WELCOME: Template = Template {
-    id: "welcome",
-    name: "Welcome to Maleficium",
-    description: "A short tour of the editor, compiled from this document.",
-    files: files!("welcome": "welcome.tex"; "shared": "maleficium-doc.sty"),
-};
+/// The id of the first-run tour, and its files.
+const WELCOME: &str = "welcome";
+const WELCOME_FILES: &[File] = files!("welcome": "welcome.tex"; "shared": "maleficium-doc.sty");
 
 /// What every template gets.
 const FOOTER: &[File] = files!("shared": "maleficium-footer.sty", "maleficium-mark.pdf");
+
+/// The interactive package, which every template gets too: its name and bytes.
+pub const INTERACTIVE: File = (
+    "maleficium-interactive.sty",
+    include_bytes!("../../../embed-runtime/tex/maleficium-interactive.sty"),
+);
 
 /// A project made from a template.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -112,24 +114,24 @@ fn new_folder(parent: &str, name: &str) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
-/// Make a project from the template `id`, with the file `package` in it:
-/// `parent/name`, or `parent/id` without a `name`. Without a `parent` it is
-/// the welcome project, kept in the data dir and written once.
+/// Make a project from the template `id`: `parent/name`, or `parent/id` without
+/// a `name`. Without a `parent` it is the welcome project, kept in the data dir
+/// and written once.
 pub fn create(
     dirs: &Dirs,
     id: &str,
     parent: Option<&str>,
     name: Option<&str>,
-    package: File,
 ) -> Result<Created, String> {
-    let template = TEMPLATES
-        .into_iter()
-        .chain([WELCOME])
-        .find(|t| t.id == id)
+    let files = TEMPLATES
+        .iter()
+        .map(|t| (t.id, t.files))
+        .chain([(WELCOME, WELCOME_FILES)])
+        .find_map(|(of, files)| (of == id).then_some(files))
         .ok_or_else(|| format!("no template named {id}"))?;
     let dest = match parent {
         Some(parent) => new_folder(parent, name.unwrap_or(id))?,
-        None if id == WELCOME.id => dirs.data().join("maleficium-welcome"),
+        None if id == WELCOME => dirs.data().join("maleficium-welcome"),
         None => {
             return Err(format!(
                 "{id} needs `parent`: the absolute folder the new project goes in"
@@ -138,7 +140,7 @@ pub fn create(
     };
     let written = parent.is_some() || !dest.exists();
     if written {
-        for (rel, bytes) in template.files.iter().chain(FOOTER).chain([&package]) {
+        for (rel, bytes) in files.iter().chain(FOOTER).chain([&INTERACTIVE]) {
             write(&dest.join(rel), bytes).map_err(|e| format!("cannot write {rel}: {e}"))?;
         }
     }
