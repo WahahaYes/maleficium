@@ -5,16 +5,18 @@
 // srcdoc, which would run the page under the window's CSP.
 
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import type { ArticleBuildParams } from './generated/api';
+import type { ExportPreviewParams } from './generated/api';
+import { mainOf, type ProjectFile } from './projectFile';
 
 /** The scheme `src-tauri/src/article.rs` registers. */
 const ARTICLE_SCHEME = 'maleficium-article';
 
 /**
- * The address of the page of a main file's last compile, once it is made: the
+ * The address of the page of `main`'s last compile, once it is made: the
  * same one each time (`http://<scheme>.localhost/<token>/index.html` on Windows).
  */
-export async function openArticle(params: ArticleBuildParams): Promise<string> {
+export async function openArticle(main: ProjectFile): Promise<string> {
+  const params: ExportPreviewParams = { ...mainOf(main), open: false };
   const token = await invoke<string>('article_open', { params });
   return `${convertFileSrc(token, ARTICLE_SCHEME)}/index.html`;
 }

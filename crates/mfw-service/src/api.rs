@@ -277,7 +277,6 @@ params! {
         /// Open the page in the default browser once it is written.
         open: bool,
     },
-    ArticleBuildParams { root_id: RootId, main_rel: Rel },
     TexRemovableParams {},
     TexRemoveParams {},
     BufferSyncParams {
@@ -519,7 +518,6 @@ operations! {
         ExportZip via export_zip(ExportZipParams) -> ExportAnswer<Exported>,
         ExportBundle via export_bundle(ExportBundleParams, actor) -> ExportAnswer<JobStarted>,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
-        ArticleBuild via article_build(ArticleBuildParams, actor) -> String,
         TexRemovable via tex_removable(TexRemovableParams) -> TexRemoval,
         TexRemove via tex_remove(TexRemoveParams) -> (),
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
@@ -728,10 +726,6 @@ fn export_preview(
         export,
         actor,
     )?)
-}
-
-fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<String, String> {
-    crate::compile::article(cx, p.root_id, &p.main_rel, actor)
 }
 
 fn tex_removable(cx: &Service, _p: TexRemovableParams) -> Result<TexRemoval, String> {

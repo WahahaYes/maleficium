@@ -12,7 +12,8 @@
 
 use mfw_papers::bundle;
 use mfw_service::Attached;
-use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer};
+use mfw_service::api::{ExportPreviewParams, JobPollParams, Request as Op, Response as Answer};
+use mfw_service::compile::JobOutcome;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
@@ -33,18 +34,34 @@ pub const SCHEME: &str = "maleficium-article";
 #[derive(Default)]
 pub struct Shelf(Mutex<HashMap<String, PathBuf>>);
 
+/// Where the page is, once the export `params` asks for has ended.
+fn made(client: &Attached, params: ExportPreviewParams) -> Result<String, String> {
+    let Answer::ExportPreview(started) = client.call(Op::ExportPreview(params))? else {
+        return Err("no page was asked for".to_owned());
+    };
+    loop {
+        let poll = Op::JobPoll(JobPollParams {
+            job: started.job.clone(),
+            wait_ms: Some(60_000),
+            tail: None,
+        });
+        if let Answer::JobPoll(record) = client.call(poll)?
+            && let Some(JobOutcome::Export(ended)) = record.outcome
+        {
+            return Ok(ended.exported.ok_or(ended.message)?.path);
+        }
+    }
+}
+
 /// Has the frame's scheme serve the page of a project's last compile, once it is
 /// made. Returns the token of its folder, the same one each time.
 #[tauri::command(async)]
 pub async fn article_open(
     main: State<'_, Main>,
     shelf: State<'_, Shelf>,
-    params: ArticleBuildParams,
+    params: ExportPreviewParams,
 ) -> Result<String, String> {
-    let build = |client: Attached| client.call(Op::ArticleBuild(params));
-    let Answer::ArticleBuild(page) = main.run(build).await? else {
-        return Err("the article was not built".to_owned());
-    };
+    let page = main.run(|client| made(&client, params)).await?;
     let folder = Path::new(&page).parent().ok_or("the page has no folder")?;
     let mut folders = mfw_project::lock(&shelf.0);
     let token = format!("{:016x}", folders.hasher().hash_one(folder));

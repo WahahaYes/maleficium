@@ -1228,27 +1228,6 @@ pub(crate) fn outdated(
         })
 }
 
-/// Where the page of `main_rel`'s last compile is, for the app's Article tab,
-/// once it is made.
-pub(crate) fn article(
-    cx: &Service,
-    root_id: RootId,
-    main_rel: &Utf8UnixPath,
-    actor: Actor,
-) -> Result<String, String> {
-    let page = Export::Page(PageFor::Reader);
-    let job = start_export(cx, root_id, main_rel, page, actor)?.job;
-    loop {
-        match poll(cx, &job, MAX_POLL_WAIT_MS, 0)?.outcome {
-            None => {}
-            Some(JobOutcome::Export(ended)) => {
-                return Ok(ended.exported.ok_or(ended.message)?.path);
-            }
-            Some(JobOutcome::Compile(_)) => return Err(format!("{job} made no page")),
-        }
-    }
-}
-
 /// Cancel a job, for every caller polling it: the worker kills the
 /// running engine or converter and spawns nothing after. A settled job has
 /// "nothing to cancel".
