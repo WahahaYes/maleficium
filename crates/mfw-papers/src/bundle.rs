@@ -12,15 +12,18 @@
 //! Widgets are folded into one inline document each in every profile (the
 //! 2026-09-30 browser export spike): see [`fold`].
 //!
-//! A widget's page is folded once, however many figures name its folder. The
-//! browser preview is the single-file export, and the app's Article tab shows
-//! that page without the PDF ([`article_page`]).
+//! A widget's page is folded once, however many figures name its folder.
+//!
+//! The app keeps the single-file export of each main file's last compile
+//! ([`Export::Page`]): the browser preview opens it, where it loads itself
+//! again once a later compile replaced it, and the Article tab shows it
+//! ([`article_view`]).
 
 pub(crate) mod fold;
 mod reader;
 
 use crate::reflow;
-use crate::widgets::{Contents, PdfLink, Widget};
+use crate::widgets::{Contents, Widget};
 use mfw_project::engine::EngineCfg;
 use mfw_project::export::{self, Refusal};
 use mfw_project::proc::{self, CancelToken};
@@ -71,16 +74,27 @@ pub struct BundleDest {
 pub enum Export {
     /// A paper bundle.
     Bundle(BundleDest),
-    /// The browser preview, opened in the default browser when `open`.
-    Preview { open: bool },
+    /// The page of the last compile, in the app's own folder.
+    Page(PageFor),
+}
+
+/// Who a page is made for. A job made for several is for the last of them here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PageFor {
+    /// Nobody yet: the compile that just ended left a new PDF.
+    Compile,
+    /// The Article tab, or whoever asked where the page is.
+    Reader,
+    /// The default browser, which then opens it.
+    Browser,
 }
 
 impl Export {
-    /// Where the export writes (checked).
-    pub fn dest(&self, p: &Project) -> Result<PathBuf, Refusal> {
+    /// Where the export of `main_rel` writes (checked).
+    pub fn dest(&self, p: &Project, main_rel: &Utf8UnixPath) -> Result<PathBuf, Refusal> {
         match self {
             Export::Bundle(dest) => check_destination(p.root(), dest),
-            Export::Preview { .. } => Ok(scratch_dir(p, PREVIEWS).join("index.html")),
+            Export::Page(_) => Ok(page_dir(p, main_rel)?.join(PAGE)),
         }
     }
 
@@ -97,10 +111,11 @@ impl Export {
         on: &mut dyn FnMut(Install<'_>),
     ) -> Result<(BundleExported, Option<SystemTime>), String> {
         match self {
-            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, cancel, true, on),
-            Export::Preview { open } => {
-                let r = scratch_export(p, engine, main_rel, PREVIEWS, cancel, on)?;
-                if *open {
+            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, cancel, None, on)
+                .map(|(exported, written, _)| (exported, written)),
+            Export::Page(whom) => {
+                let r = page(p, engine, main_rel, cancel, on)?;
+                if *whom == PageFor::Browser {
                     let path = &r.0.path;
                     proc::open_outside(path)
                         .map_err(|e| format!("cannot open {path} in the browser: {e}"))?;
@@ -823,25 +838,116 @@ fn clear_stage(stage: &Path) -> Result<(), String> {
     removed.map_err(|e| format!("cannot clear {}: {e}", stage.display()))
 }
 
-/// The scratch folders of the browser previews and of the Article tab's pages,
-/// under the data dir.
-const PREVIEWS: &str = "bundle-previews";
-const ARTICLES: &str = "article-previews";
+/// What a page's folder holds: the page, the script an open page reads to learn
+/// which one is there now, and its [`Kept`].
+const PAGE: &str = "index.html";
+const VERSION: &str = "version.js";
+const KEPT: &str = "page.json";
 
-/// The page of the app's Article tab: the page of [`Export::Preview`], but
-/// with no PDF link and no PDF, which the app shows beside it. It has a folder
-/// of its own, as the tab and a preview may be built at one time.
-pub fn article_page(
+/// The page in a folder, and what it was made from.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    /// The app's version.
+    app: String,
+    /// When the PDF was written, and when the page was begun ([`nanos`]).
+    pdf: Option<u64>,
+    begun: u64,
+    /// The files the page names, but for the PDF and the LaTeX sources, and
+    /// whether each was there.
+    files: Vec<(PathBuf, bool)>,
+    exported: BundleExported,
+}
+
+/// Nanoseconds since 1970.
+fn nanos(at: SystemTime) -> Option<u64> {
+    let since = at.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_nanos()).ok()
+}
+
+/// When the file at `path` was last written, where the platform tells.
+fn written_at(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The page in `dir`, when this version of the app made it of the PDF written
+/// at `pdf` and no file it names was written, added or removed since.
+fn kept(dir: &Path, pdf: Option<SystemTime>) -> Option<BundleExported> {
+    let text = std::fs::read_to_string(dir.join(KEPT)).ok()?;
+    let kept: Kept = serde_json::from_str(&text).ok()?;
+    let page = dir.join(PAGE);
+    let of_this =
+        kept.app == env!("CARGO_PKG_VERSION") && pdf.is_some() && kept.pdf == pdf.and_then(nanos);
+    let same = |(file, there): &(PathBuf, bool)| match written_at(file) {
+        Some(at) => *there && nanos(at).is_some_and(|at| at < kept.begun),
+        None => !there,
+    };
+    (of_this && page.is_file() && kept.files.iter().all(same)).then(|| BundleExported {
+        path: page.to_string_lossy().into_owned(),
+        ..kept.exported
+    })
+}
+
+/// `<data dir>/pages/<project id>/<main file>`.
+fn page_dir(p: &Project, main_rel: &Utf8UnixPath) -> Result<PathBuf, String> {
+    let main = mfw_project::structure::main_of(p, main_rel)?;
+    let of_project = p.dirs().data().join("pages").join(p.id().to_string());
+    Ok(of_project.join(main.as_str()))
+}
+
+/// The page of `main_rel`'s last compile: the one in its folder when that
+/// compile's and its files are as they were, else a new one in its place. A
+/// failure leaves the page there is.
+fn page(
     p: &Project,
     engine: &EngineCfg,
     main_rel: &Utf8UnixPath,
     cancel: &CancelToken,
     on: &mut dyn FnMut(Install<'_>),
-) -> Result<ArticleView, String> {
-    let page = scratch_export(p, engine, main_rel, ARTICLES, cancel, on)?
-        .0
-        .path;
-    let html = std::fs::read_to_string(&page)
+) -> Result<(BundleExported, Option<SystemTime>), String> {
+    let (root, dir) = (p.root(), page_dir(p, main_rel)?);
+    let o = outputs::outputs_of(p, main_rel)?;
+    let written = written_at(&o.outdir.join(&o.pdf_name));
+    if let Some(there) = kept(&dir, written) {
+        return Ok((there, written));
+    }
+    if guard::within(&dir, root)? || guard::within(root, &dir)? {
+        return Err(format!(
+            "the page folder {} overlaps the project: refusing to write there",
+            dir.display()
+        ));
+    }
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("cannot create the page folder {}: {e}", dir.display()))?;
+    let dest = BundleDest {
+        path: dir.join(PAGE).to_string_lossy().into_owned(),
+        profile: BundleProfile::SingleFile,
+        overwrite: true,
+    };
+    let begun = nanos(SystemTime::now()).ok_or("the computer's clock is before 1970")?;
+    let version = begun.to_string();
+    let live = Some(version.as_str());
+    let (exported, written, files) = export_with(p, engine, main_rel, &dest, cancel, live, on)?;
+    let kept = Kept {
+        app: env!("CARGO_PKG_VERSION").to_owned(),
+        pdf: written.and_then(nanos),
+        begun,
+        files: files.into_iter().map(|f| (f.clone(), f.exists())).collect(),
+        exported,
+    };
+    let record = serde_json::to_string(&kept).map_err(|e| e.to_string())?;
+    // An open page loads itself again on the script: it comes last.
+    let script = format!("mfwPage(\"{version}\");\n");
+    for (name, text) in [(KEPT, record), (VERSION, script)] {
+        let path = dir.join(name);
+        std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok((kept.exported, written))
+}
+
+/// The page `exported` for the app's Article tab.
+pub fn article_view(exported: &BundleExported) -> Result<ArticleView, String> {
+    let page = &exported.path;
+    let html = std::fs::read_to_string(page)
         .map_err(|e| format!("cannot read the article {page}: {e}"))?;
     let anchors = reflow::article::anchors_of(&html)
         .into_iter()
@@ -853,69 +959,20 @@ pub fn article_page(
     Ok(ArticleView { html, anchors })
 }
 
-/// Exports `main_rel`'s last compile as one file, `index.html`, into a
-/// scratch folder of `kind` ([`PREVIEWS`], [`ARTICLES`]), never in the project:
-/// one folder per project, cleared first so a failed run leaves nothing stale.
-fn scratch_export(
-    p: &Project,
-    engine: &EngineCfg,
-    main_rel: &Utf8UnixPath,
-    kind: &str,
-    cancel: &CancelToken,
-    on: &mut dyn FnMut(Install<'_>),
-) -> Result<(BundleExported, Option<SystemTime>), String> {
-    let (root, dir) = (p.root(), scratch_dir(p, kind));
-    if guard::within(&dir, root)? || guard::within(root, &dir)? {
-        return Err(format!(
-            "the preview folder {} overlaps the project: refusing to write there",
-            dir.display()
-        ));
-    }
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir)
-            .map_err(|e| format!("cannot clear the old preview {}: {e}", dir.display()))?;
-    }
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("cannot create the preview folder {}: {e}", dir.display()))?;
-    let dest = dir.join("index.html");
-    let r = export_with(
-        p,
-        engine,
-        main_rel,
-        &BundleDest {
-            path: dest.to_string_lossy().into_owned(),
-            profile: BundleProfile::SingleFile,
-            overwrite: true,
-        },
-        cancel,
-        kind == PREVIEWS,
-        on,
-    );
-    if r.is_err() {
-        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the partial run, which the next run clears first
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    r
-}
-
-/// `<data dir>/<kind>/<project id>`: stable per project.
-fn scratch_dir(p: &Project, kind: &str) -> PathBuf {
-    p.dirs().data().join(kind).join(p.id().to_string())
-}
-
 /// Exports a paper bundle of `main_rel`'s last compile to `dest`, outside the
 /// project. `cancel` kills the HTML conversion; the export then fails as
-/// cancelled. The page has the PDF link the paper asks for only when
-/// `offers_pdf`. A single file without the link carries no PDF.
+/// cancelled. A single file without the PDF link carries no PDF. A page with a
+/// `version` follows the one that takes its place ([`Export::Page`]). Returns
+/// the files it read too, but for the PDF and the LaTeX sources.
 fn export_with(
     p: &Project,
     engine: &EngineCfg,
     main_rel: &Utf8UnixPath,
     dest: &BundleDest,
     cancel: &CancelToken,
-    offers_pdf: bool,
+    version: Option<&str>,
     on: &mut dyn FnMut(Install<'_>),
-) -> Result<(BundleExported, Option<SystemTime>), String> {
+) -> Result<(BundleExported, Option<SystemTime>, Vec<PathBuf>), String> {
     let out = check_destination(p.root(), dest)?;
     let profile = dest.profile;
 
@@ -982,11 +1039,7 @@ fn export_with(
     let front = front_matter(&converted, &stem, &mut plan.warnings);
     let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
-    let pdf_link = if offers_pdf {
-        reader_flags.pdf_link
-    } else {
-        PdfLink::Off
-    };
+    let pdf_link = reader_flags.pdf_link;
     let mount_units = mounts(&widgets);
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
@@ -1036,6 +1089,7 @@ fn export_with(
             islands,
             theme_css: &theme_css,
             author_css: &author_css,
+            version,
         })
     };
     let written = (|| -> Result<(), String> {
@@ -1072,8 +1126,13 @@ fn export_with(
         }
         Ok(())
     })();
-    let mut used = std::mem::take(&mut plan.files);
+    let files = std::mem::take(&mut plan.files);
+    let mut used = files.clone();
     used.push(p.root().to_path_buf());
+    if version.is_some() {
+        // The old script beside the new page would have that load itself again.
+        outputs::clear(&out.with_file_name(VERSION))?;
+    }
     match written.and_then(|()| place(&stage, &out, dest, &used)) {
         Ok(None) => {}
         Ok(Some(left)) => plan.warn(
@@ -1097,7 +1156,7 @@ fn export_with(
         widgets: u32::try_from(widgets.len()).unwrap_or(u32::MAX),
         warnings: plan.warnings,
     };
-    Ok((exported, pdf_written))
+    Ok((exported, pdf_written, files))
 }
 
 #[cfg(test)]

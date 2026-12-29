@@ -209,7 +209,7 @@ export function useExport(deps: {
     );
   }
 
-  /** One command: export the single-file bundle to a scratch folder and open it. */
+  /** Open the page of the last compile in the browser. */
   async function previewBundle() {
     const src = deps.pdf;
     const profile: BundleProfile = 'single-file';

@@ -6,7 +6,7 @@
 //! script would never run. A document loaded from its own URL has only the
 //! policy of its own bytes, the same as the exported bundle in a browser.
 //!
-//! [`article_open`] builds the page and shelves it under a fresh token, and
+//! [`article_open`] shelves the page of the last compile under a fresh token, and
 //! [`protocol`] serves it at `/<token>`. The frame's sandbox gives it an
 //! opaque origin (`ARTICLE_SANDBOX` in `src/lib/article.ts`).
 
@@ -68,8 +68,8 @@ pub struct Opened {
     anchors: Vec<ArticleAnchor>,
 }
 
-/// Build a project's article and shelve its page for the frame. Only its
-/// token and anchors are returned.
+/// Shelve the page of a project's last compile for the frame, once it is made.
+/// Only its token and anchors are returned.
 #[tauri::command(async)]
 pub async fn article_open(
     main: State<'_, Main>,

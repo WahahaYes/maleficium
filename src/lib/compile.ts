@@ -104,9 +104,8 @@ export async function exportBundle(
 }
 
 /**
- * Start exporting the single-file bundle of `main`'s last compile to the
- * app's scratch folder for this project, then opening it in the OS default
- * browser. The previous preview is replaced.
+ * Open the page the app keeps of `main`'s last compile in the OS default
+ * browser, once it is made. There it follows each later compile.
  */
 export async function exportPreview(main: ProjectFile): Promise<JobStarted> {
   return await request('exportPreview', { ...mainOf(main), open: true });

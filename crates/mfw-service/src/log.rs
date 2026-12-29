@@ -476,7 +476,7 @@ impl From<&Export> for ExportWhat {
                 widgets: None,
                 bytes: None,
             },
-            Export::Preview { .. } => ExportWhat::Preview,
+            Export::Page(_) => ExportWhat::Preview,
         }
     }
 }

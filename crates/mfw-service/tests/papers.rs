@@ -7,7 +7,7 @@
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
 use mfw_papers::bundle::{
-    BundleDest, BundleExported, BundleProfile, BundleWarningKind, Export, article_page,
+    BundleDest, BundleExported, BundleProfile, BundleWarningKind, Export, PageFor, article_view,
 };
 use mfw_papers::package::create_project;
 use mfw_papers::widgets::{self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget};
@@ -668,7 +668,11 @@ fn own_packages(c: &mut Vec<String>, cx: &Service, root: &Path) {
     let article = || {
         let (project, cancel) = (cx.project(id).unwrap(), CancelToken::default());
         let main = path("main.tex");
-        article_page(&project, cx.engine(), main, &cancel, &mut |_| {}).map(|page| page.html)
+        let page = Export::Page(PageFor::Reader);
+        // The source changes here with no compile between.
+        let _ = std::fs::remove_file(page.dest(&project, main)?);
+        let (page, _) = page.run(&project, cx.engine(), main, &cancel, &mut |_| {})?;
+        Ok(article_view(&page)?.html)
     };
     let has = |page: &Result<String, String>, texts: &[&str]| {
         page.as_ref()

@@ -26,13 +26,13 @@ tectonic_bundles = "=0.4.2"
 tectonic_errors = "=0.3.0"
 tectonic_io_base = "=0.6.0"
 tectonic_status_base = "=0.2.2"
-latexml = "=0.7.6"
+latexml = "=0.8.0"
 # The pieces `latexml::api::convert_to_html` is built from, driven directly
 # so the conversion log and status survive. Versions are the ones latexml pins.
-latexml_core = "=0.6.0"
-latexml_package = "=0.7.0"
-latexml_contrib = "=0.5.0"
-latexml_post = "=0.5.0"
+latexml_core = "=0.7.0"
+latexml_package = "=0.8.0"
+latexml_contrib = "=0.6.0"
+latexml_post = "=0.6.0"
 # The TeX files' installer: the HTTP client, hash and zip reader Tectonic links,
 # with its features.
 reqwest = { version = "0.13", features = ["blocking"] }

@@ -69,6 +69,9 @@ pub(super) struct Reader<'a> {
     /// The author's checked reader stylesheet ([`crate::reader_style`]),
     /// written after the reader's own so it wins at equal specificity.
     pub author_css: &'a str,
+    /// Which page this is, for one that loads itself again once the
+    /// `version.js` beside it names another.
+    pub version: Option<&'a str>,
 }
 
 /// The download link paragraph: the PDF inline as a `data:` url in a single
@@ -122,6 +125,9 @@ pub(super) fn render(r: &Reader) -> String {
     }
     if r.measure != Measure::default() {
         page.push_str(&format!(" data-measure=\"{}\"", r.measure.token()));
+    }
+    if let Some(version) = r.version {
+        page.push_str(&format!(" data-version=\"{}\"", fold::attr(version)));
     }
     page.push_str("><main>");
     page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures do not run.</p></noscript>");
@@ -181,6 +187,7 @@ mod tests {
             islands: "<script type=\"application/json\" id=\"mfw-widgets\">{}</script>",
             theme_css: &theme.css().unwrap(),
             author_css,
+            version: None,
         })
     }
 
@@ -210,6 +217,7 @@ mod tests {
                     islands: "",
                     theme_css: "",
                     author_css: "",
+                    version: None,
                 });
                 let at = h.find("<body").unwrap();
                 h[at..].split_once("<main>").unwrap().0.to_string()

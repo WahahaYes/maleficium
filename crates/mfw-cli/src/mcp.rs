@@ -347,7 +347,7 @@ const GROUPS: &[Group] = &[
             action(
                 "preview",
                 RequestKind::ExportPreview,
-                "writes the web page to a scratch folder; the finished job's `outcome.exported.path` is the page. `open` true then shows it in the user's browser, where its widgets may load from any site.",
+                "makes the web page of the last compile in the app's own folder, if it is not there yet; the finished job's `outcome.exported.path` is the page. `open` true then shows it in the user's browser, where its widgets may load from any site. In the app's session each good compile replaces the page, and one open in a browser loads itself again.",
             ),
         ],
         annotations: Annotations {

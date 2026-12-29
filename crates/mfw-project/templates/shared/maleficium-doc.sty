@@ -98,11 +98,11 @@
 \@ifundefined{chapter}{}{%
   \newcommand{\mlChapterRule}{\vspace{0.9ex}\mlHairSlash\vspace{2ex}}
   \newcommand{\mlChapterLabel}{{\mlTracked\small\bfseries\color{mlaccent}%
-    \MakeUppercase{\chaptername}\ \thechapter}\par\vspace{1ex}}
-  \titleformat{\chapter}[block]
+    \MakeUppercase{\chaptername}\ \thechapter}}
+  \titleformat{\chapter}[display]
     {\normalfont\color{mlink}}
     {\mlChapterLabel}
-    {0pt}{\mlDisplayFont\fontsize{26}{30}\selectfont}[\mlChapterRule]
+    {1ex}{\mlDisplayFont\fontsize{26}{30}\selectfont}[\mlChapterRule]
   \titleformat{name=\chapter,numberless}[block]
     {\normalfont\color{mlink}}{}{0pt}
     {\mlDisplayFont\fontsize{26}{30}\selectfont}[\mlChapterRule]
@@ -117,11 +117,14 @@
 \newcommand{\mlRule}{\par\vspace{0.9ex}\mlHairSlash\vspace{1.2ex}}
 
 % -- title block -------------------------------------------------------------
+% The slash under a title. A web page draws its own: its converter answers to
+% pdfTeX's name, which no engine that can load this file does.
+\newcommand{\mlTitleSlash}{\ifdefined\pdftexversion\else\mlSlash\fi}
 % Left-aligned: display title, a slash, then author and date in muted sans.
 \newcommand{\mlTitleBlock}{%
   \begingroup\raggedright
   {\mlDisplayFont\fontsize{26}{30}\selectfont\color{mlink}\@title\par}%
-  \vspace{1.2ex}\noindent\mlSlash\par\vspace{1.2ex}%
+  \vspace{1.2ex}\noindent\mlTitleSlash\par\vspace{1.2ex}%
   {\sffamily\small\color{mlmuted}\let\and\relax\@author\par}%
   \ifx\@date\@empty\else\vspace{0.4ex}{\sffamily\small\color{mlmuted}\@date\par}\fi
   \endgroup\vspace{2ex}}
@@ -131,7 +134,7 @@
   \begin{titlepage}\raggedright
   \vspace*{0.22\textheight}
   {\mlDisplayFont\fontsize{40}{46}\selectfont\color{mlink}\@title\par}%
-  \vspace{3ex}{\fontsize{34}{34}\selectfont\mlSlash}\par\vspace{3ex}
+  \vspace{3ex}{\fontsize{34}{34}\selectfont\mlTitleSlash}\par\vspace{3ex}
   {\sffamily\Large\color{mlmuted}\let\and\relax\@author\par}%
   \ifx\@date\@empty\else\vspace{1ex}{\sffamily\large\color{mlmuted}\@date\par}\fi
   \end{titlepage}}

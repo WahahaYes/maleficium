@@ -31,7 +31,7 @@ scripts/build-engine.sh and packed into the installable next to the app
 binary. It contains:
 
 - Tectonic 0.17.0, built from its published source, MIT-licensed.
-- latexml 0.7.6 (latexml-oxide), built from its published source, released
+- latexml 0.8.0 (latexml-oxide), built from its published source, released
   under CC0 1.0; its dependencies carry their own licences (see the
   engine's Cargo.lock).
 - The SyncTeX parser from jlaurens/synctex at commit

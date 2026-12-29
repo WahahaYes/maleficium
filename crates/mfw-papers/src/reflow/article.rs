@@ -370,6 +370,9 @@ fn post_process(
         );
         write_entries(&entries, &mut nav);
         nav.push_str("</nav>");
+        for toc in doc.select("article.ltx_document nav.ltx_toc_toc").nodes() {
+            drop_toc(toc);
+        }
         let abstract_ = doc.select("article.ltx_document > .ltx_abstract").first();
         let first_section = doc.select("article.ltx_document > section").first();
         if contents_at == ContentsAt::BeforeAbstract && abstract_.exists() {
@@ -759,6 +762,24 @@ fn in_chrome(n: &dom_query::NodeRef) -> bool {
             .map(|c| c.to_string())
             .is_some_and(|c| c.split_whitespace().any(|t| t == "ltx_tag"))
     })
+}
+
+/// Removes the paper's own `\tableofcontents`, which the page's list takes the
+/// place of, with the slide it was on when only that slide's title is left (a
+/// slide is a section with no id).
+fn drop_toc(toc: &dom_query::NodeRef) {
+    let slide = toc
+        .parent()
+        .filter(|p| p.has_name("section") && p.id_attr().is_none());
+    toc.remove_from_parent();
+    if let Some(slide) = slide
+        && slide
+            .element_children()
+            .iter()
+            .all(|left| left.has_class("ltx_title"))
+    {
+        slide.remove_from_parent();
+    }
 }
 
 struct Entry {

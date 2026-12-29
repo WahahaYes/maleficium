@@ -60,6 +60,81 @@
     body.setAttribute('data-theme', mode());
   }
   paint();
+  // The app's own page of a paper names which one it is, and a later compile
+  // puts another in its place. In a browser it then loads itself again. The
+  // app's Article tab frames it beside the PDF: the page drops its PDF link
+  // there, and the app loads the next one.
+  var version = body.getAttribute('data-version');
+  if (version && window.parent !== window) {
+    var pdf = document.querySelector('.m-pdf-link');
+    if (pdf) pdf.remove();
+  } else if (version) {
+    follow(version);
+  }
+  /** @param {string} own */
+  function follow(own) {
+    // `version.js` calls this. A page opened from disk may run a script beside
+    // it, but not fetch a file.
+    /** @type {{mfwPage?: (there: string) => void}} */ (window).mfwPage = function (there) {
+      if (there === own) return;
+      keepPlace();
+      window.location.reload();
+    };
+    returnToPlace();
+    setInterval(function () {
+      if (document.hidden) return;
+      var ask = document.createElement('script');
+      ask.src = 'version.js?' + Date.now();
+      ask.onload = ask.onerror = function () {
+        ask.remove();
+      };
+      document.head.appendChild(ask);
+    }, 1000);
+  }
+  // Where the reader is goes over a reload as the last element with an id that
+  // begins above the window's top, and how far above: a pixel count is wrong
+  // once the text or a widget above it has another height.
+  function keepPlace() {
+    var at = null;
+    Array.prototype.forEach.call(document.querySelectorAll('main [id]'), function (el) {
+      var box = el.getBoundingClientRect();
+      if (box.height && box.top <= 0) at = { id: el.id, top: box.top };
+    });
+    window.history.scrollRestoration = 'manual';
+    window.history.replaceState({ mfwPlace: at }, '');
+  }
+  // The widgets take their heights after the load: the place is held until
+  // they had time to, or the reader moves.
+  function returnToPlace() {
+    var state = window.history.state;
+    if (!state || !('mfwPlace' in state)) return;
+    window.history.replaceState(null, '');
+    var at = state.mfwPlace;
+    var el = at && document.getElementById(at.id);
+    if (!el) {
+      window.history.scrollRestoration = 'auto';
+      return;
+    }
+    function hold() {
+      window.scrollBy({ top: el.getBoundingClientRect().top - at.top, behavior: 'instant' });
+    }
+    var sizes = new ResizeObserver(hold);
+    sizes.observe(body);
+    hold();
+    var moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    function letGo() {
+      sizes.disconnect();
+      // Not before: WebKit reads it once the page has loaded.
+      window.history.scrollRestoration = 'auto';
+      moves.forEach(function (move) {
+        window.removeEventListener(move, letGo);
+      });
+    }
+    moves.forEach(function (move) {
+      window.addEventListener(move, letGo, { passive: true });
+    });
+    setTimeout(letGo, 5000);
+  }
   /** @type {Frame[]} */
   var frames = [];
   window.addEventListener('message', function (e) {

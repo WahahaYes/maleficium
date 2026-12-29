@@ -9,7 +9,7 @@
 
 use crate::{Actor, Attached, Service};
 
-use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export};
+use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export, PageFor};
 use mfw_project::export::{Exported, Refusal};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
@@ -721,7 +721,11 @@ fn export_preview(
     p: ExportPreviewParams,
     actor: Actor,
 ) -> Result<JobStarted, String> {
-    let export = Export::Preview { open: p.open };
+    let export = Export::Page(if p.open {
+        PageFor::Browser
+    } else {
+        PageFor::Reader
+    });
     Ok(crate::compile::start_export(
         cx,
         p.root_id,
@@ -732,10 +736,7 @@ fn export_preview(
 }
 
 fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<ArticleView, String> {
-    let project = &cx.project(p.root_id)?;
-    let cancel = cx.exit_token();
-    let mut log = crate::log::install(cx, actor, p.root_id, cancel);
-    bundle::article_page(project, cx.engine(), &p.main_rel, cancel, &mut |i| log(&i))
+    crate::compile::article(cx, p.root_id, &p.main_rel, actor)
 }
 
 fn tex_removable(cx: &Service, _p: TexRemovableParams) -> Result<TexRemoval, String> {

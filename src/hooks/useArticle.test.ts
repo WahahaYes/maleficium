@@ -68,14 +68,16 @@ it('a project opened during a load has its own', async () => {
   expect(render('b')).toMatchObject({ loading: false, src: 'of b' });
 });
 
-it.each(['ends', 'fails'] as const)('one opened again builds once its first %s', async (how) => {
-  for (const rootId of ['a', 'b', 'a', 'b', 'a']) await load(rootId);
-  expect(begun()).toBe('ab');
-  builds[0][how]('first');
-  await settle();
-  expect(begun()).toBe('aba');
-  expect(render('a')).toMatchObject({ loading: true, src: null, error: null });
-  builds[2].ends('second');
-  await settle();
-  expect(render('a')).toMatchObject({ loading: false, src: 'second' });
-});
+it.each(['ends', 'fails'] as const)(
+  'what comes of an earlier load is dropped: it %s',
+  async (how) => {
+    for (const rootId of ['a', 'b', 'a']) await load(rootId);
+    expect(begun()).toBe('aba');
+    builds[0][how]('first');
+    await settle();
+    expect(render('a')).toMatchObject({ loading: true, src: null, error: null });
+    builds[2].ends('second');
+    await settle();
+    expect(render('a')).toMatchObject({ loading: false, src: 'second' });
+  },
+);

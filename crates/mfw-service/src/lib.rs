@@ -215,7 +215,7 @@ impl Service {
         &self.0.jobs
     }
     /// Fired once on exit ([`Service::shutdown`]): stops the children of
-    /// work outside jobs (the in-app article, the document structure).
+    /// work outside jobs (the document structure).
     pub(crate) fn exit_token(&self) -> &proc::CancelToken {
         &self.0.exit
     }
