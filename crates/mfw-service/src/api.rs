@@ -30,6 +30,7 @@ use mfw_structure::definition::Lookup;
 use mfw_structure::replace::{ReplaceApplied, ReplacePreview};
 use mfw_structure::search::{FileMatch, Query, Ranked, SearchResult};
 use serde::{Deserialize, Serialize};
+pub use serde_json::Value as Json;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
@@ -570,6 +571,16 @@ impl Response {
 }
 
 impl Attached {
+    /// `req` as a [`Request`] or [`BlobRequest`]. Logs why one cannot be read,
+    /// such as for a file name that is refused: no operation answers for it.
+    pub fn read<T: serde::de::DeserializeOwned>(&self, req: Json) -> Result<T, String> {
+        let root = RootId::deserialize(&req["params"]["rootId"]).ok();
+        serde_json::from_value(req).map_err(|e| {
+            self.service().problem(root, format!("Refused: {e}"));
+            e.to_string()
+        })
+    }
+
     /// Log how the operation that planned `plan` ended.
     fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<Option<&Response>, &String>) {
         let actor = self.actor();

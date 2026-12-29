@@ -71,10 +71,8 @@ export async function createFile(dir: ProjectFile, name: string): Promise<Projec
 
 /** A file under another name in its folder. */
 export function renamed(file: ProjectFile, newName: string): ProjectFile {
-  const clean = safeName(newName);
-  if (!clean) throw new Error('empty name');
   const { rootId, rel } = partsOf(file);
-  return inFolder(fileIn(rootId, dirName(rel)), clean);
+  return inFolder(fileIn(rootId, dirName(rel)), safeName(newName));
 }
 
 /** One folder's entries as the service lists them. Throws when unreadable. */
