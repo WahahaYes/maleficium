@@ -15,8 +15,6 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import Slider from '@mui/material/Slider';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 import type { AppearancePrefs } from '../lib/appearance';
@@ -30,6 +28,27 @@ const DEFAULT_OPTION: ThemeOption = {
   type: 'dark',
   family: 'Built-in',
 };
+
+function SwitchRow({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <FormControlLabel
+      sx={{ display: 'flex', ml: 0, mr: 0, justifyContent: 'space-between' }}
+      labelPlacement="start"
+      control={
+        <Switch size="small" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      }
+      label={<Typography variant="body2">{label}</Typography>}
+    />
+  );
+}
 
 export default function SettingsDialog({
   open,
@@ -94,22 +113,11 @@ export default function SettingsDialog({
             )}
           />
         </Box>
-        <Box sx={{ mt: 2 }}>
-          <Typography variant="caption">PDF pages in a dark theme</Typography>
-          <ToggleButtonGroup
-            exclusive
-            fullWidth
-            size="small"
-            sx={{ '& .MuiToggleButton-root': { flex: 1 } }}
-            value={prefs.pageDim}
-            onChange={(_, v) => v && set({ pageDim: v })}
-            aria-label="PDF pages in a dark theme"
-          >
-            <ToggleButton value="off">As printed</ToggleButton>
-            <ToggleButton value="dim">Dimmed</ToggleButton>
-            <ToggleButton value="invert">Inverted</ToggleButton>
-          </ToggleButtonGroup>
-        </Box>
+        <SwitchRow
+          label="Dim PDF pages in a dark theme"
+          checked={prefs.dimPages}
+          onChange={(on) => set({ dimPages: on })}
+        />
         <Box sx={{ mt: 2 }}>
           <Typography variant="caption">Editor size · {prefs.editorSize}px</Typography>
           <Slider
@@ -129,17 +137,10 @@ export default function SettingsDialog({
         </Box>
         <Box sx={{ mt: 2 }}>
           <Typography variant="caption">Compile</Typography>
-          <FormControlLabel
-            sx={{ display: 'flex', ml: 0, mr: 0, justifyContent: 'space-between' }}
-            labelPlacement="start"
-            control={
-              <Switch
-                size="small"
-                checked={precheckPopup}
-                onChange={(e) => onPrecheckPopup(e.target.checked)}
-              />
-            }
-            label={<Typography variant="body2">Show pre-compile warnings popup</Typography>}
+          <SwitchRow
+            label="Show pre-compile warnings popup"
+            checked={precheckPopup}
+            onChange={onPrecheckPopup}
           />
         </Box>
       </DialogContent>
