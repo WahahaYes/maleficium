@@ -38,7 +38,7 @@ libc = "0.2.189"
 # Tree kill: a kill-on-close job object; CREATE_NO_WINDOW. The endpoint: the
 # user's SID, the pipe's owner and access list.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
