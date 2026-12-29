@@ -10,7 +10,7 @@ import Typography from '@mui/material/Typography';
 import CloseIcon from '@mui/icons-material/Close';
 import { closeNotice, useNotices } from '../hooks/useSession';
 import type { LogEntry } from '../lib/generated/api';
-import { isAbout, isDelete, isUpdate } from '../lib/logView';
+import { isAbout, isUpdate, trashToken } from '../lib/logView';
 import { restart } from '../lib/quit.tauri';
 
 /** How long a delete can be undone from its notice. */
@@ -19,21 +19,21 @@ const DELETE_SHOWS_MS = 10_000;
 interface Actions {
   /** Shows an entry in the log. */
   onShow: (seq: number) => void;
-  /** Brings back the file deleted last. */
-  onUndo: () => void;
+  /** Restores the deleted file that `token` names. */
+  onUndo: (token: string) => void;
 }
 
 const COLOR = { info: 'text.primary', warn: 'warning.main', error: 'error.main' } as const;
 
 function Notice({ entry, onShow, onUndo }: Actions & { entry: LogEntry }) {
   const { seq, kind, level, message } = entry;
-  const deletes = isDelete(entry);
+  const token = trashToken(entry);
   const update = isUpdate(entry);
   useEffect(() => {
-    if (!deletes) return;
+    if (token === undefined) return;
     const t = setTimeout(() => closeNotice(seq), DELETE_SHOWS_MS);
     return () => clearTimeout(t);
-  }, [deletes, seq]);
+  }, [token, seq]);
   const does = (label: string, run: () => void) => (
     <Button
       onClick={() => {
@@ -59,7 +59,7 @@ function Notice({ entry, onShow, onUndo }: Actions & { entry: LogEntry }) {
         {message}
       </Typography>
       {update ? <Button onClick={() => void restart()}>Restart</Button> : null}
-      {deletes ? does('Undo', onUndo) : null}
+      {token === undefined ? null : does('Undo', () => onUndo(token))}
       {kind.type === 'export' && kind.warnings.length > 0 ? does('Show', () => onShow(seq)) : null}
       {update ? null : (
         <IconButton size="small" aria-label="Close notice" onClick={() => closeNotice(seq)}>

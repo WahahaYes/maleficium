@@ -418,7 +418,11 @@ problems: Array<Diagnostic>,
  */
 more: number, missing?: MissingDependency, } | { "type": "refused" };
 
-export type FileOp = { "type": "saved" } | { "type": "created" } | { "type": "renamed", to: string, } | { "type": "trashed" } | { "type": "untrashed" } | { "type": "restored", rev: string, } | { "type": "replaced", 
+export type FileOp = { "type": "saved" } | { "type": "created" } | { "type": "renamed", to: string, } | { "type": "trashed", 
+/**
+ * What `FileUndoTrash` takes to restore it; none when it failed.
+ */
+token?: string, } | { "type": "untrashed" } | { "type": "restored", rev: string, } | { "type": "replaced", 
 /**
  * None was made when it failed.
  */

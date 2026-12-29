@@ -389,7 +389,7 @@ export default function App({
           />
         }
       />
-      <Notices root={projectId} onShow={showInLog} onUndo={() => void handleUndo()} />
+      <Notices root={projectId} onShow={showInLog} onUndo={(token) => void handleUndo(token)} />
       <LogPanel
         ref={logRef}
         root={projectId}

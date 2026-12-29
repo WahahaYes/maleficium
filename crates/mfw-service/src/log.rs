@@ -185,7 +185,12 @@ pub enum FileOp {
         #[ts(as = "String")]
         to: Utf8UnixPathBuf,
     },
-    Trashed,
+    Trashed {
+        /// What `FileUndoTrash` takes to restore it; none when it failed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        token: Option<String>,
+    },
     Untrashed,
     Restored {
         rev: String,
@@ -349,7 +354,7 @@ impl LogKind {
                     }
                     FileOp::Created => (format!("Created {files}"), "Creation of"),
                     FileOp::Renamed { to } => (format!("Renamed {files} to {to}"), "Rename of"),
-                    FileOp::Trashed => (format!("Deleted {files}"), "Delete of"),
+                    FileOp::Trashed { .. } => (format!("Deleted {files}"), "Delete of"),
                     FileOp::Untrashed if rels.is_empty() => {
                         ("Brought back a file".to_owned(), "Undo of a delete")
                     }
@@ -657,7 +662,7 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
             file(FileOp::Renamed { to }, &p.old_rel)
         }
         Request::FileTrash(p) if p.confirm.as_deref() == Some(&*p.rel) => {
-            file(FileOp::Trashed, &p.rel)
+            file(FileOp::Trashed { token: None }, &p.rel)
         }
         Request::FileUndoTrash(p) => {
             let rel = mfw_project::fs::trashed_rel(&p.token);
@@ -727,6 +732,13 @@ pub(crate) fn answered(
                 .warn(),
             None => done(kind),
         },
+        Response::FileTrash(trashed) => {
+            let LogKind::File { rels, .. } = kind else {
+                return None;
+            };
+            let token = Some(trashed.token.clone());
+            done(LogKind::file(FileOp::Trashed { token }, rels))
+        }
         Response::ReplaceApply(r) => {
             let op = FileOp::Replaced {
                 batch: Some(r.batch.clone()),

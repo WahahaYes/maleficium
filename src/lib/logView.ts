@@ -47,9 +47,9 @@ export function offersPackage(entries: readonly LogEntry[], root: string | null)
   return missing && canAddPackage(missing.reason, missing.file) ? last.seq : null;
 }
 
-/** Whether Undo Delete takes back what an entry is about. */
-export const isDelete = ({ kind, level }: LogEntry) =>
-  kind.type === 'file' && kind.op.type === 'trashed' && level === 'info';
+/** What restores the file whose delete an entry is about. */
+export const trashToken = ({ kind }: LogEntry) =>
+  kind.type === 'file' && kind.op.type === 'trashed' ? kind.op.token : undefined;
 
 /** Whether an entry is about Maleficium being replaced by another version. */
 export const isUpdate = ({ kind }: LogEntry) =>
@@ -59,7 +59,7 @@ export const isUpdate = ({ kind }: LogEntry) =>
 function isNotice(e: LogEntry): boolean {
   const { kind, level, actor } = e;
   if (actor === 'agent') return false;
-  if (level === 'info') return isDelete(e);
+  if (level === 'info') return trashToken(e) !== undefined;
   // The status bar says how a compile ended, its install included, and a
   // dialog asks about a conflict.
   return !(
@@ -69,15 +69,21 @@ function isNotice(e: LogEntry): boolean {
   );
 }
 
+/** Whether two entries are about the same first file. */
+const sameFile = ({ kind: a }: LogEntry, { kind: b }: LogEntry) =>
+  a.type === 'file' && b.type === 'file' && a.rels[0] === b.rels[0];
+
 /**
  * The notices on show once `e` is in the log. One that says the same gives way
- * to it, and so does the last delete to another delete or an undo. What an
- * update refuses needs no notice beside the update's.
+ * to it, and so does a delete to another delete or its undo.
  */
-export function addNotice(shown: readonly LogEntry[], e: LogEntry): readonly LogEntry[] {
-  if (shown.some((n) => isUpdate(n) && e.message.includes(n.message))) return shown;
-  const { kind } = e;
-  const trash = kind.type === 'file' && ['trashed', 'untrashed'].includes(kind.op.type);
-  const rest = shown.filter((n) => n.message !== e.message && !(trash && isDelete(n)));
-  return isNotice(e) ? [...rest, e] : rest;
+export function addNotice(shown: readonly LogEntry[], e: LogEntry): LogEntry[] {
+  const shows = isNotice(e);
+  const undoes = e.kind.type === 'file' && e.kind.op.type === 'untrashed';
+  const deletes = shows && trashToken(e) !== undefined;
+  const over = (n: LogEntry) =>
+    n.message === e.message ||
+    (trashToken(n) !== undefined && (deletes || (undoes && sameFile(n, e))));
+  const rest = shown.filter((n) => !over(n));
+  return shows ? [...rest, e] : rest;
 }

@@ -76,7 +76,8 @@ export function useFileOps(deps: UseFileOpsDeps) {
     await reloadTree();
   }
 
-  async function handleUndo() {
+  /** Restore the deleted file that `token` names, else the one deleted last. */
+  async function handleUndo(token?: string) {
     const { project } = workspace.get();
     if (!project) return;
     const { rootId } = project;
@@ -84,9 +85,9 @@ export function useFileOps(deps: UseFileOpsDeps) {
     const isOpen = () => workspace.get().project?.rootId === rootId;
     const restore = async () => {
       if (!isOpen()) return;
-      const [newest] = await request('trashList', { rootId });
-      if (!isOpen() || !newest) return;
-      const rel = await request('fileUndoTrash', { rootId, token: newest.token });
+      const trashed = token ?? (await request('trashList', { rootId }))[0]?.token;
+      if (!isOpen() || !trashed) return;
+      const rel = await request('fileUndoTrash', { rootId, token: trashed });
       // It may still be open, with another text.
       await checkExternal([fileIn(rootId, rel)]);
     };
