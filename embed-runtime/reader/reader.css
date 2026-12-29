@@ -765,6 +765,7 @@ body.m-reader {
    as a solid box in fonts without it). */
 .m-reader .m-qed {
   display: inline-block;
+  margin-inline-start: 0.4em;
   width: 0.7em;
   height: 0.7em;
   border: 0.09em solid currentColor;

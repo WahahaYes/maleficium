@@ -8,8 +8,7 @@
 //! bundle is assembled in a sibling staging folder and moved into place, so a
 //! refusal or a failure leaves no half-written destination.
 //!
-//! Widgets are folded into one inline document each (the
-//! 2026-09-30 browser export spike): see [`fold`].
+//! Widgets are folded into one inline document each: see [`fold`].
 //!
 //! A widget's page is folded once, however many figures name its folder.
 //!

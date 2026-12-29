@@ -228,7 +228,7 @@ The bundle's `index.html` is the paper reflowed for the screen, with each widget
 
 Two optional commands fill the page's head for search and sharing. `\maleficiumdescription{...}` sets its description, which is otherwise the abstract. `\maleficiumlanguage{pt-BR}` sets its language tag, `en` when absent. The PDF ignores both. The page uses the language as written.
 
-Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Maleficium, such as a site's build, and the export is reproducible: the same sources give a byte-identical bundle, PDF included. The PDF's dates and `\today` then show that moment. Without it, each compile stamps the PDF with the time it ran.
+Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Maleficium, such as a site's build, and the export is reproducible: the same sources give a byte-identical bundle, PDF included. A paper that loads `hyperxmp`, as some journal classes do, still gets the time of the compile in its PDF's metadata. The PDF's dates and `\today` then show that moment. Without it, each compile stamps the PDF with the time it ran.
 
 ## Hosting a bundle
 
