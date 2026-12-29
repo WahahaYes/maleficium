@@ -162,7 +162,7 @@ fn doc_symbols<'a>(
 }
 
 /// Keep the first `MAX_ROWS`; return how many were dropped.
-pub fn cap<T>(v: &mut Vec<T>) -> usize {
+fn cap<T>(v: &mut Vec<T>) -> usize {
     let over = v.len().saturating_sub(MAX_ROWS);
     v.truncate(MAX_ROWS);
     over

@@ -4,7 +4,6 @@
 
 pub mod api;
 pub mod compile;
-mod document;
 pub mod log;
 pub mod session;
 

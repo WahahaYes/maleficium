@@ -34,7 +34,6 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
-use crate::document::DocumentStructure;
 use crate::log::{FileOp, KindName, Level, LogEntry, LogKind, PreviewShown, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
@@ -96,12 +95,7 @@ params! {
     MainSetParams { root_id: RootId, rel: Rel },
     FileReadParams { root_id: RootId, rel: Rel },
     FileReadBytesParams { root_id: RootId, rel: Rel },
-    FileListParams {
-        root_id: RootId,
-        /// The project's own folder when absent.
-        #[serde(default)]
-        rel: Rel,
-    },
+    FileListParams { root_id: RootId, rel: Rel },
     FileStatParams { root_id: RootId, rel: Rel },
     FileSaveParams {
         root_id: RootId,
@@ -174,7 +168,6 @@ params! {
     FileGraphParams { root_id: RootId, main_rel: Rel },
     LabelsRefsParams { root_id: RootId, main_rel: Rel },
     CitationsParams { root_id: RootId, main_rel: Rel },
-    DocumentStructureParams { root_id: RootId, main_rel: Rel },
     DefinitionAtParams {
         root_id: RootId,
         rel: Rel,
@@ -514,7 +507,6 @@ operations! {
         FileGraph via file_graph(FileGraphParams) -> FileGraph,
         LabelsRefs via labels_refs(LabelsRefsParams) -> LabelsRefs,
         Citations via citations(CitationsParams) -> Citations,
-        DocumentStructure via document_structure(DocumentStructureParams, actor) -> DocumentStructure,
         DefinitionAt via definition_at(DefinitionAtParams) -> Option<Lookup>,
         Macros via macros(MacrosParams) -> Vec<ProjectMacro>,
         SearchText via search_text(SearchTextParams) -> SearchResult,
@@ -783,14 +775,6 @@ fn citations(cx: &Service, p: CitationsParams) -> Result<Citations, String> {
     structure::citations(&cx.project(p.root_id)?, &p.main_rel)
 }
 
-fn document_structure(
-    cx: &Service,
-    p: DocumentStructureParams,
-    actor: Actor,
-) -> Result<DocumentStructure, String> {
-    crate::document::document_structure(cx, p.root_id, &p.main_rel, actor)
-}
-
 fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
     let at = Position {
         rel: p.rel.into(),
@@ -1001,13 +985,6 @@ pub fn typescript() -> String {
         structure::BibFile::decl(&cfg),
         Citations::decl(&cfg),
         structure::Diagnostics::decl(&cfg),
-        crate::document::Section::decl(&cfg),
-        crate::document::Theorem::decl(&cfg),
-        crate::document::Equation::decl(&cfg),
-        crate::document::Citation::decl(&cfg),
-        crate::document::Figure::decl(&cfg),
-        crate::document::WidgetRef::decl(&cfg),
-        DocumentStructure::decl(&cfg),
         JobStarted::decl(&cfg),
         tex::TexInstall::decl(&cfg),
         tex::TexFiles::decl(&cfg),

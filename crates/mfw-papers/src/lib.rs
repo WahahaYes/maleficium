@@ -8,6 +8,6 @@ pub mod diagnostics;
 pub mod package;
 mod raster;
 mod reader_style;
-pub mod reflow;
+mod reflow;
 mod theme;
 pub mod widgets;

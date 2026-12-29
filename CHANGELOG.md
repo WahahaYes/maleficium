@@ -12,7 +12,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **The first compile downloads the TeX files,** about 1.5 GB (3.1 GB on disk). The window asks first. After that no compile uses the network. **Help › Remove TeX Files…** deletes them.
 - **Some things start over.** File History, deleted files and the choice of main file from 0.5.0 cannot be reached, nor can saved templates, though their files stay in the app's data folder. The theme, the layout and the recent projects are reset once.
 - **Delete an old folder export once before you export over it.** The app replaces only a folder that this version or a later one wrote.
-- **Agents start with `maleficium --mcp`, and their tools changed.** The separate `maleficium-mcp` is gone. There are 11 tools, every field is camelCase, and the old names have no aliases. See [MCP server](docs/MCP.md).
+- **Agents start with `maleficium --mcp`, and their tools changed.** The separate `maleficium-mcp` is gone. There are ten tools, every field is camelCase, and the old names have no aliases. An agent reads and lists files with its own tools: `file` is gone, and so is `structure` `document_structure`. See [MCP server](docs/MCP.md).
 - **The macOS app needs macOS 14 or later.**
 - **These folders are no longer read and can be deleted:** `.maleficium/` beside your papers, `maleficium-widgets/`, `bundle-previews/` and `article-previews/` in the app's data folder, and `maleficium-tectonic` and `poster-webview` in its cache folder.
 

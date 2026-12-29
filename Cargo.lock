@@ -2047,7 +2047,6 @@ dependencies = [
 name = "mfw-service"
 version = "0.5.0"
 dependencies = [
- "dom_query",
  "mfw-papers",
  "mfw-project",
  "mfw-structure",

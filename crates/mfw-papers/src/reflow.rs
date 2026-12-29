@@ -3,6 +3,6 @@
 //! steps in order.
 
 pub(crate) mod article;
-pub mod convert;
+pub(crate) mod convert;
 pub(crate) mod figures;
-pub mod join;
+pub(crate) mod join;
