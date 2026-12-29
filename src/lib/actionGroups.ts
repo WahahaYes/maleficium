@@ -3,7 +3,6 @@
 // return value, passed whole), so a command reaches its group, not a flat deps
 // list. Also the dialog names.
 
-import type { ViewPreset } from './commands';
 import type { ProjectFile } from './projectFile';
 import type { Density } from './theme';
 import type { ZoomAction } from './zoom';
@@ -27,7 +26,6 @@ export interface ActionGroups {
   active: { path: ProjectFile | null; root: ProjectFile | null };
   /** useShellLayout. */
   shell: {
-    setPreset: (p: Exclude<ViewPreset, 'custom'>) => void;
     toggleTree: Run;
     togglePreview: Run;
     toggleLog: Run;

@@ -350,45 +350,12 @@ const COMMANDS = [
     run: (g) => g.dialogs.palette('>'),
   },
   {
-    id: 'view.layout',
-    section: 'view',
-    group: 'panels',
-    label: (ctx) =>
-      `Layout: ${ctx.preset === 'both' ? 'Editor + Preview' : ctx.preset === 'editor' ? 'Editor Only' : ctx.preset === 'preview' ? 'Preview Only' : 'Custom'}`,
-    children: [
-      {
-        id: 'view.preset-both',
-        section: 'view',
-        group: 'panels',
-        label: 'Editor + Preview',
-        checked: (ctx) => ctx.preset === 'both',
-        run: (g) => g.shell.setPreset('both'),
-      },
-      {
-        id: 'view.preset-editor',
-        section: 'view',
-        group: 'panels',
-        label: 'Editor Only',
-        checked: (ctx) => ctx.preset === 'editor',
-        run: (g) => g.shell.setPreset('editor'),
-      },
-      {
-        id: 'view.preset-preview',
-        section: 'view',
-        group: 'panels',
-        label: 'Preview Only',
-        checked: (ctx) => ctx.preset === 'preview',
-        run: (g) => g.shell.setPreset('preview'),
-      },
-    ],
-  },
-  {
     id: 'view.toggle-tree',
     section: 'view',
     group: 'panels',
     label: 'File Tree',
     chord: { key: 'b', mod: true },
-    checked: (ctx) => ctx.view.tree,
+    checked: (ctx) => ctx.treeVisible,
     run: (g) => g.shell.toggleTree(),
   },
   {
@@ -396,7 +363,7 @@ const COMMANDS = [
     section: 'view',
     group: 'panels',
     label: 'Preview Pane',
-    checked: (ctx) => ctx.view.preview,
+    checked: (ctx) => ctx.previewVisible,
     run: (g) => g.shell.togglePreview(),
   },
   {

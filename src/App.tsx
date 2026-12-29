@@ -205,8 +205,8 @@ export default function App({
     pdfOpen: source !== null,
     // The editor is mounted exactly while a text document shows.
     editorReady: ws.active?.kind === 'text',
-    view: shell.view,
-    preset: shell.preset,
+    treeVisible: shell.treeVisible,
+    previewVisible: shell.previewVisible,
     logCollapsed,
     outlineVisible: shell.outlineVisible,
     undoDelete: deleted[0]?.rel ?? null,
@@ -394,7 +394,7 @@ export default function App({
               void handleInverseSync(page, x, y);
             }}
             syncDisabled={compiling}
-            onHide={shell.collapsePreview}
+            onHide={shell.togglePreview}
             article={{
               src: article.src,
               loading: article.loading,

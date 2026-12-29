@@ -18,16 +18,6 @@ import { chordLabel } from './keymap';
 /** The id of every command, submenu rows included. */
 export type CommandId = TableCommandId;
 
-export type ViewPreset = 'both' | 'editor' | 'preview' | 'custom';
-type ViewState = { tree: boolean; editor: boolean; preview: boolean };
-
-export function presetOf(v: ViewState): ViewPreset {
-  if (v.tree && v.editor && v.preview) return 'both';
-  if (!v.tree && v.editor && !v.preview) return 'editor';
-  if (!v.tree && !v.editor && v.preview) return 'preview';
-  return 'custom';
-}
-
 import type { Density } from './theme';
 
 export interface MenuContext {
@@ -43,8 +33,8 @@ export interface MenuContext {
   pdfOpen: boolean;
   /** Live editor mounted (viewport bridge assigned) — Selection enabled. */
   editorReady: boolean;
-  view: ViewState;
-  preset: ViewPreset;
+  treeVisible: boolean;
+  previewVisible: boolean;
   logCollapsed: boolean;
   outlineVisible: boolean;
   /** The project-relative file that Undo Delete restores, or null. */
