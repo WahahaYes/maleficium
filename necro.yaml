@@ -1,7 +1,5 @@
 version: 0
 include: [necro/manifests.yaml, necro:rust, necro:behaviors]
-# Entries proved by the window or by hand name no proof yet.
-disable: [behaviors/proof-missing]
 # The test files, without the helpers of the service's.
 params:
   tests:

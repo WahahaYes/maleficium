@@ -25,15 +25,18 @@ Recommended: `prek install` (prek shims the `pre-commit` command) runs the forma
 Run these from the repo root:
 
 ```sh
-npm run check   # types, lint, format, cargo fmt and clippy
-npm run build   # the production frontend build
-make test       # the tests, with the real engine and TeX files
-make test-page  # the tests of the exported page, for a change to it
+npm run check     # types, lint, format, cargo fmt and clippy
+npm run build     # the production frontend build
+make test         # the tests, with the real engine and TeX files
+make test-page    # the tests of the exported page, for a change to it
+make test-window  # the tests of the app's window, for a change to it (Linux)
 ```
 
-[BEHAVIORS.md](BEHAVIORS.md) lists what Maleficium promises and names the test files that prove each entry. A new case goes into the test of its behavior. `sh scripts/test.sh <name>` runs only the tests with that in their name. The tests download nothing: they need the engine of `make fetch-engine` and the TeX files, which the first compile in the app installs. On Linux they also start the built app, on a display of their own: that needs `xvfb-run`, from the package `xvfb`.
+[BEHAVIORS.md](BEHAVIORS.md) lists what Maleficium promises and names the test files that prove each entry. [RELEASE-CHECKS.md](RELEASE-CHECKS.md) has what is looked at by hand before a release. A new case goes into the test of its behavior. `sh scripts/test.sh <name>` runs only the tests with that in their name. The tests download nothing: they need the engine of `make fetch-engine` and the TeX files, which the first compile in the app installs. On Linux they also start the built app, on a display of their own: that needs `xvfb-run`, from the package `xvfb`.
 
 `make test-page` exports the papers of `e2e/papers/` with the built app and opens the pages in Chromium, Firefox and WebKit. Get those once with `npx playwright install`. Words after `sh scripts/test-page.sh` go to Playwright: `--project=webkit -g print` runs the tests with "print" in their name in one browser.
+
+`make test-window` builds the app and uses its window on a display of its own, as a user would. The tests type, click and look through WebDriver, from the package `webkitgtk-webdriver`. A test that fails leaves a picture of the window in `target/window-tests/results`. Words after `sh scripts/test-window.sh` go to Playwright too.
 
 A GUI change is not confirmed until someone has clicked through it in the real app on a desktop.
 

@@ -20,6 +20,10 @@ test: ## Run the tests with the real engine and TeX files (make fetch-engine fir
 test-page: ## Test the exported page in three browsers (npx playwright install first)
 	sh scripts/test-page.sh
 
+.PHONY: test-window
+test-window: ## Test the app's window (needs webkitgtk-webdriver and xvfb; Linux)
+	sh scripts/test-window.sh
+
 .PHONY: crate-graph
 crate-graph: ## Check what each crate depends on
 	sh scripts/crate-graph.sh
