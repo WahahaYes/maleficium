@@ -265,9 +265,8 @@ message: string,
  */
 missing: MissingDependency | null, 
 /**
- * What the document asks for that is not there, then the errors and warnings
- * of the compile and its widgets: the first 100, errors before warnings when
- * there are more.
+ * What the document asks for that is not there, and the errors and warnings
+ * of the compile and its widgets: the first 100, errors before warnings.
  */
 diagnostics: Array<Diagnostic>, 
 /**

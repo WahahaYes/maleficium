@@ -68,9 +68,8 @@ pub struct CompileOutcome {
     pub error_line: Option<String>,
     /// The dependency the run lacked, when that is why it failed.
     pub missing: Option<MissingDependency>,
-    /// What the document asks for that is not there, then the errors and warnings
-    /// of the compile and its widgets: the first 100, errors before warnings when
-    /// there are more.
+    /// What the document asks for that is not there, and the errors and warnings
+    /// of the compile and its widgets: the first 100, errors before warnings.
     pub diagnostics: Vec<Diagnostic>,
     /// How many diagnostics are left out.
     pub truncated: usize,
@@ -712,9 +711,9 @@ fn sequence(
 
 /// What the last compile reported ([`structure::diagnostics`]) and, once it
 /// has left a PDF, what there is to say about the compiled paper's widgets:
-/// the first [`MAX_DIAGNOSTICS`], errors before warnings when there are more, and
-/// the rest counted in `truncated`. A paper that does not
-/// read ([`widgets::read`]) is one error, on the main file's first line.
+/// the first [`MAX_DIAGNOSTICS`], errors before warnings, and the rest counted in
+/// `truncated`. A paper that does not read ([`widgets::read`]) is one error, on
+/// the main file's first line.
 pub(crate) fn diagnostics(
     cx: &Service,
     p: &Project,
@@ -738,10 +737,8 @@ pub(crate) fn diagnostics(
         }
     }
     d.truncated = d.diagnostics.len().saturating_sub(MAX_DIAGNOSTICS);
-    if d.truncated > 0 {
-        d.diagnostics.sort_by_key(|d| d.severity != Severity::Error);
-        d.diagnostics.truncate(MAX_DIAGNOSTICS);
-    }
+    d.diagnostics.sort_by_key(|d| d.severity != Severity::Error);
+    d.diagnostics.truncate(MAX_DIAGNOSTICS);
     Ok(d)
 }
 
@@ -816,8 +813,8 @@ impl Service {
 
 /// Start compiling `rel` of `root_id` on behalf of `actor`: joins the run
 /// `root_id` has queued on the file's slot, else queues one behind those of
-/// every project there, else starts one on a worker thread. Refused once Maleficium or its engine
-/// was replaced.
+/// every project there, else starts one on a worker thread. Refused once
+/// Maleficium or its engine was replaced.
 pub(crate) fn start(
     cx: &Service,
     root_id: RootId,
