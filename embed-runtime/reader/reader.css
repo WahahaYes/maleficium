@@ -422,6 +422,11 @@
       padding: 0.6em;
       background: var(--m-paper);
       vertical-align: top;
+
+      /* A label in the author's colour, which may lie on a filled shape. */
+      & foreignObject [style*='--ltx-fg-color'] {
+        color: var(--ltx-fg-color);
+      }
     }
     /* A drawing alone in its block goes where the paper aligns it. */
     & figure > .ltx_inline-block,

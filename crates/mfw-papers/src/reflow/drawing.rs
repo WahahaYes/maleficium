@@ -50,11 +50,12 @@ pub fn place(svg: &NodeRef) {
 
 /// Puts a drawing that starts a line of text into it: latexml has it before the
 /// paragraph, and in a figure in a row of its own. A larger one only starts a
-/// paragraph that is not set apart, and one centred in a box stands above its label.
+/// paragraph that is not set apart. Outside a figure, one centred in a box stands
+/// above its label.
 fn join_text(svg: &NodeRef, is_small: bool) {
     let starts_text = ".ltx_para > * > svg:not(.ltx_centering, [class*=ltx_align])";
     let above = ".ltx_minipage > * > .ltx_centering";
-    let joins = svg.is(starts_text) || is_small && !svg.is(above);
+    let joins = svg.is(starts_text) || is_small && (svg.is(".ltx_figure svg") || !svg.is(above));
     let Some(holder) = svg
         .parent()
         .filter(|p| joins && p.has_class("ltx_inline-block"))
