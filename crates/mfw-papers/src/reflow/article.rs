@@ -376,9 +376,7 @@ fn post_process(
     }
 
     if !unplaced.is_empty() {
-        let mut s = String::from(
-            "<section class=\"m-unplaced\"><h2 class=\"ltx_title\">Interactive figures</h2>",
-        );
+        let mut s = String::from("<section><h2 class=\"ltx_title\">Interactive figures</h2>");
         for unit in unplaced {
             s.push_str(unit);
         }
