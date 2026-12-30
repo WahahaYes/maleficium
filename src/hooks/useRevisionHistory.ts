@@ -12,7 +12,7 @@ import {
   type FileHistory,
 } from '../lib/history.view';
 import { partsOf, type ProjectFile } from '../lib/projectFile';
-import { changeFiles, onceSaved } from '../lib/saveOpen';
+import { changeFiles, onceSaved, wrote } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
 import { inOpenProject, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
@@ -63,6 +63,7 @@ export function useRevisionHistory() {
           else workspace.reload(file, text);
         };
         await changeFiles(() => onceSaved(file, restore));
+        wrote(partsOf(file).rootId);
         await openHistory();
       } catch {
         // The log says why.

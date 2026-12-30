@@ -124,11 +124,10 @@ export default function App({
     cancel,
     autoCompile,
     setAutoCompile,
-    compileAfterSave,
     warmCompile,
     handleCompileFile,
   } = useCompile({ mainFile, syncOverlays, reportView });
-  const save = useSaveFile(compileAfterSave);
+  const save = useSaveFile();
   const compiling = running !== null;
   const texFiles = useTexFiles({
     canCompile: mainFile !== null,

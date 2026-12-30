@@ -32,6 +32,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **A compile has one list of problems** in the log: the packages, fonts and programs that are not there, its errors and its warnings. The number in the status bar opens it. The pre-compile panel is gone, with its menu row and its setting.
 - **Deleting a file offers Undo** for ten seconds.
 - **Replace All saves the open files first** and writes the new text to disk. So does its undo.
+- **Auto-Compile on Save follows every change you make in the window,** also Replace All and its undo, a restored version, and text that is saved as you switch or close files. What an agent or another program writes does not start it.
 - **A command that cannot run is greyed out,** such as Compile in a project without a main file.
 - **A compile asked for while one runs waits its turn,** and reads the files as they are when it begins.
 - **A notice offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.

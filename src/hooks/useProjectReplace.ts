@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { Query } from '../lib/generated/index';
 import { fileIn, relOf, type ProjectFile } from '../lib/projectFile';
-import { changeFiles } from '../lib/saveOpen';
+import { changeFiles, wrote } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
 import { saveAll } from './useBufferManager';
 import { useWorkspace } from './useWorkspace';
@@ -50,6 +50,7 @@ export function useProjectReplace({
       if (!projectId || (await saveAll()).length > 0) return null;
       await syncOverlays();
       const done = await changeFiles(change);
+      wrote(projectId);
       await checkExternal(changed(done).map((rel) => fileIn(projectId, rel)));
       return done;
     },

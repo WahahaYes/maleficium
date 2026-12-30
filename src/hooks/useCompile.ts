@@ -4,12 +4,12 @@
 // File until the main file changes. How its compile goes is read from the
 // session. The window's own are the starts not yet answered and compile on save.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cancelJob, outputsFresh } from '../lib/compile';
 import { runningOf } from '../lib/compileStatus';
 import { loadSwitch, saveSwitch } from '../lib/prefs';
 import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
-import { saveOpen } from '../lib/saveOpen';
+import { onWrote, saveOpen } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
 import { needsTexFiles } from '../lib/texFiles';
 import { compileOf, isOpen } from '../lib/session';
@@ -20,7 +20,7 @@ import { useWorkspace } from './useWorkspace';
 
 /** How long a compile waits for the session to have the saved text and the view. */
 const SYNC_WAIT_MS = 1000;
-/** A save compiles once this long has passed without another. */
+/** What the window writes compiles once this long has passed without another write. */
 const SAVES_SETTLE_MS = 1000;
 
 /** Whether `rootId` is no longer the open project. */
@@ -47,6 +47,7 @@ export function useCompile({ mainFile, syncOverlays, reportView }: UseCompileDep
     return compile !== undefined && isOpen(compile.job);
   });
 
+  const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
   /** The compiles asked for that the session has not told of yet. */
   const [starts, setStarts] = useState<readonly { rootId: string; stop: AbortController }[]>([]);
   const starting = starts.some((s) => s.rootId === rootId);
@@ -72,6 +73,8 @@ export function useCompile({ mainFile, syncOverlays, reportView }: UseCompileDep
       if (!saved) {
         // The engine reads from disk. A file that fails to save stays unsaved.
         for (const [path, { dirty }] of buffers) if (dirty) await saveOpen(path).catch(() => {});
+        // This compile reads what was written so far.
+        clearTimeout(settling.current);
         // The session picks the main file by the view and the index. Neither
         // holds a compile up when it is slow.
         const waited = new Promise((done) => setTimeout(done, SYNC_WAIT_MS));
@@ -102,20 +105,20 @@ export function useCompile({ mainFile, syncOverlays, reportView }: UseCompileDep
   };
 
   const [autoCompile, setAutoCompileState] = useState(() => loadSwitch('autoCompile'));
-  const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const savesSettled = useLatest((path: ProjectFile) => {
-    // A file closed since, as by a switch of projects, compiles nothing.
-    if (autoCompile && mainFile && workspace.get().buffers.has(path)) void start(null);
+  const savesSettled = useLatest((rootId: string) => {
+    if (autoCompile && mainFile && !left(rootId)) void start(null);
   });
-  /** A save put new text in `path`: compile once saves settle, behind a compile that runs. */
-  const compileAfterSave = useCallback(
-    (path: ProjectFile) => {
+  // Behind a compile that runs.
+  useEffect(() => {
+    onWrote((rootId) => {
       clearTimeout(settling.current);
-      settling.current = setTimeout(() => savesSettled.current(path), SAVES_SETTLE_MS);
-    },
-    [savesSettled],
-  );
-  useEffect(() => () => clearTimeout(settling.current), []);
+      settling.current = setTimeout(() => savesSettled.current(rootId), SAVES_SETTLE_MS);
+    });
+    return () => {
+      onWrote(() => {});
+      clearTimeout(settling.current);
+    };
+  }, [savesSettled]);
   const setAutoCompile = (on: boolean) => {
     setAutoCompileState(on);
     saveSwitch('autoCompile', on);
@@ -143,6 +146,5 @@ export function useCompile({ mainFile, syncOverlays, reportView }: UseCompileDep
     cancel,
     autoCompile,
     setAutoCompile,
-    compileAfterSave,
   };
 }
