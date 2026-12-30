@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>A box as high as it is told</title>
+<style>
+  body {
+    margin: 0;
+  }
+</style>
+<div></div>
+<script>
+  const box = document.querySelector('div');
+  box.style.height = new URLSearchParams(location.hash.slice(1)).get('height');
+  addEventListener('message', (event) => {
+    if (event.data?.type !== 'theme') return;
+    const root = document.documentElement;
+    const style = getComputedStyle(root);
+    const [accent, font] = ['--m-color-accent', '--m-font-body'].map((name) =>
+      style.getPropertyValue(name),
+    );
+    box.textContent = `${root.dataset.theme}, ${accent}, ${font}`;
+  });
+</script>

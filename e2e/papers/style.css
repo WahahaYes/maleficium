@@ -1,0 +1,8 @@
+.m-reader {
+  --m-color-bg: rgb(250, 240, 230);
+  --m-color-accent: rgb(120, 70, 30);
+}
+.m-reader[data-theme='dark'] {
+  --m-color-bg: rgb(30, 20, 10);
+  --m-color-accent: rgb(210, 160, 120);
+}

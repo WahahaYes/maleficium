@@ -59,4 +59,9 @@ export default defineConfig([
     files: ['**/*.tauri.{ts,tsx}'],
     rules: { 'no-restricted-imports': 'off' },
   },
+  {
+    // A Playwright fixture that uses no other is written with `{}`.
+    files: ['e2e/*.ts'],
+    rules: { 'no-empty-pattern': ['error', { allowObjectPatternsAsParameters: true }] },
+  },
 ]);

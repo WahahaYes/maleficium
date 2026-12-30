@@ -16,6 +16,10 @@ check: crate-graph ## Check the crate graph, run prek on all files, then the ful
 test: ## Run the tests with the real engine and TeX files (make fetch-engine first)
 	sh scripts/test.sh
 
+.PHONY: test-page
+test-page: ## Test the exported page in three browsers (npx playwright install first)
+	sh scripts/test-page.sh
+
 .PHONY: crate-graph
 crate-graph: ## Check what each crate depends on
 	sh scripts/crate-graph.sh
