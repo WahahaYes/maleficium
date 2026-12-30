@@ -13,52 +13,40 @@
     return;
   }
   if (parent === window) return;
-  var root = document.documentElement,
-    last = -2,
-    queued = 0,
-    themed = false;
-  function post(message) {
-    message.mfw = 1;
-    parent.postMessage(message, '*');
-  }
+  const root = document.documentElement;
+  let last = -2;
+  let queued = 0;
+  let themed = false;
+  const post = (message) => parent.postMessage({ mfw: 1, ...message }, '*');
   function send() {
     queued = 0;
-    if (!themed || document.readyState !== 'complete') return;
-    var h = Math.ceil(root.getBoundingClientRect().height);
-    if (Math.abs(h - last) < 2) return;
-    last = h;
-    post({ type: 'size', height: h });
+    const height = Math.ceil(root.getBoundingClientRect().height);
+    if (!themed || document.readyState !== 'complete' || Math.abs(height - last) < 2) return;
+    last = height;
+    post({ type: 'size', height });
   }
-  function later() {
-    if (!queued) queued = setTimeout(send, 30);
-  }
+  const later = () => (queued ||= setTimeout(send, 30));
   addEventListener(
     'message',
-    function (e) {
-      var d = e.data;
-      if (e.source === parent && d && d.mfw === 1 && d.type === 'theme') {
-        root.setAttribute('data-theme', d.mode);
-        root.style.colorScheme = d.mode;
-        for (var name in d.tokens) root.style.setProperty(name, d.tokens[name]);
+    (e) => {
+      const d = e.data;
+      if (e.source === parent && d?.mfw === 1 && d.type === 'theme') {
+        root.dataset.theme = root.style.colorScheme = d.mode;
+        for (const name in d.tokens) root.style.setProperty(name, d.tokens[name]);
         themed = true;
       }
-      setTimeout(later, 0);
+      later();
     },
     true,
   );
-  function start() {
-    new ResizeObserver(later).observe(root);
-    new MutationObserver(later).observe(root, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      characterData: true,
-    });
-    addEventListener('load', later);
-    document.fonts && document.fonts.ready.then(later);
-    later();
-  }
-  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start);
-  else start();
+  new ResizeObserver(later).observe(root);
+  new MutationObserver(later).observe(root, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    characterData: true,
+  });
+  document.fonts.ready.then(later);
+  addEventListener('load', later);
   post({ type: 'theme' });
 })();
