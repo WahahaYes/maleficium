@@ -178,7 +178,7 @@ fn a_page_export_names_what_it_lost() {
     // Only the engine that makes the PDF has `\XeTeXversion`.
     let main = r"\documentclass{article}\usepackage{graphicx,maleficium-interactive}
         \ifdefined\XeTeXversion\newcommand{\onlyinpdf}{}\fi
-        \begin{document}\includegraphics{plot.png} \onlyinpdf
+        \begin{document}\includegraphics{plot.png} \includegraphics{notes.png} \onlyinpdf
         \newsavebox{\twice}\sbox{\twice}{\interactive[id=boxed]{widget/}}
         \usebox{\twice} \usebox{\twice}\end{document}";
     let w = World::new(&[
@@ -187,10 +187,12 @@ fn a_page_export_names_what_it_lost() {
         ("widget/index.html", "<!doctype html><p>A widget</p>"),
     ]);
     fs::write(w.project.join("plot.png"), PICTURE).unwrap();
+    fs::write(w.project.join("notes.png"), PICTURE).unwrap();
     let page = w.folder.path().join("page");
     let compiled = w.window.compile("main.tex");
     assert_eq!(compiled["status"], "success", "{compiled}");
     fs::remove_file(w.project.join("plot.png")).unwrap();
+    w.write("notes.png", "a private note");
 
     let exported = export_page(&w, &page);
 
@@ -198,6 +200,7 @@ fn a_page_export_names_what_it_lost() {
     let html = fs::read_to_string(page.join("index.html")).unwrap();
     for (lost, on_the_page) in [
         ("plot.png", "[Figure not shown: plot.png"),
+        ("notes.png", "[Figure not shown: notes.png"),
         (r"\onlyinpdf", r"\onlyinpdf"),
         (
             "places for 2",
@@ -212,6 +215,9 @@ fn a_page_export_names_what_it_lost() {
         assert!(!text.contains("package"), "{text}");
         assert!(html.contains(on_the_page), "{lost} is not on the page");
     }
+    // Only a picture gets into the folder, whatever a file's name says.
+    let is_note = |text: &String| text.contains("private note");
+    assert!(!all_in(&page).values().any(is_note));
 }
 
 #[test]

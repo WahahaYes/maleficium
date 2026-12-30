@@ -2,13 +2,13 @@
 //! one function for each thing that a page needs otherwise. Nothing that is
 //! wrong in it stops the export: each is a warning.
 
-use super::figures::{self, Figures};
+use super::figures::Figures;
 use crate::bundle::{BundleWarning, BundleWarningKind, fold};
 use crate::widgets::{Contents, Paper, Widget};
 use mfw_structure::patterns;
 
 use dom_query::{Document, Selection};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The download link of the PDF beside the page.
@@ -29,25 +29,19 @@ pub struct Article {
 /// The article of `html`, the conversion of a main file in `main_dir` that
 /// compiled to `paper`, whose widgets name their folders in the export.
 pub fn build(html: &str, main_dir: &Path, paper: &Paper) -> Result<Article, String> {
-    let embedded = figures::embed(html, main_dir, &paper.graphics_paths)?;
-    let mut figures = embedded.figures;
-    let mut warnings: Vec<_> = embedded
-        .warnings
-        .iter()
-        .map(|w| BundleWarning {
-            kind: BundleWarningKind::Figure,
-            message: if w.file.is_empty() {
-                format!("a figure is not shown: {}", w.reason.describe())
-            } else {
-                format!("figure {} is not shown: {}", w.file, w.reason.describe())
-            },
-        })
-        .collect();
-    let doc = Document::from(embedded.html);
+    let doc = Document::from(html);
     let found = doc.select_single("article.ltx_document");
     let Some(&article) = found.nodes().first() else {
         return Err("the converter wrote no article".to_string());
     };
+    let mut figures = Figures {
+        main_dir,
+        paths: &paper.graphics_paths,
+        files: BTreeMap::new(),
+        read: HashMap::new(),
+    };
+    let mut warnings = Vec::new();
+    show_figures(&found, &mut figures, &mut warnings);
     place_widgets(&found, &paper.widgets, &mut figures, &mut warnings);
 
     // The page colour is the reader theme's (`--m-paper`), not latexml's.
@@ -130,6 +124,32 @@ pub fn build(html: &str, main_dir: &Path, paper: &Paper) -> Result<Article, Stri
     })
 }
 
+/// Gives each picture its file, or shows its name in its place. The page is
+/// public, so nothing of it tells the file's path.
+fn show_figures(article: &Selection, figures: &mut Figures, warnings: &mut Vec<BundleWarning>) {
+    for img in article.select("img.ltx_graphics").nodes() {
+        let file = img.attr_or("data-graphic", "a picture whose name the converter lost");
+        match figures.src(&file) {
+            Ok(src) => {
+                img.set_attr("src", &src);
+                img.remove_attr("data-graphic");
+                img.remove_class("ltx_missing ltx_missing_image");
+            }
+            Err(why) => {
+                let name = file.rsplit(['/', '\\']).next().unwrap_or_default();
+                img.rename("span");
+                img.retain_attrs(&["id"]);
+                img.set_attr("class", "ltx_missing_figure");
+                img.set_text(format!("[Figure not shown: {name} ({why})]"));
+                warnings.push(BundleWarning {
+                    kind: BundleWarningKind::Figure,
+                    message: format!("figure {file} is not shown: {why}"),
+                });
+            }
+        }
+    }
+}
+
 /// Puts each widget where the document has it: the package's binding leaves an
 /// empty `span.m-widget` for each `\interactive`, in the order of the record.
 fn place_widgets(
@@ -145,8 +165,8 @@ fn place_widgets(
             (file, None) => {
                 let file = file.as_deref().unwrap_or_default();
                 figures
-                    .figure(file)
-                    .map_err(|e| format!("poster= {file}: {}", e.describe()))
+                    .src(file)
+                    .map_err(|why| format!("poster= {file}: {why}"))
             }
         };
         units.push(mount_unit(w, poster.as_deref().ok()));
