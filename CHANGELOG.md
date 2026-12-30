@@ -35,6 +35,8 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **Auto-Compile on Save follows every change you make in the window,** also Replace All and its undo, a restored version, and text that is saved as you switch or close files. What an agent or another program writes does not start it.
 - **A command that cannot run is greyed out,** such as Compile in a project without a main file.
 - **A compile asked for while one runs waits its turn,** and reads the files as they are when it begins.
+- **Clean Build Output removes the output of the main file only.** The other papers in its folder keep theirs.
+- **The status bar shows what the engine runs in the engine's own words,** and a failed compile gives its first error with the file and line.
 - **A notice offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.
 - **With no project to reopen, the app opens the Welcome project.**
 - **Three templates are left: journal paper, book and resume.** Article, report, letter, assignment, slides and CV are gone, and so are Save Project as Template and Import Folder as Template.

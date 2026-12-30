@@ -61,7 +61,7 @@ The server uses the same core as the editor. It has ten tools, and each takes an
 | --- | --- | --- |
 | `session` | `grant`, `info`, `log` | Opens a project folder, whose `rootId` the other tools take, and tells what the session did |
 | `file_mutate` | `delete`, `undo` | Moves a file to the app's trash, and brings it back |
-| `paper` | `start`, `poll`, `cancel`, `output` | Compiles, and reads the errors, the log and the PDF's path |
+| `paper` | `start`, `poll`, `cancel`, `output` | Compiles, and reads the errors, the engine's output and the PDF's path |
 | `structure` | `outline`, `file_graph`, `labels_refs`, `citations`, `definition` | Reads what a document holds, without compiling it |
 | `search` | `search`, `find_files` | Finds text, or a file by name |
 | `replace` | `preview`, `apply`, `undo` | Replaces text across the project |
@@ -70,7 +70,7 @@ The server uses the same core as the editor. It has ten tools, and each takes an
 | `export_write` | `pdf`, `zip`, `bundle`, `preview` | Writes a PDF, the sources or a web page outside the project |
 | `describe` | takes `tool`, and an optional `action` | Tells the agent the exact fields of a tool's actions, or of one, and how to write interactive papers |
 
-A session starts with `session` `grant`, which returns the `rootId` that the other tools take. The id still works in later sessions. A compile, a `bundle` and a `preview` run as jobs: the tool returns a `job` at once, and `paper` `poll` waits up to 60 seconds for it to finish.
+A session starts with `session` `grant`, which returns the `rootId` that the other tools take. The id still works in later sessions. A compile, a `bundle` and a `preview` run as jobs: the tool returns a `job` at once, and `paper` `poll` waits up to 60 seconds for it to finish. The PDF of a compile stays at its path until the next one that succeeds. `export_write` `pdf` puts a copy where the agent says.
 
 The project has one main file for you and your agents. `paper` `start` compiles it when the agent names no file: the one you chose, else the one that the `%!TEX root` comment of the `.tex` file you opened last names, else one with a `\documentclass`, else the only `.tex` file. `session` `grant` and `info` give it as `main`.
 
@@ -126,7 +126,7 @@ maleficium export <project-dir> --main <rel-tex> --out <dest> [--overwrite] [--d
 **Exit codes:**
 
 - `0` — success
-- `1` — any other failure, with the reason on stderr: a missing project folder or main file, a failed compile (the log's last 15 lines, notes left out, then the reason when those lines do not give it), or a refused export
+- `1` — any other failure, with the reason on stderr: a missing project folder or main file, a failed compile (the engine's last 15 lines, notes left out, then the reason), or a refused export
 - `2` — usage error
 - `3` — `--deny-warnings` set and warnings were produced
 
