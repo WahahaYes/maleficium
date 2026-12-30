@@ -129,8 +129,8 @@ pub enum BundleWarningKind {
     /// A figure the article shows as a placeholder (missing, EPS,
     /// too large).
     Figure,
-    /// The author's reader stylesheet was refused (a remote
-    /// url(), @import, or script); the page keeps the theme alone.
+    /// The author's reader stylesheet cannot be read, or names a file that is
+    /// not there.
     ReaderStyle,
     /// A widget has no `poster=` that can be shown: a placeholder of the same
     /// size stands in. Never refused.
@@ -273,6 +273,13 @@ struct Plan {
 }
 
 impl Plan {
+    /// Counts the files that `folded` holds among those read.
+    fn add_files(&mut self, folded: &fold::Folded) {
+        let named = folded.named.iter();
+        self.files
+            .extend(named.map(|f| guard::resolved(&self.root.join(f))));
+    }
+
     fn warn(&mut self, kind: BundleWarningKind, message: String) {
         self.warnings.push(BundleWarning { kind, message });
     }
@@ -315,6 +322,20 @@ fn warn_folded(
     }
 }
 
+/// The first `most` bytes of the file at `path` from `root`; `None` without one.
+fn read_file(root: &Path, path: &str, most: u64) -> Option<Vec<u8>> {
+    let file = root.join(path);
+    // A pipe or a device would hold the export up.
+    if !file.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .and_then(|file| file.take(most).read_to_end(&mut bytes))
+        .ok()?;
+    Some(bytes)
+}
+
 /// Folds the page of the widget folder `folder`, unless a widget before it named
 /// the same one, and returns its address. The page may name any file.
 fn plan_folder(p: &mut Plan, folder: &str) -> Result<String, String> {
@@ -330,19 +351,9 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<String, String> {
     }
     let root = &p.root;
     let folded = fold::inline(&format!("{folder}/{}", fold::ENTRY), &|path, most| {
-        let file = root.join(path);
-        // A pipe or a device would hold the export up.
-        if !file.is_file() {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        std::fs::File::open(file)
-            .and_then(|file| file.take(most).read_to_end(&mut bytes))
-            .ok()?;
-        Some(bytes)
+        read_file(root, path, most)
     })?;
-    p.files
-        .extend(folded.named.iter().map(|f| guard::resolved(&root.join(f))));
+    p.add_files(&folded);
     // A folder that cannot be listed whole gets no warning of its files.
     let unnamed = export::walk_sources(&p.root.join(folder))
         .unwrap_or_default()
@@ -692,15 +703,28 @@ fn export_with(
         pages: BTreeMap::new(),
         files: Vec::new(),
     };
-    // The author's reader stylesheet comes after the theme's tokens and the
-    // reader's own rules, so it can restyle both; refused, the page keeps
-    // the theme alone.
-    let mut author_css = String::new();
+    // It follows the theme's tokens and the reader's own rules, so it can restyle
+    // both. Without it the page keeps the theme alone.
+    let mut author_style = String::new();
     if let Some(style) = &theme.style {
-        let main_dir = mfw_project::fs::main_dir(main_rel).as_str();
-        match crate::reader_style::load(p.root(), main_dir, style, &mut plan.files) {
-            Ok(css) => author_css = css,
-            Err(e) => plan.warn(BundleWarningKind::ReaderStyle, e),
+        let dir = mfw_project::fs::main_dir(main_rel);
+        let path = crate::widgets::joined(dir.as_str(), style);
+        match fold::stylesheet(&path, &|path, most| read_file(p.root(), path, most)) {
+            Ok(folded) => {
+                plan.add_files(&folded);
+                for file in &folded.missing {
+                    let message = format!("reader style {style} names {file}, which is not there");
+                    plan.warn(BundleWarningKind::ReaderStyle, message);
+                }
+                for note in &folded.notes {
+                    plan.warn(BundleWarningKind::ReaderStyle, format!("{style}: {note}"));
+                }
+                author_style = folded.html;
+            }
+            Err(e) => plan.warn(
+                BundleWarningKind::ReaderStyle,
+                format!("reader style {style} is not applied: {e}"),
+            ),
         }
     }
 
@@ -743,7 +767,7 @@ fn export_with(
         article: &article.html,
         full_width: reader_flags.full_width,
         theme_css: &theme_css,
-        author_css: &author_css,
+        author_style: &author_style,
         version,
     });
     let written = (|| -> Result<(), String> {

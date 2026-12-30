@@ -372,13 +372,13 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Proved by:** `e2e/page.spec.ts`
 
-### `paper-puts-no-script-on-the-page`
+### `page-keeps-its-authors-html`
 
-**Scenario:** Given a paper that writes a script, a handler or an address of another site into its page, by a converter binding, a command of the converter or its stylesheet, when the page is opened and clicked, then none of it runs, and the page loads nothing but its own files. Such a stylesheet is left out, with a warning.
+**Scenario:** Given a paper whose converter binding, links or stylesheet hold HTML, scripts and addresses of other sites, when it is exported, then the page has them as written, the stylesheet's own files are inlined, and a file that is missing is named in a warning.
 
-**Cost:** lost work
+**Cost:** wrong output
 
-**Proved by:** `e2e/page.spec.ts`, `crates/mfw-service/tests/service/export.rs`
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
 
 ### `page-carries-the-paper`
 

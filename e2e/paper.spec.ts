@@ -33,10 +33,6 @@ test('the page holds the paper with the numbers of its PDF', async ({ page, site
   }
   await expect(main.locator('math mfrac')).toHaveCount(1);
 
-  // No link runs a script, nor does a sign of a formula.
-  const scripts = main.locator('[href^="javascript:" i]');
-  await expect(scripts).toHaveCount(0);
-
   // Each link leads to what it names.
   const links = await main.locator('a[href^="#"]').evaluateAll((all) =>
     all.map((link) => {

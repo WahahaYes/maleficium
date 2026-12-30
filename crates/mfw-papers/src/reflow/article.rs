@@ -39,8 +39,6 @@ pub fn build(html: &str, main_dir: &Path, paper: &Paper) -> Result<Article, Stri
         read: HashMap::new(),
     };
     let mut warnings = Vec::new();
-    // `reader.js` loads the folder that it names. Only a widget of the record has one.
-    article.select("[data-widget]").remove_attr("data-widget");
     show_figures(&article, &mut figures, &mut warnings);
     place_widgets(&article, &paper.widgets, &mut figures, &mut warnings);
     plain_math(&article);
@@ -58,7 +56,7 @@ pub fn build(html: &str, main_dir: &Path, paper: &Paper) -> Result<Article, Stri
         *undefined.entry(name.to_string()).or_default() += 1;
     }
     add_contents(&doc, &article, paper.reader.contents);
-    keep_inert(&article, &figures.files);
+    lead_links(&article);
     if paper.reader.pdf_link {
         under_title(
             &doc,
@@ -255,72 +253,24 @@ fn draw_proof_ends(article: &Selection) {
     }
 }
 
-/// The elements of a page that neither run nor load anything by themselves, but
-/// for the addresses that [`keep_inert`] checks: what latexml writes, and the rest
-/// of MathML and of SVG's shapes.
-const ELEMENTS: &str = "\
-    article section header footer nav div span p br h1 h2 h3 h4 h5 h6 a abbr sub sup em strong \
-    cite code pre del blockquote ul ol li dl dt dd figure figcaption img \
-    table thead tbody tfoot tr td th \
-    math semantics annotation mrow mi mo mn mtext ms mspace mstyle merror mpadded mphantom \
-    mfenced menclose mfrac msqrt mroot msub msup msubsup munder mover munderover \
-    mmultiscripts mprescripts none mtable mtr mlabeledtr mtd \
-    svg g defs symbol use path rect circle ellipse line polyline polygon text tspan \
-    foreignObject clipPath mask pattern marker linearGradient radialGradient stop";
-
-/// Keeps what a paper may put on a page: elements that do nothing, without
-/// handlers, and addresses that lead to a website, a mail address, a place in the
-/// article or a figure of the export. A paper reaches past LaTeX, by a converter
-/// binding or a command of latexml, and the page may be part of a website.
-fn keep_inert(article: &Selection, figures: &BTreeMap<String, Vec<u8>>) {
-    let root = article.nodes()[0];
-    let ids: HashSet<String> = root
-        .descendants()
+/// Leads each link within the article to its place: latexml writes `page.html#x`.
+/// One to nothing, or to a file, which the export does not have, is no link.
+fn lead_links(article: &Selection) {
+    let nodes = article.nodes()[0].descendants();
+    let ids: HashSet<String> = nodes
         .iter()
         .filter_map(|n| n.id_attr().map(|i| i.to_string()))
         .collect();
-    for n in std::iter::once(root).chain(root.descendants()) {
-        let name = n.node_name().unwrap_or_default();
-        let is_known = |known: &str| known.eq_ignore_ascii_case(&name);
-        if !n.is_text() && !ELEMENTS.split_whitespace().any(is_known) {
-            n.remove_from_parent();
+    for link in nodes {
+        let Some(href) = link.attr("href") else {
+            continue;
+        };
+        if !href.is_empty() && !href.starts_with('#') && fold::relative(&href).is_none() {
             continue;
         }
-        for attr in n.attrs() {
-            let (key, value) = (&*attr.name.local, attr.value.to_ascii_lowercase());
-            let starts = |start: &&str| value.starts_with(*start);
-            let is_kept = match key.rsplit(':').next().unwrap_or_default() {
-                "href" if ["http://", "https://", "mailto:"].iter().any(starts) => {
-                    // No other element is a link, and `use` loads its address.
-                    is_known("a") || name.starts_with('m')
-                }
-                // The text of a listing.
-                "href" if starts(&"data:text/plain;base64,") => n.has_attr("download"),
-                "href" => match attr.value.split_once('#') {
-                    Some(("", id)) if ids.contains(id) => true,
-                    // A reference to `page.html#x`, which is this page.
-                    Some((_, id)) if ids.contains(id) => {
-                        n.remove_attr(key);
-                        n.set_attr(key, &format!("#{id}"));
-                        true
-                    }
-                    _ => false,
-                },
-                "src" => figures.contains_key(&*attr.value) || starts(&"data:image/"),
-                "background" | "ping" | "srcset" | "attributionsrc" => false,
-                "alt" | "alttext" | "aria-label" | "content" | "title" => true,
-                data if data.starts_with("data-") => true,
-                handler if handler.starts_with("on") => false,
-                // What may hold CSS, where a name may be written in escapes.
-                _ => {
-                    !value.contains('\\')
-                        && !value.contains("image-set(")
-                        && !value.replace("url(#", "").contains("url(")
-                }
-            };
-            if !is_kept {
-                n.remove_attr(key);
-            }
+        match href.split_once('#') {
+            Some((_, id)) if ids.contains(id) => link.set_attr("href", &format!("#{id}")),
+            _ => link.remove_attr("href"),
         }
     }
 }
