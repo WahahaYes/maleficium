@@ -1,0 +1,260 @@
+//! The service, called as the window and an agent call it, on real files and
+//! with the real engine. This file has the helpers and each module one area.
+//! `make test` runs it.
+
+mod files;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use mfw_project::Dirs;
+use mfw_project::engine::EngineCfg;
+use mfw_service::api::Request;
+use mfw_service::session::SessionEvent;
+use mfw_service::{Attached, ClientKind, Service, ServiceConfig};
+use serde_json::{Value as Json, json};
+use tempfile::TempDir;
+
+/// How long a client waits for an event.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The operations that take no `rootId`.
+const OF_NO_PROJECT: [&str; 9] = [
+    "projectOpen",
+    "sessionInfo",
+    "jobPoll",
+    "jobCancel",
+    "fuzzyRank",
+    "templateList",
+    "templateCreate",
+    "texRemovable",
+    "texRemove",
+];
+
+/// A project in a temporary folder, open in the window and to an agent. Its
+/// end stops every job.
+struct World {
+    window: Client,
+    agent: Client,
+    service: Service,
+    /// The project's folder.
+    project: PathBuf,
+    /// Holds the project, and whatever a test puts beside it.
+    folder: TempDir,
+    _data: TempDir,
+}
+
+impl World {
+    /// A project that holds `files`, each a path and its text.
+    #[track_caller]
+    fn new(files: &[(&str, &str)]) -> Self {
+        needed("MFW_ENGINE", "the engine");
+        needed("MFW_TEX", "the folder of TeX files");
+        let temporary = || tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let (folder, data) = (temporary(), temporary());
+        let project = folder.path().join("project");
+        for (rel, text) in files {
+            write(&project.join(rel), text);
+        }
+        let service = Service::new(ServiceConfig {
+            dirs: Dirs::new(data.path(), &CACHE),
+            engine: EngineCfg::from_env(None),
+            private: Some("a test runs it".to_owned()),
+        });
+        Self {
+            window: Client::new(&service, ClientKind::Window, &project),
+            agent: Client::new(&service, ClientKind::Agent, &project),
+            service,
+            project,
+            folder,
+            _data: data,
+        }
+    }
+
+    /// Writes a file of the project as another program does.
+    #[track_caller]
+    fn write(&self, rel: &str, text: &str) {
+        write(&self.project.join(rel), text);
+    }
+
+    /// The text on disk of a file of the project.
+    #[track_caller]
+    fn read(&self, rel: &str) -> String {
+        match fs::read_to_string(self.project.join(rel)) {
+            Ok(text) => text,
+            Err(e) => panic!("cannot read {rel}: {e}"),
+        }
+    }
+
+    /// All there is in the project and beside it: the text of each file, by its
+    /// path such as `project/main.tex`, and what else is a folder or a link.
+    fn on_disk(&self) -> BTreeMap<String, String> {
+        let mut found = BTreeMap::new();
+        let mut folders = vec![self.folder.path().to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let holds = if path.is_symlink() {
+                    format!("a link to {}", fs::read_link(&path).unwrap().display())
+                } else if path.is_dir() {
+                    folders.push(path.clone());
+                    "a folder".to_owned()
+                } else {
+                    String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned()
+                };
+                let name = path.strip_prefix(self.folder.path()).unwrap();
+                found.insert(name.to_str().unwrap().replace('\\', "/"), holds);
+            }
+        }
+        found
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        self.service.shutdown();
+    }
+}
+
+/// A client with the project open.
+struct Client {
+    attached: Attached,
+    root_id: Json,
+    events: Receiver<SessionEvent>,
+    /// The events that came while it waited for others.
+    heard: RefCell<Vec<Json>>,
+}
+
+impl Client {
+    #[track_caller]
+    fn new(service: &Service, kind: ClientKind, project: &Path) -> Self {
+        let attached = service.attach(kind, "a test");
+        let mut client = Self {
+            events: attached.subscribe(),
+            attached,
+            root_id: Json::Null,
+            heard: RefCell::default(),
+        };
+        let opened = client.call("projectOpen", json!({ "path": project }));
+        client.root_id = opened["rootId"].clone();
+        client
+    }
+
+    /// What the operation `op` answers. The project's `rootId` is added to
+    /// `params`.
+    #[track_caller]
+    fn call(&self, op: &str, params: Json) -> Json {
+        match self.send(op, &params) {
+            Ok(answer) => answer,
+            Err(why) => panic!("{op} {params} was refused: {why}"),
+        }
+    }
+
+    /// Why the operation `op` is refused.
+    #[track_caller]
+    fn refused(&self, op: &str, params: Json) -> String {
+        match self.send(op, &params) {
+            Ok(answer) => panic!("{op} {params} was not refused, it answered {answer}"),
+            Err(why) => why,
+        }
+    }
+
+    #[track_caller]
+    fn send(&self, op: &str, params: &Json) -> Result<Json, String> {
+        let mut request = json!({ "op": op, "params": params });
+        if !OF_NO_PROJECT.contains(&op) {
+            request["params"]["rootId"] = self.root_id.clone();
+        }
+        let request: Request = self.attached.read(request).inspect_err(|why| {
+            let misspelt = ["unknown ", "missing field", "invalid type"];
+            let is_misspelt = misspelt.iter().any(|m| why.starts_with(m));
+            assert!(!is_misspelt, "{op} {params} is no call: {why}");
+        })?;
+        let response = self.attached.call(request)?;
+        Ok(serde_json::to_value(response).unwrap()["result"].take())
+    }
+
+    /// Compiles `main` and returns the outcome.
+    #[track_caller]
+    fn compile(&self, main: &str) -> Json {
+        self.outcome(&self.call("compileStart", json!({ "mainRel": main })))
+    }
+
+    /// The outcome of the job that a call `started`, once it ended.
+    #[track_caller]
+    fn outcome(&self, started: &Json) -> Json {
+        let job = &started["job"];
+        let polled = self.call("jobPoll", json!({ "job": job, "waitMs": 60_000 }));
+        let outcome = &polled["outcome"];
+        assert!(outcome.is_object(), "the job still runs: {polled}");
+        outcome.clone()
+    }
+
+    /// Waits for an `event` that holds all of `wanted`, before or after others.
+    /// Each event counts once.
+    #[track_caller]
+    fn hears(&self, event: &str, mut wanted: Json) {
+        wanted["event"] = event.into();
+        let mut heard = self.heard.borrow_mut();
+        let until = Instant::now() + PATIENCE;
+        loop {
+            if let Some(at) = heard.iter().position(|event| holds(event, &wanted)) {
+                heard.remove(at);
+                return;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            let Ok(event) = self.events.recv_timeout(left) else {
+                let heard: String = heard.iter().map(|e| format!("\n  {e}")).collect();
+                panic!("not heard: {wanted}\nheard:{heard}");
+            };
+            heard.push(serde_json::to_value(event).unwrap());
+        }
+    }
+}
+
+/// Whether `found` has every field of `wanted`, and its lists every item.
+fn holds(found: &Json, wanted: &Json) -> bool {
+    match (found, wanted) {
+        (Json::Object(found), Json::Object(wanted)) => wanted
+            .iter()
+            .all(|(key, wanted)| found.get(key).is_some_and(|f| holds(f, wanted))),
+        (Json::Array(found), Json::Array(wanted)) => {
+            let has = |wanted| found.iter().any(|f| holds(f, wanted));
+            wanted.iter().all(has)
+        }
+        _ => found == wanted,
+    }
+}
+
+/// Writes a file, and the folders it lacks.
+#[track_caller]
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// Ends the test when the variable `name` does not say where `what` is: the
+/// service would download the TeX files.
+#[track_caller]
+fn needed(name: &str, what: &str) {
+    let path = std::env::var_os(name).unwrap_or_default();
+    assert!(
+        Path::new(&path).exists(),
+        "set {name} to {what}, or run `make test`, which does: nothing is at {path:?}"
+    );
+}
+
+/// The cache of every test in this run, which holds the LaTeX format. It starts
+/// empty.
+static CACHE: LazyLock<PathBuf> = LazyLock::new(|| {
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("service-cache");
+    if cache.exists() {
+        fs::remove_dir_all(&cache).unwrap();
+    }
+    cache
+});

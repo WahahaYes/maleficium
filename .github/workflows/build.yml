@@ -6,7 +6,8 @@
 #   engine   engine.yml: the engine and format dumps from the engine release,
 #            or built in this run; lint and app fetch them
 #            (scripts/fetch-engine.sh)
-#   app      sh scripts/package.sh --out out; Linux also clippies the app crate
+#   app      sh scripts/package.sh --out out, then the tests; Linux also
+#            clippies the app crate
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
@@ -70,6 +71,8 @@ jobs:
               - 'Cargo.lock'
               - 'pins.toml'
               - 'scripts/package.sh'
+              - 'scripts/test.sh'
+              - 'scripts/tex-dir.sh'
               - 'scripts/build-engine.sh'
               - 'scripts/engine-key.sh'
               - 'scripts/engine-env.sh'
@@ -217,8 +220,8 @@ jobs:
     # rebuild every dependency, so they cannot share a cache.
     env:
       MALEFICIUM_LTO: ${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'thin' }}
-      # No debug info in the Linux leg's clippy: it is most of the package
-      # cache.
+      # No debug info in the tests and the Linux leg's clippy: it is most of
+      # the package cache.
       CARGO_PROFILE_DEV_DEBUG: '0'
     defaults:
       run:
@@ -247,6 +250,13 @@ jobs:
           name: ${{ matrix.artifact }}
           path: out/*
           if-no-files-found: error
+      - name: TeX files
+        if: ${{ !cancelled() }}
+        run: |
+          "$(sh scripts/engine-path.sh)" tex --url "$(sh scripts/pins.sh tex.url)" --sha256 "$(sh scripts/pins.sh tex.sha256)" --dir "$(sh scripts/tex-dir.sh)"
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: sh scripts/test.sh
       # The app crate, left out of the default members that lint checks.
       - name: Clippy (app crate)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
