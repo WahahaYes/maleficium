@@ -1,5 +1,5 @@
 //! SyncTeX queries on a project's compiled pdf. Callers name a main file and
-//! a source file by root-relative path; the pdf and outdir are derived here,
+//! a source file by root-relative path; the pdf is that of the last good run,
 //! and results are root-relative paths too.
 
 use crate::Project;
@@ -120,7 +120,7 @@ pub fn forward(
 ) -> Result<ForwardHit, String> {
     let run = outputs_of(p, main_rel)?.good()?;
     let tex = crate::fs::resolve_in(p, tex_rel.as_str())?;
-    // CWD=outdir with the bare pdf name: an absolute `-o` resolves the `-i`
+    // It runs in the folder of the pdf, by its bare name: an absolute `-o` resolves the `-i`
     // tag against the wrong file table. The gz stores absolute Input paths.
     let text = run_sidecar(
         engine,

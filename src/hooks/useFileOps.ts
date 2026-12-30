@@ -70,7 +70,6 @@ export function useFileOps(deps: UseFileOpsDeps) {
 
   async function handleClean() {
     if (!mainFile) return;
-    // The backend owns the outdir: Clean names the main file, never a path.
     await request('outputsClean', mainOf(mainFile)).catch(() => {});
     await reloadTree();
   }

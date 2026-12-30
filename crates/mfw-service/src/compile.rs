@@ -187,7 +187,7 @@ pub(crate) fn clean(cx: &Service, root: RootId, rel: &Utf8UnixPath) -> Result<()
     let out = outputs_of(&cx.project(root)?, rel)?;
     let cleaned = cx.jobs().unless_open(&out, || out.clean());
     cleaned.ok_or_else(|| {
-        format!("a compile or an export of {rel} is running: clean again when it has ended")
+        format!("a compile of {rel} runs, or its web page is being made: clean again after that")
     })??;
     left(cx, &out, false);
     Ok(())

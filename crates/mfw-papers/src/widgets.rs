@@ -1,5 +1,5 @@
 //! One compiled main file as a [`Paper`]: the sidecar
-//! `maleficium-interactive.sty` leaves in the outdir (each widget, the
+//! `maleficium-interactive.sty` leaves in the folder of a run (each widget, the
 //! theme, the page settings and head), parsed once.
 
 use mfw_project::outputs::Run;
