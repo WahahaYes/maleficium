@@ -1,17 +1,7 @@
-//! The reader of an exported bundle: `index.html`, the paper itself as a
-//! reflowed article (built by [`crate::reflow::article`]: title, authors,
-//! abstract, contents, sections, math, figures, bibliography) with each
-//! widget mounted where its figure sits: a sandboxed frame over its poster or
-//! placeholder, which is the pre-load and no-script view. `paper.pdf` is beside
-//! the page. One static page: inline css and script, no CDN, no request beyond
-//! the bundle's own files.
-//!
-//! A widget's frame may run scripts and open links, downloads, forms and
-//! dialogs, but never has an origin (`allow-same-origin`). It points at the
-//! widget's page, `<folder>/index.html` beside this one, with the figure's
-//! options in the fragment. A widget
-//! mounts lazily: the poster stands until the figure nears the screen while the
-//! page is visible, and only then does its frame get its document.
+//! The page of an exported paper, `index.html`: the reflowed article
+//! ([`crate::reflow::article`]) with each widget's poster where its figure
+//! sits, one style sheet and one script inline. The page asks for nothing but
+//! the bundle's own files. `reader.js` puts a widget's page over its poster.
 
 use super::fold;
 use base64::Engine;
@@ -54,45 +44,41 @@ pub(super) struct Reader<'a> {
 }
 
 pub(super) fn render(r: &Reader) -> String {
-    let mut page = format!(
-        "<!doctype html><html lang=\"{}\"><head>{}<meta name=\"generator\" content=\"{GENERATOR} {}\"><title>",
-        fold::attr(&r.head.language),
-        fold::CHARSET_META,
-        env!("CARGO_PKG_VERSION"),
-    );
-    page.push_str(&fold::text(r.title));
-    page.push_str("</title>");
-    if let Some(d) = &r.head.description {
-        page.push_str(&format!(
-            "<meta name=\"description\" content=\"{}\">",
-            fold::attr(d)
-        ));
-    }
-    page.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>");
-    page.push_str(r.theme_css);
-    page.push_str(CSS);
-    page.push_str(r.author_css);
-    page.push_str("</style></head><body class=\"m-reader\"");
-    if r.full_width {
-        page.push_str(" data-width=\"full\"");
-    }
-    if let Some(version) = r.version {
-        page.push_str(&format!(" data-version=\"{version}\""));
-    }
-    page.push_str("><main>");
-    page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures do not run.</p></noscript>");
-    page.push_str(r.article);
-    // The colophon mirrors the PDF footer mark. It ends the paper, inside
-    // main, so a host's chrome after main follows it; it prints too.
+    let description = r.head.description.as_deref().map_or(String::new(), |d| {
+        format!("<meta name=\"description\" content=\"{}\">", fold::attr(d))
+    });
+    let width = if r.full_width {
+        " data-width=\"full\""
+    } else {
+        ""
+    };
+    let version = r
+        .version
+        .map_or(String::new(), |v| format!(" data-version=\"{v}\""));
     let mark = base64::engine::general_purpose::STANDARD.encode(MARK);
-    page.push_str(&format!(
-        "<footer class=\"m-colophon\"><a class=\"m-made-with\" href=\"{HOME}\" target=\"_blank\" rel=\"noopener noreferrer\"><img class=\"m-mark\" alt=\"Maleficium\" src=\"data:image/svg+xml;base64,{mark}\"><span class=\"m-made-with-text\">Made with Maleficium</span></a></footer>"
-    ));
-    page.push_str("</main>");
-    let js = JS.replace(
-        "__TOKENS__",
-        &serde_json::json!(crate::theme::widget_tokens()).to_string(),
-    );
-    page.push_str(&format!("<script>{js}</script></body></html>\n"));
-    page
+    let tokens = serde_json::json!(crate::theme::widget_tokens()).to_string();
+    // The colophon ends the paper, inside main, so a host's own footer follows it.
+    [
+        "<!doctype html><html lang=\"",
+        &fold::attr(&r.head.language),
+        "\"><head>",
+        fold::CHARSET_META,
+        &format!("<meta name=\"generator\" content=\"{GENERATOR} {}\"><title>", env!("CARGO_PKG_VERSION")),
+        &fold::text(r.title),
+        "</title>",
+        &description,
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>",
+        r.theme_css,
+        CSS,
+        r.author_css,
+        "</style></head><body class=\"m-reader\"",
+        width,
+        &version,
+        "><main><noscript><p>Scripts are off, so the interactive figures do not run.</p></noscript>",
+        r.article,
+        &format!("<footer class=\"m-colophon\"><a class=\"m-made-with\" href=\"{HOME}\" target=\"_blank\" rel=\"noopener noreferrer\"><img class=\"m-mark\" alt=\"\" src=\"data:image/svg+xml;base64,{mark}\">Made with Maleficium</a></footer></main><script>"),
+        &JS.replace("__TOKENS__", &tokens),
+        "</script></body></html>\n",
+    ]
+    .concat()
 }
