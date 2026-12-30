@@ -367,7 +367,7 @@
         display: none;
       }
     }
-    .ltx_caption {
+    :is(.ltx_caption, figcaption) {
       margin-top: var(--m-space-2);
       font-size: var(--m-size-small);
       line-height: 1.45;
