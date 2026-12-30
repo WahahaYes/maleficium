@@ -2,6 +2,7 @@
 //! what it is: an agent's MCP messages, or a control line of another launch,
 //! which gets one line back.
 
+use std::fs::File;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,8 +32,6 @@ const FIRST_LINE: Duration = Duration::from_secs(10);
 /// How long to wait after a connection could not be accepted. The reason, such
 /// as too many open files, would come back at once.
 const PAUSE: Duration = Duration::from_secs(1);
-/// How often the endpoint is marked as in use.
-const TOUCH: Duration = Duration::from_secs(60 * 60);
 /// How often an app without a window looks whether it was updated.
 const LOOK: Duration = Duration::from_secs(5);
 /// How long the connections get to end: an agent's calls have 2 s of it.
@@ -88,16 +87,21 @@ impl Line {
     }
 }
 
-/// The endpoint, held by this process, and the runtime it runs in.
+/// The data folder, claimed by this process, its socket, and the runtime it runs in.
 pub struct Host {
     // Dropped before the runtime it needs.
     listener: Listener,
     runtime: Runtime,
+    claim: File,
 }
 
 impl Host {
-    pub(crate) fn new(runtime: Runtime, listener: Listener) -> Self {
-        Self { listener, runtime }
+    pub(crate) fn new(runtime: Runtime, listener: Listener, claim: File) -> Self {
+        Self {
+            listener,
+            runtime,
+            claim,
+        }
     }
 
     /// Lets agents and other launches in. An agent joins `service`, and keeps
@@ -138,6 +142,7 @@ impl Host {
             service,
             life,
             stop,
+            claim: self.claim,
         }
     }
 }
@@ -149,12 +154,13 @@ pub struct Hosting {
     service: Service,
     life: Life,
     stop: CancellationToken,
+    claim: File,
 }
 
 impl Hosting {
     /// Ends the session: its jobs stop, the agents get the answers that are
-    /// left and are cut off, and the endpoint is free. Every step has a
-    /// deadline.
+    /// left and are cut off. The data folder stays claimed until the process
+    /// ends. Every step has a deadline.
     pub fn quit(self) {
         self.life.end();
         // Before the agents go, since one may wait for a job.
@@ -165,6 +171,7 @@ impl Hosting {
             tell(format_args!("the agents did not leave: {e}"));
         }
         self.runtime.shutdown_timeout(DROP);
+        std::mem::forget(self.claim);
     }
 }
 
@@ -185,25 +192,19 @@ async fn gives_way(service: &Service) {
 }
 
 /// Accepts connections until the door's `stop`, each served in a task of its
-/// own, then waits for them to end and lets go of the endpoint.
+/// own, then waits for them to end.
 async fn accept(mut listener: Listener, door: Door) {
     let stop = door.stop.clone();
     let mut connections = JoinSet::new();
-    let mut touch = tokio::time::interval(TOUCH);
     loop {
         tokio::select! {
             () = stop.cancelled() => break,
             Some(_) = connections.join_next() => {}
-            _ = touch.tick() => {
-                if let Err(e) = listener.touch() {
-                    tell(format_args!("cannot mark the endpoint as in use: {e}"));
-                }
-            }
             accepted = listener.accept() => match accepted {
                 Ok(stream) => {
                     let door = door.clone();
                     connections.spawn(async move {
-                        if let Err(e) = serve_connection(stream, &door).await {
+                        if let Err(e) = serve_connection(Box::new(stream), &door).await {
                             tell(format_args!("a connection ended: {e:#}"));
                         }
                     });

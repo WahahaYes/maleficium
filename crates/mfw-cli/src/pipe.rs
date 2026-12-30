@@ -96,11 +96,13 @@ async fn join(
     start: &(impl Fn() -> Result<(), String> + Clone + Send + 'static),
     opening: &[u8],
 ) -> Result<Session<Stream>, String> {
-    let endpoint = endpoint::path(dirs).map_err(|e| e.to_string())?;
     let mut started = None;
     let mut until = Instant::now() + PATIENCE;
     loop {
-        let answered = async { Session::open(endpoint::connect(&endpoint).await?, opening).await };
+        let answered = async {
+            let app: Stream = Box::new(endpoint::connect(dirs).await?);
+            Session::open(app, opening).await
+        };
         let failed = match timeout_at(until, answered).await {
             Ok(Ok(session)) => return Ok(session),
             Ok(Err(e)) => e,

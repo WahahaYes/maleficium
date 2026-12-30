@@ -2,18 +2,19 @@
 //! or this process becomes the host. And the app started with no window, on its own.
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
 use mfw_project::Dirs;
-use mfw_project::endpoint::{self, Bound, Endpoint, Listener};
+use mfw_project::endpoint::{self, Listener};
 use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use tokio::io::AsyncWriteExt;
 
 use crate::host::{HELLO, Hello, Host, NO, OK, SHOW, Show, is_token};
 
-/// How long a launch, or an agent, waits for an app that holds the endpoint to
+/// How long a launch, or an agent, waits for an app that has the data folder to
 /// answer.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 /// How long it waits between two tries.
@@ -26,28 +27,25 @@ const LAUNCHER: Duration = Duration::from_secs(10);
 
 /// Finds the app that is open on `dirs`, which shows its window for a launch
 /// with a `window`, or makes this process the host when there is none. An app
-/// that holds the endpoint without answering may be starting or ending, so both
+/// that has the data folder without answering may be starting or ending, so both
 /// are tried again for as long as [`PATIENCE`]. One that answers is there, and
 /// gets [`WINDOW`] to show its window.
-///
-/// Writes nothing to the data dir.
 pub(crate) fn hand_off(dirs: &Dirs, window: bool) -> io::Result<Option<Host>> {
-    let endpoint = endpoint::path(dirs)?;
     let runtime = crate::runtime()?;
     let handed = async {
         loop {
-            let found = tokio::time::timeout(PATIENCE, find(&endpoint)).await;
+            let found = tokio::time::timeout(PATIENCE, find(dirs)).await;
             let host = match found.unwrap_or_else(|_| {
                 let why = "Maleficium is already open on this data folder and does not answer";
                 Err(io::Error::new(io::ErrorKind::TimedOut, why))
             })? {
-                Found::Free(listener) => return Ok(Some(listener)),
+                Found::Free(claim, listener) => return Ok(Some((claim, listener))),
                 Found::Open(host) => host,
             };
             if !window {
                 return Ok(None);
             }
-            let shown = tokio::time::timeout(WINDOW, show(&endpoint, &host)).await;
+            let shown = tokio::time::timeout(WINDOW, show(dirs, &host)).await;
             let shown = shown.unwrap_or_else(|_| {
                 let why =
                     "Maleficium is already open on this data folder, and its window does not open";
@@ -61,28 +59,25 @@ pub(crate) fn hand_off(dirs: &Dirs, window: bool) -> io::Result<Option<Host>> {
         }
     };
     let handed: io::Result<_> = runtime.block_on(handed);
-    Ok(handed?.map(|listener| Host::new(runtime, listener)))
+    Ok(handed?.map(|(claim, listener)| Host::new(runtime, listener, claim)))
 }
 
-/// What holds the endpoint.
+/// Who has the data folder.
 enum Found {
     /// The app that is open.
     Open(Hello),
     /// This process, now.
-    Free(Listener),
+    Free(File, Listener),
 }
 
-/// Asks at `endpoint` until an app answers or none holds it.
-async fn find(endpoint: &Endpoint) -> io::Result<Found> {
+/// Asks until an app answers or none has the data folder.
+async fn find(dirs: &Dirs) -> io::Result<Found> {
     loop {
-        if let Ok(host) = hello(endpoint).await {
+        if let Ok(host) = hello(dirs).await {
             return Ok(Found::Open(host));
         }
-        let bound = endpoint::bind(endpoint)
-            .await
-            .map_err(|e| io::Error::new(e.kind(), format!("cannot listen on {endpoint}: {e}")))?;
-        if let Bound::Host(listener) = bound {
-            return Ok(Found::Free(listener));
+        if let Some(claim) = endpoint::claim(dirs)? {
+            return Ok(Found::Free(claim, Listener::new(dirs)?));
         }
         tokio::time::sleep(RETRY).await;
     }
@@ -331,18 +326,18 @@ fn display() -> bool {
 }
 
 /// Who the host is.
-async fn hello(endpoint: &Endpoint) -> io::Result<Hello> {
-    Ok(serde_json::from_str(&ask(endpoint, HELLO).await?)?)
+async fn hello(dirs: &Dirs) -> io::Result<Hello> {
+    Ok(serde_json::from_str(&ask(dirs, HELLO).await?)?)
 }
 
 /// Has `host` show its window, or say why it cannot open one.
-async fn show(endpoint: &Endpoint, host: &Hello) -> io::Result<Result<(), String>> {
+async fn show(dirs: &Dirs, host: &Hello) -> io::Result<Result<(), String>> {
     allow_focus(host);
     let show = Show {
         token: token(|name| std::env::var(name).ok()),
     };
     let line = format!("{SHOW} {}", serde_json::to_string(&show)?);
-    let answer = ask(endpoint, &line).await?;
+    let answer = ask(dirs, &line).await?;
     if answer == OK {
         return Ok(Ok(()));
     }
@@ -373,8 +368,8 @@ fn allow_focus(host: &Hello) {
 fn allow_focus(_: &Hello) {}
 
 /// The host's reply to a control line, on a connection of its own.
-async fn ask(endpoint: &Endpoint, line: &str) -> io::Result<String> {
-    let mut stream = endpoint::connect(endpoint).await?;
+async fn ask(dirs: &Dirs, line: &str) -> io::Result<String> {
+    let mut stream: endpoint::Stream = Box::new(endpoint::connect(dirs).await?);
     stream.write_all(format!("{line}\n").as_bytes()).await?;
     stream.flush().await?;
     Ok(endpoint::read_first_line(stream).await?.0)
