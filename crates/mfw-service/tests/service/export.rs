@@ -157,7 +157,11 @@ fn a_page_export_names_the_picture_and_the_command_it_lost() {
         (r"\onlyinpdf", r"\onlyinpdf"),
     ] {
         let names_it = |w: &Json| w["message"].as_str().unwrap().contains(lost);
-        assert!(warnings.iter().any(names_it), "{lost}: {exported}");
+        let warning = warnings.iter().find(|w| names_it(w));
+        let warning = warning.unwrap_or_else(|| panic!("{lost}: {exported}"));
+        // Neither lacks a package, so none is asked for.
+        let text = warning["message"].as_str().unwrap();
+        assert!(!text.contains("package"), "{text}");
         assert!(html.contains(on_the_page), "{lost} is not on the page");
     }
 }
