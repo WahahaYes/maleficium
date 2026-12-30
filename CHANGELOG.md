@@ -21,7 +21,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 **You and your agents**
 
 - **One session for all.** `maleficium --mcp` joins the app that is open, or starts it without a window. The preview and the status bar show an agent's compile like your own, and you can stop it. You and your agents have the same main file. See [The app and its agents](docs/MCP.md#the-app-and-its-agents).
-- **Agents leave unsaved text alone.** An agent's delete or undo is refused, or skips the file, when you have unsaved text in it. Its searches find what you typed.
+- **Agents leave unsaved text alone.** An agent's delete or replace is refused when you have unsaved text in the file, and its undo is refused or skips that file. Its searches find what you typed.
 - **The app runs on without its window while an agent is connected.** Closing the window saves the open files. **File › Quit** ends everything. Starting Maleficium while it is open shows the open window.
 - **The log says who did what.** The Log panel lists what you, an agent or the app did. It no longer opens itself after a compile.
 
@@ -31,6 +31,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **What went wrong stays on the screen.** A failed save or an export with warnings shows as a notice above the log until you close it, and is in the log. What worked is in the log only. The dialog after an export is gone: **Show** in the notice opens the export's warnings in the log.
 - **A compile has one list of problems** in the log: the packages, fonts and programs that are not there, its errors and its warnings. The number in the status bar opens it. The pre-compile panel is gone, with its menu row and its setting.
 - **Deleting a file offers Undo** for ten seconds.
+- **Replace All saves the open files first** and writes the new text to disk. So does its undo.
 - **A command that cannot run is greyed out,** such as Compile in a project without a main file.
 - **A compile asked for while one runs waits its turn,** and reads the files as they are when it begins.
 - **A notice offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.

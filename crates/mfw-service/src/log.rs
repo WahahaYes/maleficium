@@ -711,17 +711,14 @@ pub(crate) fn answered(
                 batch: Some(r.batch.clone()),
                 count: r.replacements,
             };
-            let open = r.edits.iter().map(|e| &e.rel);
-            let rels = r.written.iter().chain(open).cloned().collect();
-            done(LogKind::file(op, rels))
+            done(LogKind::file(op, r.written.clone()))
         }
         Response::ReplaceUndo(r) => {
             let LogKind::File { op, .. } = kind else {
                 return None;
             };
-            let open = r.edits.iter().map(|e| &e.rel);
-            let back = r.restored.iter().map(|f| &f.rel);
-            let undone = done(LogKind::file(op, back.chain(open).cloned().collect()));
+            let back = r.restored.iter().map(|f| f.rel.clone());
+            let undone = done(LogKind::file(op, back.collect()));
             let left: Vec<_> = r.skipped.iter().map(|s| &s.rel).collect();
             if left.is_empty() {
                 undone

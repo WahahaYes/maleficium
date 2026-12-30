@@ -110,10 +110,6 @@ export const workspace = {
       applyBuffers(updateBuffer(state.buffers, state.active.path, text));
   },
 
-  /** Replace a document's text as an edit: it becomes unsaved. */
-  setText: (path: ProjectFile, text: string) =>
-    applyBuffers(updateBuffer(state.buffers, path, text)),
-
   /** Record a save of `text`: a document edited since then stays unsaved. */
   markSaved: (path: ProjectFile, text: string) =>
     applyBuffers(markSaved(state.buffers, path, text)),

@@ -14,7 +14,6 @@ use std::path::PathBuf;
 use crate::dirs::{self, write_whole};
 use crate::fs::Project;
 use crate::watch::OwnWrites;
-use mfw_structure::replace::BufferEdit;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
@@ -98,8 +97,6 @@ pub struct ReplaceSkipped {
 pub struct ReplaceUndone {
     /// The files put back on disk.
     pub restored: Vec<BatchFile>,
-    /// The prior text of the files the caller keeps open.
-    pub edits: Vec<BufferEdit>,
     /// The files left as they are.
     pub skipped: Vec<ReplaceSkipped>,
 }
@@ -488,16 +485,10 @@ pub fn restore(
     Ok(text)
 }
 
-/// Undo a replace batch: each file back on disk as it was, but the files in
-/// `keep_open`, whose text comes back in `edits` for the caller's buffers. A
-/// file that cannot be put back is left as it is and named in `skipped`. History
-/// holds what every file has before the first is written.
-pub(crate) fn restore_batch(
-    p: &Project,
-    own: &OwnWrites,
-    batch: &str,
-    keep_open: &[Utf8UnixPathBuf],
-) -> Result<ReplaceUndone, String> {
+/// Undo a replace batch: each file back on disk as it was. A file that cannot be
+/// put back is left as it is and named in `skipped`. History holds what every file
+/// has before the first is written.
+pub fn restore_batch(p: &Project, own: &OwnWrites, batch: &str) -> Result<ReplaceUndone, String> {
     let store = Store::of(p);
     let index = store.read_index()?;
     let Some(Batch { files, .. }) = index.batches.get(batch) else {
@@ -505,23 +496,14 @@ pub(crate) fn restore_batch(
     };
     let mut done = ReplaceUndone {
         restored: Vec::new(),
-        edits: Vec::new(),
         skipped: Vec::new(),
     };
     let mut back = Vec::new();
     for f in files.iter().cloned() {
-        let open = keep_open.contains(&f.rel);
         let prior = store.get_in(&index, f.rel.as_str(), &f.rev);
-        let read = prior.ok_or(UNAVAILABLE.into()).and_then(|prior| {
-            let current = if open { None } else { replaceable(p, &f.rel)? };
-            Ok((prior, current))
-        });
-        match read {
+        let read = prior.ok_or(UNAVAILABLE.into());
+        match read.and_then(|prior| Ok((prior, replaceable(p, &f.rel)?))) {
             Err(reason) => done.skipped.push(ReplaceSkipped { rel: f.rel, reason }),
-            Ok((prior, _)) if open => done.edits.push(BufferEdit {
-                text: String::from_utf8_lossy(&prior).into_owned(),
-                rel: f.rel,
-            }),
             Ok((prior, current)) => back.push((f, prior, current)),
         }
     }

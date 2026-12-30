@@ -2,7 +2,7 @@
 // change the Rust types, then run
 //   cargo run -p mfw-service --example typescript
 
-import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
+import type { FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
 import type { CompilePhase, Diagnostic, MissingDependency, OutlineEntry } from './structure';
 
 export type Rel = string;
@@ -132,10 +132,6 @@ export type ReplaceUndone = {
  * The files put back on disk.
  */
 restored: Array<BatchFile>, 
-/**
- * The prior text of the files the caller keeps open.
- */
-edits: Array<BufferEdit>, 
 /**
  * The files left as they are.
  */
@@ -589,23 +585,13 @@ export type ReplaceApplyParams = { rootId: RootId,
 /**
  * What the preview returned.
  */
-token: string, 
-/**
- * Files open in the caller's buffers: their new text comes back
- * instead of being written.
- */
-keepOpen: Array<Rel>, };
+token: string, };
 
 export type ReplaceUndoParams = { rootId: RootId, 
 /**
  * What the apply returned.
  */
-batch: string, 
-/**
- * Files open in the caller's buffers: their prior text comes
- * back instead of being written.
- */
-keepOpen: Array<Rel>, };
+batch: string, };
 
 export type HistoryListParams = { rootId: RootId, rel: Rel, };
 

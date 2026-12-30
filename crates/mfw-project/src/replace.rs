@@ -1,19 +1,18 @@
-//! Replace across a project: preview a plan, apply it by token, undo it as
-//! one history batch. Apply refuses the whole plan when any file it covers has
-//! changed since the preview, takes no writes or would grow past what history
-//! keeps. Before anything is written, every file's prior content goes into one
-//! history batch, so one undo restores them all. When a write fails, the files
+//! Replace across a project: preview a plan and apply it by token. Apply refuses
+//! the whole plan when any file it covers has changed since the preview, takes no
+//! writes or would grow past what history keeps. Before anything is written, every
+//! file's prior content goes into one history batch, so one undo
+//! ([`history::restore_batch`]) restores them all. When a write fails, the files
 //! already written get their old text back.
 
-use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
+use typed_path::Utf8UnixPath;
 
 use std::io::Read;
 use std::sync::{Mutex, MutexGuard};
 
-use crate::history::ReplaceUndone;
 use crate::watch::OwnWrites;
 use crate::{Project, RootId, fs, history, live, unsaved};
-use mfw_structure::replace::{self, BufferEdit, Planned, ReplaceApplied, ReplacePreview};
+use mfw_structure::replace::{self, Planned, ReplaceApplied, ReplacePreview};
 use mfw_structure::search::Query;
 
 /// Plans held for apply; the oldest is dropped past this.
@@ -88,16 +87,13 @@ pub fn preview(
     Ok(out)
 }
 
-/// Apply a previewed plan. Files named in `keep_open` are not written: their
-/// new text comes back in `edits` for the caller's open buffers. Refused when
-/// another client has unsaved text of one of the others. Every file, written or
-/// not, is in the returned history batch.
+/// Apply a previewed plan. Refused when another client has unsaved text of one of
+/// its files. Every file is in the returned history batch.
 pub fn apply(
     p: &Project,
     own: &OwnWrites,
     plans: &Plans,
     token: &str,
-    keep_open: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceApplied, String> {
     let held = {
         let mut plans = plans.held();
@@ -123,18 +119,14 @@ pub fn apply(
         history::check_keepable(f.file.rel.as_str(), f.after.len())
             .map_err(|e| format!("nothing replaced, the new text of {e}"))?;
     }
-    let written = held.files.iter();
-    let written = written.filter(|f| !keep_open.contains(&f.file.rel));
-    let targets: Vec<&Planned> = written.collect();
-    let abs = targets
-        .iter()
-        .map(|f| fs::resolve_in(p, f.file.rel.as_str()));
+    let abs = held.files.iter();
+    let abs = abs.map(|f| fs::resolve_in(p, f.file.rel.as_str()));
     let abs = abs.collect::<Result<Vec<_>, _>>()?;
     // Each write refuses this again. Here nothing is written yet.
     unsaved::spare(p, own.client, &abs).map_err(|e| format!("nothing replaced, {e}"))?;
     // The index can lag behind the disk, and holds an unsaved buffer's text.
     let mut stale = Vec::new();
-    for (f, abs) in targets.iter().zip(&abs) {
+    for (f, abs) in held.files.iter().zip(&abs) {
         let mut disk = Vec::new();
         std::fs::OpenOptions::new()
             .read(true)
@@ -153,35 +145,25 @@ pub fn apply(
         .map(|f| (f.file.rel.to_string(), f.before.clone().into_bytes()))
         .collect();
     let batch = history::record_batch(p, &prior)?;
-    let edits = held
-        .files
-        .iter()
-        .filter(|f| keep_open.contains(&f.file.rel))
-        .map(|f| BufferEdit {
-            rel: f.file.rel.clone(),
-            text: f.after.clone(),
-        })
-        .collect();
     let mut written = Vec::new();
-    for (i, f) in targets.iter().enumerate() {
+    for (i, f) in held.files.iter().enumerate() {
         let (rel, before) = (f.file.rel.as_str(), f.before.as_bytes());
         let done = fs::write_over(p, own, rel, Some(before), f.after.as_bytes(), true);
         if let Err(e) = done {
-            return Err(format!("{e}{}", put_back(p, own, &targets[..i])));
+            return Err(format!("{e}{}", put_back(p, own, &held.files[..i])));
         }
         written.push(f.file.rel.clone());
     }
     Ok(ReplaceApplied {
         batch,
         written,
-        edits,
         replacements: held.replacements,
     })
 }
 
 /// Gives the files a replace wrote their old text back, but for one that has
 /// changed since. Returns what came of it, in words.
-fn put_back(p: &Project, own: &OwnWrites, written: &[&Planned]) -> String {
+fn put_back(p: &Project, own: &OwnWrites, written: &[Planned]) -> String {
     let stuck: Vec<&str> = written
         .iter()
         .filter(|f| {
@@ -211,15 +193,4 @@ fn unchanged(stale: &[String]) -> Result<(), String> {
         "changed since the preview or unsaved in an editor, nothing replaced: {}",
         stale.join(", ")
     ))
-}
-
-/// Undo a replace: every file of the batch as it was before, on disk or, for
-/// the files in `keep_open`, as `edits` for the caller's open buffers.
-pub fn undo(
-    p: &Project,
-    own: &OwnWrites,
-    batch: &str,
-    keep_open: &[Utf8UnixPathBuf],
-) -> Result<ReplaceUndone, String> {
-    history::restore_batch(p, own, batch, keep_open)
 }

@@ -32,7 +32,6 @@ use mfw_structure::search::{FileMatch, Query, Ranked, SearchResult};
 use serde::{Deserialize, Serialize};
 pub use serde_json::Value as Json;
 use ts_rs::TS;
-use typed_path::Utf8UnixPathBuf;
 
 use crate::compile::{JobStarted, OutputInfo, PolledJob, outdated};
 use crate::log::{FileOp, Level, LogEntry, LogKind, answered, planned};
@@ -193,19 +192,11 @@ params! {
         root_id: RootId,
         /// What the preview returned.
         token: String,
-        /// Files open in the caller's buffers: their new text comes back
-        /// instead of being written.
-        #[serde(default)]
-        keep_open: Vec<Rel>,
     },
     ReplaceUndoParams {
         root_id: RootId,
         /// What the apply returned.
         batch: String,
-        /// Files open in the caller's buffers: their prior text comes
-        /// back instead of being written.
-        #[serde(default)]
-        keep_open: Vec<Rel>,
     },
     HistoryListParams { root_id: RootId, rel: Rel },
     HistoryRestoreParams { root_id: RootId, rel: Rel, rev: String },
@@ -768,10 +759,6 @@ fn replace_preview(cx: &Service, p: ReplacePreviewParams) -> Result<ReplacePrevi
     )
 }
 
-fn paths(rels: Vec<Rel>) -> Vec<Utf8UnixPathBuf> {
-    rels.into_iter().map(Into::into).collect()
-}
-
 fn replace_apply(
     cx: &Service,
     p: ReplaceApplyParams,
@@ -782,17 +769,12 @@ fn replace_apply(
         &cx.owns().by(client),
         cx.plans(),
         &p.token,
-        &paths(p.keep_open),
     )
 }
 
 fn replace_undo(cx: &Service, p: ReplaceUndoParams, client: u64) -> Result<ReplaceUndone, String> {
-    replace::undo(
-        &cx.project(p.root_id)?,
-        &cx.owns().by(client),
-        &p.batch,
-        &paths(p.keep_open),
-    )
+    let project = &cx.project(p.root_id)?;
+    history::restore_batch(project, &cx.owns().by(client), &p.batch)
 }
 
 fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, String> {
@@ -951,7 +933,7 @@ pub fn typescript() -> String {
         "// Generated from crates/mfw-service. Do not edit:\n\
          // change the Rust types, then run\n\
          //   cargo run -p mfw-service --example typescript\n\n\
-         import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
+         import type { FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
          import type { CompilePhase, Diagnostic, MissingDependency, OutlineEntry } from './structure';\n",
     );
     for d in decls {
