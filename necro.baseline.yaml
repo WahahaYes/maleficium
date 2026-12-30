@@ -1,5 +1,2 @@
 version: 1
-entries:
-  - rule: 'manifest-theme-tokens-only'
-    path: 'src/components/Preview.tsx'
-    fingerprint: "backgroundColor: 'rgba(128, 128, 128, 0.12)',"
+entries: []

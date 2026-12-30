@@ -31,6 +31,9 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **What went wrong stays on the screen.** A failed save or an export with warnings shows as a notice above the log until you close it, and is in the log. What worked is in the log only. The dialog after an export is gone: **Show** in the notice opens the export's warnings in the log.
 - **A compile has one list of problems** in the log: the packages, fonts and programs that are not there, its errors and its warnings. The number in the status bar opens it. The pre-compile panel is gone, with its menu row and its setting.
 - **Deleting a file no longer asks.** A notice offers Undo for ten seconds, and **Edit › Undo Delete** brings the file back later.
+- **The PDF stays where you read it.** After a compile, or a look at the Article tab, the view moved to the top of the page. Each PDF now comes back to its place until the app closes.
+- **A PDF has one zoom for all its pages.** **Fit Width** and **Fit Page** go by the page in view when you choose them, so a landscape page in a portrait paper can run past the edge. Two PDFs side by side each keep their own zoom: the toolbar zooms its own PDF, the menu and its keys zoom both, and the next one opens at the zoom you set last. The saved zoom is reset once.
+- **The keyboard reaches the PDF.** Tab goes to it, and Page Up, Page Down and the arrow keys scroll it.
 - **File › New File… asks for the name** in place of making `untitled.tex`.
 - **File History follows a rename** made in the app, and so does the undo of Replace All.
 - **Replace All saves the open files first** and writes the new text to disk. So does its undo.
@@ -80,12 +83,13 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **What is missing is said once:** a package, a font, a program such as `biber`, or a package that needs shell escape.
 - **The keyboard stays where it belongs.** Dialogs and menus could send what you typed, or Enter, into the file behind them. Select All in the right-click menu selects the whole file.
 - **Folders in the file tree open with one click and follow their files.**
-- **The app takes less memory.** Every PDF you had opened stayed in memory until the app closed.
+- **The app takes less memory.** Every PDF you had opened stayed in memory until the app closed, and a long or zoomed PDF took several times what it needs.
 - **Preview in Browser follows your compiles.** Leave the page open: after each compile that succeeds it reloads by itself and keeps your place. The Article tab shows the same page.
 - **The pages of the starter templates are fixed.** They showed raw commands, stray widths, words run together and two contents lists. Citations follow the paper's own style.
 - **The exported page is closer to the paper.** It shows `\rule`, keeps side-by-side widgets clear of the text, shows no alt text as a caption, gives a short abstract the full width, leaves space after the date, and draws a template's math in dark mode. The two sides of an `align` meet at the sign, a numbered equation is centred with its number at the edge, and code and algorithms have no blank lines between their lines. A `\paragraph` title runs into its text, a chapter's title is larger than a section's, and a `\thanks` is in the list of notes. Math has no light patches in dark mode, wherever `\pagecolor` stands, every mark at a proof's end is an open box, and a small coloured mark in a figure's line has no white ground. The arrow on a listing downloads it. A label in a drawing has the colour its author gave it.
 - **The exported page keeps what you put on it.** HTML from a converter binding, links of any kind and a reader stylesheet that loads fonts or pictures from another site stay as written. Publish only papers you trust.
 - **Text in non-Latin scripts is no longer cut inside a character,** which broke the Article tab and the export.
+- **macOS:** the preview names its keys with ⌘, as the menus do.
 - **Windows:** jumping between the source and the PDF works on a network share, and when the main file's name has an accent. The installer removes the old `maleficium-mcp.exe`.
 - **Linux:** the AppImage can open links and run `biber`.
 

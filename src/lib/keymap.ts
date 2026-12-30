@@ -102,6 +102,12 @@ export function chordLabel(chord: Chord): string {
     .join('+');
 }
 
+/** The chord of a command, as menus show it. */
+export function chordOf(id: TableCommandId): string {
+  const chord = allRows().find((row) => row.id === id)?.chord;
+  return chord ? chordLabel(chord) : '';
+}
+
 /** One line of the shortcuts list. */
 interface ShortcutRow {
   label: string;

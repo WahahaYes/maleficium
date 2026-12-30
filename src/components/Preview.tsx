@@ -1,379 +1,106 @@
-// Preview continuous-scroll body — all shells mounted, windowed bitmaps.
-//
-// Every page owns a lightweight shell div sized from its probed aspect, so
-// the scroll height is right from the start; only a small window of pages
-// around the visible one holds pdf.js pixels. Pager and SyncTeX jumps scroll
-// once the target page has rendered. Per-event work stays O(visible); at very
-// large page counts the one-div-per-page DOM is the remaining cost.
-//
-// This body owns the state the three concerns share — document identity,
-// the bitmap identity maps, the visible page, the jump lock — and threads it
-// into usePdfDocument (open + probe), useBitmapWindow (pixels + eviction)
-// and useSyncLock (jumps). Anything touched by one concern alone lives in
-// that hook.
+// Preview.tsx — a PDF with its toolbar: the one compiled from a main file, or
+// a PDF of the project itself.
 
-import { Box, Typography, useTheme } from '@mui/material';
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
-import { useLatest } from '../hooks/useLatest';
-import { readPref, writePref } from '../lib/prefs';
-import {
-  applyZoom,
-  pageWidth,
-  parseZoom,
-  percentOf,
-  zoomLabel,
-  type Size,
-  type ZoomAction,
-  type ZoomMode,
-} from '../lib/zoom';
-import PreviewToolbar from './PreviewToolbar';
-import { clampPage } from '../lib/previewNav';
-import { usePdfDocument } from '../hooks/usePdfDocument';
-import type { PdfDoc, TextLayerCtor } from '../lib/pdfjs';
-import { useBitmapWindow } from '../hooks/useBitmapWindow';
-import { onZoomRequest } from '../lib/preview-bus';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import Box from '@mui/material/Box';
+import Typography from '@mui/material/Typography';
+import type { PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
+import { clickedPoint, closePdf, openPdf, zoomLabel } from '../lib/pdfView';
 import type { ProjectFile } from '../lib/projectFile';
-import { useSyncLock } from '../hooks/useSyncLock';
+import { tell } from '../lib/tell';
+import PreviewToolbar from './PreviewToolbar';
 
 export interface PreviewProps {
-  /** The main file whose pdf this is, or a pdf of the project itself; null shows none. */
-  source: ProjectFile | null;
-  /** The project has a main file to compile. */
-  canCompile?: boolean;
-  /** The path of a main file's pdf: another one opens it again. Null for a pdf of the project. */
+  file: ProjectFile;
+  /** The path of the PDF compiled from `file`: another one opens it again. Null shows `file` itself. */
   pdfPath: string | null;
-  pageNumber?: number;
-  onPage?: (p: number) => void;
   onSync?: () => void;
-  /** Inverse SyncTeX: canvas click → editor line (disabled while compiling). */
+  /** A click at a point of a page, in PDF points from its top left. */
   onInverse?: (page: number, x: number, y: number) => void;
+  /** A compile runs. */
   syncDisabled?: boolean;
 }
 
-/** Page size (PDF points) assumed before a page is probed: A4. */
-const UNPROBED: Size = { width: 595, height: 842 };
+export default function Preview({ file, pdfPath, onSync, onInverse, syncDisabled }: PreviewProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const [viewer, setViewer] = useState<PDFViewer | null>(null);
+  const [page, setPage] = useState(1);
+  const [zoom, setZoom] = useState('');
+  const [text, setText] = useState('Loading…');
 
-export default function Preview({
-  source,
-  canCompile,
-  pdfPath,
-  pageNumber = 1,
-  onPage,
-  onSync,
-  onInverse,
-  syncDisabled,
-}: PreviewProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const shellsRef = useRef(new Map<number, HTMLDivElement>());
-  const canvasRefs = useRef(new Map<number, HTMLCanvasElement>());
-  // Bitmap identity is per document revision AND page: cleared on every doc
-  // change so entries can never accumulate across recompiles (bounded by the
-  // window). Keyed (page -> docKey) so the eviction pass can never clear a
-  // NEWER document's bitmaps when a stale generation finishes late.
-  const renderedRef = useRef(new Set<string>());
-  const renderedKeys = useRef(new Map<number, string>());
-  // One in-flight token per document revision + page: a newer render of the
-  // same page supersedes the older one, and exempts it from eviction.
-  const inFlightRef = useRef(new Map<string, number>());
-  const dimsRef = useRef(new Map<number, { w: number; h: number }>());
-  const [numPages, setNumPages] = useState(1);
-  const [phase, setPhase] = useState('');
-  const [docKey, setDocKey] = useState('');
-  const [visible, setVisible] = useState(1);
-  // Page sizes as last probed, for layout. dimsRef is the probe's working
-  // copy, read back synchronously while it runs; bumpDims publishes it here.
-  const [dims, setDims] = useState<ReadonlyMap<number, { w: number; h: number }>>(() => new Map());
-  const page = clampPage(pageNumber, numPages);
-  // Open pdf.js document ONCE per source+pdfPath: renders serve from the
-  // cached handle instead of re-opening the whole document per page.
-  const docRef = useRef<{ key: string; pdf: PdfDoc } | null>(null);
-  const visibleRef = useRef(1);
-  const pageRef = useLatest(page);
-  const onPageRef = useLatest(onPage);
-  const ratiosRef = useRef(new Map<number, number>());
-  const lockRef = useRef<{ target: number; until: number } | null>(null);
-  const pendingScrollRef = useRef<number | null>(null);
-  const compRef = useRef<{ page: number; delta: number } | null>(null);
-  // TextLayer constructor resolved per document open. Instance-scoped, not
-  // module state.
-  const textLayerRef = useRef<TextLayerCtor | null>(null);
+  useEffect(
+    () =>
+      openPdf(
+        host.current!,
+        file,
+        pdfPath !== null,
+        (viewer) => {
+          setViewer(viewer);
+          setPage(viewer.currentPageNumber);
+          setZoom(zoomLabel(viewer));
+          setText('');
+        },
+        (e) => {
+          const failure = `The PDF did not load: ${String(e)}`;
+          closePdf(file);
+          setViewer(null);
+          setText(failure);
+          tell(failure);
+        },
+      ),
+    [file, pdfPath],
+  );
+  useEffect(() => () => closePdf(file), [file]);
 
-  const bumpDims = useCallback(() => setDims(new Map(dimsRef.current)), []);
-  const pageFilterCss = useTheme().preview.pageFilter;
-
-  // Zoom: the mode is a device pref; the pane size drives the fit modes.
-  const [zoom, setZoom] = useState<ZoomMode>(() => parseZoom(readPref('previewZoom')));
-  const [pane, setPane] = useState<Size>({ width: 836, height: 600 });
-  const anchorRef = useRef<{ page: number; frac: number } | null>(null);
-  // Measured before paint, so the first layout already uses the real pane.
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const measure = () => setPane({ width: el.clientWidth, height: el.clientHeight });
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [source]);
-  const pageSize = (n: number): Size => {
-    const d = dims.get(n);
-    return d ? { width: d.w, height: d.h } : UNPROBED;
+  const inverse = async (e: MouseEvent) => {
+    // The end of a selection is no click.
+    if (!viewer || !window.getSelection()?.isCollapsed) return;
+    const hit = await clickedPoint(viewer, e.nativeEvent);
+    if (!hit) return;
+    hit.div.animate({ outline: ['3px solid var(--syn-hit)', '3px solid transparent'] }, 450);
+    onInverse?.(hit.page, hit.x, hit.y);
   };
-  const shownPercent = percentOf(pageWidth(zoom, pane, pageSize(visible)), pageSize(visible));
-  const zoomBy = (a: ZoomAction) => {
-    const next = applyZoom(a, shownPercent);
-    // Keep the visible page, at the same fraction of its height, in place.
-    const scroll = scrollRef.current;
-    const shell = shellsRef.current.get(visibleRef.current);
-    if (scroll && shell) {
-      const top = shell.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
-      anchorRef.current = {
-        page: visibleRef.current,
-        frac: -top / Math.max(1, shell.getBoundingClientRect().height),
-      };
-    }
-    setZoom(next);
-    writePref('previewZoom', JSON.stringify(next));
-  };
-  // Menu commands and chords zoom the shown preview through the preview bus.
-  const onZoomRequested = useEffectEvent(zoomBy);
-  useEffect(() => onZoomRequest((a) => onZoomRequested(a)), []);
-  useLayoutEffect(() => {
-    const a = anchorRef.current;
-    const scroll = scrollRef.current;
-    const shell = a ? shellsRef.current.get(a.page) : undefined;
-    anchorRef.current = null;
-    if (!a || !scroll || !shell) return;
-    const top = shell.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
-    scroll.scrollTop += top + a.frac * shell.getBoundingClientRect().height;
-  }, [zoom]);
-
-  const { scrollToShell, armJumpTimeout, handleScroll } = useSyncLock({
-    page,
-    docKey,
-    dims,
-    scrollRef,
-    shellsRef,
-    lockRef,
-    pendingScrollRef,
-    compRef,
-    visibleRef,
-    setVisible,
-  });
-
-  const { error } = usePdfDocument({
-    source,
-    pdfPath,
-    scrollRef,
-    shellsRef,
-    docRef,
-    textLayerRef,
-    dimsRef,
-    compRef,
-    renderedRef,
-    renderedKeys,
-    inFlightRef,
-    ratiosRef,
-    visibleRef,
-    pageRef,
-    pendingScrollRef,
-    lockRef,
-    setVisible,
-    setPhase,
-    setNumPages,
-    setDocKey,
-    bumpDims,
-    armJumpTimeout,
-  });
-
-  const { setShellRef, setCanvasRef, setTextRef } = useBitmapWindow({
-    docKey,
-    numPages,
-    visible,
-    docRef,
-    textLayerRef,
-    scrollRef,
-    shellsRef,
-    canvasRefs,
-    renderedRef,
-    renderedKeys,
-    inFlightRef,
-    ratiosRef,
-    visibleRef,
-    lockRef,
-    pendingScrollRef,
-    onPageRef,
-    setVisible,
-    setPhase,
-    scrollToShell,
-  });
-
-  const handleShellClick = (n: number) => (e: React.MouseEvent<HTMLDivElement>) => {
-    if (syncDisabled || !onInverse) return;
-    // Text selection wins over navigation: a drag-select ending here leaves
-    // a non-collapsed range; only a plain (collapsed) click syncs.
-    const sel = window.getSelection();
-    if (sel && !sel.isCollapsed) return;
-    const canvas = canvasRefs.current.get(n);
-    const rect = (canvas ?? e.currentTarget).getBoundingClientRect();
-    // SyncTeX y grows down from the page top. Map through the scale-1
-    // probe dims (true page points), never the DPR-folded render viewport.
-    // Falls back to canvas backing size.
-    const dims = dimsRef.current.get(n);
-    const cssX = e.clientX - rect.left;
-    const cssY = e.clientY - rect.top;
-    let x: number;
-    let y: number;
-    if (dims) {
-      x = (cssX / Math.max(1, rect.width)) * dims.w;
-      y = (cssY / Math.max(1, rect.height)) * dims.h;
-    } else {
-      const scaleX = (canvas?.width ?? rect.width) / Math.max(1, rect.width);
-      const scaleY = (canvas?.height ?? rect.height) / Math.max(1, rect.height);
-      x = cssX * scaleX;
-      y = cssY * scaleY;
-    }
-    // Hit feedback without remount: toggle a class, remove after 300ms.
-    if (canvas) {
-      canvas.classList.remove('synctex-hit');
-      // Force reflow so rapid clicks retrigger the outline.
-      void canvas.offsetWidth;
-      canvas.classList.add('synctex-hit');
-      setTimeout(() => canvas.classList.remove('synctex-hit'), 300);
-    }
-    onInverse(n, Math.round(x), Math.round(y));
-  };
-
-  // Every page owns a shell (stable scroll height from the probed aspect);
-  // the canvas fills it, so unrendered pages read as placeholders, never void.
-  // Its width is the zoom's; bitmaps re-render at the new layout width, so a
-  // zoom never stretches pixels. Auto margins center a narrow page and let a
-  // wide one scroll sideways instead of clipping.
-  const shellStyle = (n: number): React.CSSProperties => {
-    const size = pageSize(n);
-    return {
-      position: 'relative',
-      width: pageWidth(zoom, pane, size),
-      marginInline: 'auto',
-      flexShrink: 0,
-      aspectRatio: `${size.width} / ${size.height}`,
-      backgroundColor: 'rgba(128, 128, 128, 0.12)',
-    };
-  };
-
-  const allPages: number[] = [];
-  for (let n = 1; n <= numPages; n++) allPages.push(n);
-
-  if (!source)
-    return (
-      <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Typography variant="body1" color="text.secondary" align="center">
-          {canCompile
-            ? 'No PDF yet. Compile with Ctrl+R.'
-            : 'No main file yet. Open a .tex file and choose File → Set as Main File.'}
-        </Typography>
-      </Box>
-    );
-
-  if (error)
-    return (
-      <Typography variant="body1" color="error">
-        {error}
-      </Typography>
-    );
 
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        minHeight: 0,
-        overflow: 'hidden',
-      }}
-    >
-      <PreviewToolbar
-        pageNumber={page}
-        totalPages={numPages}
-        onPage={(p) => onPage?.(p)}
-        onSync={() => onSync?.()}
-        syncDisabled={syncDisabled}
-        zoomLabel={zoomLabel(zoom, shownPercent)}
-        onZoom={zoomBy}
+    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      <PreviewToolbar {...{ file, viewer, page, zoom, onSync, syncDisabled }} />
+      {text ? (
+        <Typography color={text === 'Loading…' ? 'text.secondary' : 'error'} sx={{ p: 1 }}>
+          {text}
+        </Typography>
+      ) : null}
+      <Box
+        ref={host}
+        onClick={onInverse && !syncDisabled ? (e) => void inverse(e) : undefined}
+        title={
+          onInverse &&
+          (syncDisabled ? 'SyncTeX unavailable while compiling' : 'Click for inverse SyncTeX')
+        }
+        sx={(theme) => ({
+          position: 'relative',
+          flex: 1,
+          minHeight: 0,
+          '& > div': {
+            position: 'absolute',
+            inset: '0 8px',
+            overflow: 'auto',
+            outline: 'none',
+            // Once for the view: a filter on each page takes many times the video memory.
+            filter: theme.preview.pageFilter,
+          },
+          // Over the pages, which cover an outline of the view itself.
+          '&:has(> :focus-visible)::after': {
+            content: '""',
+            position: 'absolute',
+            inset: '0 8px',
+            border: `2px solid ${theme.palette.primary.main}`,
+            pointerEvents: 'none',
+          },
+          '& .pdfViewer': { '--page-bg-color': theme.palette.action.selected },
+          // Links are drawn but not followed: a click goes to the source.
+          '& .annotationLayer': { display: 'none' },
+        })}
       />
-      {/* The phase line floats over the pages: it never changes the pane size. */}
-      <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex' }}>
-        {phase ? (
-          <Typography
-            variant="caption"
-            sx={{
-              position: 'absolute',
-              top: 4,
-              right: 16,
-              zIndex: 1,
-              px: 0.75,
-              borderRadius: 1,
-              pointerEvents: 'none',
-              bgcolor: 'background.paper',
-              opacity: 0.85,
-            }}
-          >
-            {phase}
-          </Typography>
-        ) : null}
-        <Box
-          ref={scrollRef}
-          onScroll={handleScroll}
-          sx={{
-            flex: 1,
-            overflowY: 'auto',
-            overflowX: 'auto',
-            minHeight: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'flex-start',
-            gap: 1,
-            py: 1,
-          }}
-        >
-          {allPages.map((n) => (
-            <div
-              key={`${docKey}#${n}`}
-              ref={setShellRef(n)}
-              data-page={n}
-              style={shellStyle(n)}
-              onClick={handleShellClick(n)}
-              title={
-                syncDisabled ? 'SyncTeX unavailable while compiling' : 'Click for inverse SyncTeX'
-              }
-            >
-              <canvas
-                ref={setCanvasRef(n)}
-                data-page={n}
-                className="synctex-canvas"
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  width: '100%',
-                  height: '100%',
-                  filter: pageFilterCss,
-                }}
-              />
-              <div
-                ref={setTextRef(n)}
-                className="textLayer"
-                data-page={n}
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  overflow: 'hidden',
-                  pointerEvents: 'none',
-                }}
-              />
-            </div>
-          ))}
-        </Box>
-      </Box>
     </Box>
   );
 }

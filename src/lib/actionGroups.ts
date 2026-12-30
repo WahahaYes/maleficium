@@ -4,7 +4,7 @@
 // list. Also the dialog names.
 
 import type { ProjectFile } from './projectFile';
-import type { ZoomAction } from './zoom';
+import type { Zoom } from './pdfView';
 
 /** Modal dialogs the menus open; one shows at a time. */
 export type AppDialog = 'shortcuts' | 'settings' | 'about' | 'goToLine' | 'name';
@@ -60,7 +60,7 @@ export interface ActionGroups {
     autoCompile: boolean;
     setAutoCompile: (on: boolean) => void;
     forwardSync: Run;
-    zoom: (a: ZoomAction) => void;
+    zoom: (to: Zoom) => void;
   };
   /** useTexFiles. */
   texFiles: { remove: Run };
