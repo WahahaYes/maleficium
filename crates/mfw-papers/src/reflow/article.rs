@@ -1,80 +1,15 @@
-//! The article the reader page shows: the converted document through the
-//! reader pipeline, in the contract's order.
-//!
-//! 1. (the caller converted the main file: [`super::convert`])
-//! 2. [`figures::embed`] makes every figure a file of the page's folder or inline data;
-//! 3. [`join`] pairs the widget placeholders with the sidecar and
-//!    [`join::join`] leaves a `<!--mount:ID-->` marker in each one's place;
-//! 4. the markers become mount units ([`mount_unit`]), their posters
-//!    embedded like the figures, before anything that drops comments;
-//! 5. post-processing: the article element alone (no latexml page chrome),
-//!    a contents list after the abstract, and only what a paper may put on a
-//!    page ([`keep_inert`]).
-//!
-//! Headings keep the numbers latexml typeset (`ltx_tag`): unnumbered
-//! sections stay unnumbered. None of the problems found stops the article:
-//! each becomes an [`Issue`] for the export report.
+//! The article of the page: what latexml made of the paper, parsed once, with
+//! one function for each thing that a page needs otherwise. Nothing that is
+//! wrong in it stops the export: each is a warning.
 
-use super::figures::{self, FigureWarning};
-use super::join::{self, JoinError};
-use crate::bundle::fold;
-use crate::widgets::Contents;
+use super::figures::{self, Figures};
+use crate::bundle::{BundleWarning, BundleWarningKind, fold};
+use crate::widgets::{Contents, Paper, Widget};
 use mfw_structure::patterns;
 
+use dom_query::{Document, Selection};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-
-/// One widget's mount unit, as the page's script finds and mounts it.
-pub struct Mount<'a> {
-    pub id: &'a str,
-    /// The rendered figure number or label, when the document gave one.
-    pub figure: Option<&'a str>,
-    pub label: Option<&'a str>,
-    pub alt: &'a str,
-    /// The typeset box, the frame's `--ar` pair until the live widget
-    /// reports its height.
-    pub width: f64,
-    pub height: f64,
-    /// The author's `width=` as a fraction of the line (`--fw`), when it is
-    /// less than the full line.
-    pub fraction: Option<f64>,
-    /// The address of its folder in the export. The page is
-    /// `<folder>/index.html`.
-    pub folder: &'a str,
-    /// Its options, percent-encoded as `name=value&...`: the fragment of its
-    /// page's address. Empty when it has none.
-    pub options: &'a str,
-    /// Its `poster=` file, relative to [`Input::main_dir`], or why it has none
-    /// to show.
-    pub poster: Result<&'a str, String>,
-}
-
-/// What the pipeline found wrong; never a reason to drop the article.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Issue {
-    /// A figure became a visible placeholder.
-    Figure(FigureWarning),
-    /// A widget shows a placeholder instead of a poster.
-    Poster { widget: String, why: String },
-    /// The widget placeholders and the sidecar disagree: the widgets are
-    /// listed at the end of the article instead of in place.
-    Join(JoinError),
-}
-
-pub struct Input<'a> {
-    /// The converted HTML document.
-    pub html: &'a str,
-    /// The main file's folder, which figure paths start from.
-    pub main_dir: &'a Path,
-    /// The compiled paper: its widgets and `\graphicspath` entries
-    /// (relative to `main_dir`).
-    pub paper: &'a crate::widgets::Paper,
-    pub mounts: &'a [Mount<'a>],
-    /// Where the contents list goes, if anywhere.
-    pub contents: Contents,
-    /// Whether the article holds [`PDF_LINK`] under its title block.
-    pub pdf_link: bool,
-}
 
 /// The download link of the PDF beside the page.
 const PDF_LINK: &str = "<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"paper.pdf\" download=\"paper.pdf\">Download PDF</a></p>";
@@ -82,160 +17,42 @@ const PDF_LINK: &str = "<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"paper.
 pub struct Article {
     /// The `<article>` element.
     pub html: String,
-    pub issues: Vec<Issue>,
+    pub warnings: Vec<BundleWarning>,
     /// How often it shows the raw LaTeX of each undefined command.
     pub undefined: BTreeMap<String, usize>,
-    /// The figures and posters it shows as files, by address in the export.
+    /// The pictures it shows as files, by address in the export.
     pub figures: BTreeMap<String, Vec<u8>>,
-    /// The figure and poster files read, by canonical path.
+    /// The picture files read, by canonical path.
     pub files: Vec<PathBuf>,
 }
 
-/// The mount unit markup `reader.js` mounts a widget into: a figure that names
-/// the widget's folder and options, with its poster's `src`, or a placeholder
-/// of the same size without one. Its alt text is the
-/// picture's `alt` and never visible text. Its caption is the document's
-/// figure number or label alone, and a widget with neither has no caption.
-fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
-    let ar = if m.width > 0.0 && m.height > 0.0 {
-        format!("{:.2} / {:.2}", m.width, m.height)
-    } else {
-        "4 / 3".to_string()
-    };
-    let author = match m.fraction {
-        Some(f) if f > 0.0 && f < 1.0 => format!("; --fw:{f:.3}"),
-        _ => String::new(),
-    };
-    let name = m
-        .figure
-        .filter(|f| !f.is_empty())
-        .or(m.label.filter(|l| !l.is_empty()));
-    let cap = name.map_or(String::new(), |n| {
-        format!(
-            "<figcaption><strong>{}</strong></figcaption>",
-            fold::text(n)
-        )
-    });
-    let options = match m.options {
-        "" => String::new(),
-        o => format!(" data-options=\"{}\"", fold::attr(o)),
-    };
-    let alt = fold::attr(m.alt);
-    let poster = match poster {
-        Some(src) => format!(
-            "<img class=\"poster\" src=\"{}\" alt=\"{alt}\">",
-            fold::attr(src)
-        ),
-        None => {
-            let label = if alt.is_empty() {
-                String::new()
+/// The article of `html`, the conversion of a main file in `main_dir` that
+/// compiled to `paper`, whose widgets name their folders in the export.
+pub fn build(html: &str, main_dir: &Path, paper: &Paper) -> Result<Article, String> {
+    let embedded = figures::embed(html, main_dir, &paper.graphics_paths)?;
+    let mut figures = embedded.figures;
+    let mut warnings: Vec<_> = embedded
+        .warnings
+        .iter()
+        .map(|w| BundleWarning {
+            kind: BundleWarningKind::Figure,
+            message: if w.file.is_empty() {
+                format!("a figure is not shown: {}", w.reason.describe())
             } else {
-                format!(" role=\"img\" aria-label=\"{alt}\"")
-            };
-            format!("<div class=\"poster m-no-poster\"{label}>Interactive figure</div>")
-        }
+                format!("figure {} is not shown: {}", w.file, w.reason.describe())
+            },
+        })
+        .collect();
+    let doc = Document::from(embedded.html);
+    let found = doc.select_single("article.ltx_document");
+    let Some(&article) = found.nodes().first() else {
+        return Err("the converter wrote no article".to_string());
     };
-    format!(
-        "<figure id=\"{id}\" data-widget=\"{id}\" data-folder=\"{folder}\"{options} style=\"--ar:{ar}{author}\"><div class=\"frame\">{poster}</div>{cap}</figure>",
-        id = fold::attr(m.id),
-        folder = fold::attr(m.folder),
-    )
-}
-
-/// Runs steps 2 to 5. Fails only when the main file's folder is not a directory.
-pub fn build(input: Input) -> Result<Article, String> {
-    let mut issues = Vec::new();
-    let mut embedded = figures::embed(input.html, input.main_dir, &input.paper.graphics_paths)?;
-    issues.extend(embedded.warnings.into_iter().map(Issue::Figure));
-
-    let mut html = join::join(&embedded.html, &input.paper.widgets).unwrap_or_else(|e| {
-        issues.push(Issue::Join(e));
-        embedded.html
-    });
-
-    // Step 4: markers to mount units, before any comment is dropped.
-    let mut unplaced: Vec<String> = Vec::new();
-    for m in input.mounts {
-        let poster = m.poster.clone().and_then(|file| {
-            embedded
-                .figures
-                .figure(file)
-                .map_err(|e| format!("poster= {file}: {}", e.describe()))
-        });
-        let unit = mount_unit(m, poster.as_deref().ok());
-        if let Err(why) = poster {
-            issues.push(Issue::Poster {
-                widget: m.id.to_string(),
-                why,
-            });
-        }
-        let marker = join::mount_marker(m.id);
-        match html.find(&marker) {
-            Some(at) => html.replace_range(at..at + marker.len(), &unit),
-            None => unplaced.push(unit),
-        }
-    }
-
-    let (post, undefined) = post_process(&html, &unplaced, input.contents, input.pdf_link);
-    Ok(Article {
-        html: post,
-        issues,
-        undefined,
-        figures: embedded.figures.files,
-        files: embedded.figures.read.into_keys().collect(),
-    })
-}
-
-/// Step 5. Returns the article element's html and how often it shows each
-/// undefined command.
-fn post_process(
-    html: &str,
-    unplaced: &[String],
-    contents_at: Contents,
-    pdf_link: bool,
-) -> (String, BTreeMap<String, usize>) {
-    let doc = dom_query::Document::from(html);
-    let found = doc.select("article.ltx_document").first();
-    let article = match found.nodes().first() {
-        Some(n) => *n,
-        None => {
-            // Not latexml's page: take the body's content as the article.
-            let body = doc
-                .body()
-                .map(|b| b.inner_html().to_string())
-                .unwrap_or_default();
-            return post_process(
-                &format!("<article class=\"ltx_document\">{body}</article>"),
-                unplaced,
-                contents_at,
-                pdf_link,
-            );
-        }
-    };
+    place_widgets(&found, &paper.widgets, &mut figures, &mut warnings);
 
     // The page colour is the reader theme's (`--m-paper`), not latexml's.
     page_background(&article);
     text_colour(&article);
-
-    // A widget inside a captioned float: the float's caption is its caption.
-    for fig in doc.select("figure[data-widget]").nodes() {
-        let float = fig
-            .ancestors(None)
-            .into_iter()
-            .find(|a| a.has_name("figure"));
-        let captioned =
-            float.is_some_and(|f| f.children().iter().any(|c| c.has_name("figcaption")));
-        if captioned {
-            let caps: Vec<_> = fig
-                .children()
-                .into_iter()
-                .filter(|c| c.has_name("figcaption"))
-                .collect();
-            for cap in caps {
-                cap.remove_from_parent();
-            }
-        }
-    }
 
     // The last first: a drawing moved into its paragraph takes the ones before
     // it along.
@@ -251,7 +68,7 @@ fn post_process(
     }
 
     let mut undefined = BTreeMap::new();
-    for command in doc.select(".ltx_ERROR, .undefined").iter() {
+    for command in found.select(".ltx_ERROR, .undefined").iter() {
         let text = command.text();
         let name = patterns::MACRO_NAME
             .find(&text)
@@ -268,7 +85,7 @@ fn post_process(
         )
         .last();
     let entries = contents(&article, 0);
-    if entries.len() > 1 && contents_at != Contents::Off {
+    if entries.len() > 1 && paper.reader.contents != Contents::Off {
         let mut nav = String::from(
             "<nav class=\"m-contents\" aria-label=\"Contents\"><h2 class=\"m-contents-title\">Contents</h2>",
         );
@@ -279,9 +96,9 @@ fn post_process(
         }
         let abstract_ = doc.select("article.ltx_document > .ltx_abstract").first();
         let first_section = doc.select("article.ltx_document > section").first();
-        if contents_at == Contents::Top && abstract_.exists() {
+        if paper.reader.contents == Contents::Top && abstract_.exists() {
             abstract_.before_html(nav);
-        } else if contents_at == Contents::Top && title_block.exists() {
+        } else if paper.reader.contents == Contents::Top && title_block.exists() {
             title_block.after_html(nav);
         } else if abstract_.exists() {
             abstract_.after_html(nav);
@@ -291,28 +108,123 @@ fn post_process(
             article.append_html(nav);
         }
         // The stylesheet sets the list beside the text when there is room.
-        if contents_at == Contents::Left {
+        if paper.reader.contents == Contents::Left {
             article.add_class("m-has-contents");
         }
     }
-    if !unplaced.is_empty() {
-        let mut s = String::from("<section><h2 class=\"ltx_title\">Interactive figures</h2>");
-        for unit in unplaced {
-            s.push_str(unit);
-        }
-        s.push_str("</section>");
-        article.append_html(s);
-    }
     keep_inert(&article);
     // Right under the title block, so before the abstract and a top list.
-    if pdf_link {
+    if paper.reader.pdf_link {
         if title_block.exists() {
             title_block.after_html(PDF_LINK);
         } else {
             article.prepend_html(PDF_LINK);
         }
     }
-    (article.html().to_string(), undefined)
+    Ok(Article {
+        html: article.html().to_string(),
+        warnings,
+        undefined,
+        figures: figures.files,
+        files: figures.read.into_keys().collect(),
+    })
+}
+
+/// Puts each widget where the document has it: the package's binding leaves an
+/// empty `span.m-widget` for each `\interactive`, in the order of the record.
+fn place_widgets(
+    article: &Selection,
+    widgets: &[Widget],
+    figures: &mut Figures,
+    warnings: &mut Vec<BundleWarning>,
+) {
+    let mut units = Vec::new();
+    for w in widgets {
+        let poster = match (&w.poster, crate::diagnostics::no_poster(w)) {
+            (_, Some(why)) => Err(why),
+            (file, None) => {
+                let file = file.as_deref().unwrap_or_default();
+                figures
+                    .figure(file)
+                    .map_err(|e| format!("poster= {file}: {}", e.describe()))
+            }
+        };
+        units.push(mount_unit(w, poster.as_deref().ok()));
+        if let Err(why) = poster {
+            warnings.push(BundleWarning {
+                kind: BundleWarningKind::PlaceholderPoster,
+                message: format!("widget {} shows a placeholder: {why}", w.id),
+            });
+        }
+    }
+    let places = article.select("span.m-widget");
+    if places.length() == units.len() {
+        for (place, unit) in places.nodes().iter().zip(units) {
+            place.replace_with_html(unit);
+        }
+        // The caption of the float around it is the widget's.
+        article
+            .select("figure:has(> figcaption) figure[data-widget] > figcaption")
+            .remove();
+        return;
+    }
+    warnings.push(BundleWarning {
+        kind: BundleWarningKind::WidgetJoin,
+        message: format!(
+            "the PDF has {} widgets and the page has places for {}, so they are all at the page's end: use a box that holds a widget (\\sbox, \\savebox) exactly once, and show every widget in the PDF and on the page alike",
+            units.len(),
+            places.length()
+        ),
+    });
+    if !units.is_empty() {
+        article.append_html(format!(
+            "<section><h2 class=\"ltx_title\">Interactive figures</h2>{}</section>",
+            units.concat()
+        ));
+    }
+}
+
+/// The figure that `reader.js` puts a widget into: its folder and options, and
+/// its poster or a placeholder of that shape. `--ar` is the shape of the box in
+/// the PDF, `--fw` the author's part of the line. Its caption is its number.
+fn mount_unit(w: &Widget, poster: Option<&str>) -> String {
+    let option = |key| {
+        w.options
+            .iter()
+            .find(|o| o.key == key)
+            .map(|o| o.value.as_str())
+    };
+    let width = option("width").and_then(|v| v.strip_suffix("pt")?.parse::<f64>().ok());
+    let part = width.map_or(1.0, |pt| (pt / w.line_width).min(1.0));
+    let alt = fold::attr(if w.alt.is_empty() && poster.is_none() {
+        "Interactive figure"
+    } else {
+        &w.alt
+    });
+    let poster = match poster {
+        Some(src) => format!("<img class=\"poster\" src=\"{src}\" alt=\"{alt}\">"),
+        None => format!(
+            "<div class=\"poster m-no-poster\" role=\"img\" aria-label=\"{alt}\">Interactive figure</div>"
+        ),
+    };
+    let caption = w
+        .figure
+        .as_ref()
+        .or(w.label.as_ref())
+        .map_or(String::new(), |number| {
+            format!(
+                "<figcaption><strong>{}</strong></figcaption>",
+                fold::text(number)
+            )
+        });
+    format!(
+        "<figure id=\"{id}\" data-widget=\"{id}\" data-folder=\"{}\" data-options=\"{}\" style=\"--ar:{:.2} / {:.2}; --fw:{part:.3}\"><div class=\"frame\">{poster}</div>{caption}</figure>",
+        fold::attr(&w.folder),
+        fold::attr(option("options").unwrap_or_default()),
+        w.width,
+        w.height,
+        id = w.id,
+    )
 }
 
 /// The elements of a page that neither run nor load anything by themselves, but

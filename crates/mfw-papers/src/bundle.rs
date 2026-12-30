@@ -21,7 +21,6 @@ pub(crate) mod fold;
 mod reader;
 
 use crate::reflow;
-use crate::widgets::Widget;
 use mfw_project::engine::EngineCfg;
 use mfw_project::export::{self, Refusal};
 use mfw_project::outputs::{self, MainOutputs, Run};
@@ -156,13 +155,6 @@ pub struct BundleExported {
     pub bytes: u64,
     pub widgets: u32,
     pub warnings: Vec<BundleWarning>,
-}
-
-fn option<'a>(w: &'a Widget, key: &str) -> Option<&'a str> {
-    w.options
-        .iter()
-        .find(|o| o.key == key)
-        .map(|o| o.value.as_str())
 }
 
 // ---- paper metadata -----------------------------------------------------
@@ -365,41 +357,6 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<String, String> {
 
 // ---- writing ------------------------------------------------------------
 
-/// Each widget's mount unit.
-fn mounts(list: &[Widget]) -> Vec<reflow::article::Mount<'_>> {
-    list.iter()
-        .map(|w| reflow::article::Mount {
-            id: &w.id,
-            figure: w.figure.as_deref(),
-            label: w.label.as_deref(),
-            alt: &w.alt,
-            width: w.width,
-            height: w.height,
-            // At the full line it is the column's own width.
-            fraction: author_width(w)
-                .map(|pt| pt / w.line_width)
-                .filter(|f| *f < 0.995),
-            folder: &w.folder,
-            options: option(w, "options").unwrap_or_default(),
-            poster: match crate::diagnostics::no_poster(w) {
-                Some(why) => Err(why),
-                None => Ok(w.poster.as_deref().unwrap_or_default()),
-            },
-        })
-        .collect()
-}
-
-/// The author's `width=` in points: the package canonicalizes it through a
-/// length, so a well-formed one ends in `pt`. Anything else is no width,
-/// never a failure.
-fn author_width(w: &Widget) -> Option<f64> {
-    option(w, "width")?
-        .strip_suffix("pt")?
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v > 0.0)
-}
-
 /// An app-owned scratch folder for one conversion, removed when the run ends
 /// either way.
 struct Scratch(PathBuf);
@@ -433,33 +390,6 @@ fn conversion_warnings(log: &str, mut undefined: BTreeMap<String, usize>) -> Vec
             message,
         })
         .collect()
-}
-
-/// The report lines for what the article pipeline found.
-fn article_warnings(issues: &[reflow::article::Issue]) -> Vec<BundleWarning> {
-    use reflow::article::Issue;
-    let mut out = Vec::new();
-    for i in issues {
-        out.push(match i {
-            Issue::Join(e) => BundleWarning {
-                kind: BundleWarningKind::WidgetJoin,
-                message: format!("the widgets could not be placed in the article ({e}); they are listed at its end"),
-            },
-            Issue::Poster { widget, why } => BundleWarning {
-                kind: BundleWarningKind::PlaceholderPoster,
-                message: format!("widget {widget} shows a placeholder: {why}"),
-            },
-            Issue::Figure(w) => BundleWarning {
-                kind: BundleWarningKind::Figure,
-                message: if w.file.is_empty() {
-                    format!("a figure is not shown: {}", w.reason.describe())
-                } else {
-                    format!("figure {} is not shown: {}", w.file, w.reason.describe())
-                },
-            },
-        });
-    }
-    out
 }
 
 /// Writes `rel` of an export. A widget's folder may have the path of
@@ -747,11 +677,11 @@ fn export_with(
     let Compiled { main_rel, o, run } = paper;
 
     // Both at once: the next compile removes them.
-    let compiled = crate::widgets::read(run, main_rel)?;
+    let mut compiled = crate::widgets::read(run, main_rel)?;
     let pdf = run.pdf();
     let pdf_bytes =
         std::fs::read(&pdf).map_err(|e| format!("cannot read {}: {e}", pdf.display()))?;
-    let (mut widgets, theme) = (compiled.widgets.clone(), &compiled.theme);
+    let theme = &compiled.theme;
     // The theme's values are checked again as the CSS is written.
     let theme_css = theme.css()?;
 
@@ -774,7 +704,7 @@ fn export_with(
         }
     }
 
-    for w in &mut widgets {
+    for w in &mut compiled.widgets {
         w.folder =
             plan_folder(&mut plan, &w.folder).map_err(|e| format!("widget {}: {e}", w.id))?;
     }
@@ -795,18 +725,10 @@ fn export_with(
     let front = front_matter(&converted, &run.stem, &mut plan.warnings);
     let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
-    let mount_units = mounts(&widgets);
-    let article = reflow::article::build(reflow::article::Input {
-        html: &converted,
-        main_dir: &main_dir,
-        paper: &compiled,
-        mounts: &mount_units,
-        contents: reader_flags.contents,
-        pdf_link: reader_flags.pdf_link,
-    })?;
+    let article = reflow::article::build(&converted, &main_dir, &compiled)?;
+    plan.warnings.extend(article.warnings);
     plan.warnings
         .extend(conversion_warnings(&conversion.log, article.undefined));
-    plan.warnings.extend(article_warnings(&article.issues));
 
     plan.files.extend(article.files);
     check_sources(&out, &plan.files)?;
@@ -862,7 +784,7 @@ fn export_with(
         path: out.to_string_lossy().to_string(),
         bytes: total,
         // Report counts: saturate rather than fail a bundle already in place.
-        widgets: u32::try_from(widgets.len()).unwrap_or(u32::MAX),
+        widgets: u32::try_from(compiled.widgets.len()).unwrap_or(u32::MAX),
         warnings: plan.warnings,
     };
     Ok((exported, files))

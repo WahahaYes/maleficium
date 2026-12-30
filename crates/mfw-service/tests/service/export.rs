@@ -174,12 +174,18 @@ fn a_zip_holds_the_sources_and_nothing_else() {
 }
 
 #[test]
-fn a_page_export_names_the_picture_and_the_command_it_lost() {
+fn a_page_export_names_what_it_lost() {
     // Only the engine that makes the PDF has `\XeTeXversion`.
-    let main = r"\documentclass{article}\usepackage{graphicx}
+    let main = r"\documentclass{article}\usepackage{graphicx,maleficium-interactive}
         \ifdefined\XeTeXversion\newcommand{\onlyinpdf}{}\fi
-        \begin{document}\includegraphics{plot.png} \onlyinpdf\end{document}";
-    let w = World::new(&[("main.tex", main)]);
+        \begin{document}\includegraphics{plot.png} \onlyinpdf
+        \newsavebox{\twice}\sbox{\twice}{\interactive[id=boxed]{widget/}}
+        \usebox{\twice} \usebox{\twice}\end{document}";
+    let w = World::new(&[
+        ("main.tex", main),
+        ("maleficium-interactive.sty", PACKAGE),
+        ("widget/index.html", "<!doctype html><p>A widget</p>"),
+    ]);
     fs::write(w.project.join("plot.png"), PICTURE).unwrap();
     let page = w.folder.path().join("page");
     let compiled = w.window.compile("main.tex");
@@ -193,6 +199,10 @@ fn a_page_export_names_the_picture_and_the_command_it_lost() {
     for (lost, on_the_page) in [
         ("plot.png", "[Figure not shown: plot.png"),
         (r"\onlyinpdf", r"\onlyinpdf"),
+        (
+            "places for 2",
+            "Interactive figures</h2><figure id=\"boxed\"",
+        ),
     ] {
         let names_it = |w: &Json| w["message"].as_str().unwrap().contains(lost);
         let warning = warnings.iter().find(|w| names_it(w));

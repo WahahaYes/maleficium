@@ -306,7 +306,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `page-export-reports-what-it-lost`
 
-**Scenario:** Given a paper with a picture, a command or a widget file that the page cannot carry, when the page is exported, then the export lists a warning that names it, and the page shows a placeholder or the raw LaTeX in place of a picture or command.
+**Scenario:** Given a paper with a picture, a command or a widget file that the page cannot carry, when the page is exported, then the export lists a warning that names it, and the page shows a placeholder or the raw LaTeX in place of a picture or command. When the page cannot tell where each widget goes, a warning says why and they are all at its end.
 
 **Cost:** wrong output
 
