@@ -344,6 +344,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `e2e/paper.spec.ts`
+
 ### `widget-problems-are-warned`
 
 **Scenario:** Given a widget without alternative text, when the paper compiles, then a warning names it. Given a file in a widget's folder that its page never names, when the page is exported, then a warning names the folder and the file.
@@ -368,11 +370,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `e2e/page.spec.ts`
+
 ### `page-carries-the-paper`
 
 **Scenario:** Given a paper with sections, math, figures, tables, citations, footnotes and cross-references, when it is exported, then the page holds all of them with the numbers of the PDF, and each link leads to its target.
 
 **Cost:** wrong output
+
+**Proved by:** `e2e/paper.spec.ts`
 
 ### `widget-runs-with-its-files-and-options`
 
@@ -380,11 +386,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `e2e/page.spec.ts`
+
 ### `page-stands-alone`
 
 **Scenario:** Given an exported folder, when it is opened from disk without a network or from any address of a website, then the text, figures and widgets are all there. Only what a widget itself loads from the network is missing.
 
 **Cost:** wrong output
+
+**Proved by:** `e2e/page.spec.ts`
 
 ### `page-reads-without-scripts`
 
@@ -392,11 +402,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `e2e/page.spec.ts`
+
 ### `page-host-hooks-are-stable`
 
 **Scenario:** Given a website that reads an exported page, when it looks for the documented title, main part, generator, description, language and class names, then it finds them, and the page's own style rules do not reach the site around it.
 
 **Cost:** wrong output
+
+**Proved by:** `e2e/paper.spec.ts`, `e2e/page.spec.ts`
 
 ### `page-takes-author-style`
 
@@ -404,11 +418,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `e2e/page.spec.ts`
+
 ### `widget-fits-its-content`
 
 **Scenario:** Given a running widget, when its content grows or shrinks, then its frame takes the new height and the text the reader is on stays in place.
 
 **Cost:** an annoyance
+
+**Proved by:** `e2e/page.spec.ts`
 
 ### `page-helps-the-reader`
 
@@ -437,6 +455,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given the page open in the Article tab or the browser, when a compile succeeds, then the page shows the new text and any changed widget, and keeps the reader's place. A failed compile leaves the page as it was.
 
 **Cost:** wrong output
+
+**Proved by:** `e2e/page.spec.ts`
 
 ## Agents
 

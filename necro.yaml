@@ -1,6 +1,6 @@
 version: 0
 include: [necro/manifests.yaml, necro:rust, necro:behaviors]
-# Entries proved by the window, the page or by hand name no proof yet.
+# Entries proved by the window or by hand name no proof yet.
 disable: [behaviors/proof-missing]
 # The test files, without the helpers of the service's.
 params:
@@ -8,6 +8,7 @@ params:
     - 'crates/mfw-service/tests/service/*.rs'
     - '!crates/mfw-service/tests/service/main.rs'
     - 'src-tauri/tests/*.rs'
+    - 'e2e/*.spec.ts'
 override:
   behaviors/unlisted-test: { params: { tests: '{tests}' } }
   behaviors/test-outside-tests: { params: { tests: '{tests}' }, exclude: '^src-tauri/engine/' }
