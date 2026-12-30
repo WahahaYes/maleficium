@@ -25,14 +25,20 @@ pub(crate) fn no_poster(w: &Widget) -> Option<String> {
 }
 
 /// What the export would refuse about the compiled paper's widgets, as errors;
-/// a widget without a poster to show, as a warning.
+/// a widget without a poster to show, or without `alt=`, as a warning.
 pub fn of(p: &Project, paper: &Paper) -> Vec<WidgetDiagnostic> {
-    let warnings = paper.widgets.iter().filter_map(|w| {
-        no_poster(w).map(|why| WidgetDiagnostic {
-            widget: w.id.clone(),
-            message: format!("widget {} shows a placeholder: {why}", w.id),
-            severity: Severity::Warning,
-        })
+    let warnings = paper.widgets.iter().flat_map(|w| {
+        let poster = no_poster(w).map(|why| format!("widget {} shows a placeholder: {why}", w.id));
+        let alt = format!("widget {} has no alt=: describe it in one line", w.id);
+        let alt = w.alt.is_empty().then_some(alt);
+        poster
+            .into_iter()
+            .chain(alt)
+            .map(|message| WidgetDiagnostic {
+                widget: w.id.clone(),
+                message,
+                severity: Severity::Warning,
+            })
     });
     crate::bundle::check_compiled(p.root(), paper)
         .into_iter()

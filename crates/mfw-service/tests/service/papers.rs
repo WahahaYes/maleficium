@@ -76,10 +76,13 @@ fn a_wrong_option_stops_the_compile_and_names_the_right_ones() {
 }
 
 #[test]
-fn a_file_that_a_widgets_page_does_not_name_is_warned_of() {
-    let w = paper(r"\interactive[alt=A]{widget/}");
+fn a_widget_without_alt_and_a_file_its_page_does_not_name_are_warned_of() {
+    let w = paper(r"\interactive[poster=poster.png]{widget/}");
+    fs::write(w.project.join("poster.png"), PICTURE).unwrap();
     w.write("widget/scores.csv", "1,2");
-    w.window.compile("main.tex");
+
+    let compiled = w.window.compile("main.tex");
+    lists(&compiled, &[("warning main.tex:3", "alt=")]);
 
     let previewed = w.window.preview("main.tex");
 
