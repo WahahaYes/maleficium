@@ -65,10 +65,8 @@ fn run_as(
             commands::api::blob,
             commands::api::subscribe,
             article::article_open,
-            closing::close_heard,
             closing::close_kept,
-            closing::quit,
-            closing::restart
+            closing::quit
         ])
         .on_window_event(closing::on_window_event);
     #[cfg(target_os = "macos")]
