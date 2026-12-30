@@ -208,7 +208,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
-**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`, `crates/mfw-service/tests/service/export.rs`
 
 ### `queued-compile-reads-latest-text`
 
@@ -220,7 +220,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `problems-name-file-and-line`
 
-**Scenario:** Given a paper with an error, an undefined reference, an undefined citation or a duplicate label, when it compiles, then each problem is listed once with its file and line, included files too, or counted beyond the first hundred, and choosing one goes there.
+**Scenario:** Given a paper with an error, an undefined reference, an undefined citation or a duplicate label, when it compiles, then each problem is listed once with its file and line, included files too, errors first, or counted beyond the first hundred, and choosing one goes there.
 
 **Cost:** wrong output
 
@@ -330,7 +330,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `wrong-option-stops-compile`
 
-**Scenario:** Given an unknown option or value for a widget or for the page, when the paper compiles, then the compile stops at that line and names the valid ones or the rule.
+**Scenario:** Given an unknown option or value for a widget or for the page, when the paper compiles, then the compile stops at that line and names the valid ones or the rule. A wrong size stops it at that line with TeX's own error.
 
 **Cost:** wrong output
 
