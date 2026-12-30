@@ -9,8 +9,8 @@ import type { ZoomAction } from './zoom';
 export interface PreviewDoc {
   /** The main file it was compiled from. */
   source: ProjectFile;
-  /** Which writing of the pdf it is: a new one opens again. */
-  stamp: string;
+  /** The path of the pdf, which each compile that succeeds changes. */
+  pdfPath: string;
 }
 
 /** The pdf of `source`, by what the session said of its project's `outputs`. */
@@ -18,9 +18,8 @@ export function previewOf(
   outputs: SessionProject['outputs'] | undefined,
   source: ProjectFile | null,
 ): PreviewDoc | null {
-  const output = source && outputs?.get(mainOf(source).mainRel);
-  if (!output) return null;
-  return { source, stamp: `${output.mtimeMs}-${output.bytes}` };
+  const pdfPath = source && outputs?.get(mainOf(source).mainRel);
+  return pdfPath ? { source, pdfPath } : null;
 }
 
 type ZoomCb = (a: ZoomAction) => void;

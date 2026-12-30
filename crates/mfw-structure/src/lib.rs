@@ -1,7 +1,7 @@
 //! LaTeX documents and projects as data. For one text: its outline, symbols
 //! (labels, refs, cites, inputs, bibliographies, packages, fonts), bib keys,
-//! engine-log diagnostics, dependency checks, and the engine
-//! console's phase and missing-dependency signals. For a project: the
+//! engine-log diagnostics, dependency checks, and the dependency a failed run
+//! lacked. For a project: the
 //! index of every file's text and symbols, with search, replace,
 //! go-to-definition and the input graph over it.
 //!
@@ -12,10 +12,10 @@
 mod checks;
 pub mod definition;
 mod diagnostics;
-mod engine;
 mod files;
 pub mod graph;
 mod index;
+mod missing;
 mod outline;
 pub mod patterns;
 pub mod replace;
@@ -25,12 +25,9 @@ mod text;
 
 pub use checks::{CheckEnv, SHELL_ESCAPE_PACKAGES, checks};
 pub use diagnostics::{Diagnostic, Severity, TexWarningKind, diagnostics, tex_warnings};
-pub use engine::{
-    CompileLine, CompilePhase, CompileStream, LineSignal, MissingDependency, MissingReason,
-    line_signal, missing_dependency, missing_package_text,
-};
 pub use files::{TEXT_EXTENSIONS, is_text_path};
 pub use index::{Disk, FileView, ProjectIndex, ProjectMacro, Source};
+pub use missing::{MissingDependency, MissingReason, missing_dependency, missing_package_text};
 pub use outline::{Outline, OutlineEntry, OutlineKind, outline};
 pub use symbols::{KeyAt, MacroAt, Symbols, symbols};
 
@@ -46,7 +43,6 @@ pub fn typescript() -> [(&'static str, String); 2] {
         Diagnostic::decl(&cfg),
         MissingReason::decl(&cfg),
         MissingDependency::decl(&cfg),
-        CompilePhase::decl(&cfg),
     ]);
     structure.push_str("\n/** Extensions (lowercase, with the dot) of files that open as text. */\nexport const TEXT_EXTENSIONS: readonly string[] = [\n");
     for e in TEXT_EXTENSIONS {

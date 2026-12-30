@@ -118,17 +118,17 @@ export default function App({
   };
   const {
     view,
-    running,
+    compileOnView,
     mainCompiling,
     compile,
     cancel,
     autoCompile,
     setAutoCompile,
-    warmCompile,
+    compileOpened,
     handleCompileFile,
   } = useCompile({ mainFile, syncOverlays, reportView });
   const save = useSaveFile();
-  const compiling = running !== null;
+  const compiling = compileOnView !== undefined;
   const texFiles = useTexFiles({
     canCompile: mainFile !== null,
     compiling: mainCompiling,
@@ -142,7 +142,7 @@ export default function App({
       setDeleted,
       checkExternal,
       handleSelect,
-      warmCompile,
+      compileOpened,
       closeAll: handleCloseAll,
       syncOverlays,
     });
@@ -374,7 +374,7 @@ export default function App({
             projectId={projectId}
             source={source}
             canCompile={mainFile !== null}
-            stamp={previewDoc?.stamp ?? null}
+            pdfPath={previewDoc?.pdfPath ?? null}
             pageNumber={pageNumber}
             onPage={setPageNumber}
             onSync={handleForwardSync}
@@ -402,7 +402,7 @@ export default function App({
       <StatusBar
         mainFile={mainFile && relOf(mainFile)}
         deletedCount={deleted.length}
-        running={running}
+        compile={compileOnView}
         root={projectId}
         view={view && relOf(view)}
         onShow={showInLog}

@@ -21,8 +21,8 @@ import { needsTexFiles } from '../lib/texFiles';
 interface ArticleViewProps {
   /** The main file whose pdf shows; null without one. */
   source: ProjectFile | null;
-  /** Which writing of that pdf there is. */
-  stamp: string | null;
+  /** The path of that pdf, which each compile that succeeds changes. */
+  pdfPath: string | null;
 }
 
 /** The page's address, and why there is no newer one. */
@@ -37,7 +37,7 @@ async function openPage(source: ProjectFile): Promise<Page> {
   }
 }
 
-export default function ArticleView({ source, stamp }: ArticleViewProps) {
+export default function ArticleView({ source, pdfPath }: ArticleViewProps) {
   const { mode } = useTheme().palette;
   const [opened, setOpened] = useState<(Page & { of: ProjectFile }) | null>(null);
   const page = opened?.of === source ? opened : null;
@@ -56,7 +56,7 @@ export default function ArticleView({ source, stamp }: ArticleViewProps) {
     return () => {
       left = true;
     };
-  }, [source, stamp]);
+  }, [source, pdfPath]);
 
   // Not the `src` attribute, whose every change is a step for Back to undo.
   // Another fragment tells the page of the mode without loading it again.

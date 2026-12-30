@@ -22,9 +22,9 @@ pub async fn blob(main: State<'_, Main>, req: Json) -> Result<tauri::ipc::Respon
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Send every later session event down `channel`, until it closes or the
+/// Send how the session is and every later event down `channel`, until it closes or the
 /// window closes or subscribes again (after a reload).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn subscribe(main: State<'_, Main>, channel: Channel<SessionEvent>) -> Result<(), String> {
     let events = main.client()?.subscribe();
     std::thread::spawn(move || {

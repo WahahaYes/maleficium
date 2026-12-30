@@ -38,15 +38,13 @@ pub struct MainResolution {
     /// Every file the scan found, when it found several.
     #[ts(as = "Vec<String>")]
     pub candidates: Vec<Utf8UnixPathBuf>,
-    /// How many times it changed since the project was opened: of two, the
-    /// higher is the newer.
-    pub rev: u64,
 }
 
 /// What an open project knows of its main file.
 #[derive(Default)]
 pub(crate) struct MainFile {
-    now: MainResolution,
+    /// None until it is resolved for the first time.
+    now: Option<MainResolution>,
     /// The `.tex` file opened last.
     opened: Option<Utf8UnixPathBuf>,
     /// Each file the scan picked, in that order. The first one still there is
@@ -169,44 +167,48 @@ pub fn follow_rename(p: &Project, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Res
 /// comment of the last one names: that is the same document.
 pub fn opened(p: &Project, rel: &Utf8UnixPath) {
     let mut main = crate::lock(&p.main);
-    let is_named = main.now.source == MainSource::Magic && main.now.rel.as_deref() == Some(rel);
+    let is_named = (main.now.as_ref())
+        .is_some_and(|now| now.source == MainSource::Magic && now.rel.as_deref() == Some(rel));
     if rel.extension() == Some("tex") && !is_named {
         main.opened = Some(rel.to_owned());
     }
 }
 
 /// Resolve the project's main file over its index [as it is](live::held).
-/// `tell` gets one that changed before the next can be resolved. While the
-/// author's choice cannot be read, the main file stays.
+/// `tell` gets the first one, and each that changed, before the next can be
+/// resolved. While the author's choice cannot be read, the main file stays.
 pub fn resolve(p: &Project, tell: impl FnOnce(&MainResolution)) -> MainResolution {
     let mut main = crate::lock(&p.main);
-    let chosen = match roots::chosen_main(p) {
-        Err(_) if main.now.rel.is_some() => return main.now.clone(),
-        chosen => chosen.unwrap_or_default(),
+    let chosen = match (roots::chosen_main(p), &main.now) {
+        (Err(_), Some(now)) if now.rel.is_some() => return now.clone(),
+        (chosen, _) => chosen.unwrap_or_default(),
     };
-    let mut found = live::held(p, |l| main.find(&p.root, l, chosen));
-    if found != main.now {
-        found.rev += 1;
-        main.now = found;
-        tell(&main.now);
+    let found = live::held(p, |l| main.find(&p.root, l, chosen));
+    if main.now.as_ref() != Some(&found) {
+        tell(&found);
+        main.now = Some(found.clone());
     }
-    main.now.clone()
+    found
+}
+
+/// `tell` gets the main file as it was last resolved, if it was, before the next
+/// can be resolved.
+pub fn resolved(p: &Project, tell: impl FnOnce(&MainResolution)) {
+    crate::lock(&p.main).now.as_ref().map(tell);
 }
 
 impl MainFile {
-    /// The main file by what is there now, under the `rev` of the last one.
+    /// The main file by what is there now.
     fn find(
         &mut self,
         root: &Path,
         l: &live::Live,
         chosen: Option<Utf8UnixPathBuf>,
     ) -> MainResolution {
-        let rev = self.now.rev;
         let one = |rel, source| MainResolution {
             rel: Some(rel),
             source,
             candidates: Vec::new(),
-            rev,
         };
         if let Some(rel) = chosen.and_then(|c| file_at(root, Path::new(c.as_str()))) {
             return one(rel, MainSource::Config);
@@ -245,9 +247,6 @@ impl MainFile {
         {
             return one(rel, MainSource::Single);
         }
-        MainResolution {
-            rev,
-            ..Default::default()
-        }
+        MainResolution::default()
     }
 }

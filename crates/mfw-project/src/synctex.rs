@@ -1,14 +1,14 @@
 //! SyncTeX queries on a project's compiled pdf. Callers name a main file and
-//! a source file by root-relative path; the pdf and outdir are derived here,
+//! a source file by root-relative path; the pdf is that of the last good run,
 //! and results are root-relative paths too.
 
 use crate::Project;
 use crate::engine::EngineCfg;
-use crate::outputs::outputs_of;
+use crate::outputs::{Run, outputs_of};
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -31,26 +31,9 @@ pub struct InverseHit {
     pub line: Option<u32>,
 }
 
-/// A validated query: the sidecar runs inside `outdir` against `pdf_name`.
-struct Query {
-    root: PathBuf,
-    main_dir: PathBuf,
-    outdir: PathBuf,
-    pdf_name: String,
-}
-
-/// Resolve the main file inside the root and require its compiled output.
-fn query_for(p: &Project, main_rel: &Utf8UnixPath) -> Result<Query, String> {
-    let out = outputs_of(p, main_rel)?;
-    if !out.outdir.join(&out.pdf_name).is_file() {
-        return Err(format!("no compiled output for {}", main_rel));
-    }
-    Ok(Query {
-        root: p.root.to_path_buf(),
-        main_dir: out.dir,
-        outdir: out.outdir,
-        pdf_name: out.pdf_name,
-    })
+/// The name of the PDF in the folder of `run`, where the sidecar runs.
+fn pdf_name(run: &Run) -> String {
+    format!("{}.pdf", run.stem)
 }
 
 /// How long one query may run before it is killed.
@@ -135,19 +118,19 @@ pub fn forward(
     tex_rel: &Utf8UnixPath,
     line: u32,
 ) -> Result<ForwardHit, String> {
-    let q = query_for(p, main_rel)?;
+    let run = outputs_of(p, main_rel)?.good()?;
     let tex = crate::fs::resolve_in(p, tex_rel.as_str())?;
-    // CWD=outdir with the bare pdf name: an absolute `-o` resolves the `-i`
+    // It runs in the folder of the pdf, by its bare name: an absolute `-o` resolves the `-i`
     // tag against the wrong file table. The gz stores absolute Input paths.
     let text = run_sidecar(
         engine,
-        &q.outdir,
+        &run.folder,
         &[
             "view".to_string(),
             "-i".to_string(),
             format!("{}:1:{}", line, tex.to_string_lossy()),
             "-o".to_string(),
-            q.pdf_name,
+            pdf_name(&run),
         ],
     )?;
     Ok(parse_forward(&text))
@@ -162,16 +145,17 @@ pub fn inverse(
     x: f32,
     y: f32,
 ) -> Result<InverseHit, String> {
-    let q = query_for(p, main_rel)?;
+    let out = outputs_of(p, main_rel)?;
+    let run = out.good()?;
     // The tool resolves `<pdf>.synctex.gz` relative to CWD.
     let text = run_sidecar(
         engine,
-        &q.outdir,
+        &run.folder,
         &[
             "edit".to_string(),
             "-o".to_string(),
-            format!("{}:{}:{}:{}", page, x, y, q.pdf_name),
+            format!("{}:{}:{}:{}", page, x, y, pdf_name(&run)),
         ],
     )?;
-    Ok(parse_inverse(&text, &q.root, &q.main_dir))
+    Ok(parse_inverse(&text, &p.root, &out.dir))
 }

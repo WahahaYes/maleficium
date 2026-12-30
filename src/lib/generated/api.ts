@@ -3,7 +3,7 @@
 //   cargo run -p mfw-service --example typescript
 
 import type { FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
-import type { CompilePhase, Diagnostic, MissingDependency, OutlineEntry } from './structure';
+import type { Diagnostic, MissingDependency, OutlineEntry } from './structure';
 
 export type Rel = string;
 
@@ -17,12 +17,7 @@ export type SessionProject = {
 /**
  * Their ids.
  */
-clients: Array<number>, 
-/**
- * The compiles asked for in it that run or wait, and the last that ended
- * of each main file.
- */
-compiles: Array<JobInfo>, rootId: RootId, path: string, main: MainResolution, watch: Watch, };
+clients: Array<number>, rootId: RootId, path: string, main: MainResolution, watch: Watch, };
 
 export type ClientKind = "window" | "agent" | "cli";
 
@@ -42,11 +37,6 @@ reason: string | null, version: string, dataDir: string, projects: Array<Session
  * Maleficium or its engine was replaced since the session began.
  */
 updated: boolean, 
-/**
- * How many times a job had moved on, for the events to go by
- * ([`JobInfo`]).
- */
-rev: number, 
 /**
  * The TeX files are not on this computer: the next compile installs them.
  */
@@ -69,17 +59,20 @@ warning?: string, };
 
 export type ExportAnswer<T> = { taken: string, } | T;
 
-export type OutputStamp = { path: string, mtimeMs: number, bytes: number, };
-
 export type OutputInfo = { 
 /**
- * `None` when no compile has left a pdf.
+ * The PDF of the last compile that succeeded; null without one. The next
+ * that succeeds removes the file.
  */
-stamp: OutputStamp | null, diagnostics: Diagnostics, 
+pdfPath: string | null, 
 /**
- * The end of the engine log, when asked for and there is one.
+ * How the last compile ended; null before one.
  */
-log?: string, };
+outcome: CompileOutcome | null, 
+/**
+ * The last lines the engine printed, as many as were asked for.
+ */
+lines: Array<string>, };
 
 export type FileEntry = { name: string, entryType: string, };
 
@@ -155,12 +148,7 @@ export type MainResolution = { rel: string | null, source: MainSource,
 /**
  * Every file the scan found, when it found several.
  */
-candidates: Array<string>, 
-/**
- * How many times it changed since the project was opened: of two, the
- * higher is the newer.
- */
-rev: number, };
+candidates: Array<string>, };
 
 export type MainSource = "config" | "magic" | "scan" | "single" | "none";
 
@@ -188,21 +176,9 @@ target: string, rel?: string, exists: boolean, external: boolean, entries: numbe
 
 export type Citations = { source: string, main: string, bibFiles: Array<BibFile>, cites: Array<KeyUse>, truncated: number, };
 
-export type Diagnostics = { main: string, diagnostics: Array<Diagnostic>, truncated: number, 
-/**
- * The dependency the last compile lacked, and why.
- */
-missing: MissingDependency | null, 
-/**
- * False when no compile has run yet for this main file: `diagnostics`
- * is empty, `truncated` is 0 and `missing` is None. Run `start` then
- * `poll` before reading diagnostics.
- */
-compiled: boolean, };
-
 export type JobStarted = { 
 /**
- * The job to poll: a new one, or the queued one it joined.
+ * The job to poll: a new one, or the same one that was waiting already.
  */
 job: string, 
 /**
@@ -237,27 +213,9 @@ bytes: number, };
 
 export type JobStatus = "success" | "failed" | "timed-out" | "cancelled";
 
-export type Progress = { 
-/**
- * `None` until the engine reports a phase.
- */
-phase: CompilePhase | null, 
-/**
- * What the phase is about (a rerun's reason, a tool or file name).
- */
-detail?: string, 
-/**
- * TeX passes so far.
- */
-pass: number, 
-/**
- * Where the install is, in the phase `tex-files`.
- */
-texFiles?: TexFiles, };
-
 export type CompileOutcome = { status: JobStatus, 
 /**
- * The failure (or cancel) in a sentence; empty on success.
+ * Why there is no new PDF, in a sentence; empty on success.
  */
 message: string, 
 /**
@@ -274,7 +232,8 @@ diagnostics: Array<Diagnostic>,
  */
 truncated: number, 
 /**
- * The pdf's absolute path, on success.
+ * The PDF's absolute path, on success. The next compile that succeeds
+ * removes the file.
  */
 pdfPath: string | null, };
 
@@ -292,7 +251,7 @@ export type JobOutcome = { "kind": "compile" } & CompileOutcome | { "kind": "exp
 
 export type PolledJob = { 
 /**
- * Every line once it ended; the last few before.
+ * The last lines it printed.
  */
 lines: Array<string>, id: string, kind: JobKind, 
 /**
@@ -302,9 +261,9 @@ main: string,
 /**
  * Who asked for it.
  */
-actor: Actor, progress: Progress, state: JobState, };
+actor: Actor, state: JobState, };
 
-export type SessionEvent = { "event": "projectClosed", rootId: RootId, } | { "event": "mainChanged", rootId: RootId, main: MainResolution, } | { "event": "filesChanged", rootId: RootId, changes: Array<WatchEvent>, } | { "event": "outputChanged", rootId: RootId, main: string, stamp: OutputStamp | null, } | { "event": "job", rootId: RootId, rev: number, job: JobInfo, } | { "event": "jobLine", rootId: RootId, job: string, text: string, } | { "event": "log" } & LogEntry;
+export type SessionEvent = { "event": "mainChanged", rootId: RootId, main: MainResolution, } | { "event": "filesChanged", rootId: RootId, changes: Array<WatchEvent>, } | { "event": "outputChanged", rootId: RootId, main: string, pdfPath: string | null, } | { "event": "job", rootId: RootId, job: JobInfo, } | { "event": "log" } & LogEntry;
 
 export type JobKind = "compile" | "bundle" | "preview";
 
@@ -316,14 +275,18 @@ main: string,
 /**
  * Who asked for it.
  */
-actor: Actor, progress: Progress, state: JobState, };
+actor: Actor, state: JobState, };
 
-export type JobState = { "type": "waiting" } | { "type": "running", 
+export type JobState = { "type": "waiting" } | { "type": "installing" } & TexFiles | { "type": "running", 
 /**
- * When it began, after any install of the TeX files, in milliseconds
- * since 1970.
+ * When it began, after any install, in milliseconds since 1970.
  */
-sinceMs: number, } | { "type": "ended", outcome: JobOutcome, };
+sinceMs: number, 
+/**
+ * What the engine said last that it runs, such as `Running TeX ...`; empty
+ * before that, and for an export.
+ */
+doing: string, } | { "type": "ended", outcome: JobOutcome, };
 
 export type LogEntry = { 
 /**
@@ -487,8 +450,7 @@ export type JobPollParams = { job: string,
  */
 waitMs: number | null, 
 /**
- * How many of a running job's last lines to return, 50 when absent;
- * a finished job returns every line.
+ * How many of the last lines it printed to return, 50 when absent.
  */
 tail: number | null, };
 
@@ -496,9 +458,10 @@ export type JobCancelParams = { job: string, };
 
 export type OutputInfoParams = { rootId: RootId, mainRel: Rel, 
 /**
- * How many of the engine log's last lines to return.
+ * How many of the last lines that the engine printed to return, none
+ * when absent.
  */
-logTail: number | null, };
+tail: number | null, };
 
 export type OutputPdfBytesParams = { rootId: RootId, mainRel: Rel, };
 
@@ -698,7 +661,7 @@ rootId: RootId, };
 
 export type Request = { "op": "projectOpen", "params": ProjectOpenParams } | { "op": "projectClose", "params": ProjectCloseParams } | { "op": "sessionInfo", "params": SessionInfoParams } | { "op": "mainSet", "params": MainSetParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "trashList", "params": TrashListParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "outputInfo", "params": OutputInfoParams } | { "op": "outputsClean", "params": OutputsCleanParams } | { "op": "syncForward", "params": SyncForwardParams } | { "op": "syncInverse", "params": SyncInverseParams } | { "op": "outline", "params": OutlineParams } | { "op": "fileGraph", "params": FileGraphParams } | { "op": "labelsRefs", "params": LabelsRefsParams } | { "op": "citations", "params": CitationsParams } | { "op": "definitionAt", "params": DefinitionAtParams } | { "op": "macros", "params": MacrosParams } | { "op": "searchText", "params": SearchTextParams } | { "op": "searchFiles", "params": SearchFilesParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "replacePreview", "params": ReplacePreviewParams } | { "op": "replaceApply", "params": ReplaceApplyParams } | { "op": "replaceUndo", "params": ReplaceUndoParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "historyRestore", "params": HistoryRestoreParams } | { "op": "templateList", "params": TemplateListParams } | { "op": "templateCreate", "params": TemplateCreateParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportPreview", "params": ExportPreviewParams } | { "op": "texRemovable", "params": TexRemovableParams } | { "op": "texRemove", "params": TexRemoveParams } | { "op": "bufferSync", "params": BufferSyncParams } | { "op": "logTail", "params": LogTailParams } | { "op": "problemReport", "params": ProblemReportParams } | { "op": "viewReport", "params": ViewReportParams };
 
-export type Response = { "op": "projectOpen", "result": ProjectInfo } | { "op": "projectClose", "result": null } | { "op": "sessionInfo", "result": SessionInfo } | { "op": "mainSet", "result": MainResolution } | { "op": "fileRead", "result": string } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileSave", "result": Saved } | { "op": "fileRename", "result": null } | { "op": "fileTrash", "result": Trashed } | { "op": "trashList", "result": Array<TrashEntry> } | { "op": "fileUndoTrash", "result": string } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": PolledJob } | { "op": "jobCancel", "result": null } | { "op": "outputInfo", "result": OutputInfo } | { "op": "outputsClean", "result": number } | { "op": "syncForward", "result": ForwardHit } | { "op": "syncInverse", "result": InverseHit } | { "op": "outline", "result": OutlineDoc } | { "op": "fileGraph", "result": FileGraph } | { "op": "labelsRefs", "result": LabelsRefs } | { "op": "citations", "result": Citations } | { "op": "definitionAt", "result": Lookup | null } | { "op": "macros", "result": Array<ProjectMacro> } | { "op": "searchText", "result": SearchResult } | { "op": "searchFiles", "result": Array<FileMatch> } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "replacePreview", "result": ReplacePreview } | { "op": "replaceApply", "result": ReplaceApplied } | { "op": "replaceUndo", "result": ReplaceUndone } | { "op": "historyList", "result": FileRevisions } | { "op": "historyRestore", "result": string } | { "op": "templateList", "result": Array<Template> } | { "op": "templateCreate", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "exportPdf", "result": ExportAnswer<Exported> } | { "op": "exportZip", "result": ExportAnswer<Exported> } | { "op": "exportBundle", "result": ExportAnswer<JobStarted> } | { "op": "exportPreview", "result": JobStarted } | { "op": "texRemovable", "result": TexRemoval } | { "op": "texRemove", "result": null } | { "op": "bufferSync", "result": null } | { "op": "logTail", "result": Array<LogEntry> } | { "op": "problemReport", "result": null } | { "op": "viewReport", "result": null };
+export type Response = { "op": "projectOpen", "result": ProjectInfo } | { "op": "projectClose", "result": null } | { "op": "sessionInfo", "result": SessionInfo } | { "op": "mainSet", "result": null } | { "op": "fileRead", "result": string } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileSave", "result": Saved } | { "op": "fileRename", "result": null } | { "op": "fileTrash", "result": Trashed } | { "op": "trashList", "result": Array<TrashEntry> } | { "op": "fileUndoTrash", "result": string } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": PolledJob } | { "op": "jobCancel", "result": null } | { "op": "outputInfo", "result": OutputInfo } | { "op": "outputsClean", "result": null } | { "op": "syncForward", "result": ForwardHit } | { "op": "syncInverse", "result": InverseHit } | { "op": "outline", "result": OutlineDoc } | { "op": "fileGraph", "result": FileGraph } | { "op": "labelsRefs", "result": LabelsRefs } | { "op": "citations", "result": Citations } | { "op": "definitionAt", "result": Lookup | null } | { "op": "macros", "result": Array<ProjectMacro> } | { "op": "searchText", "result": SearchResult } | { "op": "searchFiles", "result": Array<FileMatch> } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "replacePreview", "result": ReplacePreview } | { "op": "replaceApply", "result": ReplaceApplied } | { "op": "replaceUndo", "result": ReplaceUndone } | { "op": "historyList", "result": FileRevisions } | { "op": "historyRestore", "result": string } | { "op": "templateList", "result": Array<Template> } | { "op": "templateCreate", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "exportPdf", "result": ExportAnswer<Exported> } | { "op": "exportZip", "result": ExportAnswer<Exported> } | { "op": "exportBundle", "result": ExportAnswer<JobStarted> } | { "op": "exportPreview", "result": JobStarted } | { "op": "texRemovable", "result": TexRemoval } | { "op": "texRemove", "result": null } | { "op": "bufferSync", "result": null } | { "op": "logTail", "result": Array<LogEntry> } | { "op": "problemReport", "result": null } | { "op": "viewReport", "result": null };
 
 export type BlobRequest = { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "outputPdfBytes", "params": OutputPdfBytesParams };
 

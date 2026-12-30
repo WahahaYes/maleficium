@@ -4,10 +4,11 @@
 
 pub mod api;
 pub mod compile;
+pub mod jobs;
 pub mod log;
 pub mod session;
 
-pub use compile::{CompileOutcome, JobStatus};
+pub use mfw_project::outputs::{CompileOutcome, JobStatus};
 
 /// What a [`Service`] is built from.
 #[derive(Debug, Clone)]
@@ -80,15 +81,16 @@ impl Attached {
     }
 
     /// Every later [`session::SessionEvent`], until the receiver is dropped or
-    /// this client subscribes again.
+    /// this client subscribes again. First come those that tell the main file of
+    /// each open project, and each job that waits or runs.
     pub fn subscribe(&self) -> std::sync::mpsc::Receiver<session::SessionEvent> {
-        self.service().bus().subscribe(self.id())
+        session::subscribe(self.service(), self.id())
     }
 }
 
 struct State {
     config: ServiceConfig,
-    jobs: compile::Jobs,
+    jobs: jobs::Jobs,
     log: Arc<log::Log>,
     projects: Mutex<HashMap<RootId, session::Open>>,
     unsaved: Unsaved,
@@ -191,7 +193,7 @@ impl Service {
         let p = Project::reopen(id, self.dirs(), self.unsaved())?;
         Ok(session::opened(self, &p))
     }
-    pub(crate) fn jobs(&self) -> &compile::Jobs {
+    pub(crate) fn jobs(&self) -> &jobs::Jobs {
         &self.0.jobs
     }
     pub(crate) fn log(&self) -> &log::Log {

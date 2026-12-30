@@ -56,7 +56,6 @@ pub fn checks(files: &[(String, &Symbols)], env: &CheckEnv) -> Vec<Diagnostic> {
                 line,
                 message,
                 severity: Severity::Warning,
-                external: false,
             });
         }
     };

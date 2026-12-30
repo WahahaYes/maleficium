@@ -2,18 +2,12 @@
 // a place the user picks outside the project. The log says how each one ended.
 
 import { useState } from 'react';
-import {
-  cancelJob,
-  exportBundle,
-  exportJob,
-  exportPdf,
-  exportPreview,
-  exportZip,
-} from '../lib/compile';
+import { exportJob } from '../lib/compile';
 import { confirm, pickDirectory, pickSaveFile } from '../lib/dialogs.tauri';
 import type { ExportAnswer, JobStarted } from '../lib/generated/api';
 import { baseName, joinPath, withExtension } from '../lib/paths';
-import type { ProjectFile } from '../lib/projectFile';
+import { mainOf, type ProjectFile } from '../lib/projectFile';
+import { request } from '../lib/service.tauri';
 import { tell } from '../lib/tell';
 import { needsTexFiles } from '../lib/texFiles';
 import type { Project } from '../lib/workspace';
@@ -88,7 +82,7 @@ export function useExport(deps: {
     if (!canCancel(run)) return;
     setRun(cancelRun);
     try {
-      await cancelJob(run.job);
+      await request('jobCancel', { job: run.job });
     } catch {
       // The job already finished: its own outcome stands.
     }
@@ -116,7 +110,11 @@ export function useExport(deps: {
   async function exportPdfAs() {
     const src = deps.pdf;
     const to = src && (await pickFile('Export PDF', stem(src), 'PDF', 'pdf'));
-    if (to) await writeTo(to, (overwrite) => exportPdf(src, to.dest, overwrite)).catch(() => {});
+    if (!to) return;
+    const { dest } = to;
+    await writeTo(to, (overwrite) =>
+      request('exportPdf', { ...mainOf(src), dest, overwrite }),
+    ).catch(() => {});
   }
 
   async function exportZipAs() {
@@ -124,7 +122,10 @@ export function useExport(deps: {
     const to = p && (await pickFile('Export Project as Zip', stem(p.root), 'Zip archive', 'zip'));
     // The zip holds what is on disk.
     if (!to || (await saveAll()).length > 0) return;
-    await writeTo(to, (overwrite) => exportZip(p.rootId, to.dest, overwrite)).catch(() => {});
+    const { dest } = to;
+    await writeTo(to, (overwrite) =>
+      request('exportZip', { rootId: p.rootId, dest, overwrite }),
+    ).catch(() => {});
   }
 
   /** Ask for a parent folder and make `<name>-bundle` in it. */
@@ -133,13 +134,15 @@ export function useExport(deps: {
     const title = 'Export Paper Bundle: choose a parent folder';
     const to = src && (await pickFolder(title, `${stem(src)}-bundle`));
     if (!to) return;
+    const { dest } = to;
     await runJob('paper bundle', (src) =>
-      writeTo(to, (overwrite) => exportBundle(src, to.dest, overwrite)),
+      writeTo(to, (overwrite) => request('exportBundle', { ...mainOf(src), dest, overwrite })),
     );
   }
 
-  /** Open the page of the last compile in the browser. */
-  const previewBundle = () => runJob('browser preview', exportPreview);
+  /** Open the page of the last compile in the browser. There it follows each later compile. */
+  const previewBundle = () =>
+    runJob('browser preview', (src) => request('exportPreview', { ...mainOf(src), open: true }));
 
   return {
     exportPdfAs,

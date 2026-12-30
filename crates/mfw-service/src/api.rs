@@ -9,12 +9,11 @@
 
 use crate::{Actor, Attached, Service};
 
-use mfw_papers::bundle::{self, BundleDest, Export, PageFor};
+use mfw_papers::bundle::{self, BundleDest, Export};
 use mfw_project::export::{Exported, Refusal};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
 use mfw_project::mainfile::{MainResolution, MainSource};
-use mfw_project::outputs::OutputStamp;
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
@@ -33,7 +32,8 @@ use serde::{Deserialize, Serialize};
 pub use serde_json::Value as Json;
 use ts_rs::TS;
 
-use crate::compile::{JobStarted, OutputInfo, PolledJob, outdated};
+use crate::compile::OutputInfo;
+use crate::jobs::{self, JobStarted, PolledJob};
 use crate::log::{FileOp, Level, LogEntry, LogKind, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
@@ -119,16 +119,16 @@ params! {
         /// How long to wait for the job to finish, in milliseconds: 0 when
         /// absent, 60000 at most.
         wait_ms: Option<u64>,
-        /// How many of a running job's last lines to return, 50 when absent;
-        /// a finished job returns every line.
+        /// How many of the last lines it printed to return, 50 when absent.
         tail: Option<usize>,
     },
     JobCancelParams { job: String },
     OutputInfoParams {
         root_id: RootId,
         main_rel: Rel,
-        /// How many of the engine log's last lines to return.
-        log_tail: Option<usize>,
+        /// How many of the last lines that the engine printed to return, none
+        /// when absent.
+        tail: Option<usize>,
     },
     OutputPdfBytesParams { root_id: RootId, main_rel: Rel },
     OutputsCleanParams { root_id: RootId, main_rel: Rel },
@@ -424,7 +424,7 @@ operations! {
         ProjectOpen via project_open(ProjectOpenParams, client) -> ProjectInfo,
         ProjectClose via project_close(ProjectCloseParams, client) -> (),
         SessionInfo via session_info(SessionInfoParams) -> SessionInfo,
-        MainSet via main_set(MainSetParams) -> MainResolution,
+        MainSet via main_set(MainSetParams) -> (),
         FileRead via file_read(FileReadParams) -> String,
         FileList via file_list(FileListParams) -> Vec<fs::FileEntry>,
         FileStat via file_stat(FileStatParams) -> Option<FileStat>,
@@ -437,7 +437,7 @@ operations! {
         JobPoll via job_poll(JobPollParams) -> PolledJob,
         JobCancel via job_cancel(JobCancelParams) -> (),
         OutputInfo via output_info(OutputInfoParams) -> OutputInfo,
-        OutputsClean via outputs_clean(OutputsCleanParams) -> usize,
+        OutputsClean via outputs_clean(OutputsCleanParams) -> (),
         SyncForward via sync_forward(SyncForwardParams) -> ForwardHit,
         SyncInverse via sync_inverse(SyncInverseParams) -> InverseHit,
         Outline via outline(OutlineParams) -> OutlineDoc,
@@ -582,34 +582,29 @@ fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<Jo
 /// Blocks up to `wait_ms` for a running job: adapters call it off their
 /// event loop.
 fn job_poll(cx: &Service, p: JobPollParams) -> Result<PolledJob, String> {
-    crate::compile::poll(cx, &p.job, p.wait_ms.unwrap_or(0), p.tail.unwrap_or(50))
+    jobs::poll(cx, &p.job, p.wait_ms.unwrap_or(0), p.tail.unwrap_or(50))
 }
 
 fn job_cancel(cx: &Service, p: JobCancelParams) -> Result<(), String> {
-    crate::compile::cancel(cx, &p.job)
+    jobs::cancel(cx, &p.job)
 }
 
 fn output_info(cx: &Service, p: OutputInfoParams) -> Result<OutputInfo, String> {
-    crate::compile::output_info(cx, p.root_id, &p.main_rel, p.log_tail)
+    crate::compile::output_info(cx, p.root_id, &p.main_rel, p.tail.unwrap_or(0))
 }
 
 fn output_pdf_bytes(cx: &Service, p: OutputPdfBytesParams) -> Result<Vec<u8>, String> {
     outputs::output_pdf_bytes(&cx.project(p.root_id)?, &p.main_rel)
 }
 
-fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<usize, String> {
+fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<(), String> {
     crate::compile::clean(cx, p.root_id, &p.main_rel)
 }
 
 fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<ExportAnswer<Exported>, String> {
     let project = &cx.project(p.root_id)?;
     let main = structure::main_of(project, &p.main_rel)?;
-    let done = export::pdf(project, &main, &p.dest, p.overwrite);
-    ExportAnswer::of(done.map(|(mut exported, written)| {
-        exported.warning = outdated(cx, project, &main, written)
-            .then(|| format!("this PDF is older than the last compile of {main}"));
-        exported
-    }))
+    ExportAnswer::of(export::pdf(project, &main, &p.dest, p.overwrite))
 }
 
 fn export_zip(cx: &Service, p: ExportZipParams) -> Result<ExportAnswer<Exported>, String> {
@@ -655,16 +650,12 @@ fn export_preview(
     p: ExportPreviewParams,
     actor: Actor,
 ) -> Result<JobStarted, String> {
-    let export = Export::Page(if p.open {
-        PageFor::Browser
-    } else {
-        PageFor::Reader
-    });
+    let page = Export::Page { open: p.open };
     Ok(crate::compile::start_export(
         cx,
         p.root_id,
         &p.main_rel,
-        export,
+        page,
         actor,
     )?)
 }
@@ -794,10 +785,11 @@ fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), Str
     unsaved::lay(&cx.project(p.root_id)?, client, &p.rel, p.text)
 }
 
-fn main_set(cx: &Service, p: MainSetParams) -> Result<MainResolution, String> {
+fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
     let project = &cx.project(p.root_id)?;
     mainfile::set_association(project, &p.rel)?;
-    Ok(crate::session::main_file(cx, project))
+    crate::session::main_file(cx, project);
+    Ok(())
 }
 
 fn file_read(cx: &Service, p: FileReadParams) -> Result<String, String> {
@@ -866,7 +858,6 @@ pub fn typescript() -> String {
         SessionInfo::decl(&cfg),
         Exported::decl(&cfg),
         ExportAnswer::<Exported>::decl(&cfg),
-        OutputStamp::decl(&cfg),
         OutputInfo::decl(&cfg),
         fs::FileEntry::decl(&cfg),
         FileStat::decl(&cfg),
@@ -893,22 +884,20 @@ pub fn typescript() -> String {
         LabelsRefs::decl(&cfg),
         structure::BibFile::decl(&cfg),
         Citations::decl(&cfg),
-        structure::Diagnostics::decl(&cfg),
         JobStarted::decl(&cfg),
         tex::TexInstall::decl(&cfg),
         tex::TexFiles::decl(&cfg),
         tex::TexStep::decl(&cfg),
         TexRemoval::decl(&cfg),
-        crate::compile::JobStatus::decl(&cfg),
-        crate::compile::Progress::decl(&cfg),
-        crate::compile::CompileOutcome::decl(&cfg),
-        crate::compile::ExportOutcome::decl(&cfg),
-        crate::compile::JobOutcome::decl(&cfg),
+        outputs::JobStatus::decl(&cfg),
+        outputs::CompileOutcome::decl(&cfg),
+        jobs::ExportOutcome::decl(&cfg),
+        jobs::JobOutcome::decl(&cfg),
         PolledJob::decl(&cfg),
         SessionEvent::decl(&cfg),
-        crate::session::JobKind::decl(&cfg),
-        crate::compile::JobInfo::decl(&cfg),
-        crate::compile::JobState::decl(&cfg),
+        jobs::JobKind::decl(&cfg),
+        jobs::JobInfo::decl(&cfg),
+        jobs::JobState::decl(&cfg),
         LogEntry::decl(&cfg),
         Level::decl(&cfg),
         LogKind::decl(&cfg),
@@ -934,7 +923,7 @@ pub fn typescript() -> String {
          // change the Rust types, then run\n\
          //   cargo run -p mfw-service --example typescript\n\n\
          import type { FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
-         import type { CompilePhase, Diagnostic, MissingDependency, OutlineEntry } from './structure';\n",
+         import type { Diagnostic, MissingDependency, OutlineEntry } from './structure';\n",
     );
     for d in decls {
         out.push_str("\nexport ");

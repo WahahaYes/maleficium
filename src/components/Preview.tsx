@@ -40,8 +40,8 @@ export interface PreviewProps {
   source: ProjectFile | null;
   /** The project has a main file to compile. */
   canCompile?: boolean;
-  /** Which writing of a main file's pdf it is: another one opens it again. Null for a pdf of the project. */
-  stamp: string | null;
+  /** The path of a main file's pdf: another one opens it again. Null for a pdf of the project. */
+  pdfPath: string | null;
   pageNumber?: number;
   onPage?: (p: number) => void;
   onSync?: () => void;
@@ -56,7 +56,7 @@ const UNPROBED: Size = { width: 595, height: 842 };
 export default function Preview({
   source,
   canCompile,
-  stamp,
+  pdfPath,
   pageNumber = 1,
   onPage,
   onSync,
@@ -84,7 +84,7 @@ export default function Preview({
   // copy, read back synchronously while it runs; bumpDims publishes it here.
   const [dims, setDims] = useState<ReadonlyMap<number, { w: number; h: number }>>(() => new Map());
   const page = clampPage(pageNumber, numPages);
-  // Open pdf.js document ONCE per source+stamp: renders serve from the
+  // Open pdf.js document ONCE per source+pdfPath: renders serve from the
   // cached handle instead of re-opening the whole document per page.
   const docRef = useRef<{ key: string; pdf: PdfDoc } | null>(null);
   const visibleRef = useRef(1);
@@ -163,7 +163,7 @@ export default function Preview({
 
   const { error } = usePdfDocument({
     source,
-    stamp,
+    pdfPath,
     scrollRef,
     shellsRef,
     docRef,

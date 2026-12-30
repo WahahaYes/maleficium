@@ -1,12 +1,10 @@
 //! The session: what it is, the projects it has open, and the events the
 //! service pushes to its subscribers as they happen.
 
-use crate::compile::JobInfo;
+use crate::jobs::{self, JobInfo};
 use crate::log::{FileOp, Log, LogEntry, LogKind, SessionWhat};
 use crate::{Actor, ClientKind, Service};
-use mfw_project::fs::rel_to;
 use mfw_project::mainfile::{self, MainResolution};
-use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
 use mfw_project::proc::Identity;
 use mfw_project::tex::{self, TexInstall};
 use mfw_project::watch::{self, WatchEvent, Watching};
@@ -50,9 +48,6 @@ pub struct SessionProject {
     pub project: ProjectInfo,
     /// Their ids.
     pub clients: Vec<u64>,
-    /// The compiles asked for in it that run or wait, and the last that ended
-    /// of each main file.
-    pub compiles: Vec<JobInfo>,
 }
 
 /// An attached client.
@@ -79,9 +74,6 @@ pub struct SessionInfo {
     pub clients: Vec<ClientInfo>,
     /// Maleficium or its engine was replaced since the session began.
     pub updated: bool,
-    /// How many times a job had moved on, for the events to go by
-    /// ([`JobInfo`]).
-    pub rev: u64,
     /// The TeX files are not on this computer: the next compile installs them.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -343,15 +335,7 @@ pub(crate) fn sweep(cx: &Service, now: Instant) {
     let unheld = |_: &RootId, open: &mut Open| {
         open.refs.is_empty() && now.saturating_duration_since(open.last_held) >= UNREFERENCED_FOR
     };
-    let closed = {
-        let mut projects = cx.projects();
-        let closed: Vec<_> = projects.extract_if(unheld).collect();
-        for (root_id, _) in &closed {
-            cx.bus()
-                .publish(&SessionEvent::ProjectClosed { root_id: *root_id });
-        }
-        closed
-    };
+    let closed: Vec<_> = cx.projects().extract_if(unheld).collect();
     for (root, _) in closed {
         let what = SessionWhat::ProjectClosed;
         cx.log().add(LogEntry::session(Some(root), what));
@@ -361,8 +345,6 @@ pub(crate) fn sweep(cx: &Service, now: Instant) {
 /// This session, its clients, and every project open in it, by path.
 pub(crate) fn info(cx: &Service) -> SessionInfo {
     let updated = cx.stale().is_some();
-    // Before the projects: the events tell of a compile in one opened since.
-    let (rev, compiles) = crate::compile::compiles(cx);
     let open: Vec<_> = cx
         .projects()
         .values()
@@ -376,11 +358,6 @@ pub(crate) fn info(cx: &Service) -> SessionInfo {
         .map(|(p, clients, watch)| SessionProject {
             project: project(cx, &p, watch),
             clients,
-            compiles: compiles
-                .iter()
-                .filter(|(root, _)| *root == p.id())
-                .map(|(_, compile)| compile.clone())
-                .collect(),
         })
         .collect();
     projects.sort_by(|a, b| a.project.path.cmp(&b.project.path));
@@ -393,33 +370,26 @@ pub(crate) fn info(cx: &Service) -> SessionInfo {
         projects,
         clients: clients.values().cloned().collect(),
         updated,
-        rev,
         tex_install: tex::to_install(&cx.engine().tex),
     }
 }
 
-/// Tell the clients which pdf the main file of `out` has now, in every open
-/// project that holds it.
-pub(crate) fn output_changed(cx: &Service, out: &MainOutputs) {
-    let path = out.main();
-    let stamp = match output_stamp(out) {
-        Ok(stamp) => stamp,
-        Err(e) => {
-            let what = format!("The outputs of {} were not looked at: {e}", path.display());
-            return cx.problem(None, what);
-        }
-    };
+/// A channel for `client`; its earlier channel, if any, ends. It hears every
+/// event from now on, and with them how things are: each is told under the lock it
+/// changes under, so the last one told is right.
+pub(crate) fn subscribe(cx: &Service, client: u64) -> Receiver<SessionEvent> {
+    let (tx, rx) = channel();
+    cx.bus().senders().insert(client, tx);
     let open: Vec<_> = cx.projects().values().map(|o| o.project.clone()).collect();
     for p in open {
-        if let Ok(main) = rel_to(p.root(), &path) {
-            let (root_id, stamp) = (p.id(), stamp.clone());
-            cx.bus().publish(&SessionEvent::OutputChanged {
-                root_id,
-                main,
-                stamp,
-            });
-        }
+        mainfile::resolved(&p, |main| {
+            let (root_id, main) = (p.id(), main.clone());
+            cx.bus()
+                .send(client, SessionEvent::MainChanged { root_id, main });
+        });
     }
+    jobs::tell_open(cx, client);
+    rx
 }
 
 /// Whether the files the session runs from are still those it began with.
@@ -463,9 +433,8 @@ impl Updates {
     rename_all_fields = "camelCase"
 )]
 pub enum SessionEvent {
-    /// The session let go of a project that no client held any more.
-    ProjectClosed { root_id: RootId },
-    /// The project's main file is another one, or found another way.
+    /// The project's main file: the first one since the project was opened, or
+    /// another one, or found another way.
     MainChanged {
         root_id: RootId,
         main: MainResolution,
@@ -476,39 +445,20 @@ pub enum SessionEvent {
         root_id: RootId,
         changes: Vec<WatchEvent>,
     },
-    /// A compile of `main` ended, or its outputs were cleaned: the pdf it has
-    /// now, which a failed compile leaves as it was. `None` without one.
+    /// A compile of `main` ended, or its outputs were cleaned: the path of the
+    /// PDF it has now. Each compile that succeeds leaves another one, and a
+    /// failed one leaves it as it was. `None` without one.
     OutputChanged {
         root_id: RootId,
         #[ts(as = "String")]
         main: Utf8UnixPathBuf,
-        stamp: Option<OutputStamp>,
+        pdf_path: Option<String>,
     },
-    /// A job asked for in `root_id` moved on, to where `job` says. `rev` counts
-    /// these events ([`JobInfo`]).
-    Job {
-        root_id: RootId,
-        rev: u64,
-        job: JobInfo,
-    },
-    /// The compile `job` printed a line.
-    JobLine {
-        root_id: RootId,
-        job: String,
-        text: String,
-    },
+    /// A job asked for in `root_id` moved on, to where `job` says.
+    Job { root_id: RootId, job: JobInfo },
     /// The log has a new entry. Two at once may come in either order: `seq`
     /// has it.
     Log(LogEntry),
-}
-
-/// What a job does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum JobKind {
-    Compile,
-    Bundle,
-    Preview,
 }
 
 /// The subscribed clients' channels by client. One goes with its client, or at
@@ -531,10 +481,11 @@ impl Bus {
             .retain(|id, s| writer == Some(*id) || s.send(event.clone()).is_ok());
     }
 
-    /// A channel for `client`; its earlier channel, if any, ends.
-    pub(crate) fn subscribe(&self, client: u64) -> Receiver<SessionEvent> {
-        let (tx, rx) = channel();
-        self.senders().insert(client, tx);
-        rx
+    /// Tell `client` alone.
+    pub(crate) fn send(&self, client: u64, event: SessionEvent) {
+        if let Some(s) = self.senders().get(&client) {
+            // necro-allow rust/swallowed-error: a client that hears no more goes at the next publish
+            let _ = s.send(event);
+        }
     }
 }

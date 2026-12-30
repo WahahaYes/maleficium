@@ -12,6 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use mfw_papers::bundle::Export;
 use mfw_project::Dirs;
 use mfw_project::RootId;
+use mfw_project::outputs::JobStatus;
 use mfw_project::proc::CancelToken;
 use mfw_project::tex::{Install, TexStep};
 use mfw_project::watch::{WatchChange, WatchEvent};
@@ -21,7 +22,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::api::{ExportAnswer, LogTailParams, Request, Response};
-use crate::compile::{CompileOutcome, JobOutcome, JobStatus};
+use crate::jobs::{Job, JobOutcome, Task};
 use crate::session::{Bus, SessionEvent};
 use crate::{Actor, Service};
 
@@ -417,7 +418,7 @@ impl From<&Export> for ExportWhat {
                 widgets: None,
                 bytes: None,
             },
-            Export::Page(_) => ExportWhat::Preview,
+            Export::Page { .. } => ExportWhat::Preview,
         }
     }
 }
@@ -507,7 +508,7 @@ impl LogEntry {
                         missing: o.missing.clone(),
                     };
                 }
-                why(o)
+                first_line(&o.message)
             }
             JobOutcome::Export(o) => {
                 if let Some(wrote) = &o.exported {
@@ -533,6 +534,43 @@ impl LogEntry {
                 .warn(),
             JobStatus::Success => Self::new(actor, root, kind),
         }
+    }
+}
+
+/// What the entries of `job` are about, before it ended.
+fn kind_of(job: &Job) -> LogKind {
+    let (id, main) = (Some(job.id.clone()), Some(job.main.clone()));
+    match &job.task {
+        Task::Compile => LogKind::Compile {
+            job: id,
+            main,
+            what: CompileWhat::Started,
+        },
+        Task::Export(export) => LogKind::Export {
+            job: id,
+            main,
+            what: export.into(),
+            warnings: Vec::new(),
+        },
+    }
+}
+
+/// Logs that the compile `job` begins.
+pub(crate) fn compiling(cx: &Service, job: &Job) {
+    cx.log()
+        .add(LogEntry::new(job.actor, Some(job.root), kind_of(job)));
+}
+
+/// Logs the end of `job`, which ran for `secs`. A page that the app makes for
+/// itself or its Article tab has none: the tab says why there is no page.
+pub(crate) fn job_ended(cx: &Service, job: &Job, outcome: &JobOutcome, secs: f64) {
+    let is_own =
+        job.task == Task::Export(Export::Page { open: false }) && job.actor != Actor::Agent;
+    let is_updated = matches!(outcome, JobOutcome::Export(o) if cx.refuses_updated(&o.message));
+    if !is_own && !is_updated {
+        let kind = kind_of(job);
+        cx.log()
+            .add(LogEntry::ended(job.actor, job.root, kind, outcome, secs));
     }
 }
 
@@ -575,22 +613,6 @@ pub(crate) fn install(
 
 fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
-}
-
-/// Why a compile failed: when the engine gave an error, TeX's first one or else
-/// that line, and otherwise what the outcome's message says.
-fn why(o: &CompileOutcome) -> String {
-    let Some(error_line) = &o.error_line else {
-        return first_line(&o.message);
-    };
-    match (o.diagnostics.iter()).find(|d| d.severity == Severity::Error) {
-        Some(d) => {
-            let message = first_line(&d.message);
-            let at = d.path.as_ref().map(|p| format!(" ({p}:{})", d.line));
-            format!("{message}{}", at.unwrap_or_default())
-        }
-        None => error_line.clone(),
-    }
 }
 
 /// What `req` does, when it changes something: the kind of its entry, as far

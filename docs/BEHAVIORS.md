@@ -172,7 +172,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `clean-removes-only-build-output`
 
-**Scenario:** Given a compiled paper, when its build output is cleaned, then the output is gone, the sources are untouched and the next compile works. It is refused while a compile runs.
+**Scenario:** Given a compiled paper, when its build output is cleaned, then the output is gone, the sources and the output of the paper beside it are untouched, and the next compile works. It is refused while a compile or an export that someone asked for runs, but not for the page that the app makes by itself.
 
 **Cost:** lost work
 
@@ -212,7 +212,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `queued-compile-reads-latest-text`
 
-**Scenario:** Given a compile that is running, when the text is saved and a compile is asked for again, then a compile that starts after the save follows, and the PDF ends with the latest text.
+**Scenario:** Given a compile that is running, when the text is saved and a compile is asked for again, even right after one was cancelled, then a compile that starts after the save follows, and the PDF ends with the latest text.
 
 **Cost:** wrong output
 
@@ -290,7 +290,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `pdf-export-is-the-compiled-pdf`
 
-**Scenario:** Given a compiled paper, when its PDF is exported, then the file is the PDF of the last compile that succeeded, with a warning when a later compile failed. Dimmed pages in the window never change it.
+**Scenario:** Given a compiled paper, when its PDF is exported, then the file is the PDF of the last compile that succeeded, with a warning when a later compile failed, for whatever reason. A web page asked for after a compile holds the PDF of that one. Dimmed pages in the window never change it.
 
 **Cost:** wrong output
 

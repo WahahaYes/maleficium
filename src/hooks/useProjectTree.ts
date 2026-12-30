@@ -22,14 +22,7 @@ import type { TrashEntry, Watch } from '../lib/generated/api';
 import { request } from '../lib/service.tauri';
 import { tell } from '../lib/tell';
 import { openPaths, workspace } from '../lib/workspace';
-import {
-  changesSeen,
-  heardMain,
-  heardOf,
-  hearsSession,
-  readSession,
-  useSession,
-} from './useSession';
+import { changesSeen, hearsSession, useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
 interface UseProjectTreeDeps {
@@ -39,17 +32,12 @@ interface UseProjectTreeDeps {
   /** The deleted files that Undo Delete can restore, the last deleted first. */
   setDeleted: (v: TrashEntry[]) => void;
   handleSelect: (path: ProjectFile) => Promise<void>;
-  warmCompile: (main: ProjectFile, cold?: boolean) => Promise<void>;
+  /** Compile the main file of the project that was just opened. */
+  compileOpened: () => Promise<void>;
   /** Close every open file, saving its unsaved text; why one could not be saved and stays open, or null. */
   closeAll: () => Promise<string | null>;
   /** Give the index the unsaved text; `afresh` when it has none of this window's. */
   syncOverlays: (afresh?: boolean) => Promise<void>;
-}
-
-interface OpenOptions {
-  /** Build the main file even without a usable cache. */
-  compile?: boolean;
-  turn?: number;
 }
 
 /** Whether this window hears of changes to the open project's files. */
@@ -58,8 +46,15 @@ function isWatched(watch: Watch | null): boolean {
 }
 
 export function useProjectTree(deps: UseProjectTreeDeps) {
-  const { setTree, setDeleted, checkExternal, handleSelect, warmCompile, closeAll, syncOverlays } =
-    deps;
+  const {
+    setTree,
+    setDeleted,
+    checkExternal,
+    handleSelect,
+    compileOpened,
+    closeAll,
+    syncOverlays,
+  } = deps;
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
   /** Show the open project's files, and what was deleted from it; false when they cannot be listed, or it is no longer open. */
@@ -122,9 +117,9 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   /** Whether a project asked for after `turn` was granted: the open of that turn stops. */
   const late = (turn: number) => turn < newest.current;
   /** Open project `r`: the previous project's files close, the main file
-   *  opens and compiles (with `compile: false`, only from a usable cache).
+   *  opens and compiles.
    *  `turn` is when it was asked for: now, unless something came before it. */
-  async function openRoot(r: string, { compile = true, turn = ++asked.current }: OpenOptions = {}) {
+  async function openRoot(r: string, turn = ++asked.current) {
     // The backend grant comes first: validation fails closed on invalid
     // roots (empty/NUL/relative/missing/non-dir), and the grant binds the
     // root for the service. A failed grant leaves the current
@@ -147,9 +142,6 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       return;
     }
     const canon = grant.path;
-    if (grant.main) heardMain(grant.rootId, grant.main);
-    // Its compiles from before.
-    void readSession();
     const previous = workspace.get().project;
     workspace.setProject({
       root: canon,
@@ -165,17 +157,15 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     setDeleted([]);
     // A folder that cannot be listed has said so, and has no file to open.
     if (!(await reloadTree())) return;
-    const mainRel = heardOf(grant.rootId)?.main?.rel;
+    const mainRel = grant.main?.rel;
     const m = mainRel ? fileIn(grant.rootId, mainRel) : null;
     // Open the main file on project select. No main → no document open:
     // the editor shows its empty pane.
     if (m) await handleSelect(m);
     if (late(turn)) return;
     // Compile on open, once the editor is populated, so the preview and
-    // the article are current. `compile: false` (the first-launch tour)
-    // builds only from a usable cache, never starting a cold build. Open
-    // never fails because the compile did.
-    if (m) void warmCompile(m, compile);
+    // the article are current. Open never fails because the compile did.
+    if (m) void compileOpened();
   }
 
   async function open() {
@@ -183,22 +173,22 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     if (r) await openRoot(r);
   }
 
-  /** Open the welcome tour (written into app data the first time); `compile` builds it. */
-  async function openWelcome(compile = true, turn = ++asked.current) {
+  /** Open the welcome tour (written into app data the first time). */
+  async function openWelcome(turn = ++asked.current) {
     try {
       const { path } = await request('templateCreate', {
         template: 'welcome',
         parent: null,
         name: null,
       });
-      await openRoot(path, { compile, turn });
+      await openRoot(path, turn);
     } catch {
       // The log says why.
     }
   }
 
   // Restore-on-launch: the most recent project that still resolves, else
-  // the welcome tour (opened without compiling it). Runs
+  // the welcome tour. Runs
   // once, and gives way to a project the user opened meanwhile; recents are
   // pruned only when every one fails validation.
   const restoredRef = useRef(false);
@@ -216,13 +206,13 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       });
       if (late(turn)) return;
       if (target !== 'welcome') {
-        await openRoot(target.open, { turn });
+        await openRoot(target.open, turn);
         return;
       }
       if (recents.length > 0) {
         setRecentProjects(pruneRecentProjects((kept) => !recents.includes(kept)));
       }
-      await openWelcome(false, turn);
+      await openWelcome(turn);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

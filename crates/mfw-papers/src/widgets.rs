@@ -1,8 +1,8 @@
 //! One compiled main file as a [`Paper`]: the sidecar
-//! `maleficium-interactive.sty` leaves in the outdir (each widget, the
+//! `maleficium-interactive.sty` leaves in the folder of a run (each widget, the
 //! theme, the page settings and head), parsed once.
 
-use mfw_project::{Project, outputs};
+use mfw_project::outputs::Run;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// The sidecar's first line: the format and its version.
@@ -390,34 +390,15 @@ impl Paper {
     }
 }
 
-/// Where the package leaves the sidecar: `<jobname>.mfw` in the outdir.
-pub fn sidecar_file(o: &outputs::MainOutputs) -> std::path::PathBuf {
-    o.outdir.join(format!(
-        "{}.mfw",
-        o.main_file.strip_suffix(".tex").unwrap_or(&o.main_file)
-    ))
-}
-
-/// The paper as the sidecar in `o` records it; an empty one without a
-/// sidecar.
-pub fn recorded(o: &outputs::MainOutputs) -> Result<Paper, String> {
-    match std::fs::read_to_string(sidecar_file(o)) {
-        Ok(text) => Paper::parse(&text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Paper::parse(SIDECAR_HEADER),
-        Err(e) => Err(format!("cannot read the widget sidecar: {e}")),
-    }
-}
-
-/// The paper of `main_rel`'s last compile, its widget folders named from the
-/// project root. Fails when the document was never compiled and when the
-/// sidecar is unreadable or malformed. A compile of a document without the
-/// package leaves no sidecar: an empty paper.
-pub fn read(p: &Project, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
-    let o = outputs::outputs_of(p, main_rel)?;
-    if !o.outdir.join(&o.pdf_name).is_file() {
-        return Err(outputs::no_pdf(main_rel));
-    }
-    let mut paper = recorded(&o)?;
+/// The paper that the package recorded in `<jobname>.mfw` as `run` compiled
+/// `main_rel`, its widget folders named from the project root. Without the
+/// package there is no such file: an empty paper. Fails when it does not read.
+pub fn read(run: &Run, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
+    let mut paper = match std::fs::read_to_string(run.file("mfw")) {
+        Ok(text) => Paper::parse(&text)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Paper::parse(SIDECAR_HEADER)?,
+        Err(e) => return Err(format!("cannot read the widget sidecar: {e}")),
+    };
     let main_dir_rel = mfw_project::fs::main_dir(main_rel);
     for w in &mut paper.widgets {
         w.folder = joined(main_dir_rel.as_str(), &w.folder);

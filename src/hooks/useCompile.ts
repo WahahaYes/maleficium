@@ -1,30 +1,24 @@
 // useCompile.ts — the document on view and its compile, whoever asked for it.
 //
 // The document on view is the project's main file, or the file of Compile This
-// File until the main file changes. How its compile goes is read from the
-// session. The window's own are the starts not yet answered and compile on save.
+// File until the main file changes. How its compile goes is read from the session.
 
 import { useEffect, useRef, useState } from 'react';
-import { cancelJob, outputsFresh } from '../lib/compile';
-import { runningOf } from '../lib/compileStatus';
 import { loadSwitch, saveSwitch } from '../lib/prefs';
-import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
+import { fileIn, relOf, type ProjectFile } from '../lib/projectFile';
 import { onWrote, saveOpen } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
+import type { SessionProject } from '../lib/session';
 import { needsTexFiles } from '../lib/texFiles';
-import { compileOf, isOpen } from '../lib/session';
 import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
-import { compiledByHand, heardOf, jobTold, useSession } from './useSession';
+import { useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
-/** How long a compile waits for the session to have the saved text and the view. */
-const SYNC_WAIT_MS = 1000;
 /** What the window writes compiles once this long has passed without another write. */
 const SAVES_SETTLE_MS = 1000;
 
-/** Whether `rootId` is no longer the open project. */
-const left = (rootId: string) => rootId !== workspace.get().project?.rootId;
+const NONE: SessionProject['compiles'] = [];
 
 interface UseCompileDeps {
   mainFile: ProjectFile | null;
@@ -36,115 +30,81 @@ interface UseCompileDeps {
 
 export function useCompile({ mainFile, syncOverlays, reportView }: UseCompileDeps) {
   const rootId = useWorkspace((s) => s.project?.rootId ?? '');
-
-  const byHand = useSession((s) => s.get(rootId)?.byHand);
-  /** The document on view. */
-  const view = byHand ? fileIn(rootId, byHand) : mainFile;
-  const viewRel = view ? relOf(view) : undefined;
-  const job = useSession((s) => compileOf(s.get(rootId), viewRel)?.job);
-  const mainCompiling = useSession((s) => {
-    const compile = compileOf(s.get(rootId), mainFile ? relOf(mainFile) : undefined);
-    return compile !== undefined && isOpen(compile.job);
-  });
+  const main = useLatest(mainFile);
+  /** The file of Compile This File, and the project and main file it was shown in place of. */
+  const [byHand, setByHand] = useState<{
+    file: ProjectFile;
+    rootId: string;
+    main: ProjectFile | null;
+  } | null>(null);
+  if (byHand && (byHand.rootId !== rootId || byHand.main !== mainFile)) setByHand(null);
+  const view = byHand?.file ?? mainFile;
+  const compiles = useSession((s) => s.get(rootId)?.compiles ?? NONE);
+  const of = (file: ProjectFile | null) =>
+    compiles.filter((job) => file !== null && fileIn(rootId, job.main) === file);
 
   const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
-  /** The compiles asked for that the session has not told of yet. */
-  const [starts, setStarts] = useState<readonly { rootId: string; stop: AbortController }[]>([]);
-  const starting = starts.some((s) => s.rootId === rootId);
-  const running = runningOf(starting, job);
 
   /**
    * Compile `file`, or with null the main file as it is once the compile
-   * starts. Resolves once the session told of it. `asked` says that the user
-   * asked for it: then it downloads the TeX files when they are missing.
-   * `saved` says that the disk has every text.
+   * starts. `asked` says that the user asked for it: then it downloads the TeX
+   * files when they are missing.
    */
-  async function start(
-    file: ProjectFile | null,
-    { asked = false, saved = false } = {},
-  ): Promise<void> {
+  async function start(file: ProjectFile | null, asked: boolean): Promise<void> {
     const { project, buffers } = workspace.get();
     if (!project) return;
-    const { rootId, rel } = file ? partsOf(file) : { rootId: project.rootId, rel: null };
-    const own = { rootId, stop: new AbortController() };
-    const stopped = own.stop.signal;
-    setStarts((all) => [...all, own]);
+    const { rootId } = project;
+    // The engine reads from disk. A file that fails to save stays unsaved.
+    for (const [path, { dirty }] of buffers) if (dirty) await saveOpen(path).catch(() => {});
+    // This compile reads what was written so far.
+    clearTimeout(settling.current);
+    // The session picks the main file by the view and the index.
+    await Promise.allSettled([syncOverlays(), reportView()]);
     try {
-      if (!saved) {
-        // The engine reads from disk. A file that fails to save stays unsaved.
-        for (const [path, { dirty }] of buffers) if (dirty) await saveOpen(path).catch(() => {});
-        // This compile reads what was written so far.
-        clearTimeout(settling.current);
-        // The session picks the main file by the view and the index. Neither
-        // holds a compile up when it is slow.
-        const waited = new Promise((done) => setTimeout(done, SYNC_WAIT_MS));
-        await Promise.race([Promise.allSettled([syncOverlays(), reportView()]), waited]);
-      }
       const missing = asked ? null : await needsTexFiles();
-      if (left(rootId) || stopped.aborted || missing) return;
-      const { job, mainRel } = await request('compileStart', { rootId, mainRel: rel });
-      // By then a main file that changed before the start is known too.
-      await jobTold(job);
-      compiledByHand(rootId, file && mainRel);
-      if (stopped.aborted) await cancelJob(job).catch(() => {});
+      if (missing || rootId !== workspace.get().project?.rootId) return;
+      const params = { rootId, mainRel: file && relOf(file) };
+      const compiled = fileIn(rootId, (await request('compileStart', params)).mainRel);
+      const other = file !== null && compiled !== main.current;
+      setByHand(other ? { file: compiled, rootId, main: main.current } : null);
     } catch {
       // Refused: the log says why.
-    } finally {
-      setStarts((all) => all.filter((s) => s !== own));
     }
   }
 
-  /** Stop every compile of the document on view, and those about to start. */
-  const cancel = async () => {
-    for (const s of starts) if (s.rootId === rootId) s.stop.abort();
-    const open = (heardOf(rootId)?.compiles ?? []).filter(
-      (c) => c.job.main === viewRel && isOpen(c.job),
-    );
-    // One that ended meanwhile cannot be stopped.
-    await Promise.allSettled(open.map((c) => cancelJob(c.job.id)));
-  };
-
-  const [autoCompile, setAutoCompileState] = useState(() => loadSwitch('autoCompile'));
-  const savesSettled = useLatest((rootId: string) => {
-    if (autoCompile && mainFile && !left(rootId)) void start(null);
+  const [autoCompile, setAutoCompile] = useState(() => loadSwitch('autoCompile'));
+  const settled = useLatest((written: string) => {
+    if (autoCompile && mainFile && written === rootId) void start(null, false);
   });
-  // Behind a compile that runs.
   useEffect(() => {
-    onWrote((rootId) => {
+    onWrote((written) => {
       clearTimeout(settling.current);
-      settling.current = setTimeout(() => savesSettled.current(rootId), SAVES_SETTLE_MS);
+      settling.current = setTimeout(() => settled.current(written), SAVES_SETTLE_MS);
     });
     return () => {
       onWrote(() => {});
       clearTimeout(settling.current);
     };
-  }, [savesSettled]);
-  const setAutoCompile = (on: boolean) => {
-    setAutoCompileState(on);
-    saveSwitch('autoCompile', on);
-  };
-
-  /**
-   * Compile the main file of the project just opened. Without cached output it
-   * skips (a cold build waits for the user's Ctrl+R) unless `cold` is set: a
-   * project just created or opened by name.
-   */
-  async function warmCompile(main: ProjectFile, cold = false) {
-    const { rootId } = partsOf(main);
-    compiledByHand(rootId, null);
-    const usable = cold || (await outputsFresh(main));
-    if (usable && !left(rootId)) await start(null, { saved: true });
-  }
+  }, [settled]);
 
   return {
+    /** The document on view. */
     view,
-    running,
-    mainCompiling,
-    compile: () => start(null, { asked: true }),
-    handleCompileFile: (path: ProjectFile) => start(path, { asked: true }),
-    warmCompile,
-    cancel,
+    /** Its compile that runs, else the one that waits. */
+    compileOnView: of(view)[0],
+    mainCompiling: of(mainFile).length > 0,
+    compile: () => start(null, true),
+    /** Compile the project that was just opened. */
+    compileOpened: () => start(null, false),
+    handleCompileFile: (file: ProjectFile) => start(file, true),
+    /** Stop every compile of the document on view. One that ended meanwhile cannot be stopped. */
+    cancel: async () => {
+      await Promise.allSettled(of(view).map(({ id }) => request('jobCancel', { job: id })));
+    },
     autoCompile,
-    setAutoCompile,
+    setAutoCompile: (on: boolean) => {
+      setAutoCompile(on);
+      saveSwitch('autoCompile', on);
+    },
   };
 }
