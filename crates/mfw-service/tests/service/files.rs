@@ -43,7 +43,7 @@ fn an_agent_cannot_change_a_file_with_unsaved_text() {
     let deleted = w.window.call("fileTrash", delete);
     for (rel, text) in [
         ("parts/one.tex", "saved and typed"),
-        ("deleted.tex", "typed"),
+        ("deleted.tex", "saved nowhere"),
     ] {
         let typed = json!({ "rel": rel, "text": text });
         w.window.call("bufferSync", typed);
@@ -246,6 +246,37 @@ fn an_agent_stays_in_the_project() {
             w.agent.refused(op, params);
             assert_eq!(w.on_disk(), before, "after {op} of {path}");
         }
+    }
+}
+
+/// A deleted file goes back to its own place, and nothing else comes along.
+#[cfg(unix)]
+#[test]
+fn an_undone_delete_stays_in_the_project() {
+    use std::os::unix::fs::symlink;
+    let w = World::new(&[("parts/one.tex", "one"), ("../outside/secret.tex", PAPER)]);
+    symlink("../outside", w.project.join("link")).unwrap();
+    let delete = |rel: &str| {
+        let deleted = w
+            .agent
+            .call("fileTrash", json!({ "rel": rel, "confirm": rel }));
+        deleted["token"].as_str().unwrap().to_owned()
+    };
+    let (one, link) = (delete("parts/one.tex"), delete("link"));
+    fs::remove_dir(w.project.join("parts")).unwrap();
+    symlink("../outside", w.project.join("parts")).unwrap();
+    let before = w.on_disk();
+
+    let through_link = format!("{link}/secret.tex");
+    let outside = w.folder.path().join("outside/secret.tex");
+    for token in [
+        &*one,
+        &*through_link,
+        "1/../../outside/secret.tex",
+        outside.to_str().unwrap(),
+    ] {
+        w.agent.refused("fileUndoTrash", json!({ "token": token }));
+        assert_eq!(w.on_disk(), before, "after {token}");
     }
 }
 

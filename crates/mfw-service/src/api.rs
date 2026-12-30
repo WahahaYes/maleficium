@@ -817,9 +817,13 @@ fn file_list(cx: &Service, p: FileListParams) -> Result<Vec<fs::FileEntry>, Stri
 fn file_rename(cx: &Service, p: FileRenameParams, client: u64) -> Result<(), String> {
     let project = &cx.project(p.root_id)?;
     fs::rename_path(project, &cx.owns().by(client), &p.old_rel, &p.new_rel)?;
-    if let Err(e) = mainfile::follow_rename(project, &p.old_rel, &p.new_rel) {
-        let what = format!("The main file does not follow its rename: {e}");
-        cx.problem(Some(p.root_id), what);
+    let main = mainfile::follow_rename(project, &p.old_rel, &p.new_rel);
+    let history = history::follow_rename(project, &p.old_rel, &p.new_rel);
+    for (what, done) in [("main file", main), ("history", history)] {
+        if let Err(e) = done {
+            let what = format!("The {what} does not follow its rename: {e}");
+            cx.problem(Some(p.root_id), what);
+        }
     }
     Ok(())
 }

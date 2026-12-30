@@ -133,31 +133,38 @@ pub fn set_association(p: &Project, rel: &Utf8UnixPath) -> Result<(), String> {
 }
 
 /// `path` after the rename of `old`, that file or a folder it is in, to `new`.
-/// None for another file, and for one whose extension changes.
-fn moved(path: &Utf8UnixPath, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Option<Utf8UnixPathBuf> {
+/// None for another file.
+pub(crate) fn moved(
+    path: &Utf8UnixPath,
+    old: &Utf8UnixPath,
+    new: &Utf8UnixPath,
+) -> Option<Utf8UnixPathBuf> {
     let rest = path.strip_prefix(old).ok()?;
-    let to = if rest.as_str().is_empty() {
+    // Joining nothing would leave a `/` at the end.
+    Some(if rest.as_str().is_empty() {
         new.to_owned()
     } else {
         new.join(rest)
-    };
-    (to.extension() == path.extension()).then_some(to)
+    })
 }
 
 /// Have what the main file goes by follow a rename in the project.
+/// One whose extension changes is no main file any more.
 pub fn follow_rename(p: &Project, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Result<(), String> {
+    let moved =
+        |path: &Utf8UnixPath| moved(path, old, new).filter(|to| to.extension() == path.extension());
     {
         let mut main = crate::lock(&p.main);
         let MainFile {
             opened, scanned, ..
         } = &mut *main;
         for path in opened.iter_mut().chain(scanned) {
-            if let Some(to) = moved(path, old, new) {
+            if let Some(to) = moved(path) {
                 *path = to;
             }
         }
     }
-    match roots::chosen_main(p)?.and_then(|chosen| moved(&chosen, old, new)) {
+    match roots::chosen_main(p)?.and_then(|chosen| moved(&chosen)) {
         Some(to) => set_association(p, &to),
         None => Ok(()),
     }
