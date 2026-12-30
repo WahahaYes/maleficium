@@ -12,9 +12,9 @@ import CircleIcon from '@mui/icons-material/Circle';
 import RestoreFromTrashIcon from '@mui/icons-material/RestoreFromTrash';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { useEffect, useState } from 'react';
-import type { JobStatus } from '../lib/generated/api';
+import type { JobInfo, JobStatus } from '../lib/generated/api';
 import { useSessionLog } from '../hooks/useSession';
-import type { Running } from '../lib/compileStatus';
+import { doingOf } from '../lib/compileStatus';
 import { canCancel, statusText, type ExportRun } from '../lib/exportProgress';
 import { finishOf, lastCompile } from '../lib/logView';
 
@@ -50,7 +50,7 @@ function Elapsed({ since }: { since: number }) {
 export default function StatusBar({
   mainFile,
   deletedCount,
-  running,
+  compile,
   root,
   view,
   onShow,
@@ -60,8 +60,8 @@ export default function StatusBar({
   mainFile: string | null;
   /** Deleted files that can be restored. */
   deletedCount: number;
-  /** The compile of the document on view, while it runs. */
-  running: Running | null;
+  /** The compile of the document on view, while it waits or runs. */
+  compile: JobInfo | undefined;
   /** The open project. */
   root: string | null;
   /** The document on view, whose last compile the number of problems is of. */
@@ -73,8 +73,9 @@ export default function StatusBar({
   onCancelExport: () => void;
 }) {
   const log = useSessionLog();
+  const running = compile && doingOf(compile);
   const last = running || view === null ? undefined : lastCompile(log, root, view);
-  const message = running?.message ?? last?.message ?? '';
+  const message = running?.doing ?? last?.message ?? '';
   const finish = last && finishOf(last);
   const problems = finish ? finish.problems.length + finish.more : 0;
   const problemsTitle = `Show ${problems} problem${problems === 1 ? '' : 's'} in the log`;
@@ -109,9 +110,13 @@ export default function StatusBar({
           noWrap
           sx={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
         >
-          {running?.phase}
-          {running?.since ? <Elapsed key={running.since} since={running.since} /> : null}
-          {running && message ? ' · ' : null}
+          {running?.since ? (
+            <>
+              compiling
+              <Elapsed key={running.since} since={running.since} />
+              {' · '}
+            </>
+          ) : null}
           {message}
         </Typography>
       </Tooltip>

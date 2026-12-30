@@ -109,10 +109,6 @@ patterns! {
     SHELL_ESCAPE = r"^error: .*Package (\S+) Error: You must invoke LaTeX with the -shell-escape flag";
     /// The engine running an external tool: (1) the tool.
     EXTERNAL_TOOL = r"^note: Running external tool (\S+)";
-    /// A TeX rerun: (1) the reason.
-    RERUN = r"^note: Rerunning TeX because (.+?)(?: \.\.\.)?$";
-    /// An output file written: (1) its base name.
-    WRITING = r"^note: Writing `(?:[^`]*/)?([^`/]+)`";
 
     // HTML.
 

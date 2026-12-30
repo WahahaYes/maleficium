@@ -52,27 +52,17 @@ pub struct BundleDest {
 pub enum Export {
     /// A paper bundle.
     Bundle(BundleDest),
-    /// The page of the last compile, in the app's own folder.
-    Page(PageFor),
-}
-
-/// Who a page is made for. A job made for several is for the last of them here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum PageFor {
-    /// Nobody yet: the compile that just ended left a new PDF.
-    Compile,
-    /// The Article tab, or whoever asked where the page is.
-    Reader,
-    /// The default browser, which then opens it.
-    Browser,
+    /// The page of the last compile, in the app's own folder. With `open`, the
+    /// default browser then opens it.
+    Page { open: bool },
 }
 
 impl Export {
-    /// Where the export of `main_rel` writes (checked).
-    pub fn dest(&self, p: &Project, main_rel: &Utf8UnixPath) -> Result<PathBuf, Refusal> {
+    /// Refuses a place that the export cannot write to.
+    pub fn check(&self, p: &Project) -> Result<(), Refusal> {
         match self {
-            Export::Bundle(dest) => check_destination(p.root(), dest),
-            Export::Page(_) => Ok(page_dir(p, main_rel)?.join(FOLDER)),
+            Export::Bundle(dest) => check_destination(p.root(), dest).map(|_| ()),
+            Export::Page { .. } => Ok(()),
         }
     }
 
@@ -95,9 +85,9 @@ impl Export {
         };
         let mut exported = match self {
             Export::Bundle(dest) => export_with(p, engine, &paper, dest, None, cancel, on)?.0,
-            Export::Page(_) => page(p, engine, &paper, cancel, on)?,
+            Export::Page { .. } => page(p, engine, &paper, cancel, on)?,
         };
-        if *self == Export::Page(PageFor::Browser) {
+        if *self == (Export::Page { open: true }) {
             let path = &exported.path;
             proc::open_outside(path)
                 .map_err(|e| format!("cannot open {path} in the browser: {e}"))?;

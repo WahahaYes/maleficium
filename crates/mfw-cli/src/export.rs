@@ -12,7 +12,7 @@ use mfw_service::api::{
     CompileStartParams, ExportAnswer, ExportBundleParams, JobPollParams, ProjectOpenParams,
     Request, Response,
 };
-use mfw_service::compile::{JobOutcome, JobState};
+use mfw_service::jobs::{JobOutcome, JobState};
 use mfw_service::{Attached, ClientKind, JobStatus, Service, ServiceConfig};
 
 /// How many of a failed compile's last lines are printed.
@@ -142,7 +142,7 @@ fn taken(dest: impl Display) -> String {
     format!("{dest} already exists: pass --overwrite to replace it")
 }
 
-/// Starts the job `start` asks for and waits for it to finish: every line it
+/// Starts the job `start` asks for and waits for it to finish: the last lines it
 /// printed, and its outcome.
 fn run_job(client: &Attached, start: Request) -> Result<(Vec<String>, JobOutcome), String> {
     let response = client.call(start)?;
@@ -166,14 +166,16 @@ fn run_job(client: &Attached, start: Request) -> Result<(Vec<String>, JobOutcome
             tail: None,
         });
         if let Response::JobPoll(polled) = client.call(poll)? {
-            if let JobState::Ended { outcome } = polled.job.state {
-                return Ok((polled.lines, outcome));
-            }
-            if let Some(at) = polled.job.progress.tex_files.map(install_line)
-                && told.as_ref() != Some(&at)
-            {
-                eprintln!("{at}");
-                told = Some(at);
+            match polled.job.state {
+                JobState::Ended { outcome } => return Ok((polled.lines, outcome)),
+                JobState::Installing(at) => {
+                    let at = install_line(at);
+                    if told.as_ref() != Some(&at) {
+                        eprintln!("{at}");
+                        told = Some(at);
+                    }
+                }
+                JobState::Waiting | JobState::Running { .. } => {}
             }
         }
     }

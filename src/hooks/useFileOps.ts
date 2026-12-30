@@ -6,8 +6,7 @@
 // ended, so a failure is not told here.
 
 import { createFile, renamed } from '../lib/files';
-import { outputsClean } from '../lib/compile';
-import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
+import { fileIn, mainOf, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { changeFiles, inTurn, onceSaved } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
 import { tell } from '../lib/tell';
@@ -72,7 +71,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
   async function handleClean() {
     if (!mainFile) return;
     // The backend owns the outdir: Clean names the main file, never a path.
-    await outputsClean(mainFile).catch(() => {});
+    await request('outputsClean', mainOf(mainFile)).catch(() => {});
     await reloadTree();
   }
 

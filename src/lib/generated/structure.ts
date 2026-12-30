@@ -22,8 +22,6 @@ export type MissingReason = "not-in-bundle" | "system-font" | "external-tool" | 
 
 export type MissingDependency = { file: string, reason: MissingReason, };
 
-export type CompilePhase = "tex-files" | "format" | "tex" | "bibliography" | "xdvipdfmx" | "writing";
-
 /** Extensions (lowercase, with the dot) of files that open as text. */
 export const TEXT_EXTENSIONS: readonly string[] = [
   '.tex',

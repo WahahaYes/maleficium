@@ -1,7 +1,7 @@
 import { fileIn, partsOf, type ProjectFile } from '../lib/projectFile';
 import { request } from '../lib/service.tauri';
 import { inOpenProject } from '../lib/workspace';
-import { heardMain, useSession } from './useSession';
+import { useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
 /** Choose `file` as the open project's main file. */
@@ -9,7 +9,7 @@ async function chooseMain(file: ProjectFile) {
   // Another project was opened since the file was picked.
   if (!inOpenProject(file)) return;
   try {
-    heardMain(partsOf(file).rootId, await request('mainSet', partsOf(file)));
+    await request('mainSet', partsOf(file));
   } catch {
     // The log says why.
   }

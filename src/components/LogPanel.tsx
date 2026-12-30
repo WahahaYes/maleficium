@@ -8,6 +8,7 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -25,8 +26,9 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import { useSession, useSessionLog } from '../hooks/useSession';
+import { useSessionLog } from '../hooks/useSession';
 import type { LogEntry } from '../lib/generated/api';
+import { request } from '../lib/service.tauri';
 import { finishOf, isAbout, offersPackage } from '../lib/logView';
 import { fileIn, type ProjectFile } from '../lib/projectFile';
 import { typeScale } from '../lib/theme';
@@ -48,20 +50,34 @@ export interface LogHandle {
   show: (seq: number) => void;
 }
 
-/** What the engine printed for a compile, as far as the window still has it. */
-function Transcript({ job, root }: { job: string; root: string }) {
-  const lines = useSession((s) => s.get(root)?.compiles.find((c) => c.job.id === job)?.lines);
+/** How many of the last lines of the engine's output are shown. */
+const LINES_SHOWN = 500;
+
+/** What the engine printed for a compile, as far as the session still has it. */
+function Transcript({ job }: { job: string }) {
+  const [lines, setLines] = useState<readonly string[] | null>(null);
+  useEffect(() => {
+    let shown = true;
+    const show = (lines: readonly string[]) => shown && setLines(lines);
+    request('jobPoll', { job, waitMs: null, tail: LINES_SHOWN }).then(
+      (polled) => show(polled.lines),
+      () => show([]),
+    );
+    return () => {
+      shown = false;
+    };
+  }, [job]);
   const top = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     // Its result is no cleanup: Chromium returns a promise.
-    top.current?.parentElement?.scrollIntoView();
-  }, []);
+    if (lines) top.current?.parentElement?.scrollIntoView();
+  }, [lines]);
   return (
     <div ref={top}>
-      {lines?.length ? (
-        <pre>{lines.join('\n')}</pre>
-      ) : (
+      {lines?.length === 0 ? (
         <div className="quiet">This compile's output is not here.</div>
+      ) : (
+        <pre>{lines?.join('\n')}</pre>
       )}
     </div>
   );
@@ -137,7 +153,7 @@ const Row = memo(function Row({
         );
       })}
       {finish.more > 0 ? <div className="problem quiet">and {finish.more} more</div> : null}
-      {job !== undefined && entry.rootId !== undefined ? (
+      {job !== undefined ? (
         <details
           onToggle={(e) => {
             setOpen(e.currentTarget.open);
@@ -145,7 +161,7 @@ const Row = memo(function Row({
           }}
         >
           <summary>Engine output</summary>
-          {open ? <Transcript job={job} root={entry.rootId} /> : null}
+          {open ? <Transcript job={job} /> : null}
         </details>
       ) : null}
     </div>

@@ -22,7 +22,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::api::{ExportAnswer, LogTailParams, Request, Response};
-use crate::compile::JobOutcome;
+use crate::jobs::{Job, JobOutcome, Task};
 use crate::session::{Bus, SessionEvent};
 use crate::{Actor, Service};
 
@@ -418,7 +418,7 @@ impl From<&Export> for ExportWhat {
                 widgets: None,
                 bytes: None,
             },
-            Export::Page(_) => ExportWhat::Preview,
+            Export::Page { .. } => ExportWhat::Preview,
         }
     }
 }
@@ -534,6 +534,43 @@ impl LogEntry {
                 .warn(),
             JobStatus::Success => Self::new(actor, root, kind),
         }
+    }
+}
+
+/// What the entries of `job` are about, before it ended.
+fn kind_of(job: &Job) -> LogKind {
+    let (id, main) = (Some(job.id.clone()), Some(job.main.clone()));
+    match &job.task {
+        Task::Compile => LogKind::Compile {
+            job: id,
+            main,
+            what: CompileWhat::Started,
+        },
+        Task::Export(export) => LogKind::Export {
+            job: id,
+            main,
+            what: export.into(),
+            warnings: Vec::new(),
+        },
+    }
+}
+
+/// Logs that the compile `job` begins.
+pub(crate) fn compiling(cx: &Service, job: &Job) {
+    cx.log()
+        .add(LogEntry::new(job.actor, Some(job.root), kind_of(job)));
+}
+
+/// Logs the end of `job`, which ran for `secs`. A page that the app makes for
+/// itself or its Article tab has none: the tab says why there is no page.
+pub(crate) fn job_ended(cx: &Service, job: &Job, outcome: &JobOutcome, secs: f64) {
+    let is_own =
+        job.task == Task::Export(Export::Page { open: false }) && job.actor != Actor::Agent;
+    let is_updated = matches!(outcome, JobOutcome::Export(o) if cx.refuses_updated(&o.message));
+    if !is_own && !is_updated {
+        let kind = kind_of(job);
+        cx.log()
+            .add(LogEntry::ended(job.actor, job.root, kind, outcome, secs));
     }
 }
 

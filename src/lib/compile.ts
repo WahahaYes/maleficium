@@ -1,108 +1,21 @@
-import { blob, request, subscribe } from './service.tauri';
-import { mainOf, type ProjectFile } from './projectFile';
-import type { ExportAnswer, Exported, JobStarted } from './generated/api';
+import { request } from './service.tauri';
+import type { JobStarted } from './generated/api';
 
-/** Start an export job with `start`, tell its id, and follow it to its end. */
+/** How long one poll of an export waits for its end. */
+const POLL_MS = 10_000;
+
+/** Start an export job with `start`, tell its id, and wait for its end. */
 export async function exportJob(
   start: () => Promise<JobStarted>,
   started: (job: string) => void,
 ): Promise<void> {
-  const ended = new Set<string>();
-  let look = () => {};
-  // Subscribed before the start: a short job can end before it answers.
-  const off = await subscribe((e) => {
-    if (e.event !== 'job' || e.job.state.type !== 'ended') return;
-    ended.add(e.job.id);
-    look();
-  });
-  try {
-    const { job } = await start();
-    started(job);
-    while (!ended.has(job)) await new Promise<void>((resolve) => (look = resolve));
-  } finally {
-    off();
-  }
+  const { job } = await start();
+  started(job);
+  const poll = { job, waitMs: POLL_MS, tail: 0 };
+  while ((await request('jobPoll', poll)).state.type !== 'ended');
 }
-
-/** Stop a job, for everyone following it. */
-export async function cancelJob(job: string): Promise<void> {
-  await request('jobCancel', { job });
-}
-
-/** The interactive-widget package the app carries and can add to a project. */
-export const INTERACTIVE_PACKAGE = 'maleficium-interactive.sty';
 
 /** Whether a missing file is the package the app can add from its own copy. */
 export function canAddPackage(reason: string, file: string): boolean {
-  return reason === 'not-in-bundle' && file === INTERACTIVE_PACKAGE;
-}
-
-/**
- * Writes the bundled package beside `main` and resolves to its
- * root-relative path; rejects when a file of that name is already there.
- */
-export async function addInteractivePackage(main: ProjectFile): Promise<string> {
-  return await request('packageAddInteractive', mainOf(main));
-}
-
-/** The compiled pdf of `main`; rejects before any compile left one. */
-export async function outputPdfBytes(main: ProjectFile): Promise<Uint8Array> {
-  return await blob('outputPdfBytes', mainOf(main));
-}
-
-/**
- * Copy the compiled pdf to `dest` (absolute, outside the project). This and
- * the other exports write nothing where something is, and answer its path as
- * `taken`, unless `overwrite`.
- */
-export async function exportPdf(
-  main: ProjectFile,
-  dest: string,
-  overwrite: boolean,
-): Promise<ExportAnswer<Exported>> {
-  return await request('exportPdf', { ...mainOf(main), dest, overwrite });
-}
-
-/** Zip the project's sources to `dest` (absolute, outside the project). */
-export async function exportZip(
-  rootId: string,
-  dest: string,
-  overwrite: boolean,
-): Promise<ExportAnswer<Exported>> {
-  return await request('exportZip', { rootId, dest, overwrite });
-}
-
-/**
- * Start writing `main`'s paper bundle to `dest` (absolute, outside the
- * project), a folder.
- */
-export async function exportBundle(
-  main: ProjectFile,
-  dest: string,
-  overwrite: boolean,
-): Promise<ExportAnswer<JobStarted>> {
-  return await request('exportBundle', { ...mainOf(main), dest, overwrite });
-}
-
-/**
- * Open the page the app keeps of `main`'s last compile in the OS default
- * browser, once it is made. There it follows each later compile.
- */
-export async function exportPreview(main: ProjectFile): Promise<JobStarted> {
-  return await request('exportPreview', { ...mainOf(main), open: true });
-}
-
-/** Whether a previous compile left a pdf. Never throws. */
-export async function outputsFresh(main: ProjectFile): Promise<boolean> {
-  try {
-    return (await request('outputInfo', { ...mainOf(main), tail: null })).pdfPath !== null;
-  } catch {
-    // Main file no longer resolvable: nothing to warm, the next Compile reports why.
-    return false;
-  }
-}
-
-/** Remove the main file's build artifacts. Sources are never touched. */
-export async function outputsClean(main: ProjectFile): Promise<void> {
-  await request('outputsClean', mainOf(main));
+  return reason === 'not-in-bundle' && file === 'maleficium-interactive.sty';
 }

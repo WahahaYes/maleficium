@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { LogEntry, MainResolution, SessionEvent } from '../lib/generated/api';
+import type { LogEntry, SessionEvent } from '../lib/generated/api';
 import { addEntries, addNotice, isUpdate, LOG_HELD } from '../lib/logView';
 import { request, subscribe } from '../lib/service.tauri';
 import { reduceSession, type SessionState } from '../lib/session';
@@ -8,8 +8,6 @@ import { workspace } from '../lib/workspace';
 let state: SessionState = new Map();
 let log: readonly LogEntry[] = [];
 let notices: readonly LogEntry[] = [];
-/** The jobs this window was told of, also those that `state` has let go of. */
-const told = new Set<string>();
 const readers = new Set<() => void>();
 let asked = false;
 let listening = true;
@@ -18,8 +16,6 @@ let listening = true;
 const RETRY_MS = 1000;
 
 function take(e: Parameters<typeof reduceSession>[1]) {
-  if (e.event === 'job') told.add(e.job.id);
-  if (e.event === 'compilesRead') for (const { id } of e.compiles) told.add(id);
   state = reduceSession(state, e);
   readers.forEach((changed) => changed());
 }
@@ -41,19 +37,6 @@ function hear(e: SessionEvent) {
   takeLog([e]);
 }
 
-/** Ask how the open projects are now: what the events do not tell, or told before they were heard. */
-export function readSession(): Promise<void> {
-  return request('sessionInfo', {}).then(
-    ({ projects, rev }) => {
-      for (const { rootId, main, compiles } of projects) {
-        heardMain(rootId, main);
-        take({ event: 'compilesRead', rootId, rev, compiles });
-      }
-    },
-    () => {},
-  );
-}
-
 /** Subscribe to the session's events, again until it works. */
 function listen() {
   // What was logged before the events came. Of that, only an update is still a notice.
@@ -73,7 +56,6 @@ function listen() {
         },
         () => {},
       );
-      void readSession();
     },
     () => {
       listening = false;
@@ -110,32 +92,6 @@ export function useNotices(): readonly LogEntry[] {
 /** Whether the session's events reach this window, as far as it knows. */
 export function hearsSession() {
   return listening;
-}
-
-/** An answer of the session said which main file `rootId` has. */
-export function heardMain(rootId: string, main: MainResolution) {
-  take({ event: 'mainChanged', rootId, main });
-}
-
-/** What this window has heard of the project `rootId`. */
-export const heardOf = (rootId: string) => state.get(rootId);
-
-/** Resolves once this window was told of `job`. */
-export function jobTold(job: string): Promise<void> {
-  return new Promise((resolve) => {
-    const look = () => {
-      if (!told.has(job)) return;
-      readers.delete(look);
-      resolve();
-    };
-    readers.add(look);
-    look();
-  });
-}
-
-/** This window compiled `file` of `rootId` by hand, or with null its main file. */
-export function compiledByHand(rootId: string, file: string | null) {
-  take({ event: 'compiledByHand', rootId, file });
 }
 
 /** The changed files of `rootId` were looked at. */

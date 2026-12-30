@@ -4,9 +4,9 @@
 // selectable-text overlay. Canvas is paint, DOM spans are the document.
 // Where a document's bytes come from (a compiled main file vs a project's file) lives here.
 import 'pdfjs-dist/web/pdf_viewer.css';
-import { outputPdfBytes } from './compile';
 import { loadPreviewBytes } from './files';
-import type { ProjectFile } from './projectFile';
+import { mainOf, type ProjectFile } from './projectFile';
+import { blob } from './service.tauri';
 import type {
   PDFDocumentProxy,
   PDFWorker,
@@ -103,6 +103,6 @@ export async function openPdfSource(
   stamp: string | null,
 ): Promise<PDFDocumentProxy> {
   return openPdfFromBytes(
-    stamp === null ? await loadPreviewBytes(source) : await outputPdfBytes(source),
+    stamp === null ? await loadPreviewBytes(source) : await blob('outputPdfBytes', mainOf(source)),
   );
 }

@@ -13,7 +13,7 @@
 use mfw_papers::bundle;
 use mfw_service::Attached;
 use mfw_service::api::{ExportPreviewParams, JobPollParams, Request as Op, Response as Answer};
-use mfw_service::compile::{JobOutcome, JobState};
+use mfw_service::jobs::{JobOutcome, JobState};
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
