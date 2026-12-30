@@ -1,12 +1,23 @@
 version: 0
-include: [necro/manifests.yaml, necro:rust]
+include: [necro/manifests.yaml, necro:rust, necro:behaviors]
+# Entries proved by the window, the page or by hand name no proof yet.
+disable: [behaviors/proof-missing]
+# The test files, without the helpers of the service's.
+params:
+  tests:
+    - 'crates/mfw-service/tests/service/*.rs'
+    - '!crates/mfw-service/tests/service/main.rs'
+    - 'src-tauri/tests/*.rs'
+override:
+  behaviors/unlisted-test: { params: { tests: '{tests}' } }
+  behaviors/test-outside-tests: { params: { tests: '{tests}' }, exclude: '^src-tauri/engine/' }
 rules:
   one-child-runner:
-    command: "necro grep 'Command::new\\(' -- 'src-tauri/**.rs' 'crates/**.rs' ':!crates/mfw-project/src/proc.rs'"
+    command: "necro grep 'Command::new\\(' -- 'src-tauri/**.rs' 'crates/**.rs' ':!crates/mfw-project/src/proc.rs' ':!src-tauri/tests/**'"
     files: '^(src-tauri|crates)/.*\.rs$'
     message: a process spawned outside proc::run and proc::spawn_detached
     why: >-
-      proc::run (crates/mfw-project/src/proc.rs) is the one child runner: it streams output, holds a deadline from the spawn, kills the whole process tree on timeout or cancel, opens no console window on Windows, and runs the stale-install precheck. proc::spawn_detached beside it starts the one program that must outlive this process, the app, and proc::open_outside hands a file or a link to the user's own program for it. A Command spawned elsewhere loses all of that. All three keep the paths of a mounted AppImage out of the child's environment. The engine spawns none.
+      proc::run (crates/mfw-project/src/proc.rs) is the one child runner: it streams output, holds a deadline from the spawn, kills the whole process tree on timeout or cancel, opens no console window on Windows, and runs the stale-install precheck. proc::spawn_detached beside it starts the one program that must outlive this process, the app, and proc::open_outside hands a file or a link to the user's own program for it. A Command spawned elsewhere loses all of that. All three keep the paths of a mounted AppImage out of the child's environment. The engine spawns none. The tests in src-tauri/tests are left out: they start the program itself.
     fix: >-
       build a proc::ChildSpec and call proc::run with a deadline and a CancelToken, mapping its Ended; collect stdout lines in the on_line callback. For the app started on its own call proc::spawn_detached, and for a file or a link proc::open_outside.
     examples:
