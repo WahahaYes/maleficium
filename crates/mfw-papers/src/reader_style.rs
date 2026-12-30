@@ -4,6 +4,8 @@
 //! of it is written:
 //!
 //! - no `@import`: the file it loads would not be there offline;
+//! - no other way to load a file than `url()`: `image-set()` takes a bare address,
+//!   and escapes in a function's name would hide which one it is;
 //! - nothing that leaves the `<style>` element: `</` is refused;
 //! - `url()` takes a `data:` image or font, or a file (relative to the
 //!   stylesheet), which is inlined as a `data:` URI so the page needs no
@@ -15,6 +17,7 @@
 use crate::widgets::joined;
 use base64::Engine as _;
 use mfw_project::guard;
+use mfw_structure::patterns;
 use std::path::{Path, PathBuf};
 
 /// What the stylesheet may not contain, with the reason a refusal gives.
@@ -23,6 +26,10 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "@import",
         "@import loads another stylesheet; put its rules in this file",
+    ),
+    (
+        "image-set(",
+        "image-set() loads pictures; name one with url()",
     ),
 ];
 
@@ -75,6 +82,12 @@ pub fn load(
         if lower.contains(needle) {
             return Err(format!("reader style `{style}` is not applied: {why}"));
         }
+    }
+    if let Some(name) = patterns::CSS_ESCAPED_FUNCTION.find(&css) {
+        return Err(format!(
+            "reader style `{style}` is not applied: `{}` hides a function's name; write it without `\\`",
+            name.as_str()
+        ));
     }
     let css_dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
     inline_urls(&css, css_dir, read)

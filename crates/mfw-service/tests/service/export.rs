@@ -205,6 +205,53 @@ fn a_page_export_names_the_picture_and_the_command_it_lost() {
 }
 
 #[test]
+fn a_stylesheet_that_loads_from_a_site_is_left_out_with_a_warning() {
+    let main = r"\documentclass{article}\usepackage{maleficium-interactive}
+        \maleficiumpage{style=page.css}\begin{document}Hello\end{document}";
+    let w = World::new(&[
+        ("main.tex", main),
+        ("maleficium-interactive.sty", PACKAGE),
+        ("page.css", ""),
+    ]);
+    let compiled = w.window.compile("main.tex");
+    assert_eq!(compiled["status"], "success", "{compiled}");
+    let page = w.folder.path().join("page");
+    for (rule, refusal) in [
+        (r#"p::before { content: "\201C" }"#, None),
+        (
+            r".w-1\/2:not(.h-\[min\(9px\)\]) { /* \rule and \url{x} */ width: 50% }",
+            None,
+        ),
+        ("p { background: url(//out.test/a) }", Some("is remote")),
+        (
+            r#"p { background: image-set("//out.test/a" 1x) }"#,
+            Some("image-set()"),
+        ),
+        (r"p { background: u\72l(//out.test/a) }", Some(r"`\72l(`")),
+        ("p { background: \\75\r\nrl(//out.test/a) }", Some("hides")),
+        (
+            r#"p { background: image\-set("//out.test/a" 1x) }"#,
+            Some(r"`\-set(`"),
+        ),
+    ] {
+        fs::write(w.project.join("page.css"), rule).unwrap();
+
+        let exported = export_page(&w, &page);
+
+        let warnings = exported["exported"]["warnings"].as_array().unwrap();
+        let mut told = warnings.iter().filter_map(|w| w["message"].as_str());
+        let told = told.find(|text| text.contains("page.css"));
+        let html = fs::read_to_string(page.join("index.html")).unwrap();
+        assert_eq!(html.contains(rule), refusal.is_none(), "{rule}: {told:?}");
+        assert_eq!(told.is_some(), refusal.is_some(), "{rule}: {told:?}");
+        let names_it = told
+            .unwrap_or_default()
+            .contains(refusal.unwrap_or_default());
+        assert!(names_it, "{rule}: {told:?}");
+    }
+}
+
+#[test]
 fn the_article_tab_shows_the_page_that_an_export_writes() {
     let main = r"\documentclass{article}\usepackage{graphicx,maleficium-interactive}
         \begin{document}Text. \includegraphics{plot.png}
