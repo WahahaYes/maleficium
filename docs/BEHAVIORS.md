@@ -146,11 +146,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/search.rs`
+
 ### `structure-matches-source`
 
 **Scenario:** Given a paper split over several files, when someone asks for its outline, labels, citations or included files, or goes to the definition of a label, citation, macro or included file, then the answer names what the current text holds, with the right file and line, or says there is none.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/search.rs`
 
 ### `editor-finds-what-is-typed`
 
@@ -245,6 +249,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given a compiled paper, when the author double-clicks in the source or the PDF, or an agent asks for the matching place, then the answer is that place, included files too.
 
 **Cost:** an annoyance
+
+**Proved by:** `crates/mfw-service/tests/service/search.rs`
 
 ## Exporting
 

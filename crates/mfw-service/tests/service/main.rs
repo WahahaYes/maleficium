@@ -4,6 +4,7 @@
 
 mod files;
 mod history;
+mod search;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
