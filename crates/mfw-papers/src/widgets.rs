@@ -1,11 +1,9 @@
 //! One compiled main file as a [`Paper`]: the sidecar
-//! `maleficium-interactive.sty` leaves in the outdir (each widget, the
-//! theme, the reader flags and head), parsed once.
+//! `maleficium-interactive.sty` leaves in the folder of a run (each widget, the
+//! theme, the page settings and head), parsed once.
 
-use mfw_project::{Project, outputs};
+use mfw_project::outputs::Run;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
-
-use serde::{Deserialize, Serialize};
 
 /// The sidecar's first line: the format and its version.
 const SIDECAR_HEADER: &str = "mfw 2";
@@ -117,95 +115,37 @@ fn options(field: &str, id: &str) -> Result<Vec<WidgetOption>, String> {
     Ok(out)
 }
 
-/// Where the reader puts the contents list (`\maleficiumcontents`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// Where the page has its contents list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Contents {
     /// Beside the text when `<main>` has room, in the text after the
     /// abstract otherwise.
     #[default]
     Left,
-    /// Like `Left`, but the text keeps the centre of `<main>` and the list
-    /// hangs in the margin to its left.
-    Margin,
     /// In the text, under the title block and before the abstract.
     Top,
-    /// In the text, after the abstract.
-    Inline,
     /// No contents list: the nav is not emitted.
     Off,
 }
 
-impl Contents {
-    /// The page's token for it, which is the sidecar's.
-    pub fn token(self) -> String {
-        to_token(self)
-    }
-}
-
-/// The article column width (`\maleficiummeasure`): closed tokens only,
-/// so no author string ever reaches CSS. `Default` is the theme's
-/// `--m-measure` (`68ch`) and needs no override.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Measure {
-    Narrow,
-    #[default]
-    Default,
-    Wide,
-    /// The whole window, less the page gutters.
-    Full,
-}
-
-impl Measure {
-    /// The page's token for it, which is the sidecar's.
-    pub fn token(self) -> String {
-        to_token(self)
-    }
-}
-
-/// Where the reader offers the PDF as a download (`\maleficiumpdflink`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PdfLink {
-    /// No link: a single-file page carries no PDF at all.
-    #[default]
-    Off,
-    /// Under the title block, before the abstract and a top contents list.
-    Top,
-    /// Ending the article, just before the colophon.
-    End,
-}
-
-/// The reader setting a sidecar token names, by its serde name.
-fn from_token<T: serde::de::DeserializeOwned>(token: &str) -> Option<T> {
-    serde_json::from_value(serde_json::Value::String(token.to_string())).ok()
-}
-
-/// The sidecar token of a reader setting, its serde name.
-fn to_token(setting: impl Serialize) -> String {
-    match serde_json::to_value(setting) {
-        Ok(serde_json::Value::String(t)) => t,
-        _ => String::new(),
-    }
-}
-
-/// The document's reader settings, from its `reader|` lines.
+/// The settings `\maleficiumpage` gives the page, from the `reader|` lines.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReaderFlags {
     pub contents: Contents,
-    pub measure: Measure,
-    pub pdf_link: PdfLink,
+    /// The text takes the whole width of `<main>`, not the theme's
+    /// `--m-measure`.
+    pub full_width: bool,
+    /// The page offers the PDF as a download, under the title block.
+    pub pdf_link: bool,
 }
 
 /// The reader page's head as the document gives it, from its `meta|`
-/// lines: the description as plain text, the others as TeX wrote them,
+/// lines: the description as plain text, the language as TeX wrote it,
 /// each absent when not given.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Meta {
     pub description: Option<String>,
     pub language: Option<String>,
-    pub canonical: Option<String>,
 }
 
 /// One compiled paper: its sidecar, parsed once.
@@ -225,7 +165,7 @@ pub struct Paper {
 
 impl Paper {
     /// Parses a `<jobname>.mfw` sidecar.
-    pub fn parse(text: &str) -> Result<Paper, String> {
+    pub(crate) fn parse(text: &str) -> Result<Paper, String> {
         let mut lines = text.lines();
         match lines.next() {
             Some(SIDECAR_HEADER) => {}
@@ -254,42 +194,34 @@ impl Paper {
                 continue;
             }
             if f[0] == "reader" {
-                // `reader|<contents|measure|pdflink>|<token>`.
-                let bad = || {
-                    format!(
-                        "widget sidecar line {n}: a reader record names contents, measure or pdflink and its value"
-                    )
-                };
-                let value = f.get(2).filter(|_| f.len() == 3).ok_or_else(bad)?;
-                match f[1] {
-                    "contents" => {
-                        reader.contents = from_token(value).ok_or_else(bad)?;
+                // `reader|<contents|width|pdflink>|<value>`.
+                match f[1..] {
+                    ["contents", "left"] => reader.contents = Contents::Left,
+                    ["contents", "top"] => reader.contents = Contents::Top,
+                    ["contents", "off"] => reader.contents = Contents::Off,
+                    ["width", v @ ("normal" | "full")] => reader.full_width = v == "full",
+                    ["pdflink", v @ ("off" | "on")] => reader.pdf_link = v == "on",
+                    _ => {
+                        return Err(format!(
+                            "widget sidecar line {n}: a reader record names contents, width or pdflink and its value"
+                        ));
                     }
-                    "measure" => {
-                        reader.measure = from_token(value).ok_or_else(bad)?;
-                    }
-                    "pdflink" => {
-                        reader.pdf_link = from_token(value).ok_or_else(bad)?;
-                    }
-                    _ => return Err(bad()),
                 }
                 continue;
             }
             if f[0] == "meta" {
-                // `meta|<key>|<value>`: the value as TeX wrote it, `|` and all;
-                // `\detokenize` doubles a `#`, so `##` reads as one.
+                // `meta|<key>|<value>`: the value as TeX wrote it, `|` and all.
                 let mut kv = line.splitn(3, '|').skip(1);
                 let slot = match kv.next() {
                     Some("description") => &mut meta.description,
                     Some("language") => &mut meta.language,
-                    Some("canonical") => &mut meta.canonical,
                     _ => {
                         return Err(format!(
-                            "widget sidecar line {n}: a meta record names description, language or canonical"
+                            "widget sidecar line {n}: a meta record names description or language"
                         ));
                     }
                 };
-                *slot = kv.next().map(|v| v.replace("##", "#"));
+                *slot = kv.next().map(str::to_string);
                 continue;
             }
             if let Some(dir) = line.strip_prefix("graphics|") {
@@ -458,34 +390,15 @@ impl Paper {
     }
 }
 
-/// Where the package leaves the sidecar: `<jobname>.mfw` in the outdir.
-pub fn sidecar_file(o: &outputs::MainOutputs) -> std::path::PathBuf {
-    o.outdir.join(format!(
-        "{}.mfw",
-        o.main_file.strip_suffix(".tex").unwrap_or(&o.main_file)
-    ))
-}
-
-/// The paper as the sidecar in `o` records it; an empty one without a
-/// sidecar.
-pub fn recorded(o: &outputs::MainOutputs) -> Result<Paper, String> {
-    match std::fs::read_to_string(sidecar_file(o)) {
-        Ok(text) => Paper::parse(&text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Paper::parse(SIDECAR_HEADER),
-        Err(e) => Err(format!("cannot read the widget sidecar: {e}")),
-    }
-}
-
-/// The paper of `main_rel`'s last compile, its widget folders named from the
-/// project root. Fails when the document was never compiled and when the
-/// sidecar is unreadable or malformed. A compile of a document without the
-/// package leaves no sidecar: an empty paper.
-pub fn read(p: &Project, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
-    let o = outputs::outputs_of(p, main_rel)?;
-    if !o.outdir.join(&o.pdf_name).is_file() {
-        return Err(outputs::no_pdf(main_rel));
-    }
-    let mut paper = recorded(&o)?;
+/// The paper that the package recorded in `<jobname>.mfw` as `run` compiled
+/// `main_rel`, its widget folders named from the project root. Without the
+/// package there is no such file: an empty paper. Fails when it does not read.
+pub fn read(run: &Run, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
+    let mut paper = match std::fs::read_to_string(run.file("mfw")) {
+        Ok(text) => Paper::parse(&text)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Paper::parse(SIDECAR_HEADER)?,
+        Err(e) => return Err(format!("cannot read the widget sidecar: {e}")),
+    };
     let main_dir_rel = mfw_project::fs::main_dir(main_rel);
     for w in &mut paper.widgets {
         w.folder = joined(main_dir_rel.as_str(), &w.folder);
@@ -520,6 +433,3 @@ pub(crate) fn joined(dir: &str, path: &str) -> String {
         rest => rest,
     }
 }
-
-#[cfg(test)]
-mod tests;

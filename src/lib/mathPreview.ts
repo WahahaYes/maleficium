@@ -11,7 +11,7 @@ import { EditorView, hoverTooltip, keymap, showTooltip, type Tooltip } from '@co
 import type { ProjectMacro } from './generated/index';
 import { mathAt, mathSpans, type MathSpan } from './mathSpans';
 
-export interface MathPreviewSource {
+interface MathPreviewSource {
   /** The project's macros; resolved when a preview opens. */
   macros: () => Promise<ProjectMacro[]>;
   /** Colour for TeX the renderer cannot read. */
@@ -21,7 +21,7 @@ export interface MathPreviewSource {
 /** Temml's macro table from the project's definitions. An operator is
  *  `\operatorname{…}`; every other body is its expansion (`#1`… are the
  *  arguments, counted by Temml). */
-export function temmlMacros(list: readonly ProjectMacro[]): Record<string, string> {
+function temmlMacros(list: readonly ProjectMacro[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const m of list) {
     out[m.name] = m.command === 'DeclareMathOperator' ? `\\operatorname{${m.body}}` : m.body;

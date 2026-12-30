@@ -4,11 +4,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { message } from '@tauri-apps/plugin-dialog';
 import { errorText } from './errorText';
-import { workspace } from './workspace';
+import { tell } from './tell';
 
 const CLOSE = 'Close Without Saving';
-/** How long the saves may take before the user is asked. */
-export const SAVES_MS = 10_000;
 
 /** Ask whether to close the window and lose the unsaved text. */
 async function closeAnyway(failures: string[]): Promise<boolean> {
@@ -21,28 +19,12 @@ async function closeAnyway(failures: string[]): Promise<boolean> {
   return pressed === CLOSE;
 }
 
-/** Why each file could not be saved, or that the saves take too long. */
-function failuresOf(saves: Promise<string[]>): Promise<string[]> {
-  let timer: ReturnType<typeof setTimeout>;
-  const late = new Promise<string[]>((resolve) => {
-    timer = setTimeout(() => resolve(['The open files are still being saved.']), SAVES_MS);
-  });
-  return Promise.race([saves, late])
-    .catch((e) => ['save failed: ' + errorText(e)])
-    .finally(() => clearTimeout(timer));
-}
+/** Have the app close the window, which may stay, and then quit or start again. */
+const end = (restarts: boolean) =>
+  void invoke('quit', { restarts }).catch((e) => tell(`Could not quit: ${errorText(e)}`));
 
-/** Have the app close the window, which may stay, and then quit or restart. */
-async function end(how: 'quit' | 'restart'): Promise<void> {
-  try {
-    await invoke(how);
-  } catch (e) {
-    workspace.setStatus(`could not ${how}: ${errorText(e)}`);
-  }
-}
-
-export const quit = () => end('quit');
-export const restart = () => end('restart');
+export const quit = () => end(false);
+export const restart = () => end(true);
 
 /**
  * Have a request to close the window run `saveAll` first, which returns why
@@ -52,23 +34,17 @@ export const restart = () => end('restart');
 export function saveBeforeClose(saveAll: () => Promise<string[]>): void {
   let closing = false;
   void getCurrentWindow().onCloseRequested(async (event) => {
-    // The app asks by itself when it hears nothing.
-    void invoke('close_heard');
+    // The app itself asks the user about a second request.
     if (closing) {
       event.preventDefault();
       return;
     }
     closing = true;
-    let closes = false;
-    try {
-      const failures = await failuresOf(saveAll());
-      closes = failures.length === 0 || (await closeAnyway(failures));
-    } finally {
+    const failures = await saveAll().catch((e) => ['save failed: ' + errorText(e)]);
+    if (failures.length > 0 && !(await closeAnyway(failures))) {
       closing = false;
-      if (!closes) {
-        event.preventDefault();
-        void invoke('close_kept');
-      }
+      event.preventDefault();
+      void invoke('close_kept');
     }
   });
 }

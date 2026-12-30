@@ -1,43 +1,13 @@
-//! Pre-compile dependency checks over a document's symbols: every package
-//! or class neither the project nor the bundle provides (all at once, which
-//! a compile cannot do: it stops at the first), biblatex needing biber,
-//! shell escape, and fontspec fonts. Pure: the caller answers what the
-//! bundle carries and which fonts and tools this machine has.
+//! Dependency checks over a document's symbols: every package or class
+//! neither the project nor the bundle provides (all at once, which a compile
+//! cannot do: it stops at the first), biblatex needing biber, shell escape, and
+//! fontspec fonts. Pure: the caller answers what the bundle carries and which
+//! fonts and tools this machine has.
 
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::symbols::Symbols;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum CheckKind {
-    /// Neither the project nor the TeX bundle has this package or class.
-    NotInBundle,
-    /// The document needs a program outside the bundle.
-    ExternalTool,
-    /// The document needs shell escape, which compiles never enable.
-    ShellEscape,
-    /// A fontspec font this machine does not have.
-    SystemFont,
-}
-
-/// One pre-compile finding, where the document asks for it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct Finding {
-    pub kind: CheckKind,
-    /// The package, class, tool or font the document asks for.
-    pub name: String,
-    /// Root-relative file and 1-based line of the request.
-    #[ts(as = "String")]
-    pub path: Utf8UnixPathBuf,
-    pub line: u32,
-    /// A change that removes the need, when one exists.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub suggestion: Option<String>,
-}
 
 /// What the checks may ask of the caller. `None` means that check cannot run
 /// here (no font database) and is skipped.
@@ -48,10 +18,12 @@ pub struct CheckEnv<'a> {
     pub in_project: &'a dyn Fn(&str) -> bool,
     /// Whether a font family (or font file) is installed.
     pub font_installed: Option<&'a dyn Fn(&str) -> bool>,
+    /// The dependency that stopped the compile, which is told apart.
+    pub missing: Option<&'a str>,
 }
 
 /// Packages that only work with shell escape.
-pub const SHELL_ESCAPE_PACKAGES: &[&str] = &[
+const SHELL_ESCAPE_PACKAGES: &[&str] = &[
     "minted",
     "pythontex",
     "svg",
@@ -73,48 +45,41 @@ fn biblatex_backend(options: Option<&str>) -> &str {
         .unwrap_or("biber")
 }
 
-/// Findings for each file's symbols, in file order; a name is reported once,
-/// where it is first asked for.
-pub fn precompile_checks(files: &[(String, &Symbols)], env: &CheckEnv) -> Vec<Finding> {
-    let mut out: Vec<Finding> = Vec::new();
-    let mut push = |f: Finding| {
-        if !out.iter().any(|o| o.kind == f.kind && o.name == f.name) {
-            out.push(f);
+/// A warning for each dependency the files' symbols ask for that is not there,
+/// in file order; one is reported once, where it is first asked for.
+pub fn checks(files: &[(String, &Symbols)], env: &CheckEnv) -> Vec<Diagnostic> {
+    let mut out: Vec<Diagnostic> = Vec::new();
+    let mut push = |name: &str, path: &str, line, message: String| {
+        if env.missing != Some(name) && !out.iter().any(|o| o.message == message) {
+            out.push(Diagnostic {
+                path: Some(Utf8UnixPathBuf::from(path)),
+                line,
+                message,
+                severity: Severity::Warning,
+            });
         }
     };
-    let at = |kind, name: &str, path: &str, line, suggestion: Option<&str>| Finding {
-        kind,
-        name: name.to_string(),
-        path: Utf8UnixPathBuf::from(path),
-        line,
-        suggestion: suggestion.map(str::to_string),
-    };
+    let shell_escape = |name: &str| format!("{name} needs shell escape, which is always off");
     for (path, s) in files {
         for p in &s.packages {
             let file = format!("{}.{}", p.name, if p.class { "cls" } else { "sty" });
             if !(env.in_project)(&file) && !(env.in_bundle)(&file) {
-                push(at(CheckKind::NotInBundle, &file, path, p.line, None));
+                let message = format!("neither the project nor the TeX files have {file}");
+                push(&file, path, p.line, message);
             }
             if !p.class && p.name == "biblatex" {
                 let backend = biblatex_backend(p.options.as_deref());
                 if backend == "biber" {
-                    push(at(
-                        CheckKind::ExternalTool,
-                        "biber",
-                        path,
-                        p.line,
-                        Some(
-                            "\\usepackage[backend=bibtex]{biblatex} compiles from the bundle alone",
-                        ),
-                    ));
+                    let message = "biber is needed, which Maleficium does not have: \\usepackage[backend=bibtex]{biblatex} compiles from the bundle alone";
+                    push("biber", path, p.line, message.to_owned());
                 }
             }
             if !p.class && SHELL_ESCAPE_PACKAGES.contains(&p.name.as_str()) {
-                push(at(CheckKind::ShellEscape, &p.name, path, p.line, None));
+                push(&p.name, path, p.line, shell_escape(&p.name));
             }
         }
         for w in &s.shell_escapes {
-            push(at(CheckKind::ShellEscape, &w.key, path, w.line, None));
+            push(&w.key, path, w.line, shell_escape(&w.key));
         }
         if let Some(installed) = env.font_installed {
             for f in &s.fonts {
@@ -125,162 +90,11 @@ pub fn precompile_checks(files: &[(String, &Symbols)], env: &CheckEnv) -> Vec<Fi
                     installed(&f.key)
                 };
                 if !found {
-                    push(at(CheckKind::SystemFont, &f.key, path, f.line, None));
+                    let message = format!("the font {} is not on this computer", f.key);
+                    push(&f.key, path, f.line, message);
                 }
             }
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::symbols::symbols;
-
-    fn run(text: &str, env: &CheckEnv) -> Vec<(CheckKind, String, u32)> {
-        let s = symbols(text);
-        precompile_checks(&[("main.tex".into(), &s)], env)
-            .into_iter()
-            .map(|f| (f.kind, f.name, f.line))
-            .collect()
-    }
-
-    const BUNDLE: &[&str] = &[
-        "article.cls",
-        "amsmath.sty",
-        "biblatex.sty",
-        "minted.sty",
-        "fontspec.sty",
-        "texgyretermes-regular.otf",
-    ];
-
-    fn env<'a>(
-        in_bundle: &'a dyn Fn(&str) -> bool,
-        in_project: &'a dyn Fn(&str) -> bool,
-        fonts: &'a dyn Fn(&str) -> bool,
-    ) -> CheckEnv<'a> {
-        CheckEnv {
-            in_bundle,
-            in_project,
-            font_installed: Some(fonts),
-        }
-    }
-
-    #[test]
-    fn every_missing_package_is_listed_at_once() {
-        let b = |f: &str| BUNDLE.contains(&f);
-        let local = |f: &str| f == "mystyle.sty";
-        let fonts = |_: &str| true;
-        let got = run(
-            "\\documentclass{article}\n\\usepackage{amsmath,nopkga}\n\\usepackage{mystyle}\n\\usepackage{nopkgb}\n\\RequirePackage{nopkgc}\n\\usepackage{nopkga}\n",
-            &env(&b, &local, &fonts),
-        );
-        assert_eq!(
-            got,
-            vec![
-                (CheckKind::NotInBundle, "nopkga.sty".into(), 2),
-                (CheckKind::NotInBundle, "nopkgb.sty".into(), 4),
-                (CheckKind::NotInBundle, "nopkgc.sty".into(), 5),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_missing_class_is_a_cls() {
-        let b = |f: &str| BUNDLE.contains(&f);
-        let none = |_: &str| false;
-        let fonts = |_: &str| true;
-        let got = run("\\documentclass{nosuchclass}\n", &env(&b, &none, &fonts));
-        assert_eq!(
-            got,
-            vec![(CheckKind::NotInBundle, "nosuchclass.cls".into(), 1)]
-        );
-    }
-
-    #[test]
-    fn biblatex_needs_biber_unless_the_backend_is_bibtex() {
-        let b = |f: &str| BUNDLE.contains(&f);
-        let none = |_: &str| false;
-        let fonts = |_: &str| true;
-        let e = env(&b, &none, &fonts);
-        for (opts, flagged) in [
-            ("", true),
-            ("[backend=biber]", true),
-            ("[style=alpha, backend = bibtex]", false),
-            ("[backend=bibtex8]", false),
-        ] {
-            let got = run(&format!("\\usepackage{opts}{{biblatex}}\n"), &e);
-            assert_eq!(!got.is_empty(), flagged, "{opts}");
-            if flagged {
-                let s = symbols(&format!("\\usepackage{opts}{{biblatex}}\n"));
-                let f = &precompile_checks(&[("main.tex".into(), &s)], &e)[0];
-                assert_eq!(
-                    (f.kind, f.name.as_str()),
-                    (CheckKind::ExternalTool, "biber")
-                );
-                assert!(f.suggestion.as_deref().unwrap().contains("backend=bibtex"));
-            }
-        }
-    }
-
-    #[test]
-    fn shell_escape_packages_and_write18_are_flagged() {
-        let b = |f: &str| BUNDLE.contains(&f);
-        let none = |_: &str| false;
-        let fonts = |_: &str| true;
-        let got = run(
-            "\\usepackage{minted}\n\\immediate\\write18{date > d.tex}\n",
-            &env(&b, &none, &fonts),
-        );
-        assert_eq!(
-            got,
-            vec![
-                (CheckKind::ShellEscape, "minted".into(), 1),
-                (CheckKind::ShellEscape, "\\write18".into(), 2),
-            ]
-        );
-    }
-
-    #[test]
-    fn fonts_resolve_by_family_or_as_bundle_files() {
-        let b = |f: &str| BUNDLE.contains(&f);
-        let none = |_: &str| false;
-        let fonts = |f: &str| f == "DejaVu Sans";
-        let got = run(
-            "\\usepackage{fontspec}\n\\setmainfont{DejaVu Sans}\n\\setsansfont{NoSuchFontXyz}\n\\setmonofont{texgyretermes-regular.otf}\n",
-            &env(&b, &none, &fonts),
-        );
-        assert_eq!(
-            got,
-            vec![(CheckKind::SystemFont, "NoSuchFontXyz".into(), 3)]
-        );
-    }
-
-    #[test]
-    fn fonts_are_not_checked_without_a_font_database() {
-        let none = |_: &str| false;
-        let e = CheckEnv {
-            in_bundle: &none,
-            in_project: &none,
-            font_installed: None,
-        };
-        let got = run("\\setmainfont{NoSuchFontXyz}\n", &e);
-        assert!(got.is_empty());
-    }
-
-    #[test]
-    fn findings_carry_the_requesting_file() {
-        let b = |f: &str| BUNDLE.contains(&f);
-        let none = |_: &str| false;
-        let fonts = |_: &str| true;
-        let main = symbols("\\documentclass{article}\n");
-        let part = symbols("\n\n\\usepackage{nopkga}\n");
-        let got = precompile_checks(
-            &[("main.tex".into(), &main), ("chapters/a.tex".into(), &part)],
-            &env(&b, &none, &fonts),
-        );
-        assert_eq!(got.len(), 1);
-        assert_eq!((got[0].path.as_str(), got[0].line), ("chapters/a.tex", 3));
-    }
 }

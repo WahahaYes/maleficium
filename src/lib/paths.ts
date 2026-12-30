@@ -1,51 +1,20 @@
 // paths.ts — path strings: no file contents, and no file system.
 //
-// Native paths arrive in the host's form: `/home/u/p` or `C:\Users\u\p`
-// (also UNC `\\server\share`). A path's own prefix picks its rules, so these
-// helpers behave the same on every host and tests cover both forms anywhere.
-// Paths in a project (`projectFile.ts`) always use `/`.
+// A native path arrives in the host's form: `/home/u/p`, or `C:\Users\u\p` and
+// `\\server\share`. Its own prefix picks its separator, so these work the same on
+// every host. Paths in a project (`projectFile.ts`) always use `/`.
 
-const WIN_PREFIX = /^(?:[A-Za-z]:[\\/]|\\\\)/;
-
-/** True for a Windows-form absolute path: a drive (`C:\`) or UNC prefix. */
-export function isWindowsPath(p: string): boolean {
-  return WIN_PREFIX.test(p);
-}
-
-/** Absolute in either form. */
-export function isAbsolutePath(p: string): boolean {
-  return p.startsWith('/') || WIN_PREFIX.test(p);
-}
-
-/** Index of the last separator; Windows paths accept both `\` and `/`. */
-function lastSep(p: string): number {
-  const slash = p.lastIndexOf('/');
-  return isWindowsPath(p) ? Math.max(slash, p.lastIndexOf('\\')) : slash;
-}
+const isWindowsPath = (p: string) => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(p);
 
 /** The last segment (a Unix path never splits on `\`, a legal name char). */
 export function baseName(p: string): string {
-  return p.slice(lastSep(p) + 1);
+  return (isWindowsPath(p) ? /[^\\/]*$/ : /[^/]*$/).exec(p)?.[0] ?? '';
 }
 
-/** Everything before the last segment, or '' for a bare name. */
-export function dirName(p: string): string {
-  const i = lastSep(p);
-  return i < 0 ? '' : p.slice(0, i);
-}
-
-/**
- * Join segments in the first one's form: `/` for Unix, `\` for Windows
- * (where `/`-separated rels are converted). Separator runs collapse, except
- * a UNC path's leading `\\`.
- */
-export function joinPath(...parts: string[]): string {
-  const segs = parts.filter((p) => p !== '');
-  if (segs.length === 0) return '';
-  if (!isWindowsPath(segs[0])) return segs.join('/').replace(/\/{2,}/g, '/');
-  const lead = segs[0].startsWith('\\\\') ? '\\\\' : '';
-  segs[0] = segs[0].slice(lead.length);
-  return lead + segs.join('\\').replace(/[\\/]+/g, '\\');
+/** What `name` is in the folder at the native path `dir`. */
+export function joinPath(dir: string, name: string): string {
+  const sep = isWindowsPath(dir) ? '\\' : '/';
+  return dir.endsWith(sep) ? dir + name : dir + sep + name;
 }
 
 /** A file name typed by the user, with separators of either form made `_`. */
@@ -60,18 +29,4 @@ export function safeName(name: string): string {
 export function withExtension(path: string, ext: string): string {
   const named = path.replace(/[. ]+$/, '');
   return named.toLowerCase().endsWith('.' + ext) ? named : `${named}.${ext}`;
-}
-
-/** `name` as two spellings of it compare: a disk may use another letter case or accent form. */
-export function folded(name: string): string {
-  return name.normalize().toLowerCase();
-}
-
-/**
- * A native dialog's starting path, anchored at `home` unless already absolute:
- * the pickers never start in the process working directory.
- */
-export function dialogStart(path: string | undefined, home: string): string {
-  if (path && isAbsolutePath(path)) return path;
-  return path ? joinPath(home, path) : home;
 }

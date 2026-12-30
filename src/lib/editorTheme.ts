@@ -1,58 +1,16 @@
-// editorTheme.ts — CodeMirror styling synced to prefs + MUI tokens.
+// editorTheme.ts — CodeMirror styling synced to the app theme.
 //
-// Font, size, spacing, flash, and syntax token colors follow the app theme.
+// Surface and syntax token colors follow the app theme.
 // Token colors take the theme's hues, adjusted until each one reaches WCAG
 // AA contrast against the editor background.
 
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import { alpha, darken, getContrastRatio, lighten, type Theme } from '@mui/material/styles';
-import type { AppearancePrefs } from './appearance';
+import { alpha, darken, lighten, type Theme } from '@mui/material/styles';
+import { readable, typeScale } from './theme';
 
-export interface EditorStyle {
-  background: string;
-  foreground: string;
-  fontFamily: string;
-  fontSize: string;
-  lineHeight: string;
-  ligatures: string;
-  cursor: string;
-  selection: string;
-  flash: string;
-  hit: string;
-}
-
-/** Plain style record: prefs shape + theme tokens in, CSS values out. */
-export function editorStyle(prefs: AppearancePrefs, theme: Theme): EditorStyle {
-  return {
-    background: theme.palette.background.paper,
-    foreground: theme.palette.text.primary,
-    fontFamily: prefs.editorFont,
-    fontSize: `${prefs.editorSize}px`,
-    lineHeight: String(prefs.lineHeight),
-    ligatures: prefs.ligatures ? '"liga" 1' : '"liga" 0',
-    cursor: theme.palette.text.primary,
-    selection: alpha(theme.palette.primary.main, 0.25),
-    flash: alpha(theme.palette.warning.main, 0.55),
-    hit: alpha(theme.palette.warning.main, 0.8),
-  };
-}
-
-/** WCAG AA for normal-size text. */
-export const MIN_CONTRAST = 4.5;
-
-/** `color`, lightened on a dark background or darkened on a light one until
- *  it reaches MIN_CONTRAST against `background`. */
-export function readable(color: string, background: string, dark: boolean): string {
-  let c = color;
-  for (let step = 0; getContrastRatio(c, background) < MIN_CONTRAST && step < 20; step += 1) {
-    c = dark ? lighten(c, 0.1) : darken(c, 0.1);
-  }
-  return c;
-}
-
-export interface SyntaxColors {
+interface SyntaxColors {
   command: string;
   math: string;
   comment: string;
@@ -61,7 +19,7 @@ export interface SyntaxColors {
 
 /** Token colors for the LaTeX grammar (src/lib/texMode.ts): commands in the
  *  theme's primary hue, math in its string hue, comments dimmed. */
-export function syntaxColors(theme: Theme): SyntaxColors {
+function syntaxColors(theme: Theme): SyntaxColors {
   const bg = theme.palette.background.paper;
   const fg = theme.palette.text.primary;
   const dark = theme.palette.mode === 'dark';
@@ -73,33 +31,30 @@ export function syntaxColors(theme: Theme): SyntaxColors {
   };
 }
 
-/** Live editor extensions built from the style record. */
-export function editorTheme(prefs: AppearancePrefs, theme: Theme) {
-  const s = editorStyle(prefs, theme);
+/** The editor's look at `fontSize` px under the app theme, as extensions. */
+export function editorTheme(fontSize: number, theme: Theme) {
+  const { background, text, divider, primary, action } = theme.palette;
   const c = syntaxColors(theme);
   const view = EditorView.theme({
     '&': {
-      backgroundColor: s.background,
-      color: s.foreground,
-      fontFamily: s.fontFamily,
-      fontSize: s.fontSize,
+      backgroundColor: background.paper,
+      color: text.primary,
+      fontFamily: typeScale.editorFamily,
+      fontSize: `${fontSize}px`,
     },
-    '.cm-content': {
-      lineHeight: s.lineHeight,
-      fontFeatureSettings: s.ligatures,
-    },
-    '.cm-cursor': { borderLeftColor: s.cursor },
-    '.cm-selectionBackground': { backgroundColor: s.selection },
+    '.cm-content': { lineHeight: '1.5', fontFeatureSettings: '"liga" 0' },
+    '.cm-cursor': { borderLeftColor: text.primary },
+    '.cm-selectionBackground': { backgroundColor: alpha(primary.main, 0.25) },
     '.cm-gutters': {
-      backgroundColor: s.background,
+      backgroundColor: background.paper,
       color: c.comment,
-      borderRightColor: theme.palette.divider,
+      borderRightColor: divider,
     },
-    '.cm-activeLineGutter': { backgroundColor: theme.palette.action.selected },
+    '.cm-activeLineGutter': { backgroundColor: action.selected },
     '.cm-tooltip': {
-      backgroundColor: s.background,
-      color: s.foreground,
-      borderColor: theme.palette.divider,
+      backgroundColor: background.paper,
+      color: text.primary,
+      borderColor: divider,
     },
   });
   const highlight = HighlightStyle.define([

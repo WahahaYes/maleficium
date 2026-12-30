@@ -1,28 +1,21 @@
 // Generated from crates/mfw-service. Do not edit:
 // change the Rust types, then run
-//   MALEFICIUM_WRITE_TS=1 cargo test
+//   cargo run -p mfw-service --example typescript
 
-import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
-import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';
+import type { FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
+import type { Diagnostic, MissingDependency, OutlineEntry } from './structure';
 
 export type Rel = string;
 
 export type RootId = string;
 
-export type Watch = { "state": "watching" } | { "state": "unavailable", reason: string, };
-
-export type ProjectInfo = { rootId: RootId, path: string, main: MainResolution, watch: Watch, };
+export type ProjectInfo = { rootId: RootId, path: string, main: MainResolution, };
 
 export type SessionProject = { 
 /**
  * Their ids.
  */
-clients: Array<number>, 
-/**
- * The compiles asked for in it that run or wait, and the last that ended
- * of each main file.
- */
-compiles: Array<JobInfo>, rootId: RootId, path: string, main: MainResolution, watch: Watch, };
+clients: Array<number>, rootId: RootId, path: string, main: MainResolution, };
 
 export type ClientKind = "window" | "agent" | "cli";
 
@@ -42,11 +35,6 @@ reason: string | null, version: string, dataDir: string, projects: Array<Session
  * Maleficium or its engine was replaced since the session began.
  */
 updated: boolean, 
-/**
- * How many times a job had moved on, for the events to go by
- * ([`JobInfo`]).
- */
-rev: number, 
 /**
  * The TeX files are not on this computer: the next compile installs them.
  */
@@ -69,53 +57,41 @@ warning?: string, };
 
 export type ExportAnswer<T> = { taken: string, } | T;
 
-export type OutputStamp = { path: string, mtimeMs: number, bytes: number, };
-
 export type OutputInfo = { 
 /**
- * `None` when no compile has left a pdf.
+ * The PDF of the last compile that succeeded; null without one. The next
+ * that succeeds removes the file.
  */
-stamp: OutputStamp | null, diagnostics: Diagnostics, 
+pdfPath: string | null, 
 /**
- * How this session's last compile ended, from whichever project.
+ * How the last compile ended; null before one.
  */
-last?: LastCompile, 
+outcome: CompileOutcome | null, 
 /**
- * The end of the engine log, when asked for and there is one.
+ * The last lines the engine printed, as many as were asked for.
  */
-log?: string, };
+lines: Array<string>, };
 
-export type LastCompile = { status: JobStatus, 
-/**
- * Why it left no pdf; `None` on success.
- */
-failure: CompileFailure | null, 
-/**
- * The failure (or cancel) in a sentence; empty on success.
- */
-message: string, };
+export type FileEntry = { name: string, isDir: boolean, };
 
-export type FileEntry = { name: string, entryType: string, };
-
-export type FileStat = { size: number, 
+export type FileText = { 
 /**
- * When it was last written, in epoch milliseconds.
+ * None for a file larger than was asked for.
  */
-mtimeMs: number, isDir: boolean, };
+text: string | null, };
 
-export type Saved = null;
+export type Saved = { 
+/**
+ * Why its text is not in history, as the end of a sentence about the
+ * file.
+ */
+lost: string | null, };
 
 export type Trashed = { 
 /**
  * What `FileUndoTrash` takes to restore it.
  */
 token: string, };
-
-export type UnsavedText = { text: string, 
-/**
- * The text the caller last read from disk, as `FileSave` takes it.
- */
-base: string, };
 
 export type TrashEntry = { 
 /**
@@ -153,33 +129,19 @@ export type ReplaceUndone = {
  */
 restored: Array<BatchFile>, 
 /**
- * The prior text of the files the caller keeps open.
- */
-edits: Array<BufferEdit>, 
-/**
  * The files left as they are.
  */
 skipped: Array<ReplaceSkipped>, };
 
 export type ReplaceSkipped = { rel: string, reason: string, };
 
-export type TemplateInfo = { id: string, name: string, description: string, category: string, 
-/**
- * Root-relative main file.
- */
-main: string, };
-
-export type TemplateList = { templates: Array<TemplateInfo>, };
+export type Template = { id: string, name: string, description: string, };
 
 export type Created = { 
 /**
  * Absolute path of the new project folder.
  */
-path: string, 
-/**
- * Root-relative main file.
- */
-main: string, };
+path: string, };
 
 export type ForwardHit = { page: number | null, };
 
@@ -189,12 +151,7 @@ export type MainResolution = { rel: string | null, source: MainSource,
 /**
  * Every file the scan found, when it found several.
  */
-candidates: Array<string>, 
-/**
- * How many times it changed since the project was opened: of two, the
- * higher is the newer.
- */
-rev: number, };
+candidates: Array<string>, };
 
 export type MainSource = "config" | "magic" | "scan" | "single" | "none";
 
@@ -222,56 +179,15 @@ target: string, rel?: string, exists: boolean, external: boolean, entries: numbe
 
 export type Citations = { source: string, main: string, bibFiles: Array<BibFile>, cites: Array<KeyUse>, truncated: number, };
 
-export type Diagnostics = { main: string, diagnostics: Array<Diagnostic>, truncated: number, 
-/**
- * The dependency the last compile lacked, and why.
- */
-missing: MissingDependency | null, 
-/**
- * False when no compile has run yet for this main file: `diagnostics`
- * is empty, `truncated` is 0 and `missing` is None. Run `start` then
- * `poll` before reading diagnostics.
- */
-compiled: boolean, };
-
-export type Section = { id: string, title: string, level: number, };
-
-export type Theorem = { id: string, kind: string, title?: string, statement: string, };
-
-export type Equation = { id: string, tex: string, display: string, number?: string, };
-
-export type Citation = { key: string, cites: number, entry?: string, };
-
-export type Figure = { id: string, caption: string, graphic?: string, };
-
-export type WidgetRef = { index: number, 
-/**
- * Its `id=` as the last compile recorded it: absent before a compile
- * and when the paper's widgets have changed since.
- */
-id?: string, 
-/**
- * Its folder, from the project root: absent when `id` is.
- */
-folder?: string, };
-
-export type DocumentStructure = { main: string, sections: Array<Section>, theorems: Array<Theorem>, equations: Array<Equation>, citations: Array<Citation>, figures: Array<Figure>, widgets: Array<WidgetRef>, truncated: number, };
-
 export type JobStarted = { 
 /**
- * The job to poll: a new one, or the queued one it joined.
+ * The job to poll: a new one, or the same one that was waiting already.
  */
 job: string, 
 /**
  * The main file the job compiles or exports (root-relative).
  */
 mainRel: string, joined: boolean, 
-/**
- * The prechecks' findings, which inform and never block. None does not
- * mean nothing is missing: packages are checked only once the TeX files
- * are installed, and a failed check reports nothing. An export has none.
- */
-prechecks: Array<Finding>, 
 /**
  * The TeX files are not on this computer: the job installs them first.
  */
@@ -300,31 +216,9 @@ bytes: number, };
 
 export type JobStatus = "success" | "failed" | "timed-out" | "cancelled";
 
-export type Progress = { 
-/**
- * `None` until the engine reports a phase.
- */
-phase: CompilePhase | null, 
-/**
- * What the phase is about (a rerun's reason, a tool or file name).
- */
-detail?: string, 
-/**
- * TeX passes so far.
- */
-pass: number, 
-/**
- * Where the install is, in the phase `tex-files`.
- */
-texFiles?: TexFiles, };
-
 export type CompileOutcome = { status: JobStatus, 
 /**
- * Why there is no pdf; `None` on success.
- */
-failure: CompileFailure | null, 
-/**
- * The failure (or cancel) in a sentence; empty on success.
+ * Why there is no new PDF, in a sentence; empty on success.
  */
 message: string, 
 /**
@@ -332,8 +226,8 @@ message: string,
  */
 missing: MissingDependency | null, 
 /**
- * The structure and widget diagnostics read after the compile: the first
- * 100, errors before warnings when there are more.
+ * What the document asks for that is not there, and the errors and warnings
+ * of the compile and its widgets: the first 100, errors before warnings.
  */
 diagnostics: Array<Diagnostic>, 
 /**
@@ -341,7 +235,8 @@ diagnostics: Array<Diagnostic>,
  */
 truncated: number, 
 /**
- * The pdf's absolute path, on success.
+ * The PDF's absolute path, on success. The next compile that succeeds
+ * removes the file.
  */
 pdfPath: string | null, };
 
@@ -357,13 +252,21 @@ exported: BundleExported | null, };
 
 export type JobOutcome = { "kind": "compile" } & CompileOutcome | { "kind": "export" } & ExportOutcome;
 
-export type JobRecord = { 
+export type PolledJob = { 
 /**
- * Every line once finished; the last few while running.
+ * The last lines it printed.
  */
-lines: Array<string>, progress: Progress, outcome: JobOutcome | null, };
+lines: Array<string>, id: string, kind: JobKind, 
+/**
+ * The main file it compiles or exports (root-relative).
+ */
+main: string, 
+/**
+ * Who asked for it.
+ */
+actor: Actor, state: JobState, };
 
-export type SessionEvent = { "event": "projectClosed", rootId: RootId, } | { "event": "mainChanged", rootId: RootId, main: MainResolution, } | { "event": "filesChanged", rootId: RootId, changes: Array<WatchEvent>, } | { "event": "outputChanged", rootId: RootId, main: string, stamp: OutputStamp | null, } | { "event": "updated" } | { "event": "job", rootId: RootId, rev: number, job: JobInfo, } | { "event": "jobLine", rootId: RootId, job: string, text: string, } | { "event": "log" } & LogEntry;
+export type SessionEvent = { "event": "mainChanged", rootId: RootId, main: MainResolution, } | { "event": "filesChanged", rootId: RootId, changes: Array<WatchEvent>, } | { "event": "outputChanged", rootId: RootId, main: string, pdfPath: string | null, } | { "event": "job", rootId: RootId, job: JobInfo, } | { "event": "log" } & LogEntry;
 
 export type JobKind = "compile" | "bundle" | "preview";
 
@@ -375,18 +278,18 @@ main: string,
 /**
  * Who asked for it.
  */
-actor: Actor, 
-/**
- * What the prechecks found as it was last asked for; an export has none.
- */
-prechecks: Array<Finding>, progress: Progress, state: JobState, };
+actor: Actor, state: JobState, };
 
-export type JobState = { "type": "waiting" } | { "type": "running", 
+export type JobState = { "type": "waiting" } | { "type": "installing" } & TexFiles | { "type": "running", 
 /**
- * When it began, after any install of the TeX files, in milliseconds
- * since 1970.
+ * When it began, after any install, in milliseconds since 1970.
  */
-sinceMs: number, } | { "type": "ended", outcome: JobOutcome, };
+sinceMs: number, 
+/**
+ * What the engine said last that it runs, such as `Running TeX ...`; empty
+ * before that, and for an export.
+ */
+doing: string, } | { "type": "ended", outcome: JobOutcome, };
 
 export type LogEntry = { 
 /**
@@ -432,29 +335,21 @@ rels: Array<string>, } | { "type": "export", job?: string,
 /**
  * Root-relative; none for a zip.
  */
-main?: string, what: ExportWhat, };
-
-export type KindName = "session" | "compile" | "file" | "export";
+main?: string, what: ExportWhat, 
+/**
+ * What to check in what was exported: the first 50.
+ */
+warnings: Array<string>, };
 
 export type SessionWhat = { "type": "started", version: string, pid: number, dataDir: string, } | { "type": "cannotStart", reason: string, } | { "type": "crashed", message: string, 
 /**
  * The source file's name and the line.
  */
-location: string, } | { "type": "projectOpened", path: string, } | { "type": "projectClosed" } | { "type": "mainSet", rel: string, } | { "type": "agentConnected", name: string, } | { "type": "agentLeft", name: string, } | { "type": "updated" } | { "type": "texInstalling" } | { "type": "texInstalled" } | { "type": "watchUnavailable", reason: string, } | { "type": "problem", message: string, } | { "type": "viewing", rel?: Rel, preview?: PreviewShown, };
+location: string, } | { "type": "projectOpened", path: string, } | { "type": "projectClosed" } | { "type": "mainSet", rel: string, } | { "type": "agentConnected", name: string, } | { "type": "agentLeft", name: string, } | { "type": "updated" } | { "type": "texInstalling" } | { "type": "texInstalled" } | { "type": "texRemoved" } | { "type": "watchUnavailable", reason: string, } | { "type": "problem", message: string, };
 
-export type PreviewShown = { "type": "ok", main: Rel, 
+export type CompileWhat = { "type": "started" } | { "type": "finished", status: JobStatus, secs: number, 
 /**
- * Which writing of the pdf it is.
- */
-stamp: string, } | { "type": "failed", main: Rel, error: string, };
-
-export type CompileWhat = { "type": "started", 
-/**
- * The first 50.
- */
-prechecks: Array<Finding>, } | { "type": "finished", status: JobStatus, secs: number, 
-/**
- * The first 50.
+ * Its errors and warnings, as its outcome has them.
  */
 problems: Array<Diagnostic>, 
 /**
@@ -462,7 +357,11 @@ problems: Array<Diagnostic>,
  */
 more: number, missing?: MissingDependency, } | { "type": "refused" };
 
-export type FileOp = { "type": "saved" } | { "type": "created" } | { "type": "renamed", to: string, } | { "type": "trashed" } | { "type": "untrashed" } | { "type": "restored", rev: string, } | { "type": "replaced", 
+export type FileOp = { "type": "saved" } | { "type": "created" } | { "type": "renamed", to: string, } | { "type": "trashed", 
+/**
+ * What `FileUndoTrash` takes to restore it; none when it failed.
+ */
+token?: string, } | { "type": "untrashed" } | { "type": "restored", rev: string, } | { "type": "replaced", 
 /**
  * None was made when it failed.
  */
@@ -470,9 +369,9 @@ batch?: string,
 /**
  * How many matches.
  */
-count: number, } | { "type": "replaceUndone", batch: string, } | { "type": "changedOnDisk" } | { "type": "conflict" };
+count: number, } | { "type": "replaceUndone", batch: string, } | { "type": "changedOnDisk" } | { "type": "cleaned" } | { "type": "conflict" };
 
-export type ExportWhat = { "type": "pdf", dest: string, } | { "type": "zip", dest: string, } | { "type": "bundle", dest: string, profile: BundleProfile, 
+export type ExportWhat = { "type": "pdf", dest: string, } | { "type": "zip", dest: string, } | { "type": "bundle", dest: string, 
 /**
  * How many widgets and bytes it holds; none when nothing was exported.
  */
@@ -480,31 +379,25 @@ widgets?: number, bytes?: number, } | { "type": "preview" };
 
 export type Actor = "user" | "agent" | "app";
 
-export type CompileFailure = "spawn-failed" | "engine-error" | "tex-files" | "missing-dependency" | "cancelled";
-
-export type BundleProfile = "folder" | "single-file";
-
 export type BundleWarningKind = "earlier-compile" | "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "reader-style" | "placeholder-poster" | "leftover-folder";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
 
 export type BundleExported = { 
 /**
- * The folder written, or for single-file the file.
+ * The folder written, or the page in the one the app keeps.
  */
-path: string, profile: BundleProfile, 
+path: string, 
 /**
  * Total bytes written.
  */
 bytes: number, widgets: number, warnings: Array<BundleWarning>, };
 
-export type ArticleAnchor = { id: string, text: string, };
-
-export type ArticleView = { html: string, anchors: Array<ArticleAnchor>, };
-
-export type WatchChange = "create" | "modify" | "delete";
-
-export type WatchEvent = { rel: string, change: WatchChange, };
+export type WatchEvent = { rel: string, 
+/**
+ * Nothing is there now.
+ */
+deleted: boolean, };
 
 export type ProjectOpenParams = { 
 /**
@@ -518,17 +411,15 @@ export type SessionInfoParams = Record<symbol, never>;
 
 export type MainSetParams = { rootId: RootId, rel: Rel, };
 
-export type FileReadParams = { rootId: RootId, rel: Rel, };
+export type FileReadParams = { rootId: RootId, rel: Rel, 
+/**
+ * A file of more bytes than this answers without its text.
+ */
+max: number | null, };
 
 export type FileReadBytesParams = { rootId: RootId, rel: Rel, };
 
-export type FileListParams = { rootId: RootId, 
-/**
- * The project's own folder when absent.
- */
-rel: Rel, };
-
-export type FileStatParams = { rootId: RootId, rel: Rel, };
+export type FileListParams = { rootId: RootId, rel: Rel, };
 
 export type FileSaveParams = { rootId: RootId, rel: Rel, text: string, 
 /**
@@ -566,8 +457,7 @@ export type JobPollParams = { job: string,
  */
 waitMs: number | null, 
 /**
- * How many of a running job's last lines to return, 50 when absent;
- * a finished job returns every line.
+ * How many of the last lines it printed to return, 50 when absent.
  */
 tail: number | null, };
 
@@ -575,9 +465,10 @@ export type JobCancelParams = { job: string, };
 
 export type OutputInfoParams = { rootId: RootId, mainRel: Rel, 
 /**
- * How many of the engine log's last lines to return.
+ * How many of the last lines that the engine printed to return, none
+ * when absent.
  */
-logTail: number | null, };
+tail: number | null, };
 
 export type OutputPdfBytesParams = { rootId: RootId, mainRel: Rel, };
 
@@ -603,20 +494,13 @@ x: number,
  */
 y: number, };
 
-export type OutlineParams = { rootId: RootId, rel: Rel, 
-/**
- * The file's text as the caller holds it, read in place of the
- * indexed one.
- */
-text: string | null, };
+export type OutlineParams = { rootId: RootId, rel: Rel, };
 
 export type FileGraphParams = { rootId: RootId, mainRel: Rel, };
 
 export type LabelsRefsParams = { rootId: RootId, mainRel: Rel, };
 
 export type CitationsParams = { rootId: RootId, mainRel: Rel, };
-
-export type DocumentStructureParams = { rootId: RootId, mainRel: Rel, };
 
 export type DefinitionAtParams = { rootId: RootId, rel: Rel, 
 /**
@@ -627,11 +511,6 @@ line: number,
  * The 0-based UTF-16 column.
  */
 col: number, 
-/**
- * The file's text as the caller holds it, read in place of the
- * indexed one.
- */
-text: string | null, 
 /**
  * Inputs resolve from its folder, else from the root.
  */
@@ -675,32 +554,17 @@ export type ReplaceApplyParams = { rootId: RootId,
 /**
  * What the preview returned.
  */
-token: string, 
-/**
- * Files open in the caller's buffers: their new text comes back
- * instead of being written.
- */
-keepOpen: Array<Rel>, };
+token: string, };
 
 export type ReplaceUndoParams = { rootId: RootId, 
 /**
  * What the apply returned.
  */
-batch: string, 
-/**
- * Files open in the caller's buffers: their prior text comes
- * back instead of being written.
- */
-keepOpen: Array<Rel>, };
+batch: string, };
 
 export type HistoryListParams = { rootId: RootId, rel: Rel, };
 
-export type HistoryRestoreParams = { rootId: RootId, rel: Rel, rev: string, 
-/**
- * The caller's unsaved text of `rel`, saved before the revision
- * replaces it. When that is refused, nothing is restored.
- */
-unsaved: UnsavedText | null, };
+export type HistoryRestoreParams = { rootId: RootId, rel: Rel, rev: string, };
 
 export type TemplateListParams = Record<symbol, never>;
 
@@ -745,7 +609,7 @@ export type ExportBundleParams = { rootId: RootId, mainRel: Rel,
 /**
  * An absolute path outside the project, in a folder that exists.
  */
-dest: string, profile: BundleProfile, 
+dest: string, 
 /**
  * Replace what is at `dest`: without it the export is refused there.
  */
@@ -756,8 +620,6 @@ export type ExportPreviewParams = { rootId: RootId, mainRel: Rel,
  * Open the page in the default browser once it is written.
  */
 open: boolean, };
-
-export type ArticleBuildParams = { rootId: RootId, mainRel: Rel, };
 
 export type TexRemovableParams = Record<symbol, never>;
 
@@ -773,12 +635,7 @@ export type LogTailParams = {
 /**
  * Only entries with a higher `seq`.
  */
-since: number | null, kinds: Array<KindName> | null, 
-/**
- * Leaves out the entries below it. A compile that succeeded with
- * warnings is `info`.
- */
-minLevel: Level | null, 
+since: number | null, 
 /**
  * Only entries about this project.
  */
@@ -789,30 +646,31 @@ rootId: RootId | null,
  */
 max: number | null, };
 
-export type ViewReportParams = { 
+export type ProblemReportParams = { 
 /**
- * The file the window shows now.
+ * What went wrong, or needs a look, in a sentence.
  */
-rel: Rel | null, 
+message: string, 
 /**
- * Whether the user opened it or switched to it. Without it, it shows
- * because another one closed.
- */
-opened: boolean, 
-/**
- * How its preview took a pdf.
- */
-preview: PreviewShown | null, 
-/**
- * The project of both. A report does not hold it open.
+ * The project it is about. A report does not hold it open.
  */
 rootId: RootId | null, };
 
-export type Request = { "op": "projectOpen", "params": ProjectOpenParams } | { "op": "projectClose", "params": ProjectCloseParams } | { "op": "sessionInfo", "params": SessionInfoParams } | { "op": "mainSet", "params": MainSetParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "trashList", "params": TrashListParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "outputInfo", "params": OutputInfoParams } | { "op": "outputsClean", "params": OutputsCleanParams } | { "op": "syncForward", "params": SyncForwardParams } | { "op": "syncInverse", "params": SyncInverseParams } | { "op": "outline", "params": OutlineParams } | { "op": "fileGraph", "params": FileGraphParams } | { "op": "labelsRefs", "params": LabelsRefsParams } | { "op": "citations", "params": CitationsParams } | { "op": "documentStructure", "params": DocumentStructureParams } | { "op": "definitionAt", "params": DefinitionAtParams } | { "op": "macros", "params": MacrosParams } | { "op": "searchText", "params": SearchTextParams } | { "op": "searchFiles", "params": SearchFilesParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "replacePreview", "params": ReplacePreviewParams } | { "op": "replaceApply", "params": ReplaceApplyParams } | { "op": "replaceUndo", "params": ReplaceUndoParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "templateList", "params": TemplateListParams } | { "op": "templateCreate", "params": TemplateCreateParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportPreview", "params": ExportPreviewParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "texRemovable", "params": TexRemovableParams } | { "op": "texRemove", "params": TexRemoveParams } | { "op": "bufferSync", "params": BufferSyncParams } | { "op": "logTail", "params": LogTailParams } | { "op": "viewReport", "params": ViewReportParams };
+export type ViewReportParams = { 
+/**
+ * The file the user opened or switched to in the window.
+ */
+rel: Rel, 
+/**
+ * Its project. A report does not hold it open.
+ */
+rootId: RootId, };
 
-export type Response = { "op": "projectOpen", "result": ProjectInfo } | { "op": "projectClose", "result": null } | { "op": "sessionInfo", "result": SessionInfo } | { "op": "mainSet", "result": MainResolution } | { "op": "fileRead", "result": string } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileSave", "result": Saved } | { "op": "fileRename", "result": null } | { "op": "fileTrash", "result": Trashed } | { "op": "trashList", "result": Array<TrashEntry> } | { "op": "fileUndoTrash", "result": string } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": JobRecord } | { "op": "jobCancel", "result": null } | { "op": "outputInfo", "result": OutputInfo } | { "op": "outputsClean", "result": number } | { "op": "syncForward", "result": ForwardHit } | { "op": "syncInverse", "result": InverseHit } | { "op": "outline", "result": OutlineDoc } | { "op": "fileGraph", "result": FileGraph } | { "op": "labelsRefs", "result": LabelsRefs } | { "op": "citations", "result": Citations } | { "op": "documentStructure", "result": DocumentStructure } | { "op": "definitionAt", "result": Lookup | null } | { "op": "macros", "result": Array<ProjectMacro> } | { "op": "searchText", "result": SearchResult } | { "op": "searchFiles", "result": Array<FileMatch> } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "replacePreview", "result": ReplacePreview } | { "op": "replaceApply", "result": ReplaceApplied } | { "op": "replaceUndo", "result": ReplaceUndone } | { "op": "historyList", "result": FileRevisions } | { "op": "templateList", "result": TemplateList } | { "op": "templateCreate", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "exportPdf", "result": ExportAnswer<Exported> } | { "op": "exportZip", "result": ExportAnswer<Exported> } | { "op": "exportBundle", "result": ExportAnswer<JobStarted> } | { "op": "exportPreview", "result": JobStarted } | { "op": "articleBuild", "result": ArticleView } | { "op": "texRemovable", "result": TexRemoval } | { "op": "texRemove", "result": null } | { "op": "bufferSync", "result": null } | { "op": "logTail", "result": Array<LogEntry> } | { "op": "viewReport", "result": null };
+export type Request = { "op": "projectOpen", "params": ProjectOpenParams } | { "op": "projectClose", "params": ProjectCloseParams } | { "op": "sessionInfo", "params": SessionInfoParams } | { "op": "mainSet", "params": MainSetParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "trashList", "params": TrashListParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "outputInfo", "params": OutputInfoParams } | { "op": "outputsClean", "params": OutputsCleanParams } | { "op": "syncForward", "params": SyncForwardParams } | { "op": "syncInverse", "params": SyncInverseParams } | { "op": "outline", "params": OutlineParams } | { "op": "fileGraph", "params": FileGraphParams } | { "op": "labelsRefs", "params": LabelsRefsParams } | { "op": "citations", "params": CitationsParams } | { "op": "definitionAt", "params": DefinitionAtParams } | { "op": "macros", "params": MacrosParams } | { "op": "searchText", "params": SearchTextParams } | { "op": "searchFiles", "params": SearchFilesParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "replacePreview", "params": ReplacePreviewParams } | { "op": "replaceApply", "params": ReplaceApplyParams } | { "op": "replaceUndo", "params": ReplaceUndoParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "historyRestore", "params": HistoryRestoreParams } | { "op": "templateList", "params": TemplateListParams } | { "op": "templateCreate", "params": TemplateCreateParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportPreview", "params": ExportPreviewParams } | { "op": "texRemovable", "params": TexRemovableParams } | { "op": "texRemove", "params": TexRemoveParams } | { "op": "bufferSync", "params": BufferSyncParams } | { "op": "logTail", "params": LogTailParams } | { "op": "problemReport", "params": ProblemReportParams } | { "op": "viewReport", "params": ViewReportParams };
 
-export type BlobRequest = { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "outputPdfBytes", "params": OutputPdfBytesParams } | { "op": "historyRestore", "params": HistoryRestoreParams };
+export type Response = { "op": "projectOpen", "result": ProjectInfo } | { "op": "projectClose", "result": null } | { "op": "sessionInfo", "result": SessionInfo } | { "op": "mainSet", "result": null } | { "op": "fileRead", "result": FileText | null } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileSave", "result": Saved } | { "op": "fileRename", "result": null } | { "op": "fileTrash", "result": Trashed } | { "op": "trashList", "result": Array<TrashEntry> } | { "op": "fileUndoTrash", "result": string } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": PolledJob } | { "op": "jobCancel", "result": null } | { "op": "outputInfo", "result": OutputInfo } | { "op": "outputsClean", "result": null } | { "op": "syncForward", "result": ForwardHit } | { "op": "syncInverse", "result": InverseHit } | { "op": "outline", "result": OutlineDoc } | { "op": "fileGraph", "result": FileGraph } | { "op": "labelsRefs", "result": LabelsRefs } | { "op": "citations", "result": Citations } | { "op": "definitionAt", "result": Lookup | null } | { "op": "macros", "result": Array<ProjectMacro> } | { "op": "searchText", "result": SearchResult } | { "op": "searchFiles", "result": Array<FileMatch> } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "replacePreview", "result": ReplacePreview } | { "op": "replaceApply", "result": ReplaceApplied } | { "op": "replaceUndo", "result": ReplaceUndone } | { "op": "historyList", "result": FileRevisions } | { "op": "historyRestore", "result": string } | { "op": "templateList", "result": Array<Template> } | { "op": "templateCreate", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "exportPdf", "result": ExportAnswer<Exported> } | { "op": "exportZip", "result": ExportAnswer<Exported> } | { "op": "exportBundle", "result": ExportAnswer<JobStarted> } | { "op": "exportPreview", "result": JobStarted } | { "op": "texRemovable", "result": TexRemoval } | { "op": "texRemove", "result": null } | { "op": "bufferSync", "result": null } | { "op": "logTail", "result": Array<LogEntry> } | { "op": "problemReport", "result": null } | { "op": "viewReport", "result": null };
+
+export type BlobRequest = { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "outputPdfBytes", "params": OutputPdfBytesParams };
 
 /** Params by operation name, derived from `Request`. */
 export type OpParams = { [R in Request as R["op"]]: R["params"] };

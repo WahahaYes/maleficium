@@ -1,0 +1,85 @@
+\documentclass{article}
+\usepackage{amsmath}
+\usepackage{mathpazo}
+\usepackage{maleficium-interactive}
+\pagecolor[HTML]{E8F0D8}
+\maleficiumpage{style = style.css}
+\title{The Garden Paper}
+\author{An Author}
+\date{}
+\begin{document}
+\maketitle
+\begin{abstract}
+It is about a garden.
+\end{abstract}
+
+\section{Soil}\label{sec:soil}
+Dark soil holds water\footnote{Clay holds more of it.} longer than sand does, as Section~\ref{sec:light}
+and Equation~\eqref{eq:growth} say of light, and as an older book knew~\cite{gardener}.
+\begin{equation}\label{eq:growth}
+g = \frac{w}{s}
+\end{equation}
+
+Worms turn the ground over all winter, and nobody has to ask them.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=4cm]{figures/picture.png}
+\caption{A pond.}\label{fig:pond}
+\end{figure}
+
+\section{Light}\label{sec:light}
+\setcounter{figure}{4}
+Figure~\ref{fig:scores} counts what grew, Figure~\ref{fig:pond} shows where, and
+Table~\ref{tab:beds} lists the beds.
+
+\begin{figure}[ht]
+\centering
+\interactive[poster=figures/poster.png, height=4cm, id=scores, alt={What grew},
+  options={bed=north, title={Beans, 50\% \& more}}]{widgets/scores table/}
+\caption{What grew.}\label{fig:scores}
+\end{figure}
+
+\interactive[poster=figures/poster.png, height=4cm, id=again, alt={What grew in the south},
+  options={bed=south, title=Peas}]{widgets/scores table/}
+
+\begin{table}[ht]
+\centering
+\caption{The beds.}\label{tab:beds}
+\begin{tabular}{lr}
+Bed & Size \\ \hline
+North & 12 \\
+South & 9
+\end{tabular}
+\end{table}
+
+\subsection{Shade}
+Beans climb whatever stands near them, a fence or a patient neighbour.
+
+\interactive[poster=figures/poster.png, width=8cm, height=4cm, id=box, alt={A box},
+  options={height=200px}]{widgets/box/}
+
+Tall flowers keep the bench in shade until the late afternoon.
+
+Lettuce bolts~\cite{gardener} in the heat\footnote{It flowers then.}, so it is sown again when the days
+get short.
+
+\interactive[poster=figures/poster.png, width=8cm, height=4cm, id=filled, alt={A filled box},
+  options={height=100vh}]{widgets/box/}
+
+Nobody waters at noon, when most of it goes back into the air.
+
+\interactive[height=4cm, id=spy, alt={A spy}]{widgets/spy/}
+
+Moss grows on the north side of the shed and is left alone there.
+
+\appendix
+\section{Tools}\label{sec:tools}
+A spade, a rake and a string are enough for a garden of this size.
+
+Everything else was borrowed\footnotemark[1] and given back in spring.
+
+\begin{thebibliography}{9}
+\bibitem{gardener} A. Gardener. \emph{On Growing}. 1911.
+\end{thebibliography}
+\end{document}

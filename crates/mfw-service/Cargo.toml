@@ -6,10 +6,6 @@ edition = "2024"
 rust-version.workspace = true
 description = "The session every client attaches to: projects, compile and export jobs, the operation contract; no Tauri"
 
-[features]
-# A service on scratch dirs for tests in dependent crates.
-test-support = ["mfw-project/test-support"]
-
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
@@ -20,14 +16,6 @@ typed-path = { version = "0.13.0", features = ["serde"] }
 mfw-papers = { path = "../mfw-papers" }
 mfw-project = { path = "../mfw-project" }
 mfw-structure = { path = "../mfw-structure" }
-# The document structure is read from the article's HTML through this DOM.
-dom_query = { version = "0.30", default-features = false }
 
 [dev-dependencies]
-# tests/papers.rs reads the TeX files where the app installs them.
-dirs = "7.0.0"
-dunce = "1.0.5"
-mfw-project = { path = "../mfw-project", features = ["test-support"] }
-# tests/papers.rs reads the pdfs' links.
-hayro = { version = "0.10", default-features = false }
-regex = "1.13.1"
+tempfile = "3"

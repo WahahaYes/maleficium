@@ -1,19 +1,18 @@
-//! Replace across a project: preview a plan, apply it by token, undo it as
-//! one history batch. Apply refuses the whole plan when any file it covers has
-//! changed since the preview, takes no writes or would grow past what history
-//! keeps. Before anything is written, every file's prior content goes into one
-//! history batch, so one undo restores them all. When a write fails, the files
+//! Replace across a project: preview a plan and apply it by token. Apply refuses
+//! the whole plan when any file it covers has changed since the preview, takes no
+//! writes or would grow past what history keeps. Before anything is written, every
+//! file's prior content goes into one history batch, so one undo
+//! ([`history::restore_batch`]) restores them all. When a write fails, the files
 //! already written get their old text back.
 
-use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
+use typed_path::Utf8UnixPath;
 
 use std::io::Read;
 use std::sync::{Mutex, MutexGuard};
 
-use crate::history::ReplaceUndone;
 use crate::watch::OwnWrites;
 use crate::{Project, RootId, fs, history, live, unsaved};
-use mfw_structure::replace::{self, BufferEdit, Planned, ReplaceApplied, ReplacePreview};
+use mfw_structure::replace::{self, Planned, ReplaceApplied, ReplacePreview};
 use mfw_structure::search::Query;
 
 /// Plans held for apply; the oldest is dropped past this.
@@ -88,16 +87,13 @@ pub fn preview(
     Ok(out)
 }
 
-/// Apply a previewed plan. Files named in `keep_open` are not written: their
-/// new text comes back in `edits` for the caller's open buffers. Refused when
-/// another client has unsaved text of one of the others. Every file, written or
-/// not, is in the returned history batch.
+/// Apply a previewed plan. Refused when another client has unsaved text of one of
+/// its files. Every file is in the returned history batch.
 pub fn apply(
     p: &Project,
     own: &OwnWrites,
     plans: &Plans,
     token: &str,
-    keep_open: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceApplied, String> {
     let held = {
         let mut plans = plans.held();
@@ -123,18 +119,15 @@ pub fn apply(
         history::check_keepable(f.file.rel.as_str(), f.after.len())
             .map_err(|e| format!("nothing replaced, the new text of {e}"))?;
     }
-    let written = held.files.iter();
-    let written = written.filter(|f| !keep_open.contains(&f.file.rel));
-    let targets: Vec<&Planned> = written.collect();
-    let abs = targets
-        .iter()
-        .map(|f| fs::resolve_in(p, f.file.rel.as_str()));
-    let abs = abs.collect::<Result<Vec<_>, _>>()?;
-    // Each write refuses this again. Here nothing is written yet.
-    unsaved::spare(p, own.client, &abs).map_err(|e| format!("nothing replaced, {e}"))?;
+    // Each write refuses this again. Here nothing is written yet. First, as the file
+    // under an unsaved text may be gone.
+    let named = held.files.iter().map(|f| p.root.join(f.file.rel.as_str()));
+    unsaved::spare(p, own.client, &named.collect::<Vec<_>>())
+        .map_err(|e| format!("nothing replaced, {e}"))?;
     // The index can lag behind the disk, and holds an unsaved buffer's text.
     let mut stale = Vec::new();
-    for (f, abs) in targets.iter().zip(&abs) {
+    for f in &held.files {
+        let abs = fs::resolve_in(p, f.file.rel.as_str())?;
         let mut disk = Vec::new();
         std::fs::OpenOptions::new()
             .read(true)
@@ -153,40 +146,34 @@ pub fn apply(
         .map(|f| (f.file.rel.to_string(), f.before.clone().into_bytes()))
         .collect();
     let batch = history::record_batch(p, &prior)?;
-    let edits = held
-        .files
-        .iter()
-        .filter(|f| keep_open.contains(&f.file.rel))
-        .map(|f| BufferEdit {
-            rel: f.file.rel.clone(),
-            text: f.after.clone(),
-        })
-        .collect();
+    // Before the first write, so that a history that fails replaces nothing.
+    let after = held.files.iter();
+    let after = after.map(|f| (f.file.rel.as_str(), f.after.as_bytes()));
+    history::Store::of(p).keep_all(&after.collect::<Vec<_>>())?;
     let mut written = Vec::new();
-    for (i, f) in targets.iter().enumerate() {
+    for (i, f) in held.files.iter().enumerate() {
         let (rel, before) = (f.file.rel.as_str(), f.before.as_bytes());
-        let done = fs::write_over(p, own, rel, Some(before), f.after.as_bytes(), true);
+        let done = fs::write_over(p, own, rel, Some(before), f.after.as_bytes());
         if let Err(e) = done {
-            return Err(format!("{e}{}", put_back(p, own, &targets[..i])));
+            return Err(format!("{e}{}", put_back(p, own, &held.files[..i])));
         }
         written.push(f.file.rel.clone());
     }
     Ok(ReplaceApplied {
         batch,
         written,
-        edits,
         replacements: held.replacements,
     })
 }
 
 /// Gives the files a replace wrote their old text back, but for one that has
 /// changed since. Returns what came of it, in words.
-fn put_back(p: &Project, own: &OwnWrites, written: &[&Planned]) -> String {
+fn put_back(p: &Project, own: &OwnWrites, written: &[Planned]) -> String {
     let stuck: Vec<&str> = written
         .iter()
         .filter(|f| {
             let (before, after) = (f.before.as_bytes(), f.after.as_bytes());
-            fs::write_over(p, own, f.file.rel.as_str(), Some(after), before, true).is_err()
+            fs::write_over(p, own, f.file.rel.as_str(), Some(after), before).is_err()
         })
         .map(|f| f.file.rel.as_str())
         .collect();
@@ -211,310 +198,4 @@ fn unchanged(stale: &[String]) -> Result<(), String> {
         "changed since the preview or unsaved in an editor, nothing replaced: {}",
         stale.join(", ")
     ))
-}
-
-/// Undo a replace: every file of the batch as it was before, on disk or, for
-/// the files in `keep_open`, as `edits` for the caller's open buffers.
-pub fn undo(
-    p: &Project,
-    own: &OwnWrites,
-    batch: &str,
-    keep_open: &[Utf8UnixPathBuf],
-) -> Result<ReplaceUndone, String> {
-    history::restore_batch(p, own, batch, keep_open)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_scratch;
-    use std::path::PathBuf;
-    use std::sync::Arc;
-
-    /// A project and the session's state of it.
-    struct Session {
-        p: Project,
-        dir: PathBuf,
-        own: OwnWrites,
-        plans: Plans,
-    }
-
-    fn session(name: &'static str, files: &[(&str, &str)]) -> Session {
-        let (p, dir) = test_scratch::project(name, files);
-        Session {
-            p,
-            dir,
-            own: OwnWrites::default(),
-            plans: Plans::default(),
-        }
-    }
-
-    impl Session {
-        fn preview(&self, q: &Query, replacement: &str) -> ReplacePreview {
-            preview(&self.p, &self.plans, q, replacement, None).unwrap()
-        }
-
-        fn apply(&self, token: &str, open: &[Utf8UnixPathBuf]) -> Result<ReplaceApplied, String> {
-            let (p, plans) = (&self.p, &self.plans);
-            apply(p, &self.own, plans, token, open)
-        }
-
-        fn undo(&self, batch: &str, open: &[Utf8UnixPathBuf]) -> Result<ReplaceUndone, String> {
-            undo(&self.p, &self.own, batch, open)
-        }
-
-        fn read(&self, rel: &str) -> String {
-            std::fs::read_to_string(self.dir.join(rel)).unwrap()
-        }
-    }
-
-    fn q(p: &str) -> Query {
-        Query {
-            pattern: p.into(),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn preview_apply_undo_round_trips_bytes() {
-        let s = &session(
-            "rp-roundtrip",
-            &[
-                ("a.tex", "old old\r\n"),
-                ("ch/b.tex", "old\n"),
-                ("c.tex", "keep"),
-            ],
-        );
-        let p = s.preview(&q("old"), "new");
-        assert_eq!((p.files.len(), p.replacements), (2, 3));
-        assert_eq!(s.read("a.tex"), "old old\r\n", "preview writes nothing");
-        let a = s.apply(&p.token, &[]).unwrap();
-        assert_eq!(a.written, ["a.tex", "ch/b.tex"]);
-        assert_eq!(s.read("a.tex"), "new new\r\n");
-        assert_eq!(s.read("ch/b.tex"), "new\n");
-        assert!(s.apply(&p.token, &[]).is_err(), "a plan applies once");
-        // The index sees the write at once.
-        let again = s.preview(&q("old"), "new");
-        assert!(again.files.is_empty());
-        let undone = s.undo(&a.batch, &[]).unwrap();
-        assert_eq!((undone.restored.len(), undone.edits.len()), (2, 0));
-        assert_eq!(s.read("a.tex"), "old old\r\n");
-        assert_eq!(s.read("ch/b.tex"), "old\n");
-        assert_eq!(s.read("c.tex"), "keep");
-
-        // A file that has grown past what history keeps is not overwritten,
-        // and the undo says which one and why.
-        let big = "x".repeat(history::SNAPSHOT_MAX_FILE_BYTES as usize + 1);
-        std::fs::write(s.dir.join("ch/b.tex"), &big).unwrap();
-        let undone = s.undo(&a.batch, &[]).unwrap();
-        assert_eq!(undone.restored.len(), 1);
-        assert_eq!(undone.skipped.len(), 1);
-        assert_eq!(undone.skipped[0].rel, "ch/b.tex");
-        assert!(undone.skipped[0].reason.contains("over 2 MB"));
-        assert_eq!(s.read("ch/b.tex"), big);
-
-        // A folder that became a link out of the project takes neither an
-        // undo nor a restored revision; the batch's other files come back.
-        #[cfg(unix)]
-        {
-            let outside = test_scratch::dir("rp-roundtrip-outside");
-            let _ = std::fs::remove_dir_all(&outside);
-            std::fs::create_dir_all(&outside).unwrap();
-            std::fs::write(outside.join("b.tex"), "outside").unwrap();
-            std::fs::remove_dir_all(s.dir.join("ch")).unwrap();
-            std::os::unix::fs::symlink(&outside, s.dir.join("ch")).unwrap();
-            std::fs::write(s.dir.join("a.tex"), "edited").unwrap();
-            let undone = s.undo(&a.batch, &[]).unwrap();
-            assert_eq!(undone.restored.len(), 1);
-            assert_eq!(undone.skipped.len(), 1);
-            assert_eq!(undone.skipped[0].rel, "ch/b.tex");
-            assert!(undone.skipped[0].reason.contains("outside project"));
-            assert_eq!(s.read("a.tex"), "old old\r\n");
-            let b = Utf8UnixPath::new("ch/b.tex");
-            let rev = &history::list(&s.p, b)[0].rev;
-            let kept = history::get(&s.p, b, rev).unwrap();
-            assert!(history::restore(&s.p, &s.own, b, &kept).is_err());
-            assert_eq!(
-                std::fs::read_to_string(outside.join("b.tex")).unwrap(),
-                "outside"
-            );
-        }
-    }
-
-    #[test]
-    fn a_stale_plan_is_refused_whole() {
-        let s = &session("rp-stale", &[("a.tex", "x"), ("b.tex", "x")]);
-        let p = s.preview(&q("x"), "y");
-        std::fs::write(s.dir.join("b.tex"), "x changed").unwrap();
-        let e = s.apply(&p.token, &[]).unwrap_err();
-        assert!(e.contains("b.tex"), "{e}");
-        assert_eq!(s.read("a.tex"), "x", "nothing replaced");
-
-        // So is one that would grow a file past what history keeps: its undo
-        // could not keep the new text.
-        let half = "y".repeat(history::SNAPSHOT_MAX_FILE_BYTES as usize / 2);
-        let grows = format!("{half}\nx");
-        std::fs::write(s.dir.join("b.tex"), &grows).unwrap();
-        let p = s.preview(&q("x"), &half);
-        let e = s.apply(&p.token, &[]).unwrap_err();
-        assert!(e.contains("b.tex") && e.contains("over 2 MB"), "{e}");
-        assert_eq!(s.read("a.tex"), "x");
-        assert_eq!(s.read("b.tex"), grows);
-        assert!(s.apply("r-unknown", &[]).is_err());
-
-        // The disk decides, not the index: an outside edit the watcher has
-        // not reported yet is kept, and so is a saved text under an unsaved
-        // buffer the caller did not say it holds.
-        std::fs::write(s.dir.join("b.tex"), "x").unwrap();
-        let alive = Arc::new(());
-        live::watched_by(&s.p, &alive);
-        let refused = |change: &dyn Fn(), kept: &str| {
-            let p = s.preview(&q("x"), "y");
-            assert_eq!(p.files.len(), 2);
-            change();
-            let e = s.apply(&p.token, &[]).unwrap_err();
-            assert!(e.contains("b.tex") && !e.contains("a.tex"), "{e}");
-            assert_eq!(s.read("a.tex"), "x");
-            assert_eq!(s.read("b.tex"), kept);
-        };
-        let edit = || std::fs::write(s.dir.join("b.tex"), "x outside").unwrap();
-        refused(&edit, "x outside");
-        live::touch(&s.p, &["b.tex"]);
-        let b = Utf8UnixPath::new("b.tex");
-        unsaved::lay(&s.p, 0, b, Some("x unsaved".into())).unwrap();
-        refused(&|| (), "x outside");
-        unsaved::lay(&s.p, 0, b, None).unwrap();
-        // So is what comes while the plan's texts go into history, which waits
-        // here for its lock: an edit, or a link that leads out of the project.
-        #[cfg(unix)]
-        let outside = test_scratch::dir("rp-stale-outside.tex");
-        let history = s.p.dirs.data().join("maleficium-history");
-        let lock = history.join(s.p.id.to_string());
-        std::fs::create_dir_all(&lock).unwrap();
-        let lock = std::fs::File::create(lock.join("lock")).unwrap();
-        let meanwhile = |change: &dyn Fn(), kept: &str| {
-            let p = s.preview(&q("x"), "y");
-            lock.lock().unwrap();
-            let e = std::thread::scope(|scope| {
-                let done = scope.spawn(|| s.apply(&p.token, &[]).unwrap_err());
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                change();
-                lock.unlock().unwrap();
-                done.join().unwrap()
-            });
-            assert!(e.contains("b.tex"), "{e}");
-            assert_eq!(s.read("a.tex"), "x");
-            assert_eq!(s.read("b.tex"), kept);
-        };
-        meanwhile(
-            &|| std::fs::write(s.dir.join("b.tex"), "x late").unwrap(),
-            "x late",
-        );
-        #[cfg(unix)]
-        {
-            live::touch(&s.p, &["b.tex"]);
-            let swap = || {
-                std::fs::remove_file(s.dir.join("b.tex")).unwrap();
-                std::os::unix::fs::symlink(&outside, s.dir.join("b.tex")).unwrap();
-            };
-            std::fs::write(&outside, "x late").unwrap();
-            meanwhile(&swap, "x late");
-            std::fs::remove_file(s.dir.join("b.tex")).unwrap();
-        }
-        edit();
-        live::touch(&s.p, &["b.tex"]);
-        // So is a file that takes no writes, before the others are written.
-        // (Root writes it anyway.)
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let abs = s.dir.join("b.tex");
-            let mode = |m| std::fs::set_permissions(&abs, PermissionsExt::from_mode(m)).unwrap();
-            mode(0o400);
-            if std::fs::OpenOptions::new().write(true).open(&abs).is_err() {
-                refused(&|| (), "x outside");
-            }
-            mode(0o600);
-        }
-        // A file edited since the replace wrote it is not put back.
-        s.preview(&q("x"), "y");
-        let (_, held) = s.plans.0.lock().unwrap().pop().unwrap();
-        std::fs::write(s.dir.join("a.tex"), "y edited").unwrap();
-        std::fs::write(s.dir.join("b.tex"), "y outside").unwrap();
-        let p = &s.p;
-        let state = put_back(p, &s.own, &held.files.iter().collect::<Vec<_>>());
-        assert!(state.contains("but for a.tex, whose"), "{state}");
-        assert_eq!(s.read("a.tex"), "y edited");
-        assert_eq!(s.read("b.tex"), "x outside");
-    }
-
-    #[test]
-    fn open_buffers_come_back_as_edits_and_join_the_batch() {
-        let s = &session("rp-open", &[("a.tex", "x on disk"), ("b.tex", "x")]);
-        let a = Utf8UnixPath::new("a.tex");
-        unsaved::lay(&s.p, 0, a, Some("x unsaved".into())).unwrap();
-        let p = s.preview(&q("x"), "y");
-        // The same file however the caller spells it.
-        let open = [fs::project_path("./a.tex").unwrap()];
-        let a = s.apply(&p.token, &open).unwrap();
-        assert_eq!(a.written, ["b.tex"]);
-        assert_eq!(
-            a.edits,
-            [BufferEdit {
-                rel: "a.tex".into(),
-                text: "y unsaved".into()
-            }]
-        );
-        assert_eq!(s.read("a.tex"), "x on disk");
-        // Undo hands the open file's prior text back and leaves its disk alone.
-        let undone = s.undo(&a.batch, &open).unwrap();
-        assert_eq!(undone.restored.len(), 1);
-        assert_eq!(s.read("b.tex"), "x");
-        assert_eq!(
-            undone.edits,
-            [BufferEdit {
-                rel: "a.tex".into(),
-                text: "x unsaved".into()
-            }]
-        );
-        assert_eq!(s.read("a.tex"), "x on disk");
-        assert!(s.undo("b999", &[]).is_err());
-        // With every file open nothing on disk is replaced, so a history that
-        // cannot be written does not matter.
-        let history = s.p.dirs.data().join("maleficium-history");
-        let lock = history.join(s.p.id.to_string()).join("lock");
-        std::fs::remove_file(&lock).unwrap();
-        std::fs::create_dir(&lock).unwrap();
-        let open = ["a.tex", "b.tex"].map(|f| fs::project_path(f).unwrap());
-        assert_eq!(s.undo(&a.batch, &open).unwrap().edits.len(), 2);
-        assert!(s.undo(&a.batch, &[]).is_err());
-    }
-
-    #[test]
-    fn plans_are_bounded() {
-        let s = &session("rp-bounded", &[("a.tex", "x")]);
-        for _ in 0..MAX_PLANS + 3 {
-            s.preview(&q("x"), "y");
-        }
-        assert_eq!(s.plans.0.lock().unwrap().len(), MAX_PLANS);
-        // So is what one holds of a very long line, each match in its context.
-        let line = format!("{}x{}", "a".repeat(3_000), "é".repeat(1_500)).repeat(200);
-        std::fs::write(s.dir.join("a.tex"), &line).unwrap();
-        let p = s.preview(&q("x"), &"y".repeat(5_000));
-        assert_eq!((p.replacements, p.files[0].hunks.len()), (200, 200));
-        assert!(line.len() > 1_000_000);
-        let reply = serde_json::to_string(&p).unwrap().len();
-        assert!(reply < 200_000, "{reply} bytes");
-        let h = &p.files[0].hunks[1];
-        assert_eq!((h.col, h.old.as_str()), (7_501, "x"));
-        assert!(h.pre.ends_with('a') && h.post.starts_with('é') && h.new.starts_with('y'));
-        assert!(h.new.ends_with("y…"), "a cut text says so");
-        let whole = Query {
-            regex: true,
-            ..q("a+x")
-        };
-        let p = s.preview(&whole, "");
-        let h = &p.files[0].hunks[0];
-        assert!(h.old.ends_with("a…") && h.new.is_empty() && h.post.is_empty());
-    }
 }

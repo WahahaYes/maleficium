@@ -22,7 +22,7 @@ export default defineConfig([
       globals: globals.browser,
     },
     rules: {
-      // Tauri calls live in *.tauri.ts adapters (and test mocks) only.
+      // Tauri calls live in *.tauri.ts adapters only.
       'no-restricted-imports': [
         'error',
         {
@@ -55,8 +55,13 @@ export default defineConfig([
     },
   },
   {
-    // Adapters own the transport; tests mock it.
-    files: ['**/*.tauri.{ts,tsx}', '**/*.test.{ts,tsx}'],
+    // Adapters own the transport.
+    files: ['**/*.tauri.{ts,tsx}'],
     rules: { 'no-restricted-imports': 'off' },
+  },
+  {
+    // A Playwright fixture that uses no other is written with `{}`.
+    files: ['e2e/*.ts'],
+    rules: { 'no-empty-pattern': ['error', { allowObjectPatternsAsParameters: true }] },
   },
 ]);

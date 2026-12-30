@@ -2,6 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() -> std::process::ExitCode {
-    let window = mfw_cli::Entry::App(maleficium_lib::run);
-    mfw_cli::run(std::env::args_os().skip(1).collect(), window)
+    mfw_cli::run(std::env::args_os().skip(1).collect(), maleficium_lib::run)
 }

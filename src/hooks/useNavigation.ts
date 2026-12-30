@@ -3,8 +3,10 @@ import type { EditorViewportHandle } from '../components/EditorViewport';
 import { hoverText } from '../lib/definition.view';
 import type { Hit, ProjectMacro } from '../lib/generated/index';
 import type { EditorPlace } from '../lib/project-index';
+import { openFile } from '../lib/files';
 import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { request } from '../lib/service.tauri';
+import { tell } from '../lib/tell';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -17,7 +19,7 @@ export interface DefinitionBridge {
 }
 
 /** A range to select in the editor once `path` is the active file. */
-export interface EditorReveal {
+interface EditorReveal {
   path: ProjectFile;
   line: number;
   col: number;
@@ -27,55 +29,52 @@ export interface EditorReveal {
 
 // Taking the user to a place in the project: go to definition (F12 /
 // Ctrl+click) and its hover over the project index, the file finder,
-// search hits, and pre-compile findings. Files switch through `select`.
+// search hits, and a compile's problems.
 export function useNavigation({
   mainFile,
-  select,
+  syncOverlays,
   viewportRef,
 }: {
   /** The main file (resolves \input chains for lookups). */
   mainFile: ProjectFile | null;
-  /** Switch the editor to a file. */
-  select: (path: ProjectFile) => Promise<void>;
+  /** Gives the index the unsaved buffers as they are now. */
+  syncOverlays: () => Promise<void>;
   viewportRef: RefObject<EditorViewportHandle | null>;
 }) {
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
   const [reveal, setReveal] = useState<EditorReveal | null>(null);
   /** Open `path` (unless active) and select line:col+len there. */
-  const revealAt = useCallback(
-    async (path: ProjectFile, line: number, col = 0, len = 0) => {
-      if (path !== workspace.get().active?.path) await select(path);
-      setReveal({ path, line, col, len, key: Date.now() });
-    },
-    [select],
-  );
+  const revealAt = useCallback(async (path: ProjectFile, line: number, col = 0, len = 0) => {
+    if (path !== workspace.get().active?.path) await openFile(path);
+    setReveal({ path, line, col, len, key: Date.now() });
+  }, []);
 
   const lookupAt = useCallback(
     async (place: EditorPlace) => {
       const active = workspace.get().active?.path;
       if (!active) return null;
+      await syncOverlays();
       const mainRel = mainFile && relOf(mainFile);
       return request('definitionAt', { ...partsOf(active), ...place, mainRel });
     },
-    [mainFile],
+    [mainFile, syncOverlays],
   );
   const goToDefinitionAt = useCallback(
     async (place: EditorPlace) => {
       if (!projectId) return;
       const l = await lookupAt(place).catch(() => null);
       if (!l) {
-        workspace.setStatus('nothing to go to here');
+        tell('There is no definition to go to here');
         return;
       }
       const found = l.definitions.length;
       const d = l.definitions[0];
       if (!d) {
-        workspace.setStatus(hoverText(l) ?? `${l.ref.key} is built in or from a package`);
+        tell(hoverText(l) ?? `${l.ref.key} is built in or from a package`);
         return;
       }
       await revealAt(fileIn(projectId, d.rel), d.line);
-      if (found > 1)
-        workspace.setStatus(`${l.ref.key}: ${found} definitions (duplicate) — showing the first`);
+      if (found > 1) tell(`${l.ref.key} has ${found} definitions, and this is the first`);
     },
     [projectId, lookupAt, revealAt],
   );
@@ -108,9 +107,9 @@ export function useNavigation({
   );
   const openFileRel = useCallback(
     (rel: string) => {
-      if (projectId) void select(fileIn(projectId, rel));
+      if (projectId) void openFile(fileIn(projectId, rel));
     },
-    [projectId, select],
+    [projectId],
   );
   const openHit = useCallback(
     (rel: string, hit: Hit) => {

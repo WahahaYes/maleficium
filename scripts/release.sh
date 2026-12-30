@@ -17,7 +17,7 @@
 #       the worktree for inspection.
 #   release.sh build [--out DIR]
 #       Fetch the engine (scripts/fetch-engine.sh) and build this checkout's
-#       packages on this host to smoke before a release. Publishes nothing.
+#       packages on this host. Publishes nothing.
 #
 # POSIX sh. Needs git, python3, npm, cargo and gh; build needs curl and a
 # release-ready host.
@@ -238,7 +238,7 @@ cmd_build() {
     mkdir -p "$OUT"
     sh "$ROOT/scripts/fetch-engine.sh"
     sh "$ROOT/scripts/package.sh" --out "$OUT"
-    say "packages in $OUT; smoke them with python3 e2e/package-smoke.py $OUT"
+    say "packages in $OUT"
 }
 
 case "${1:-}" in

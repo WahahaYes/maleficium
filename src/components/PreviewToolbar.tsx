@@ -1,8 +1,6 @@
-// PreviewToolbar.tsx — toolbar pager (prev/jump/total/next + sync) and zoom.
+// PreviewToolbar.tsx — pages, the jump from the source, and zoom of a PDF.
 //
 // Wraps onto a second row in a narrow pane rather than clipping controls.
-// Pager jumps drive the preview target; the preview scrolls
-// after the target bitmap lands (never onto blank shells).
 
 import Toolbar from '@mui/material/Toolbar';
 import ButtonGroup from '@mui/material/ButtonGroup';
@@ -17,42 +15,38 @@ import ZoomInIcon from '@mui/icons-material/ZoomIn';
 import ZoomOutIcon from '@mui/icons-material/ZoomOut';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
-import type { ZoomAction, ZoomMode } from '../lib/zoom';
-
-/** Fixed choices in the zoom menu, beside the two fit modes. */
-const ZOOM_PRESETS = [50, 75, 100, 125, 150, 200];
+import type { PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
+import { chordOf } from '../lib/keymap';
+import { goToPage, stepPage, zoomPdf, type Zoom } from '../lib/pdfView';
+import type { ProjectFile } from '../lib/projectFile';
 
 export default function PreviewToolbar({
-  pageNumber,
-  totalPages,
-  onPage,
+  file,
+  viewer,
+  page,
+  zoom,
   onSync,
   syncDisabled,
-  zoomLabel,
-  onZoom,
-  onZoomMode,
 }: {
-  pageNumber: number;
-  totalPages: number;
-  onPage: (p: number) => void;
-  onSync: () => void;
+  file: ProjectFile;
+  viewer: PDFViewer | null;
+  page: number;
+  zoom: string;
+  onSync?: () => void;
   syncDisabled?: boolean;
-  zoomLabel: string;
-  onZoom: (a: ZoomAction) => void;
-  onZoomMode: (m: ZoomMode) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [zoomMenu, setZoomMenu] = useState<HTMLElement | null>(null);
-  const pick = (m: ZoomMode) => {
-    setZoomMenu(null);
-    onZoomMode(m);
-  };
-  const shown = draft ?? String(pageNumber);
+  const pages = viewer?.pagesCount ?? 1;
+  const goTo = (n: number) => viewer && goToPage(viewer, Math.min(pages, Math.max(1, n)));
   const commitDraft = () => {
-    if (draft == null) return;
-    const n = parseInt(draft, 10);
+    const n = parseInt(draft ?? '', 10);
     setDraft(null);
-    if (Number.isFinite(n)) onPage(Math.min(totalPages, Math.max(1, n)));
+    if (n) goTo(n);
+  };
+  const zoomTo = (to: Zoom) => {
+    setZoomMenu(null);
+    zoomPdf(to, file);
   };
   return (
     <Toolbar
@@ -63,45 +57,50 @@ export default function PreviewToolbar({
       <ButtonGroup size="small">
         <Button
           aria-label="Previous page"
-          onClick={() => onPage(Math.max(1, pageNumber - 1))}
-          disabled={pageNumber <= 1}
+          onClick={() => viewer && stepPage(viewer, -1)}
+          disabled={page <= 1}
         >
           <NavigateBeforeIcon fontSize="small" />
         </Button>
-        <Button disabled aria-label={`Page ${pageNumber} of ${totalPages}`}>
-          {pageNumber} / {totalPages}
+        <Button disabled aria-label={`Page ${page} of ${pages}`}>
+          {page} / {pages}
         </Button>
         <Button
           aria-label="Next page"
-          onClick={() => onPage(Math.min(totalPages, pageNumber + 1))}
-          disabled={pageNumber >= totalPages}
+          onClick={() => viewer && stepPage(viewer, 1)}
+          disabled={page >= pages}
         >
           <NavigateNextIcon fontSize="small" />
         </Button>
       </ButtonGroup>
       <TextField
         size="small"
-        aria-label="Go to page"
-        value={shown}
+        value={draft ?? String(page)}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commitDraft}
         onKeyDown={(e) => {
           if (e.key === 'Enter') commitDraft();
         }}
         sx={{ width: 72 }}
-        slotProps={{ htmlInput: { inputMode: 'numeric' } }}
+        slotProps={{ htmlInput: { 'aria-label': 'Go to page', inputMode: 'numeric' } }}
       />
-      <IconButton
-        size="small"
-        aria-label="SyncTeX to cursor"
-        title="SyncTeX to cursor"
-        disabled={!!syncDisabled}
-        onClick={onSync}
-      >
-        <SyncIcon fontSize="small" />
-      </IconButton>
+      {onSync ? (
+        <IconButton
+          size="small"
+          aria-label="SyncTeX to cursor"
+          title="SyncTeX to cursor"
+          disabled={syncDisabled}
+          onClick={onSync}
+        >
+          <SyncIcon fontSize="small" />
+        </IconButton>
+      ) : null}
       <ButtonGroup size="small" sx={{ ml: 'auto' }}>
-        <Button aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => onZoom('out')}>
+        <Button
+          aria-label="Zoom out"
+          title={`Zoom out (${chordOf('view.zoom-out')})`}
+          onClick={() => zoomTo('out')}
+        >
           <ZoomOutIcon fontSize="small" />
         </Button>
         <Button
@@ -110,20 +109,19 @@ export default function PreviewToolbar({
           onClick={(e) => setZoomMenu(e.currentTarget)}
           sx={{ textTransform: 'none', minWidth: 72 }}
         >
-          {zoomLabel}
+          {zoom}
         </Button>
-        <Button aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => onZoom('in')}>
+        <Button
+          aria-label="Zoom in"
+          title={`Zoom in (${chordOf('view.zoom-in')})`}
+          onClick={() => zoomTo('in')}
+        >
           <ZoomInIcon fontSize="small" />
         </Button>
       </ButtonGroup>
       <Menu anchorEl={zoomMenu} open={zoomMenu != null} onClose={() => setZoomMenu(null)}>
-        <MenuItem onClick={() => pick({ kind: 'fit-width' })}>Fit width</MenuItem>
-        <MenuItem onClick={() => pick({ kind: 'fit-page' })}>Fit page</MenuItem>
-        {ZOOM_PRESETS.map((p) => (
-          <MenuItem key={p} onClick={() => pick({ kind: 'percent', percent: p })}>
-            {p}%
-          </MenuItem>
-        ))}
+        <MenuItem onClick={() => zoomTo('page-width')}>Fit width</MenuItem>
+        <MenuItem onClick={() => zoomTo('page-fit')}>Fit page</MenuItem>
       </Menu>
     </Toolbar>
   );

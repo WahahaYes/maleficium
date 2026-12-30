@@ -182,16 +182,14 @@ export default function MenuBar({
             onClose={close}
             slotProps={{ list: { role: 'menu', 'aria-label': s.title } }}
           >
-            {s.commands
-              .filter((c) => c.visible !== false)
-              .map((c, i, shown) => (
-                <Row
-                  key={c.id}
-                  c={c}
-                  onPick={pick}
-                  dividerBefore={i > 0 && c.group !== shown[i - 1].group}
-                />
-              ))}
+            {s.commands.map((c, i, all) => (
+              <Row
+                key={c.id}
+                c={c}
+                onPick={pick}
+                dividerBefore={i > 0 && c.group !== all[i - 1].group}
+              />
+            ))}
           </Menu>
         </Box>
       ))}

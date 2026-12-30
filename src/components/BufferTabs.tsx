@@ -4,11 +4,6 @@
 
 import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
-import IconButton from '@mui/material/IconButton';
-import Menu from '@mui/material/Menu';
-import MenuItem from '@mui/material/MenuItem';
-import CloseIcon from '@mui/icons-material/Close';
-import { useState } from 'react';
 import { baseName } from '../lib/paths';
 import { relOf, type ProjectFile } from '../lib/projectFile';
 
@@ -17,17 +12,12 @@ export default function BufferTabs({
   active,
   onSelect,
   onClose,
-  onCloseOthers,
-  onCloseAll,
 }: {
   buffers: Map<ProjectFile, { dirty: boolean }>;
   active: ProjectFile;
   onSelect: (path: ProjectFile) => void;
   onClose: (path: ProjectFile) => void;
-  onCloseOthers?: (keep: ProjectFile) => void;
-  onCloseAll?: () => void;
 }) {
-  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   if (buffers.size === 0) return null;
   // Stable order: insertion order of the Map (open order).
   return (
@@ -62,41 +52,6 @@ export default function BufferTabs({
           />
         );
       })}
-      {buffers.size > 1 && (onCloseOthers || onCloseAll) ? (
-        <>
-          <IconButton
-            size="small"
-            aria-label="Close tabs menu"
-            title="Close tabs…"
-            onClick={(e) => setMenuAnchor(e.currentTarget)}
-            sx={{ flexShrink: 0 }}
-          >
-            <CloseIcon fontSize="small" />
-          </IconButton>
-          <Menu open={menuAnchor != null} anchorEl={menuAnchor} onClose={() => setMenuAnchor(null)}>
-            {onCloseOthers ? (
-              <MenuItem
-                onClick={() => {
-                  setMenuAnchor(null);
-                  onCloseOthers(active);
-                }}
-              >
-                Close others
-              </MenuItem>
-            ) : null}
-            {onCloseAll ? (
-              <MenuItem
-                onClick={() => {
-                  setMenuAnchor(null);
-                  onCloseAll();
-                }}
-              >
-                Close all
-              </MenuItem>
-            ) : null}
-          </Menu>
-        </>
-      ) : null}
     </Box>
   );
 }

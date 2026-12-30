@@ -4,13 +4,11 @@
 
 pub mod api;
 pub mod compile;
-mod document;
+pub mod jobs;
 pub mod log;
 pub mod session;
-#[cfg(test)]
-mod testing;
 
-pub use compile::{CompileOutcome, JobStatus};
+pub use mfw_project::outputs::{CompileOutcome, JobStatus};
 
 /// What a [`Service`] is built from.
 #[derive(Debug, Clone)]
@@ -19,28 +17,13 @@ pub struct ServiceConfig {
     pub engine: EngineCfg,
     /// Why other processes cannot join the session; none for the app's.
     pub private: Option<String>,
-    pub log: log::LogSink,
 }
 
 /// The state of one session: open projects with their watchers, clients,
 /// jobs, and held replace plans. Clones share the same state, so a worker
-/// thread can carry one. Each test builds its own.
+/// thread can carry one.
 #[derive(Clone)]
 pub struct Service(Arc<State>);
-
-#[cfg(any(test, feature = "test-support"))]
-impl ServiceConfig {
-    /// A test's: scratch dirs, and the fake engine, whose runs the
-    /// `fake-engine.jsonl` beside a main file scripts.
-    pub fn scratch() -> Self {
-        Self {
-            dirs: Dirs::scratch(),
-            engine: mfw_project::testing::fake_engine_cfg(),
-            private: Some("it is a test's".to_owned()),
-            log: log::LogSink::Memory,
-        }
-    }
-}
 
 /// What a client is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -98,21 +81,21 @@ impl Attached {
     }
 
     /// Every later [`session::SessionEvent`], until the receiver is dropped or
-    /// this client subscribes again.
+    /// this client subscribes again. First come those that tell the main file of
+    /// each open project, and each job that waits or runs.
     pub fn subscribe(&self) -> std::sync::mpsc::Receiver<session::SessionEvent> {
-        self.service().bus().subscribe(self.id())
+        session::subscribe(self.service(), self.id())
     }
 }
 
 struct State {
     config: ServiceConfig,
-    jobs: compile::Jobs,
+    jobs: jobs::Jobs,
     log: Arc<log::Log>,
     projects: Mutex<HashMap<RootId, session::Open>>,
     unsaved: Unsaved,
     plans: Plans,
     owns: OwnWrites,
-    exit: proc::CancelToken,
     clients: Mutex<BTreeMap<u64, session::ClientInfo>>,
     /// How many clients attached.
     attached: AtomicU64,
@@ -131,7 +114,7 @@ impl Service {
             .chain(config.engine.exe.as_deref())
             .collect();
         let identity = proc::Identity::record(&files);
-        let log = Arc::new(log::Log::new(config.log.clone()));
+        let log = Arc::new(log::Log::new(log::file(&config.dirs)));
         log.add(log::LogEntry::session(
             None,
             log::SessionWhat::Started {
@@ -151,7 +134,6 @@ impl Service {
             owns: Default::default(),
             unsaved: Default::default(),
             plans: Default::default(),
-            exit: Default::default(),
             clients: Default::default(),
             attached: Default::default(),
             updates,
@@ -187,6 +169,10 @@ impl Service {
         let has_window = self.clients().values().any(is_window);
         !has_window && self.jobs().is_idle() && self.stale().is_some()
     }
+    /// Whether a window or an agent is attached.
+    pub fn is_used(&self) -> bool {
+        !self.clients().is_empty()
+    }
     pub fn dirs(&self) -> &Dirs {
         &self.0.config.dirs
     }
@@ -211,16 +197,15 @@ impl Service {
         let p = Project::reopen(id, self.dirs(), self.unsaved())?;
         Ok(session::opened(self, &p))
     }
-    pub(crate) fn jobs(&self) -> &compile::Jobs {
+    pub(crate) fn jobs(&self) -> &jobs::Jobs {
         &self.0.jobs
-    }
-    /// Fired once on exit ([`Service::shutdown`]): stops the children of
-    /// work outside jobs (the document structure).
-    pub(crate) fn exit_token(&self) -> &proc::CancelToken {
-        &self.0.exit
     }
     pub(crate) fn log(&self) -> &log::Log {
         &self.0.log
+    }
+    /// Whether `error` is that of an update, whose own entry is in the log.
+    pub(crate) fn refuses_updated(&self, error: &str) -> bool {
+        error.contains(mfw_project::proc::UPDATED) && self.stale().is_some()
     }
     /// Log that something failed which no operation or job answers for, in the
     /// project `root` when it is about one.

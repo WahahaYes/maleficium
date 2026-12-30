@@ -10,20 +10,12 @@ licensed under MIT No Attribution (MIT-0); see embed-runtime/LICENSE.
 
 This product includes software developed by Ethan Wilson.
 
-This product bundles third-party VSCode color themes under src/assets/themes/
-(each MIT-licensed, full texts in src/assets/themes/LICENSES/):
+The bundled color themes in src/lib/theme.ts take their colors from these
+VS Code themes, each MIT-licensed:
 
-- Nord color theme, Copyright (c) 2016-present Sven Greb
-- Night Owl and Owl Light, Copyright (c) 2018 Sarah Drasner
-- One Dark Pro, Copyright (c) 2013-2022 Binaryify
-- OneDark, Copyright (c) 2015 Mahmoud Ali
-- Cobalt2, Copyright (c) 2018 Wes Bos, Roberto Achar
-- Solarized Dark and Light workbench themes, Copyright (c) 2024 Koen Lageveen
-- SynthWave '84 color theme, Copyright (c) 2019 Robb Owen
-- Dracula color theme, Copyright (c) 2016 Dracula Theme
-- Noctis and Noctis Lux, Copyright (c) 2018 Liviu Schera
-- Winter is Coming dark blue and light, Copyright (c) 2015-2017 JohnPapa.net, LLC
-- GitHub dark default and light default, Copyright (c) 2020 Primer
+- Nord, Copyright (c) 2016-present Sven Greb
+- Solarized Light, Copyright (c) 2024 Koen Lageveen
+- GitHub Dark and Light, Copyright (c) 2020 Primer
 - Catppuccin Mocha and Latte, Copyright (c) 2021 Catppuccin
 
 This product bundles one engine sidecar, maleficium-engine, built by
@@ -72,10 +64,6 @@ the kpathsea-sys build links nothing and latexml resolves files through
 the engine's own kpsewhich stand-in (subprocess backend), so the LGPL-2.1
 TeX Live C library is absent. The kpathsea and kpathsea-sys Rust crates
 themselves are MIT OR Apache-2.0.
-
-The poster fixtures under e2e/fixtures/interactive/figures/ (hand-written
-shapes and a frame of ffmpeg's test pattern, e2e/fixtures/gen-media.py) are
-original to Maleficium and dedicated to the public domain under CC0 1.0.
 
 The widget folders under examples/widgets/ are for authors to copy. Each
 README.md names the source of its files, and each vendor/ folder holds the

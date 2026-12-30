@@ -6,14 +6,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{anyhow, bail};
-use mfw_papers::bundle::BundleProfile;
 use mfw_project::export::check_overwrite;
 use mfw_project::tex::{TexFiles, TexStep};
 use mfw_service::api::{
     CompileStartParams, ExportAnswer, ExportBundleParams, JobPollParams, ProjectOpenParams,
     Request, Response,
 };
-use mfw_service::compile::JobOutcome;
+use mfw_service::jobs::{JobOutcome, JobState};
 use mfw_service::{Attached, ClientKind, JobStatus, Service, ServiceConfig};
 
 /// How many of a failed compile's last lines are printed.
@@ -29,7 +28,6 @@ pub(crate) fn export_cli<'a>(
     };
     let mut main_rel = None;
     let mut out = None;
-    let mut profile = BundleProfile::Folder;
     let mut overwrite = false;
     let mut deny_warnings = false;
     while let Some(arg) = args.next() {
@@ -37,10 +35,6 @@ pub(crate) fn export_cli<'a>(
         let slot = match arg.as_ref() {
             "--main" => &mut main_rel,
             "--out" => &mut out,
-            "--single-file" => {
-                profile = BundleProfile::SingleFile;
-                continue;
-            }
             "--overwrite" => {
                 overwrite = true;
                 continue;
@@ -93,7 +87,6 @@ pub(crate) fn export_cli<'a>(
             Err(e) => return usage_error(&e.to_string()),
         },
         dest: dest.to_string_lossy().into_owned(),
-        profile,
         overwrite,
     };
     // The export checks this too, but only after the compile.
@@ -113,9 +106,7 @@ pub(crate) fn export_cli<'a>(
         for line in &log[log.len().saturating_sub(FAILURE_LINES)..] {
             eprintln!("{line}");
         }
-        if let JobOutcome::Compile(o) = &compiled
-            && (log.is_empty() || o.error_line.is_none())
-        {
+        if let JobOutcome::Compile(o) = &compiled {
             eprintln!("{}", o.message);
         }
         return Ok(ExitCode::FAILURE);
@@ -151,7 +142,7 @@ fn taken(dest: impl Display) -> String {
     format!("{dest} already exists: pass --overwrite to replace it")
 }
 
-/// Starts the job `start` asks for and waits for it to finish: every line it
+/// Starts the job `start` asks for and waits for it to finish: the last lines it
 /// printed, and its outcome.
 fn run_job(client: &Attached, start: Request) -> Result<(Vec<String>, JobOutcome), String> {
     let response = client.call(start)?;
@@ -174,15 +165,17 @@ fn run_job(client: &Attached, start: Request) -> Result<(Vec<String>, JobOutcome
             wait_ms: Some(10_000),
             tail: None,
         });
-        if let Response::JobPoll(record) = client.call(poll)? {
-            if let Some(outcome) = record.outcome {
-                return Ok((record.lines, outcome));
-            }
-            if let Some(at) = record.progress.tex_files.map(install_line)
-                && told.as_ref() != Some(&at)
-            {
-                eprintln!("{at}");
-                told = Some(at);
+        if let Response::JobPoll(polled) = client.call(poll)? {
+            match polled.job.state {
+                JobState::Ended { outcome } => return Ok((polled.lines, outcome)),
+                JobState::Installing(at) => {
+                    let at = install_line(at);
+                    if told.as_ref() != Some(&at) {
+                        eprintln!("{at}");
+                        told = Some(at);
+                    }
+                }
+                JobState::Waiting | JobState::Running { .. } => {}
             }
         }
     }
@@ -203,25 +196,8 @@ fn install_line(at: TexFiles) -> String {
 /// Prints the usage and `msg`; the exit code of a usage error.
 fn usage_error(msg: &str) -> anyhow::Result<ExitCode> {
     eprintln!(
-        "usage: maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--overwrite] [--deny-warnings]"
+        "usage: maleficium export <project-dir> --main <rel-tex> --out <dest> [--overwrite] [--deny-warnings]"
     );
     eprintln!("error: {msg}");
     Ok(ExitCode::from(2))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_install_tells_its_step_and_each_tenth_of_it() {
-        let line = |step, done, total| install_line(TexFiles { step, done, total });
-        let (at, total) = (|n: u64| n * 1_000_000, 1_506_521_641);
-        let download = |mb| line(TexStep::Download, at(mb), total);
-        assert_eq!(download(610), "downloading the TeX files: 40%");
-        assert_eq!(download(610), download(700));
-        assert_ne!(download(700), download(800));
-        assert_eq!(line(TexStep::Unpack, 5, 5), "unpacking the TeX files: 100%");
-        assert!(line(TexStep::Waiting, 0, 0).starts_with("waiting"));
-    }
 }

@@ -2,9 +2,7 @@
 # Print the absolute path of this host's engine,
 # src-tauri/binaries/maleficium-engine-<host triple>[.exe], where
 # scripts/build-engine.sh installs it. Binaries other than the Tauri app find
-# the engine through MFW_ENGINE, so harnesses set
-#   MFW_ENGINE="${MFW_ENGINE:-$(sh scripts/engine-path.sh)}"
-# It only names the path: the file may not exist yet.
+# the engine through MFW_ENGINE. It only names the path: the file may not exist yet.
 # POSIX sh.
 set -eu
 unset CDPATH

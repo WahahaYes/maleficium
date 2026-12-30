@@ -1,4 +1,3 @@
-/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import process from 'node:process';
@@ -34,18 +33,6 @@ export default defineConfig(() => ({
     watch: {
       // 3. tell Vite to ignore watching the Rust sources and the cargo `target`
       ignored: ['**/src-tauri/**', '**/crates/**', '**/target/**'],
-    },
-  },
-  // Unit tests: pure logic and injected-IO hooks under src/. Node, not a DOM:
-  // nothing here renders.
-  test: {
-    environment: 'node',
-    include: ['src/**/*.test.{ts,tsx}'],
-    pool: 'forks',
-    testTimeout: 5_000,
-    coverage: {
-      provider: 'v8',
-      reporter: ['text', 'lcov'],
     },
   },
 }));

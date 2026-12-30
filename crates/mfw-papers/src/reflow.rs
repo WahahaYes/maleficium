@@ -1,8 +1,6 @@
-//! The reflowed reader's Rust side: the main file converted to HTML and taken
-//! through the reader pipeline, one module per step. [`article`] lists the
-//! steps in order.
+//! The converted main file as the article of the page.
 
 pub(crate) mod article;
-pub mod convert;
-pub(crate) mod figures;
-pub mod join;
+pub(crate) mod convert;
+mod drawing;
+mod figures;

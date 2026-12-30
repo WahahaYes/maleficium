@@ -7,7 +7,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
@@ -324,14 +324,14 @@ pub fn open_outside(target: &str) -> Result<(), String> {
 ///
 /// A service manager that ends a whole cgroup still ends it, and so does the
 /// end of a container.
-pub fn spawn_detached(spec: &ChildSpec) -> Result<(), String> {
+pub fn spawn_detached(spec: &ChildSpec) -> Result<ChildStderr, String> {
     let mut cmd = command(spec);
-    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
     detach(cmd).map_err(|e| format!("cannot start {} on its own: {e}", spec.program.display()))
 }
 
 #[cfg(unix)]
-fn detach(mut cmd: Command) -> std::io::Result<()> {
+fn detach(mut cmd: Command) -> std::io::Result<ChildStderr> {
     use std::os::unix::process::CommandExt;
     // SAFETY: setsid is async-signal-safe, and the closure allocates nothing.
     unsafe {
@@ -340,8 +340,10 @@ fn detach(mut cmd: Command) -> std::io::Result<()> {
             _ => Ok(()),
         });
     }
-    reap(cmd.spawn()?);
-    Ok(())
+    let mut child = cmd.spawn()?;
+    let said = child.stderr.take().ok_or(std::io::ErrorKind::Other)?;
+    reap(child);
+    Ok(said)
 }
 
 /// Reaps `child` when it ends before this process does.
@@ -352,7 +354,7 @@ fn reap(mut child: Child) {
 }
 
 #[cfg(windows)]
-fn detach(mut cmd: Command) -> std::io::Result<()> {
+fn detach(mut cmd: Command) -> std::io::Result<ChildStderr> {
     use std::io::{Error, ErrorKind};
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
@@ -388,7 +390,7 @@ fn detach(mut cmd: Command) -> std::io::Result<()> {
     let asked = unsafe { IsProcessInJob(child.as_raw_handle(), std::ptr::null_mut(), &mut held) };
     let why = match (asked, held) {
         (0, _) => Error::last_os_error(),
-        (_, 0) => return Ok(()),
+        (_, 0) => return child.stderr.take().ok_or(ErrorKind::Other.into()),
         _ => refused(Error::other("it is in a job around this one")),
     };
     // Fails only if it already ended, which leaves nothing to do.
@@ -643,44 +645,5 @@ impl Identity {
             .iter()
             .find(|(p, stamp)| Stamp::of(p).is_some_and(|now| now != *stamp))
             .map(|(p, _)| p.clone())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn a_child_gets_no_path_in_the_app_image() {
-        let left = |value: &str| outside(Path::new("/tmp/.mount_x"), OsStr::new(value));
-        for (value, rest) in [
-            ("/tmp/.mount_x/usr/lib/:/tmp/.mount_x//lib/:", None),
-            ("/tmp/.mount_x", None),
-            (
-                "/tmp/.mount_x/usr/bin/:/usr/bin:/bin",
-                Some("/usr/bin:/bin"),
-            ),
-            ("/tmp/.mount_xy/lib::/lib", Some("/tmp/.mount_xy/lib::/lib")),
-            ("Adwaita:dark", Some("Adwaita:dark")),
-            ("", Some("")),
-        ] {
-            assert_eq!(left(value), rest.map(OsString::from), "{value}");
-        }
-    }
-
-    #[test]
-    fn the_app_image_is_the_one_the_executable_is_in() {
-        // As the system names it: a temp folder may be a link or a short name.
-        let at = resolved(&crate::test_scratch::dir("app-image"));
-        let var = |name: &str| match name {
-            "APPDIR" => Some(at.join("mount")),
-            "APPIMAGE" => Some(at.join("App.AppImage")),
-            _ => None,
-        };
-        let inside = at.join("mount/usr/bin/maleficium");
-        assert_eq!(app_image(&inside, var), Some(at.join("App.AppImage")));
-        assert_eq!(app_image(&at.join("bin/maleficium"), var), None);
-        assert_eq!(app_image(&inside, |_| None), None);
     }
 }

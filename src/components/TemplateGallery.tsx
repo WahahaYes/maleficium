@@ -1,7 +1,7 @@
 // TemplateGallery.tsx — New Project from Template.
 //
-// A failure is said in the status bar; a new project opens through the
-// caller's open path with its main file associated.
+// The log says why a project was not made; a new one opens through the
+// caller's open path.
 
 import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
@@ -12,16 +12,12 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { homeDirectory, pickDirectory } from '../lib/dialogs.tauri';
+import { homeDir, pickDirectory } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
+import type { Template } from '../lib/generated/api';
 import { joinPath } from '../lib/paths';
-import {
-  galleryGroups,
-  instantiateTemplate,
-  listTemplates,
-  type TemplateInfo,
-} from '../lib/templates';
-import { workspace } from '../lib/workspace';
+import { request } from '../lib/service.tauri';
+import { tell } from '../lib/tell';
 import { FormDialog } from './SimpleDialogs';
 
 export default function TemplateGallery({
@@ -31,11 +27,10 @@ export default function TemplateGallery({
 }: {
   open: boolean;
   onClose: () => void;
-  /** Open `root`; `main` is recorded as its main file under the grant's root id. */
-  openRoot: (root: string, main?: string) => Promise<void>;
+  openRoot: (root: string) => Promise<unknown>;
 }) {
-  const [templates, setTemplates] = useState<TemplateInfo[]>([]);
-  const [picked, setPicked] = useState<TemplateInfo | null>(null);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [picked, setPicked] = useState<Template | null>(null);
   const [folder, setFolder] = useState('');
   const [location, setLocation] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,34 +48,36 @@ export default function TemplateGallery({
 
   useEffect(() => {
     if (open) {
-      homeDirectory().then(
+      homeDir().then(
         (h) => setLocation((l) => l || h),
         () => undefined,
       );
-      listTemplates().then(
-        (l) => setTemplates(l.templates),
-        (e: unknown) => workspace.setStatus('templates unavailable: ' + errorText(e)),
+      request('templateList', {}).then(setTemplates, (e: unknown) =>
+        tell(`Could not list the templates: ${errorText(e)}`),
       );
     }
   }, [open]);
 
+  const ready = picked && location && folder.trim();
+
   async function browse() {
-    const dir = await pickDirectory({
-      title: 'Create the project in…',
-      defaultPath: location || undefined,
-    });
+    const dir = await pickDirectory('Create the project in…', location || undefined);
     if (dir) setLocation(dir);
   }
 
   async function create() {
-    if (!picked || !location) return;
+    if (!picked || !ready) return;
     setBusy(true);
     try {
-      const c = await instantiateTemplate(picked.id, location, folder.trim() || picked.id);
+      const { path } = await request('templateCreate', {
+        template: picked.id,
+        parent: location,
+        name: folder.trim(),
+      });
       onClose();
-      await openRoot(c.path, c.main);
-    } catch (e) {
-      workspace.setStatus(`could not create from ${picked.name}: ` + errorText(e));
+      await openRoot(path);
+    } catch {
+      // Logged.
     } finally {
       setBusy(false);
     }
@@ -98,47 +95,40 @@ export default function TemplateGallery({
     >
       <DialogTitle>New Project from Template</DialogTitle>
       <DialogContent dividers>
-        {galleryGroups(templates).map((g) => (
-          <Box key={g.category} sx={{ mb: 2 }}>
-            <Typography variant="overline" color="text.secondary">
-              {g.category}
-            </Typography>
-            <Box
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
+            gap: 1,
+          }}
+        >
+          {templates.map((t) => (
+            <ButtonBase
+              key={t.id}
+              data-template={t.id}
+              onClick={() => {
+                setPicked(t);
+                setFolder(t.id);
+              }}
+              onDoubleClick={() => void create()}
               sx={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
-                gap: 1,
+                display: 'block',
+                textAlign: 'left',
+                p: 1.5,
+                border: 1,
+                borderRadius: 1,
+                borderColor: picked?.id === t.id ? 'primary.main' : 'divider',
+                bgcolor: picked?.id === t.id ? 'action.selected' : 'transparent',
+                '&:hover': { bgcolor: 'action.hover' },
               }}
             >
-              {g.items.map((t) => (
-                <ButtonBase
-                  key={t.id}
-                  data-template={t.id}
-                  onClick={() => {
-                    setPicked(t);
-                    setFolder(t.id);
-                  }}
-                  onDoubleClick={() => void create()}
-                  sx={{
-                    display: 'block',
-                    textAlign: 'left',
-                    p: 1.5,
-                    border: 1,
-                    borderRadius: 1,
-                    borderColor: picked?.id === t.id ? 'primary.main' : 'divider',
-                    bgcolor: picked?.id === t.id ? 'action.selected' : 'transparent',
-                    '&:hover': { bgcolor: 'action.hover' },
-                  }}
-                >
-                  <Typography variant="subtitle2">{t.name}</Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {t.description}
-                  </Typography>
-                </ButtonBase>
-              ))}
-            </Box>
-          </Box>
-        ))}
+              <Typography variant="subtitle2">{t.name}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {t.description}
+              </Typography>
+            </ButtonBase>
+          ))}
+        </Box>
       </DialogContent>
       <DialogActions sx={{ gap: 1, flexWrap: 'wrap' }}>
         <Typography
@@ -147,7 +137,7 @@ export default function TemplateGallery({
           data-destination
           sx={{ flexBasis: '100%' }}
         >
-          {picked && location ? 'Creates ' + joinPath(location, folder.trim() || picked.id) : ' '}
+          {ready ? 'Creates ' + joinPath(location, folder.trim()) : ' '}
         </Typography>
         <TextField
           size="small"
@@ -166,7 +156,7 @@ export default function TemplateGallery({
           sx={{ flex: '1 1 160px' }}
         />
         <Button onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="contained" disabled={!picked || !location || busy}>
+        <Button type="submit" variant="contained" disabled={!ready || busy}>
           Create
         </Button>
       </DialogActions>

@@ -2,10 +2,9 @@
 % Dedicated to the public domain under CC0 1.0.
 % https://creativecommons.org/publicdomain/zero/1.0/
 %
-% For articles, reports, books, assignments and letters. Same family as the
-% resume and CV style: Libertinus type, one violet accent on warm ink, and the
-% two-tone slash as the mark that opens a heading. Needs XeTeX or LuaTeX
-% (fontspec). Load it after amsmath.
+% Same family as the resume style: Libertinus type, one violet accent on warm
+% ink, and the two-tone slash as the mark that opens a heading. Needs XeTeX or
+% LuaTeX (fontspec). Load it after amsmath.
 
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{maleficium-doc}[2026/09/30 Maleficium document style]
@@ -68,7 +67,7 @@
   \end{tikzpicture}}
 
 % A hairline with the slash centred on it, drawn as one picture so the two
-% always line up: a divider for headings, headers and letters.
+% always line up: a divider for headings.
 \newcommand{\mlHairSlash}[1][\linewidth]{%
   \par\noindent\begin{tikzpicture}[x=0.085em, y=0.085em, baseline=(current bounding box.south)]
     \draw[mlhair, line width=0.5pt] (0pt,0.5) -- (#1,0.5);
@@ -93,7 +92,7 @@
 \titlespacing*{\subsection}{0pt}{1.9ex plus 0.5ex}{0.9ex}
 \titlespacing*{\subsubsection}{0pt}{1.6ex plus 0.4ex}{0.7ex}
 
-% Chapters (report, book): a tracked label over a large display title, the
+% Chapters: a tracked label over a large display title, the
 % slash and a hairline beneath.
 \@ifundefined{chapter}{}{%
   \newcommand{\mlChapterRule}{\vspace{0.9ex}\mlHairSlash\vspace{2ex}}
@@ -113,9 +112,6 @@
     {\mlDisplayFont\fontsize{30}{34}\selectfont}
 }
 
-% A hairline with the slash standing on it: a divider for headers and letters.
-\newcommand{\mlRule}{\par\vspace{0.9ex}\mlHairSlash\vspace{1.2ex}}
-
 % -- title block -------------------------------------------------------------
 % The slash under a title. A web page draws its own: its converter answers to
 % pdfTeX's name, which no engine that can load this file does.
@@ -128,7 +124,7 @@
   {\sffamily\small\color{mlmuted}\let\and\relax\@author\par}%
   \ifx\@date\@empty\else\vspace{0.4ex}{\sffamily\small\color{mlmuted}\@date\par}\fi
   \endgroup\vspace{2ex}}
-% Reports and books get a title page: the title large and left, the slash,
+% Books get a title page: the title large and left, the slash,
 % then author and date in muted sans.
 \newcommand{\mlTitlePage}{%
   \begin{titlepage}\raggedright
@@ -139,13 +135,6 @@
   \ifx\@date\@empty\else\vspace{1ex}{\sffamily\large\color{mlmuted}\@date\par}\fi
   \end{titlepage}}
 \@ifundefined{chapter}{\def\maketitle{\mlTitleBlock}}{\def\maketitle{\mlTitlePage}}
-
-% -- abstract ----------------------------------------------------------------
-\@ifundefined{abstract}{\let\ml@envdef\newenvironment}{\let\ml@envdef\renewenvironment}
-\ml@envdef{abstract}
-  {\begingroup\small\par\noindent{\mlTracked\bfseries\color{mlaccent}ABSTRACT}\par
-   \vspace{0.6ex}\noindent\ignorespaces}
-  {\par\endgroup\vspace{1ex}}
 
 % -- lists, captions, quotes -------------------------------------------------
 \setlist[itemize,1]{label=\raisebox{0.15ex}{\textcolor{mlaccent}{\rule{0.36em}{0.36em}}},
@@ -164,14 +153,6 @@
 \fancypagestyle{plain}{%
   \fancyhf{}\renewcommand{\headrulewidth}{0pt}%
   \fancyfoot[C]{\sffamily\small\color{mlmuted}\thepage}}
-
-% -- assignments and letters ------------------------------------------------
-\AtBeginDocument{\@ifundefined{qedsymbol}{}{%
-  \renewcommand{\qedsymbol}{\mlSlash}}}
-% \mlLetterhead{Name}{one line of contact details}
-\newcommand{\mlLetterhead}[2]{%
-  {\mlDisplayFont\fontsize{20}{24}\selectfont\color{mlink}#1\par}%
-  \vspace{0.4ex}{\sffamily\small\color{mlmuted}#2\par}\mlRule}
 
 % The table of contents keeps ink-coloured links; cross-references stay violet.
 \AtBeginDocument{\@ifundefined{tableofcontents}{}{%

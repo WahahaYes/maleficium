@@ -1,9 +1,9 @@
 #!/bin/sh
 # Reclaim disk from build outputs, by generated-files tier (docs/BUILDING.md
 # "Generated files"):
-#   npm run clean                — remove intermediates (dist/, out/,
-#                                  coverage/): the next build regenerates
-#                                  them and nothing live depends on them
+#   npm run clean                — remove intermediates (dist/, out/): the next
+#                                  build regenerates them and nothing live
+#                                  depends on them
 #   npm run clean-cache          — clean, plus the caches: cargo incremental
 #                                  sessions (the safe bulk; cargo rebuilds
 #                                  them on demand)
@@ -17,8 +17,8 @@
 # The engine sidecar (src-tauri/binaries/) and the format dumps
 # (src-tauri/resources/dumps/) are pinned inputs: clean never touches them;
 # make fetch-engine puts them back behind their key stamps.
-# Refuses cache removal while a build, dev app or harness might be using the
-# caches: deleting under a live cargo or app breaks it mid-flight.
+# Refuses cache removal while a build or dev app might be using the caches:
+# deleting under a live cargo or app breaks it mid-flight.
 # POSIX sh (npm runs scripts under sh).
 set -eu
 unset CDPATH
@@ -55,14 +55,14 @@ drop() {
 }
 
 # Intermediates: always safe, nothing live depends on them.
-for i in "$ROOT/dist" "$ROOT/out" "$ROOT/coverage"; do
+for i in "$ROOT/dist" "$ROOT/out"; do
     drop "$i"
 done
 
 [ -n "$CACHE" ] || exit 0
 
 # Bracket patterns never match this script's own pgrep command line.
-BUSY=$(pgrep -af '[c]argo (build|run|test|check|clippy)|[r]ustc |[t]auri dev|[d]river-run\.sh|target/debug/[m]aleficium' 2>/dev/null || true)
+BUSY=$(pgrep -af '[c]argo (build|run|test|check|clippy)|[r]ustc |[t]auri dev|target/debug/[m]aleficium' 2>/dev/null || true)
 if [ -n "$BUSY" ]; then
     if [ -n "$FORCE" ]; then
         echo "clean: --force: cleaning although these may be using the caches:"

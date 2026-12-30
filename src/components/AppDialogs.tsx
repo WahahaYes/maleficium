@@ -1,18 +1,16 @@
 import type { ComponentProps } from 'react';
 import type { Dialogs } from '../hooks/useDialogs';
-import type { useExport } from '../hooks/useExport';
 import type { useRevisionHistory } from '../hooks/useRevisionHistory';
+import { useWorkspace } from '../hooks/useWorkspace';
 import type { useTexFiles } from '../hooks/useTexFiles';
-import type { PrecheckFindings } from '../lib/precheckPanel';
 import type { AppearancePrefs } from '../lib/appearance';
 import { baseName } from '../lib/paths';
-import { relOf, type ProjectFile } from '../lib/projectFile';
-import ExportProgress from './ExportProgress';
-import ExportReportDialog from './ExportReportDialog';
+import { createFile, renameFile } from '../lib/files';
+import { relOf } from '../lib/projectFile';
+import { decide } from '../lib/saveOpen';
 import ExternalChangeDialog from './ExternalChangeDialog';
 import HistoryDialog from './HistoryDialog';
 import PaletteDialog from './PaletteDialog';
-import PrecheckPanel from './PrecheckPanel';
 import SettingsDialog from './SettingsDialog';
 import ShortcutsDialog from './ShortcutsDialog';
 import { AboutDialog, FieldDialog } from './SimpleDialogs';
@@ -21,53 +19,32 @@ import TexFilesDialog from './TexFilesDialog';
 
 type PaletteProps = ComponentProps<typeof PaletteDialog>;
 
-// Every modal, panel, and prompt layered over the shell. Each group is the
+// Every modal and prompt layered over the shell. Each group is the
 // state App already holds for it, mostly a hook's return value.
 export default function AppDialogs({
   dialogs,
-  file,
+  caret,
   palette,
   settings,
   history,
-  exporter,
   templates,
-  conflicts,
-  precheck,
   texFiles,
 }: {
   dialogs: Dialogs;
-  /** The active file: rename and go-to-line act on it. */
-  file: {
-    /** Null when no document is open. */
-    path: ProjectFile | null;
-    caretLine: () => number;
-    rename: (name: string) => void;
-    goToLine: (n: number) => void;
-  };
+  caret: { line: () => number; goToLine: (n: number) => void };
   palette: Pick<PaletteProps, 'findFiles' | 'rank' | 'commands' | 'onOpenFile'>;
   settings: {
     prefs: AppearancePrefs;
     onPrefs: (p: AppearancePrefs) => void;
-    precheckPopup: boolean;
-    onPrecheckPopup: (on: boolean) => void;
   };
   history: ReturnType<typeof useRevisionHistory>;
-  exporter: ReturnType<typeof useExport>;
   templates: Omit<ComponentProps<typeof TemplateGallery>, 'open' | 'onClose'>;
-  /** Files changed on disk under unsaved edits. */
-  conflicts: { files: ProjectFile[]; resolve: (choice: 'reload' | 'keep') => void };
-  precheck: {
-    findings: PrecheckFindings | null;
-    open: boolean;
-    popup: boolean;
-    close: (dontShowAgain: boolean) => void;
-    onJump: (file: ProjectFile, line: number) => void;
-    onAddPackage: (target: ProjectFile) => void;
-  };
   texFiles: ReturnType<typeof useTexFiles>;
 }) {
-  const { current, close } = dialogs;
-  const name = file.path ? baseName(file.path) : '';
+  const { current, close, naming } = dialogs;
+  const buffers = useWorkspace((s) => s.buffers);
+  /** The files changed on disk under unsaved edits. */
+  const conflicts = [...buffers.keys()].filter((file) => buffers.get(file)?.conflict);
   return (
     <>
       <ShortcutsDialog open={current === 'shortcuts'} onClose={close} />
@@ -76,28 +53,39 @@ export default function AppDialogs({
         onClose={close}
         prefs={settings.prefs}
         onChange={settings.onPrefs}
-        precheckPopup={settings.precheckPopup}
-        onPrecheckPopup={settings.onPrecheckPopup}
       />
-      <FieldDialog
-        open={current === 'rename'}
-        title={`Rename ${name}`}
-        label="New file name"
-        initial={() => name}
-        action="Rename"
-        onClose={close}
-        onSubmit={file.rename}
-      />
+      {naming?.does === 'rename' ? (
+        <FieldDialog
+          open={current === 'name'}
+          title={`Rename ${baseName(naming.at)}`}
+          label="New file name"
+          initial={() => baseName(naming.at)}
+          action="Rename"
+          onClose={close}
+          onSubmit={(name) => void renameFile(naming.at, name)}
+        />
+      ) : naming ? (
+        <FieldDialog
+          open={current === 'name'}
+          title={`New file in ${relOf(naming.at) || 'project'}`}
+          label="File name"
+          placeholder="name.tex"
+          initial={() => ''}
+          action="Create"
+          onClose={close}
+          onSubmit={(name) => void createFile(naming.at, name)}
+        />
+      ) : null}
       <FieldDialog
         open={current === 'goToLine'}
         title="Go to Line"
         label="Line number"
-        initial={() => String(file.caretLine())}
+        initial={() => String(caret.line())}
         action="Go"
         onClose={close}
         onSubmit={(text) => {
           const line = parseInt(text, 10);
-          if (Number.isFinite(line)) file.goToLine(line);
+          if (Number.isFinite(line)) caret.goToLine(line);
         }}
       />
       <AboutDialog open={current === 'about'} onClose={close} />
@@ -114,8 +102,6 @@ export default function AppDialogs({
         restoringRev={history.restoringRev}
         onRestore={(file, rev) => void history.restoreRevision(file, rev)}
       />
-      <ExportProgress run={exporter.run} onCancel={() => void exporter.cancelExport()} />
-      <ExportReportDialog report={exporter.bundleReport} onClose={exporter.closeBundleReport} />
       <TemplateGallery
         open={dialogs.templateOpen}
         onClose={() => dialogs.template(false)}
@@ -128,22 +114,12 @@ export default function AppDialogs({
           onLater={texFiles.later}
         />
       ) : null}
-      {conflicts.files.length > 0 ? (
+      {conflicts.length > 0 ? (
         <ExternalChangeDialog
-          path={relOf(conflicts.files[0])}
-          more={conflicts.files.length - 1}
-          onReload={() => conflicts.resolve('reload')}
-          onKeep={() => conflicts.resolve('keep')}
-        />
-      ) : null}
-      {precheck.findings && precheck.open ? (
-        <PrecheckPanel
-          key={`${precheck.findings.target}:${precheck.findings.findings.length}`}
-          precheck={precheck.findings}
-          popupEnabled={precheck.popup}
-          onJump={precheck.onJump}
-          onAddPackage={precheck.onAddPackage}
-          onClose={precheck.close}
+          path={relOf(conflicts[0])}
+          more={conflicts.length - 1}
+          onReload={() => void decide(conflicts[0], 'reload')}
+          onKeep={() => void decide(conflicts[0], 'keep')}
         />
       ) : null}
     </>

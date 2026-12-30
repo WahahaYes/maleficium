@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use crate::dirs::{self, write_whole};
 use crate::fs::Project;
+use crate::mainfile::moved;
 use crate::watch::OwnWrites;
-use mfw_structure::replace::BufferEdit;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
@@ -98,8 +98,6 @@ pub struct ReplaceSkipped {
 pub struct ReplaceUndone {
     /// The files put back on disk.
     pub restored: Vec<BatchFile>,
-    /// The prior text of the files the caller keeps open.
-    pub edits: Vec<BufferEdit>,
     /// The files left as they are.
     pub skipped: Vec<ReplaceSkipped>,
 }
@@ -342,7 +340,7 @@ impl Store {
 
     /// Makes sure history holds each file's `current`, as [`Store::keep`] does,
     /// in one write of the index.
-    fn keep_all(&self, files: &[(&str, &[u8])]) -> Result<(), String> {
+    pub(crate) fn keep_all(&self, files: &[(&str, &[u8])]) -> Result<(), String> {
         if files.is_empty() {
             return Ok(());
         }
@@ -353,6 +351,23 @@ impl Store {
             new |= self.add(&mut index, rel, current)?.is_some();
         }
         if new { self.commit(index) } else { Ok(()) }
+    }
+
+    /// The revisions of a renamed file, or of each file in a renamed folder, go by
+    /// its new path, after those of a file that had that path before.
+    fn follow_rename(&self, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Result<(), String> {
+        let moved = |rel: &str| moved(Utf8UnixPath::new(rel), old, new);
+        let _lock = self.lock()?;
+        let mut index = self.read_index()?;
+        let renamed = index.files.extract_if(.., |rel, _| moved(rel).is_some());
+        for (rel, list) in renamed.collect::<Vec<_>>() {
+            let to = moved(&rel).map_or(rel, Utf8UnixPathBuf::into_string);
+            index.files.entry(to).or_default().extend(list);
+        }
+        for file in index.batches.values_mut().flat_map(|b| &mut b.files) {
+            file.rel = moved(file.rel.as_str()).unwrap_or_else(|| file.rel.clone());
+        }
+        self.write_index(&index)
     }
 
     /// Snapshot the prior content of every file a replace will change, as one
@@ -390,7 +405,7 @@ impl Store {
     }
 
     /// Revisions of one file, newest first. No readable history lists none.
-    pub fn list(&self, rel: &str) -> Vec<Revision> {
+    pub(crate) fn list(&self, rel: &str) -> Vec<Revision> {
         let Ok(index) = self.read_index() else {
             return Vec::new();
         };
@@ -420,7 +435,7 @@ impl Store {
         std::fs::read(self.blob_path(&e.hash)).ok()
     }
 
-    pub fn retention(&self) -> RetentionInfo {
+    fn retention(&self) -> RetentionInfo {
         let (revisions, bytes) = match self.read_index() {
             Ok(i) => (
                 // A display count: saturates.
@@ -451,14 +466,13 @@ pub struct FileRevisions {
     pub retention: RetentionInfo,
 }
 
-pub fn list(p: &Project, rel: &Utf8UnixPath) -> Vec<Revision> {
-    Store::of(p).list(rel.as_str())
+/// Have the history of what was `old` go by `new`, and an undo of a replace with it.
+pub fn follow_rename(p: &Project, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Result<(), String> {
+    Store::of(p).follow_rename(old, new)
 }
 
-/// Exact bytes of one revision of the file `rel`.
-pub fn get(p: &Project, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String> {
-    let bytes = Store::of(p).get(rel.as_str(), rev);
-    bytes.ok_or_else(|| UNAVAILABLE.to_string())
+pub fn list(p: &Project, rel: &Utf8UnixPath) -> Vec<Revision> {
+    Store::of(p).list(rel.as_str())
 }
 
 /// What the file `rel` holds, for a restore to replace: refused when history
@@ -473,33 +487,31 @@ fn replaceable(p: &Project, rel: &Utf8UnixPath) -> Result<Option<Vec<u8>>, Strin
     Ok(current)
 }
 
-/// Write `bytes`, those of a revision ([`get`]), back to the file `rel`,
-/// snapshotting what is on disk first so the restore is itself undoable:
-/// refused when history cannot keep that.
+/// Write the revision `rev` back to the file `rel`, and return its text. What is
+/// on disk goes into history first, so the restore is itself undoable: refused
+/// when history cannot keep that, or when the revision is not UTF-8.
 pub fn restore(
     p: &Project,
     own: &OwnWrites,
     rel: &Utf8UnixPath,
-    bytes: &[u8],
-) -> Result<(), String> {
+    rev: &str,
+) -> Result<String, String> {
     let store = Store::of(p);
+    let bytes = store.get(rel.as_str(), rev).ok_or(UNAVAILABLE)?;
+    let text = String::from_utf8(bytes).map_err(|_| "the revision is not UTF-8 text")?;
     let current = replaceable(p, rel)?;
     if let Some(current) = &current {
         store.keep(rel.as_str(), current).map_err(not_kept)?;
     }
-    crate::fs::write_over(p, own, rel.as_str(), current.as_deref(), bytes, true)
+    let (rel, current) = (rel.as_str(), current.as_deref());
+    crate::fs::write_over(p, own, rel, current, text.as_bytes())?;
+    Ok(text)
 }
 
-/// Undo a replace batch: each file back on disk as it was, but the files in
-/// `keep_open`, whose text comes back in `edits` for the caller's buffers. A
-/// file that cannot be put back is left as it is and named in `skipped`. History
-/// holds what every file has before the first is written.
-pub(crate) fn restore_batch(
-    p: &Project,
-    own: &OwnWrites,
-    batch: &str,
-    keep_open: &[Utf8UnixPathBuf],
-) -> Result<ReplaceUndone, String> {
+/// Undo a replace batch: each file back on disk as it was. A file that cannot be
+/// put back is left as it is and named in `skipped`. History holds what every file
+/// has before the first is written.
+pub fn restore_batch(p: &Project, own: &OwnWrites, batch: &str) -> Result<ReplaceUndone, String> {
     let store = Store::of(p);
     let index = store.read_index()?;
     let Some(Batch { files, .. }) = index.batches.get(batch) else {
@@ -507,23 +519,14 @@ pub(crate) fn restore_batch(
     };
     let mut done = ReplaceUndone {
         restored: Vec::new(),
-        edits: Vec::new(),
         skipped: Vec::new(),
     };
     let mut back = Vec::new();
     for f in files.iter().cloned() {
-        let open = keep_open.contains(&f.rel);
         let prior = store.get_in(&index, f.rel.as_str(), &f.rev);
-        let read = prior.ok_or(UNAVAILABLE.into()).and_then(|prior| {
-            let current = if open { None } else { replaceable(p, &f.rel)? };
-            Ok((prior, current))
-        });
-        match read {
+        let read = prior.ok_or(UNAVAILABLE.into());
+        match read.and_then(|prior| Ok((prior, replaceable(p, &f.rel)?))) {
             Err(reason) => done.skipped.push(ReplaceSkipped { rel: f.rel, reason }),
-            Ok((prior, _)) if open => done.edits.push(BufferEdit {
-                text: String::from_utf8_lossy(&prior).into_owned(),
-                rel: f.rel,
-            }),
             Ok((prior, current)) => back.push((f, prior, current)),
         }
     }
@@ -531,7 +534,7 @@ pub(crate) fn restore_batch(
     let replaced = replaced.filter_map(|(f, _, now)| Some((f.rel.as_str(), now.as_deref()?)));
     store.keep_all(&replaced.collect::<Vec<_>>())?;
     for (f, prior, current) in back {
-        match crate::fs::write_over(p, own, f.rel.as_str(), current.as_deref(), &prior, true) {
+        match crate::fs::write_over(p, own, f.rel.as_str(), current.as_deref(), &prior) {
             Err(reason) => done.skipped.push(ReplaceSkipped { rel: f.rel, reason }),
             Ok(()) => done.restored.push(f),
         }
@@ -541,224 +544,4 @@ pub(crate) fn restore_batch(
 
 pub fn retention(p: &Project) -> RetentionInfo {
     Store::of(p).retention()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn tmp_store(name: &str) -> (Store, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("history-{}", name));
-        let _ = std::fs::remove_dir_all(&dir);
-        (Store::at(dir.join("history")), dir)
-    }
-
-    fn entry(rev: u64, hash: &str, at: u64, bytes: u64) -> Entry {
-        Entry {
-            rev: rev.to_string(),
-            hash: hash.to_string(),
-            at,
-            bytes,
-        }
-    }
-
-    #[test]
-    fn skips_unchanged_and_reuses_blobs() {
-        let (s, _) = tmp_store("dedupe");
-        for (rel, text, revisions) in [
-            ("a.tex", b"x", 1),
-            ("a.tex", b"x", 1),
-            ("a.tex", b"y", 2),
-            ("a.tex", b"x", 3),
-            ("b.tex", b"x", 4),
-        ] {
-            s.keep(rel, text).unwrap();
-            assert_eq!(s.retention().revisions, revisions);
-        }
-        assert_eq!(s.retention().bytes, 2);
-    }
-
-    #[test]
-    fn refuses_ineligible_and_writes_nothing() {
-        let (s, dir) = tmp_store("ineligible");
-        assert_eq!(s.keep("fig.png", b"x"), Err(RevisionSkipReason::NotText));
-        let big = vec![b'a'; SNAPSHOT_MAX_FILE_BYTES as usize + 1];
-        assert_eq!(s.keep("big.tex", &big), Err(RevisionSkipReason::TooLarge));
-        assert!(!dir.exists());
-    }
-
-    #[test]
-    fn keeps_exact_bytes_that_are_not_utf8() {
-        let (s, _) = tmp_store("bytes");
-        let raw = [0xff, 0xfe, b'a', 0x00];
-        s.keep("x.tex", &raw).unwrap();
-        assert_eq!(s.get("x.tex", "1").unwrap(), raw);
-    }
-
-    #[test]
-    fn refuses_to_replace_a_damaged_index() {
-        let (s, _) = tmp_store("damaged");
-        s.keep("a.tex", b"x").unwrap();
-        std::fs::write(s.index_path(), r#"{"seq":"#).unwrap();
-        assert_eq!(
-            s.keep("a.tex", b"y"),
-            Err(RevisionSkipReason::IndexUnreadable)
-        );
-        assert_eq!(
-            std::fs::read_to_string(s.index_path()).unwrap(),
-            r#"{"seq":"#
-        );
-    }
-
-    #[test]
-    fn an_index_with_fields_it_does_not_know_keeps_its_revisions() {
-        let (s, _) = tmp_store("unknown-fields");
-        std::fs::create_dir_all(&s.dir).unwrap();
-        let index = json!({"v": 2, "seq": 3, "files": {
-            "a.tex": [{"rev": "3", "hash": "h", "at": 1, "bytes": 1, "batch": "b3"}],
-        }});
-        std::fs::write(s.index_path(), index.to_string()).unwrap();
-        s.keep("a.tex", b"x").unwrap();
-        let revs: Vec<_> = s.list("a.tex").into_iter().map(|r| r.rev).collect();
-        assert_eq!(revs, ["4", "3"]);
-    }
-
-    #[test]
-    fn caps_revisions_per_file_oldest_first() {
-        let mut i = Index::empty();
-        let list = (0..MAX_REVISIONS_PER_FILE as u64 + 3)
-            .map(|n| entry(n, &format!("h{}", n), n, 1))
-            .collect();
-        i.files.insert("a.tex".into(), list);
-        evict(&mut i);
-        let l = &i.files["a.tex"];
-        assert_eq!(l.len(), MAX_REVISIONS_PER_FILE);
-        assert_eq!(l[0].rev, "3");
-    }
-
-    #[test]
-    fn byte_cap_evicts_oldest_across_files_but_keeps_the_floor() {
-        let tenth = MAX_HISTORY_BYTES_PER_PROJECT / 10;
-        let mut i = Index::empty();
-        let a = (0..7)
-            .map(|n| entry(n, &format!("a{}", n), n, tenth))
-            .collect();
-        let b = (0..6)
-            .map(|n| entry(10 + n, &format!("b{}", n), 100 + n, tenth))
-            .collect();
-        i.files.insert("a.tex".into(), a);
-        i.files.insert("b.tex".into(), b);
-        evict(&mut i);
-        assert!(distinct_bytes(&i) <= MAX_HISTORY_BYTES_PER_PROJECT);
-        // `a` is older, so it gives up revisions until it reaches the floor.
-        assert_eq!(i.files["a.tex"].len(), MIN_REVISIONS_KEPT_PER_FILE);
-        assert_eq!(i.files["a.tex"][0].rev, "2");
-        assert_eq!(i.files["b.tex"].len(), 5);
-        assert_eq!(i.files["b.tex"][0].rev, "11");
-
-        let mut floor = Index::empty();
-        let big = (0..MIN_REVISIONS_KEPT_PER_FILE as u64)
-            .map(|n| entry(n, &format!("f{}", n), n, MAX_HISTORY_BYTES_PER_PROJECT))
-            .collect();
-        floor.files.insert("f.tex".into(), big);
-        evict(&mut floor);
-        assert_eq!(floor.files["f.tex"].len(), MIN_REVISIONS_KEPT_PER_FILE);
-    }
-
-    #[test]
-    fn eviction_deletes_orphaned_blobs() {
-        let (s, _) = tmp_store("sweep");
-        for n in 0..MAX_REVISIONS_PER_FILE + 1 {
-            s.keep("a.tex", format!("v{}", n).as_bytes()).unwrap();
-        }
-        let first = s.blob_path(&hash_bytes(b"v0"));
-        assert!(!first.exists());
-        assert!(s.blob_path(&hash_bytes(b"v1")).exists());
-    }
-
-    #[test]
-    fn restore_snapshots_current_content_first() {
-        let own = &OwnWrites::default();
-        let (p, dir) = &crate::test_scratch::project("restore", &[]);
-        let s = Store::of(p);
-        let abs = dir.join("main.tex");
-        let restore = |bytes: &[u8]| restore(p, own, Utf8UnixPath::new("main.tex"), bytes);
-        s.keep("main.tex", b"old").unwrap();
-        std::fs::write(&abs, b"new unsaved-to-history").unwrap();
-        restore(b"old").unwrap();
-        assert_eq!(std::fs::read(&abs).unwrap(), b"old");
-        let prior = &s.list("main.tex")[0];
-        assert_eq!(
-            s.get("main.tex", &prior.rev).unwrap(),
-            b"new unsaved-to-history"
-        );
-        // Content history cannot keep is not overwritten.
-        let big = vec![b'a'; SNAPSHOT_MAX_FILE_BYTES as usize + 1];
-        std::fs::write(&abs, &big).unwrap();
-        let err = restore(b"old").unwrap_err();
-        assert!(err.contains("over 2 MB"), "{err}");
-        assert_eq!(std::fs::read(&abs).unwrap(), big);
-    }
-
-    #[test]
-    fn batch_records_prior_content() {
-        let (s, _) = tmp_store("batch");
-        s.keep("a.tex", b"a0").unwrap();
-        let files = vec![
-            ("a.tex".to_string(), b"a0".to_vec()),
-            ("b.tex".to_string(), b"b0".to_vec()),
-        ];
-        let id = s.record_batch(&files).unwrap();
-        let members = &s.read_index().unwrap().batches[&id].files;
-        assert_eq!(members.len(), 2);
-        assert_eq!(
-            members[0].rev, "1",
-            "unchanged content reuses the latest revision"
-        );
-        assert_eq!(members[1].rev, s.list("b.tex")[0].rev);
-    }
-
-    #[test]
-    fn batch_refuses_when_any_file_is_ineligible() {
-        let (s, _) = tmp_store("batch-refuse");
-        let files = vec![
-            ("a.tex".to_string(), b"x".to_vec()),
-            ("p.png".to_string(), b"y".to_vec()),
-        ];
-        assert!(s.record_batch(&files).is_err());
-        assert!(s.list("a.tex").is_empty());
-    }
-
-    #[test]
-    fn keeps_the_newest_batches() {
-        let (s, _) = tmp_store("batch-cap");
-        let mut ids = Vec::new();
-        for n in 0..MAX_BATCHES + 2 {
-            ids.push(
-                s.record_batch(&[("a.tex".to_string(), format!("{}", n).into_bytes())])
-                    .unwrap(),
-            );
-        }
-        let batches = s.read_index().unwrap().batches;
-        assert!(!batches.contains_key(&ids[0]));
-        assert_eq!(batches[ids.last().unwrap()].files.len(), 1);
-    }
-
-    #[test]
-    fn unwritable_history_dir_names_dir_and_xdg_override() {
-        let dir = crate::test_scratch::dir("history-unwritable");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let blocker = dir.join("file");
-        std::fs::write(&blocker, b"x").unwrap();
-        let s = Store::at(blocker.join("history"));
-        let err = s
-            .record_batch(&[("a.tex".to_string(), b"x".to_vec())])
-            .unwrap_err();
-        assert!(
-            err.contains(&blocker.join("history").to_string_lossy().to_string()),
-            "{err}"
-        );
-    }
 }

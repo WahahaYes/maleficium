@@ -18,8 +18,6 @@ import { editorStates } from '../lib/editorStates';
 import { externalSync, hasUserEdit } from '../lib/editorSync';
 import { appOwnedEditorKeys } from '../lib/editorKeys';
 import { texMode } from '../lib/texMode';
-import { DEFAULT_PREFS } from '../lib/appearance';
-import type { AppearancePrefs } from '../lib/appearance';
 import { editorTheme } from '../lib/editorTheme';
 import { mathPreview } from '../lib/mathPreview';
 import { nativeSelectAll } from '../lib/nativeSelectAll';
@@ -29,7 +27,12 @@ import FindBar from './FindBar';
 
 function placeAt(doc: Text, pos: number): EditorPlace {
   const line = doc.lineAt(pos);
-  return { line: line.number, col: pos - line.from, text: doc.toString() };
+  return { line: line.number, col: pos - line.from };
+}
+
+/** The text of `doc` with the line ends of `before`, as its first line has them. */
+function textLike(before: string, doc: Text): string {
+  return doc.sliceString(0, doc.length, /\r?\n/.exec(before)?.[0]);
 }
 
 /**
@@ -98,7 +101,7 @@ function EditorViewport({
   onDoubleClick,
   filePath,
   buffer,
-  prefs,
+  fontSize,
   definition,
 }: EditorViewportProps & {
   /** Drives select-all/expand/shrink/goto on the live view. */
@@ -109,14 +112,14 @@ function EditorViewport({
   filePath: ProjectFile;
   /** That file's buffer; a rename moves it to the new path. */
   buffer?: BufferState;
-  /** Live appearance prefs driving editor font and size. */
-  prefs?: AppearancePrefs;
+  /** The text's size, in px. */
+  fontSize: number;
   /** Definitions: hover text for a line + column, and Ctrl+click to go there. */
   definition?: DefinitionBridge;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const prefsRef = useLatest(prefs ?? DEFAULT_PREFS);
+  const fontSizeRef = useLatest(fontSize);
   const definitionRef = useLatest(definition);
   // The file and handler at click time, not when the view was built.
   const onEditorDoubleClick = useEffectEvent((line: number) => onDoubleClick?.(filePath, line));
@@ -130,7 +133,7 @@ function EditorViewport({
   const onSaveRef = useLatest(onSave);
   const muiTheme = useTheme();
   const muiThemeRef = useLatest(muiTheme);
-  // Theme compartment: prefs + tokens restyle the live view on mode flip.
+  // Theme compartment: text size + tokens restyle the live view on mode flip.
   const [themeCompartment] = useState(() => new Compartment());
   // MUI find bar state: opened by Ctrl+F or the menu, seeded from selection.
   const [findOpen, setFindOpen] = useState(false);
@@ -188,10 +191,10 @@ function EditorViewport({
         errorColor: () => muiThemeRef.current.palette.error.main,
       }),
       nativeSelectAll(),
-      themeCompartment.of(editorTheme(prefsRef.current, muiTheme)),
+      themeCompartment.of(editorTheme(fontSizeRef.current, muiTheme)),
       EditorView.updateListener.of((u) => {
         if (hasUserEdit(u.transactions)) {
-          lastSentRef.current = u.state.doc.toString();
+          lastSentRef.current = textLike(lastSentRef.current, u.state.doc);
           onChangeRef.current(lastSentRef.current);
         }
       }),
@@ -250,12 +253,12 @@ function EditorViewport({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Restyle the live view when prefs or app theme change (mode flip).
+  // Restyle the live view when the text size or app theme changes (mode flip).
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: themeCompartment.reconfigure(editorTheme(prefsRef.current, muiTheme)),
+      effects: themeCompartment.reconfigure(editorTheme(fontSize, muiTheme)),
     });
-  }, [muiTheme, prefs, prefsRef, themeCompartment]);
+  }, [muiTheme, fontSize, themeCompartment]);
 
   // File switch: each file has its own state, so undo stays in the file. The
   // theme and the find query belong to the view and carry over. A rename moves
@@ -272,7 +275,7 @@ function EditorViewport({
       lastSentRef.current = value;
       view.setState(
         editorStates.show(filePath, value, extensionsRef.current, [
-          themeCompartment.reconfigure(editorTheme(prefsRef.current, muiThemeRef.current)),
+          themeCompartment.reconfigure(editorTheme(fontSizeRef.current, muiThemeRef.current)),
           setSearchQuery.of(getSearchQuery(view.state)),
         ]),
       );
@@ -287,7 +290,7 @@ function EditorViewport({
         annotations: externalSync.of(true),
       });
     }
-  }, [value, filePath, buffer, prefsRef, muiThemeRef, themeCompartment]);
+  }, [value, filePath, buffer, fontSizeRef, muiThemeRef, themeCompartment]);
 
   // Range reveal (a search hit): applied once per key, after the value sync
   // above has loaded the file it belongs to.
@@ -434,7 +437,7 @@ function EditorViewport({
           key={findKey}
           viewOf={viewOf}
           seed={findSeed}
-          fontSizePx={Math.max(10, (prefs ?? DEFAULT_PREFS).editorSize - 2)}
+          fontSizePx={Math.max(10, fontSize - 2)}
           onClose={() => setFindOpen(false)}
         />
       ) : null}

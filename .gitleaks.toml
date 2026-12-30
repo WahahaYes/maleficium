@@ -4,15 +4,12 @@ title = "Gitleaks config for Maleficium"
 [extend]
 useDefault = true
 
-# Known false positives for the generic-api-key rule: test function names and
-# fixture keys, and keymap entries.
+# Known false positives for the generic-api-key rule: keymap entries.
 [[allowlists]]
 description = "generic-api-key false positives"
 targetRules = ["generic-api-key"]
 condition = "OR"
 regexTarget = "line"
 regexes = [
-  '''^\s*(pub(\([a-z]+\))? )?(async )?fn \w+\(''',
   '''\bkeys:\s*'[^']*\'''',
-  '''"0123456789abcdef"\.repeat''',
 ]

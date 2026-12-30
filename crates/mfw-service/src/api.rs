@@ -9,16 +9,15 @@
 
 use crate::{Actor, Attached, Service};
 
-use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export, PageFor};
+use mfw_papers::bundle::{self, BundleDest, Export};
 use mfw_project::export::{Exported, Refusal};
-use mfw_project::fs::{FileStat, Rel};
+use mfw_project::fs::{FileText, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
 use mfw_project::mainfile::{MainResolution, MainSource};
-use mfw_project::outputs::OutputStamp;
-use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
+use mfw_project::search::{DEFAULT_HITS, MAX_HITS};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
-use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
+use mfw_project::templates::{self, Created, TEMPLATES, Template};
 use mfw_project::tex::{self, TexRemoval};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
@@ -30,12 +29,12 @@ use mfw_structure::definition::Lookup;
 use mfw_structure::replace::{ReplaceApplied, ReplacePreview};
 use mfw_structure::search::{FileMatch, Query, Ranked, SearchResult};
 use serde::{Deserialize, Serialize};
+pub use serde_json::Value as Json;
 use ts_rs::TS;
-use typed_path::Utf8UnixPathBuf;
 
-use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
-use crate::document::DocumentStructure;
-use crate::log::{FileOp, KindName, Level, LogEntry, LogKind, PreviewShown, answered, planned};
+use crate::compile::OutputInfo;
+use crate::jobs::{self, JobStarted, PolledJob};
+use crate::log::{FileOp, Level, LogEntry, LogKind, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
 /// A file moved to the trash.
@@ -44,15 +43,6 @@ use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 pub struct Trashed {
     /// What `FileUndoTrash` takes to restore it.
     pub token: String,
-}
-
-/// What a file's editor holds that is not on disk.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UnsavedText {
-    pub text: String,
-    /// The text the caller last read from disk, as `FileSave` takes it.
-    pub base: String,
 }
 
 /// The project a params struct names: its first field, when that is `root_id`.
@@ -94,15 +84,14 @@ params! {
     ProjectCloseParams { root_id: RootId },
     SessionInfoParams {},
     MainSetParams { root_id: RootId, rel: Rel },
-    FileReadParams { root_id: RootId, rel: Rel },
-    FileReadBytesParams { root_id: RootId, rel: Rel },
-    FileListParams {
+    FileReadParams {
         root_id: RootId,
-        /// The project's own folder when absent.
-        #[serde(default)]
         rel: Rel,
+        /// A file of more bytes than this answers without its text.
+        max: Option<u64>,
     },
-    FileStatParams { root_id: RootId, rel: Rel },
+    FileReadBytesParams { root_id: RootId, rel: Rel },
+    FileListParams { root_id: RootId, rel: Rel },
     FileSaveParams {
         root_id: RootId,
         rel: Rel,
@@ -134,16 +123,16 @@ params! {
         /// How long to wait for the job to finish, in milliseconds: 0 when
         /// absent, 60000 at most.
         wait_ms: Option<u64>,
-        /// How many of a running job's last lines to return, 50 when absent;
-        /// a finished job returns every line.
+        /// How many of the last lines it printed to return, 50 when absent.
         tail: Option<usize>,
     },
     JobCancelParams { job: String },
     OutputInfoParams {
         root_id: RootId,
         main_rel: Rel,
-        /// How many of the engine log's last lines to return.
-        log_tail: Option<usize>,
+        /// How many of the last lines that the engine printed to return, none
+        /// when absent.
+        tail: Option<usize>,
     },
     OutputPdfBytesParams { root_id: RootId, main_rel: Rel },
     OutputsCleanParams { root_id: RootId, main_rel: Rel },
@@ -164,17 +153,10 @@ params! {
         /// Points from the page's top edge.
         y: f32,
     },
-    OutlineParams {
-        root_id: RootId,
-        rel: Rel,
-        /// The file's text as the caller holds it, read in place of the
-        /// indexed one.
-        text: Option<String>,
-    },
+    OutlineParams { root_id: RootId, rel: Rel },
     FileGraphParams { root_id: RootId, main_rel: Rel },
     LabelsRefsParams { root_id: RootId, main_rel: Rel },
     CitationsParams { root_id: RootId, main_rel: Rel },
-    DocumentStructureParams { root_id: RootId, main_rel: Rel },
     DefinitionAtParams {
         root_id: RootId,
         rel: Rel,
@@ -182,9 +164,6 @@ params! {
         line: u32,
         /// The 0-based UTF-16 column.
         col: u32,
-        /// The file's text as the caller holds it, read in place of the
-        /// indexed one.
-        text: Option<String>,
         /// Inputs resolve from its folder, else from the root.
         main_rel: Option<Rel>,
     },
@@ -217,29 +196,14 @@ params! {
         root_id: RootId,
         /// What the preview returned.
         token: String,
-        /// Files open in the caller's buffers: their new text comes back
-        /// instead of being written.
-        #[serde(default)]
-        keep_open: Vec<Rel>,
     },
     ReplaceUndoParams {
         root_id: RootId,
         /// What the apply returned.
         batch: String,
-        /// Files open in the caller's buffers: their prior text comes
-        /// back instead of being written.
-        #[serde(default)]
-        keep_open: Vec<Rel>,
     },
     HistoryListParams { root_id: RootId, rel: Rel },
-    HistoryRestoreParams {
-        root_id: RootId,
-        rel: Rel,
-        rev: String,
-        /// The caller's unsaved text of `rel`, saved before the revision
-        /// replaces it. When that is refused, nothing is restored.
-        unsaved: Option<UnsavedText>,
-    },
+    HistoryRestoreParams { root_id: RootId, rel: Rel, rev: String },
     TemplateListParams {},
     TemplateCreateParams {
         /// A template's id.
@@ -273,7 +237,6 @@ params! {
         main_rel: Rel,
         /// An absolute path outside the project, in a folder that exists.
         dest: String,
-        profile: BundleProfile,
         /// Replace what is at `dest`: without it the export is refused there.
         #[serde(default)]
         overwrite: bool,
@@ -284,7 +247,6 @@ params! {
         /// Open the page in the default browser once it is written.
         open: bool,
     },
-    ArticleBuildParams { root_id: RootId, main_rel: Rel },
     TexRemovableParams {},
     TexRemoveParams {},
     BufferSyncParams {
@@ -296,43 +258,35 @@ params! {
     LogTailParams {
         /// Only entries with a higher `seq`.
         since: Option<u64>,
-        kinds: Option<Vec<KindName>>,
-        /// Leaves out the entries below it. A compile that succeeded with
-        /// warnings is `info`.
-        min_level: Option<Level>,
         /// Only entries about this project.
         root_id: Option<RootId>,
         /// How many entries to return, the newest: 100 when absent. The
         /// session holds 1000.
         max: Option<usize>,
     },
-    ViewReportParams {
-        /// The file the window shows now.
-        rel: Option<Rel>,
-        /// Whether the user opened it or switched to it. Without it, it shows
-        /// because another one closed.
-        #[serde(default)]
-        opened: bool,
-        /// How its preview took a pdf.
-        preview: Option<PreviewShown>,
-        /// The project of both. A report does not hold it open.
+    ProblemReportParams {
+        /// What went wrong, or needs a look, in a sentence.
+        message: String,
+        /// The project it is about. A report does not hold it open.
         root_id: Option<RootId>,
+    },
+    ViewReportParams {
+        /// The file the user opened or switched to in the window.
+        rel: Rel,
+        /// Its project. A report does not hold it open.
+        root_id: RootId,
     },
 }
 
-/// What a handler that `operations!` lists with `actor`, `client` or
-/// `attached` takes of the caller: the actor it stands for, its id, or the client
-/// itself, to call another operation. Every operation that changes what a project
-/// holds takes one of the last two: the change is the client's.
+/// What a handler that `operations!` lists with `actor` or `client` takes of the
+/// caller: the actor it stands for, or its id. Every operation that changes what a
+/// project holds takes the id: the change is the client's.
 macro_rules! caller {
     (actor, $attached:expr) => {
         $attached.actor()
     };
     (client, $attached:expr) => {
         $attached.id()
-    };
-    (attached, $attached:expr) => {
-        $attached
     };
 }
 
@@ -344,16 +298,13 @@ macro_rules! operated {
             crate::session::operated($attached.service(), root);
         }
     };
-    ($attached:expr, $root:expr, attached) => {
-        operated!($attached, $root, client)
-    };
     ($attached:expr, $root:expr $(, actor)?) => {};
 }
 
 macro_rules! operations {
     (
         json { $($op:ident via $handler:ident($params:ty $(, $caller:ident)?) -> $result:ty),* $(,)? }
-        blob { $($blob:ident via $reader:ident($bparams:ty $(, $bcaller:ident)?)),* $(,)? }
+        blob { $($blob:ident via $reader:ident($bparams:ty)),* $(,)? }
     ) => {
         /// One operation call: which operation plus its params.
         #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -386,11 +337,6 @@ macro_rules! operations {
         }
 
         impl RequestKind {
-            pub const ALL: &[RequestKind] = &[
-                $(RequestKind::$op,)*
-                $(RequestKind::$blob,)*
-            ];
-
             /// The JSON schema of the operation's params, every type inline.
             pub fn params_schema(self) -> serde_json::Value {
                 let mut schemas = schemars::generate::SchemaSettings::draft2020_12()
@@ -452,36 +398,19 @@ macro_rules! operations {
                     }
                 });
                 if let Some(plan) = plan {
-                    self.log(root, plan, done.as_ref().map(Some));
+                    self.log(root, plan, done.as_ref());
                 }
                 done
             }
 
-            /// Run one raw-bytes operation. `HistoryRestore` writes the file
-            /// before it answers with the file's bytes; the others only read.
+            /// Run one raw-bytes operation, which only reads.
             pub fn blob(&self, req: BlobRequest) -> Result<Vec<u8>, String> {
-                let root = req.root();
-                let plan = match &req {
-                    BlobRequest::HistoryRestore(p) => {
-                        let op = FileOp::Restored { rev: p.rev.clone() };
-                        Some(LogKind::file(op, vec![p.rel.clone().into()]))
-                    }
-                    _ => None,
-                };
-                let done = caught(|| {
-                    self.hold(root)?;
+                caught(|| {
+                    self.hold(req.root())?;
                     match req {
-                        $(BlobRequest::$blob(p) => {
-                            let done = $reader(self.service(), p $(, caller!($bcaller, self))?);
-                            operated!(self, root $(, $bcaller)?);
-                            done
-                        })*
+                        $(BlobRequest::$blob(p) => $reader(self.service(), p),)*
                     }
-                });
-                if let Some(plan) = plan {
-                    self.log(root, plan, done.as_ref().map(|_| None));
-                }
-                done
+                })
             }
         }
     };
@@ -499,27 +428,25 @@ operations! {
         ProjectOpen via project_open(ProjectOpenParams, client) -> ProjectInfo,
         ProjectClose via project_close(ProjectCloseParams, client) -> (),
         SessionInfo via session_info(SessionInfoParams) -> SessionInfo,
-        MainSet via main_set(MainSetParams) -> MainResolution,
-        FileRead via file_read(FileReadParams) -> String,
+        MainSet via main_set(MainSetParams) -> (),
+        FileRead via file_read(FileReadParams) -> Option<FileText>,
         FileList via file_list(FileListParams) -> Vec<fs::FileEntry>,
-        FileStat via file_stat(FileStatParams) -> Option<FileStat>,
         FileSave via file_save(FileSaveParams, client) -> fs::Saved,
         FileRename via file_rename(FileRenameParams, client) -> (),
         FileTrash via file_trash(FileTrashParams, client) -> Trashed,
         TrashList via trash_list(TrashListParams) -> Vec<fs::TrashEntry>,
         FileUndoTrash via file_undo_trash(FileUndoTrashParams, client) -> String,
         CompileStart via compile_start(CompileStartParams, actor) -> JobStarted,
-        JobPoll via job_poll(JobPollParams) -> JobRecord,
+        JobPoll via job_poll(JobPollParams) -> PolledJob,
         JobCancel via job_cancel(JobCancelParams) -> (),
         OutputInfo via output_info(OutputInfoParams) -> OutputInfo,
-        OutputsClean via outputs_clean(OutputsCleanParams) -> usize,
+        OutputsClean via outputs_clean(OutputsCleanParams) -> (),
         SyncForward via sync_forward(SyncForwardParams) -> ForwardHit,
         SyncInverse via sync_inverse(SyncInverseParams) -> InverseHit,
         Outline via outline(OutlineParams) -> OutlineDoc,
         FileGraph via file_graph(FileGraphParams) -> FileGraph,
         LabelsRefs via labels_refs(LabelsRefsParams) -> LabelsRefs,
         Citations via citations(CitationsParams) -> Citations,
-        DocumentStructure via document_structure(DocumentStructureParams, actor) -> DocumentStructure,
         DefinitionAt via definition_at(DefinitionAtParams) -> Option<Lookup>,
         Macros via macros(MacrosParams) -> Vec<ProjectMacro>,
         SearchText via search_text(SearchTextParams) -> SearchResult,
@@ -529,24 +456,24 @@ operations! {
         ReplaceApply via replace_apply(ReplaceApplyParams, client) -> ReplaceApplied,
         ReplaceUndo via replace_undo(ReplaceUndoParams, client) -> ReplaceUndone,
         HistoryList via history_list(HistoryListParams) -> FileRevisions,
-        TemplateList via template_list(TemplateListParams) -> TemplateList,
+        HistoryRestore via history_restore(HistoryRestoreParams, client) -> String,
+        TemplateList via template_list(TemplateListParams) -> Vec<Template>,
         TemplateCreate via template_create(TemplateCreateParams) -> Created,
         PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams, client) -> String,
         ExportPdf via export_pdf(ExportPdfParams) -> ExportAnswer<Exported>,
         ExportZip via export_zip(ExportZipParams) -> ExportAnswer<Exported>,
         ExportBundle via export_bundle(ExportBundleParams, actor) -> ExportAnswer<JobStarted>,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
-        ArticleBuild via article_build(ArticleBuildParams, actor) -> ArticleView,
         TexRemovable via tex_removable(TexRemovableParams) -> TexRemoval,
         TexRemove via tex_remove(TexRemoveParams) -> (),
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
         LogTail via log_tail(LogTailParams) -> Vec<LogEntry>,
-        ViewReport via view_report(ViewReportParams, actor) -> (),
+        ProblemReport via problem_report(ProblemReportParams) -> (),
+        ViewReport via view_report(ViewReportParams) -> (),
     }
     blob {
         FileReadBytes via file_read_bytes(FileReadBytesParams),
         OutputPdfBytes via output_pdf_bytes(OutputPdfBytesParams),
-        HistoryRestore via history_restore(HistoryRestoreParams, attached),
     }
 }
 
@@ -587,12 +514,22 @@ impl Response {
 }
 
 impl Attached {
+    /// `req` as a [`Request`] or [`BlobRequest`]. Logs why one cannot be read,
+    /// such as for a file name that is refused: no operation answers for it.
+    pub fn read<T: serde::de::DeserializeOwned>(&self, req: Json) -> Result<T, String> {
+        let root = RootId::deserialize(&req["params"]["rootId"]).ok();
+        serde_json::from_value(req).map_err(|e| {
+            self.service().problem(root, format!("Refused: {e}"));
+            e.to_string()
+        })
+    }
+
     /// Log how the operation that planned `plan` ended.
-    fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<Option<&Response>, &String>) {
+    fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<&Response, &String>) {
         let actor = self.actor();
         let entry = match done {
-            Ok(Some(response)) => answered(actor, root, plan, response),
-            Ok(None) => Some(LogEntry::new(actor, root, plan)),
+            Err(e) if self.service().refuses_updated(e) => None,
+            Ok(response) => answered(actor, root, plan, response),
             Err(e) => Some(LogEntry::failed(actor, root, plan, e.clone())),
         };
         if let Some(entry) = entry {
@@ -605,12 +542,13 @@ fn log_tail(cx: &Service, p: LogTailParams) -> Result<Vec<LogEntry>, String> {
     Ok(cx.log().tail(&p))
 }
 
-fn view_report(cx: &Service, p: ViewReportParams, actor: Actor) -> Result<(), String> {
-    if let (true, Some(root), Some(rel)) = (p.opened, p.root_id, &p.rel) {
-        crate::session::viewed(cx, root, rel);
-    }
-    let entry = LogEntry::viewing(actor, p.root_id, p.rel, p.preview);
-    cx.log().add(entry);
+fn problem_report(cx: &Service, p: ProblemReportParams) -> Result<(), String> {
+    cx.problem(p.root_id, p.message);
+    Ok(())
+}
+
+fn view_report(cx: &Service, p: ViewReportParams) -> Result<(), String> {
+    crate::session::viewed(cx, p.root_id, &p.rel);
     Ok(())
 }
 
@@ -646,47 +584,42 @@ fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<Jo
 
 /// Blocks up to `wait_ms` for a running job: adapters call it off their
 /// event loop.
-fn job_poll(cx: &Service, p: JobPollParams) -> Result<JobRecord, String> {
-    crate::compile::poll(cx, &p.job, p.wait_ms.unwrap_or(0), p.tail.unwrap_or(50))
+fn job_poll(cx: &Service, p: JobPollParams) -> Result<PolledJob, String> {
+    jobs::poll(cx, &p.job, p.wait_ms.unwrap_or(0), p.tail.unwrap_or(50))
 }
 
 fn job_cancel(cx: &Service, p: JobCancelParams) -> Result<(), String> {
-    crate::compile::cancel(cx, &p.job)
+    jobs::cancel(cx, &p.job)
 }
 
 fn output_info(cx: &Service, p: OutputInfoParams) -> Result<OutputInfo, String> {
-    crate::compile::output_info(cx, p.root_id, &p.main_rel, p.log_tail)
+    crate::compile::output_info(cx, p.root_id, &p.main_rel, p.tail.unwrap_or(0))
 }
 
 fn output_pdf_bytes(cx: &Service, p: OutputPdfBytesParams) -> Result<Vec<u8>, String> {
     outputs::output_pdf_bytes(&cx.project(p.root_id)?, &p.main_rel)
 }
 
-fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<usize, String> {
+fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<(), String> {
     crate::compile::clean(cx, p.root_id, &p.main_rel)
 }
 
 fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<ExportAnswer<Exported>, String> {
     let project = &cx.project(p.root_id)?;
     let main = structure::main_of(project, &p.main_rel)?;
-    let done = export::pdf(project, &main, &p.dest, p.overwrite);
-    ExportAnswer::of(done.map(|(mut exported, written)| {
-        exported.warning = outdated(cx, project, &main, written)
-            .then(|| format!("this PDF is older than the last compile of {main}"));
-        exported
-    }))
+    ExportAnswer::of(export::pdf(project, &main, &p.dest, p.overwrite))
 }
 
 fn export_zip(cx: &Service, p: ExportZipParams) -> Result<ExportAnswer<Exported>, String> {
     ExportAnswer::of(export::zip(&cx.project(p.root_id)?, &p.dest, p.overwrite))
 }
 
-fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<TemplateList, String> {
-    Ok(templates::list())
+fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<Vec<Template>, String> {
+    Ok(TEMPLATES.to_vec())
 }
 
 fn template_create(cx: &Service, p: TemplateCreateParams) -> Result<Created, String> {
-    mfw_papers::package::create_project(
+    templates::create(
         cx.dirs(),
         &p.template,
         p.parent.as_deref(),
@@ -709,7 +642,6 @@ fn export_bundle(
 ) -> Result<ExportAnswer<JobStarted>, String> {
     let export = Export::Bundle(BundleDest {
         path: p.dest,
-        profile: p.profile,
         overwrite: p.overwrite,
     });
     let started = crate::compile::start_export(cx, p.root_id, &p.main_rel, export, actor);
@@ -721,22 +653,14 @@ fn export_preview(
     p: ExportPreviewParams,
     actor: Actor,
 ) -> Result<JobStarted, String> {
-    let export = Export::Page(if p.open {
-        PageFor::Browser
-    } else {
-        PageFor::Reader
-    });
+    let page = Export::Page { open: p.open };
     Ok(crate::compile::start_export(
         cx,
         p.root_id,
         &p.main_rel,
-        export,
+        page,
         actor,
     )?)
-}
-
-fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<ArticleView, String> {
-    crate::compile::article(cx, p.root_id, &p.main_rel, actor)
 }
 
 fn tex_removable(cx: &Service, _p: TexRemovableParams) -> Result<TexRemoval, String> {
@@ -770,10 +694,7 @@ fn sync_inverse(cx: &Service, p: SyncInverseParams) -> Result<InverseHit, String
 }
 
 fn outline(cx: &Service, p: OutlineParams) -> Result<OutlineDoc, String> {
-    match &p.text {
-        Some(text) => Ok(structure::outline_text(&p.rel, text)),
-        None => structure::outline_of(&cx.project(p.root_id)?, &p.rel),
-    }
+    structure::outline_of(&cx.project(p.root_id)?, &p.rel)
 }
 
 fn file_graph(cx: &Service, p: FileGraphParams) -> Result<FileGraph, String> {
@@ -788,22 +709,9 @@ fn citations(cx: &Service, p: CitationsParams) -> Result<Citations, String> {
     structure::citations(&cx.project(p.root_id)?, &p.main_rel)
 }
 
-fn document_structure(
-    cx: &Service,
-    p: DocumentStructureParams,
-    actor: Actor,
-) -> Result<DocumentStructure, String> {
-    crate::document::document_structure(cx, p.root_id, &p.main_rel, actor)
-}
-
 fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
-    let at = Position {
-        rel: p.rel.into(),
-        line: p.line,
-        col: p.col,
-        text: p.text,
-    };
-    search::definition(&cx.project(p.root_id)?, &at, p.main_rel.as_deref())
+    let project = &cx.project(p.root_id)?;
+    search::definition(project, &p.rel, (p.line, p.col), p.main_rel.as_deref())
 }
 
 fn macros(cx: &Service, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
@@ -845,10 +753,6 @@ fn replace_preview(cx: &Service, p: ReplacePreviewParams) -> Result<ReplacePrevi
     )
 }
 
-fn paths(rels: Vec<Rel>) -> Vec<Utf8UnixPathBuf> {
-    rels.into_iter().map(Into::into).collect()
-}
-
 fn replace_apply(
     cx: &Service,
     p: ReplaceApplyParams,
@@ -859,17 +763,12 @@ fn replace_apply(
         &cx.owns().by(client),
         cx.plans(),
         &p.token,
-        &paths(p.keep_open),
     )
 }
 
 fn replace_undo(cx: &Service, p: ReplaceUndoParams, client: u64) -> Result<ReplaceUndone, String> {
-    replace::undo(
-        &cx.project(p.root_id)?,
-        &cx.owns().by(client),
-        &p.batch,
-        &paths(p.keep_open),
-    )
+    let project = &cx.project(p.root_id)?;
+    history::restore_batch(project, &cx.owns().by(client), &p.batch)
 }
 
 fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, String> {
@@ -880,38 +779,24 @@ fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, Str
     })
 }
 
-/// The revision is read first: the save may push it out of history.
-fn history_restore(
-    cx: &Service,
-    p: HistoryRestoreParams,
-    by: &Attached,
-) -> Result<Vec<u8>, String> {
+fn history_restore(cx: &Service, p: HistoryRestoreParams, client: u64) -> Result<String, String> {
     let project = &cx.project(p.root_id)?;
-    let bytes = history::get(project, &p.rel, &p.rev)?;
-    if let Some(UnsavedText { text, base }) = p.unsaved {
-        by.call(Request::FileSave(FileSaveParams {
-            root_id: p.root_id,
-            rel: p.rel.clone(),
-            text,
-            base: Some(base),
-        }))?;
-    }
-    history::restore(project, &cx.owns().by(by.id()), &p.rel, &bytes)?;
-    Ok(bytes)
+    history::restore(project, &cx.owns().by(client), &p.rel, &p.rev)
 }
 
 fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
     unsaved::lay(&cx.project(p.root_id)?, client, &p.rel, p.text)
 }
 
-fn main_set(cx: &Service, p: MainSetParams) -> Result<MainResolution, String> {
+fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
     let project = &cx.project(p.root_id)?;
     mainfile::set_association(project, &p.rel)?;
-    Ok(crate::session::main_file(cx, project))
+    crate::session::main_file(cx, project);
+    Ok(())
 }
 
-fn file_read(cx: &Service, p: FileReadParams) -> Result<String, String> {
-    fs::read_text(&cx.project(p.root_id)?, &p.rel)
+fn file_read(cx: &Service, p: FileReadParams) -> Result<Option<FileText>, String> {
+    fs::read_text(&cx.project(p.root_id)?, &p.rel, p.max)
 }
 
 fn file_read_bytes(cx: &Service, p: FileReadBytesParams) -> Result<Vec<u8>, String> {
@@ -935,15 +820,15 @@ fn file_list(cx: &Service, p: FileListParams) -> Result<Vec<fs::FileEntry>, Stri
 fn file_rename(cx: &Service, p: FileRenameParams, client: u64) -> Result<(), String> {
     let project = &cx.project(p.root_id)?;
     fs::rename_path(project, &cx.owns().by(client), &p.old_rel, &p.new_rel)?;
-    if let Err(e) = mainfile::follow_rename(project, &p.old_rel, &p.new_rel) {
-        let what = format!("the main file does not follow its rename: {e}");
-        cx.problem(Some(p.root_id), what);
+    let main = mainfile::follow_rename(project, &p.old_rel, &p.new_rel);
+    let history = history::follow_rename(project, &p.old_rel, &p.new_rel);
+    for (what, done) in [("main file", main), ("history", history)] {
+        if let Err(e) = done {
+            let what = format!("The {what} does not follow its rename: {e}");
+            cx.problem(Some(p.root_id), what);
+        }
     }
     Ok(())
-}
-
-fn file_stat(cx: &Service, p: FileStatParams) -> Result<Option<FileStat>, String> {
-    fs::stat_path(&cx.project(p.root_id)?, &p.rel)
 }
 
 fn file_trash(cx: &Service, p: FileTrashParams, client: u64) -> Result<Trashed, String> {
@@ -968,7 +853,6 @@ pub fn typescript() -> String {
     let mut decls = vec![
         fs::Rel::decl(&cfg),
         RootId::decl(&cfg),
-        crate::session::Watch::decl(&cfg),
         ProjectInfo::decl(&cfg),
         crate::session::SessionProject::decl(&cfg),
         crate::ClientKind::decl(&cfg),
@@ -976,14 +860,11 @@ pub fn typescript() -> String {
         SessionInfo::decl(&cfg),
         Exported::decl(&cfg),
         ExportAnswer::<Exported>::decl(&cfg),
-        OutputStamp::decl(&cfg),
         OutputInfo::decl(&cfg),
-        crate::compile::LastCompile::decl(&cfg),
         fs::FileEntry::decl(&cfg),
-        FileStat::decl(&cfg),
+        FileText::decl(&cfg),
         fs::Saved::decl(&cfg),
         Trashed::decl(&cfg),
-        UnsavedText::decl(&cfg),
         fs::TrashEntry::decl(&cfg),
         FileRevisions::decl(&cfg),
         history::Revision::decl(&cfg),
@@ -991,8 +872,7 @@ pub fn typescript() -> String {
         history::BatchFile::decl(&cfg),
         ReplaceUndone::decl(&cfg),
         history::ReplaceSkipped::decl(&cfg),
-        TemplateInfo::decl(&cfg),
-        TemplateList::decl(&cfg),
+        Template::decl(&cfg),
         Created::decl(&cfg),
         ForwardHit::decl(&cfg),
         InverseHit::decl(&cfg),
@@ -1006,47 +886,31 @@ pub fn typescript() -> String {
         LabelsRefs::decl(&cfg),
         structure::BibFile::decl(&cfg),
         Citations::decl(&cfg),
-        structure::Diagnostics::decl(&cfg),
-        crate::document::Section::decl(&cfg),
-        crate::document::Theorem::decl(&cfg),
-        crate::document::Equation::decl(&cfg),
-        crate::document::Citation::decl(&cfg),
-        crate::document::Figure::decl(&cfg),
-        crate::document::WidgetRef::decl(&cfg),
-        DocumentStructure::decl(&cfg),
         JobStarted::decl(&cfg),
         tex::TexInstall::decl(&cfg),
         tex::TexFiles::decl(&cfg),
         tex::TexStep::decl(&cfg),
         TexRemoval::decl(&cfg),
-        crate::compile::JobStatus::decl(&cfg),
-        crate::compile::Progress::decl(&cfg),
-        crate::compile::CompileOutcome::decl(&cfg),
-        crate::compile::ExportOutcome::decl(&cfg),
-        crate::compile::JobOutcome::decl(&cfg),
-        JobRecord::decl(&cfg),
+        outputs::JobStatus::decl(&cfg),
+        outputs::CompileOutcome::decl(&cfg),
+        jobs::ExportOutcome::decl(&cfg),
+        jobs::JobOutcome::decl(&cfg),
+        PolledJob::decl(&cfg),
         SessionEvent::decl(&cfg),
-        crate::session::JobKind::decl(&cfg),
-        crate::compile::JobInfo::decl(&cfg),
-        crate::compile::JobState::decl(&cfg),
+        jobs::JobKind::decl(&cfg),
+        jobs::JobInfo::decl(&cfg),
+        jobs::JobState::decl(&cfg),
         LogEntry::decl(&cfg),
         Level::decl(&cfg),
         LogKind::decl(&cfg),
-        KindName::decl(&cfg),
         crate::log::SessionWhat::decl(&cfg),
-        PreviewShown::decl(&cfg),
         crate::log::CompileWhat::decl(&cfg),
         FileOp::decl(&cfg),
         crate::log::ExportWhat::decl(&cfg),
         Actor::decl(&cfg),
-        crate::compile::CompileFailure::decl(&cfg),
-        BundleProfile::decl(&cfg),
         bundle::BundleWarningKind::decl(&cfg),
         bundle::BundleWarning::decl(&cfg),
         bundle::BundleExported::decl(&cfg),
-        bundle::ArticleAnchor::decl(&cfg),
-        ArticleView::decl(&cfg),
-        mfw_project::watch::WatchChange::decl(&cfg),
         WatchEvent::decl(&cfg),
     ];
     decls.extend(params_decls(&cfg));
@@ -1058,9 +922,9 @@ pub fn typescript() -> String {
     let mut out = String::from(
         "// Generated from crates/mfw-service. Do not edit:\n\
          // change the Rust types, then run\n\
-         //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
-         import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
-         import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
+         //   cargo run -p mfw-service --example typescript\n\n\
+         import type { FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
+         import type { Diagnostic, MissingDependency, OutlineEntry } from './structure';\n",
     );
     for d in decls {
         out.push_str("\nexport ");
@@ -1076,183 +940,4 @@ pub fn typescript() -> String {
          export type BlobParams = { [R in BlobRequest as R[\"op\"]]: R[\"params\"] };\n",
     );
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testing::call;
-    use crate::{ClientKind, ServiceConfig};
-    use serde_json::json;
-
-    #[test]
-    fn typescript_bindings_are_fresh() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/generated/api.ts");
-        let want = typescript();
-        if std::env::var_os("MALEFICIUM_WRITE_TS").is_some() {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, &want).unwrap();
-        }
-        let have = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            have == want,
-            "{} is stale: run MALEFICIUM_WRITE_TS=1 cargo test",
-            path.display()
-        );
-    }
-
-    /// The operations every adapter sees: adding, renaming or cutting one is
-    /// a change here.
-    #[test]
-    fn the_contract_is_exactly_these_operations() {
-        let mut have: Vec<String> = RequestKind::ALL.iter().map(|k| format!("{k:?}")).collect();
-        have.sort();
-        let want = "ArticleBuild BufferSync Citations CompileStart DefinitionAt DocumentStructure \
-            ExportBundle ExportPdf ExportPreview ExportZip \
-            FileGraph FileList FileRead FileReadBytes FileRename FileSave \
-            FileStat FileTrash FileUndoTrash FuzzyRank HistoryList \
-            HistoryRestore JobCancel \
-            JobPoll LabelsRefs LogTail Macros MainSet Outline OutputInfo \
-            OutputPdfBytes OutputsClean PackageAddInteractive ProjectClose ProjectOpen ReplaceApply \
-            ReplacePreview ReplaceUndo SearchFiles SearchText SessionInfo SyncForward \
-            SyncInverse TemplateCreate TemplateList TexRemovable TexRemove TrashList ViewReport";
-        assert_eq!(have, want.split_whitespace().collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn a_call_round_trips_through_json() {
-        let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window, "window");
-        let req = Request::TemplateList(TemplateListParams {});
-        assert_eq!(req.kind(), RequestKind::TemplateList);
-        let json = serde_json::to_value(&req).unwrap();
-        assert_eq!(json["op"], "templateList");
-        let back: Request = serde_json::from_value(json).unwrap();
-        let resp = cx.call(back).unwrap();
-        assert!(matches!(resp, Response::TemplateList(_)));
-        let v = serde_json::to_value(&resp).unwrap();
-        assert_eq!(v["op"], "templateList");
-    }
-
-    /// A restore keeps the caller's unsaved text in history and gives the
-    /// revision asked for, also one that saving that text pushes out. When the
-    /// text is refused, the file and its history stay as they are.
-    #[test]
-    fn a_restore_over_unsaved_text_keeps_both() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        let dir = &crate::testing::folder("restore-unsaved");
-        let file = &dir.join("a.tex");
-        std::fs::write(file, "v0").unwrap();
-        let p = &cx.open(&dir.to_string_lossy()).unwrap();
-        let window = &cx.attach(ClientKind::Window, "window");
-        let rel = typed_path::Utf8UnixPath::new("a.tex");
-        // As many revisions as a file keeps, "v0" the oldest.
-        let cap = history::retention(p).max_revisions_per_file;
-        for n in 1..cap {
-            let base = format!("v{}", n - 1);
-            let save = json!({"rootId": p.id(), "rel": rel, "text": format!("v{n}"), "base": base});
-            call(window, "fileSave", save);
-        }
-        let texts = || -> Vec<_> {
-            let kept = history::list(p, rel).into_iter();
-            let text = |r: history::Revision| history::get(p, rel, &r.rev).unwrap();
-            kept.map(|r| String::from_utf8(text(r)).unwrap()).collect()
-        };
-        let (full, last) = (texts(), format!("v{}", cap - 1));
-        assert_eq!((full.len(), &*full[0]), (cap as usize, &*last));
-        assert_eq!(full.last().unwrap(), "v0");
-        let oldest = history::list(p, rel).pop().unwrap().rev;
-        let restore = |base: &str| {
-            let unsaved = json!({"text": "typed", "base": base});
-            let params = json!({"rootId": p.id(), "rel": rel, "rev": oldest, "unsaved": unsaved});
-            let restore = json!({"op": "historyRestore", "params": params});
-            window.blob(serde_json::from_value(restore).unwrap())
-        };
-
-        let why = restore("stale").unwrap_err();
-        assert!(why.starts_with("changed on disk"), "{why}");
-        assert_eq!(std::fs::read_to_string(file).unwrap(), last);
-        assert_eq!(texts(), full);
-
-        assert_eq!(restore(&last).unwrap(), b"v0");
-        assert_eq!(std::fs::read(file).unwrap(), b"v0");
-        assert_eq!(texts()[..2], ["typed", &*last]);
-        assert!(!texts().contains(&"v0".to_owned()), "pushed out");
-    }
-
-    /// Params take their own fields and no others, an optional one may be
-    /// left out, and their schema says both.
-    #[test]
-    fn params_refuse_unknown_fields_and_describe_themselves() {
-        let id = "0".repeat(32);
-        let start = |v| serde_json::from_value::<CompileStartParams>(v);
-        assert!(
-            start(serde_json::json!({"rootId": id}))
-                .unwrap()
-                .main_rel
-                .is_none()
-        );
-        let e = start(serde_json::json!({"rootId": id, "main": "a.tex"})).unwrap_err();
-        assert!(e.to_string().contains("mainRel"), "{e}");
-        let query = serde_json::json!({"pattern": "a", "wholeWrod": true});
-        let search = serde_json::json!({"rootId": id, "query": query});
-        let e = serde_json::from_value::<SearchTextParams>(search).unwrap_err();
-        assert!(e.to_string().contains("wholeWord"), "{e}");
-        let schema = RequestKind::FileRename.params_schema();
-        assert_eq!(schema["additionalProperties"], false);
-        assert_eq!(
-            schema["required"],
-            serde_json::json!(["rootId", "oldRel", "newRel"])
-        );
-        assert_eq!(schema["properties"]["oldRel"]["type"], "string");
-    }
-
-    /// A list needs no folder to list the project's own. A search that names
-    /// no `max` answers the default, and none answers more than the cap.
-    #[test]
-    fn a_list_defaults_to_the_root_and_a_search_is_capped() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        let agent = cx.attach(ClientKind::Agent, "agent");
-        let dir = mfw_project::test_scratch::dir("api-defaults");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
-        let id = cx.open(&dir.to_string_lossy()).unwrap().id();
-        let ask = |op: RequestKind, params: serde_json::Value| {
-            let req = serde_json::json!({"op": op, "params": params});
-            agent.call(serde_json::from_value(req).unwrap()).unwrap()
-        };
-        let list = ask(RequestKind::FileList, serde_json::json!({"rootId": id}));
-        let Response::FileList(entries) = list else {
-            panic!("{list:?}");
-        };
-        assert_eq!(entries.len(), 1);
-        for (max, hits) in [(None, DEFAULT_HITS), (Some(400_000), MAX_HITS)] {
-            let found = ask(
-                RequestKind::SearchText,
-                serde_json::json!({"rootId": id, "query": {"pattern": "x"}, "max": max}),
-            );
-            let Response::SearchText(found) = found else {
-                panic!("{found:?}");
-            };
-            assert_eq!(found.hits as usize, hits);
-            assert_eq!(found.truncated as usize, MAX_HITS + 5 - hits);
-        }
-    }
-
-    #[test]
-    fn an_unknown_root_is_refused_without_naming_a_path() {
-        let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window, "window");
-        let id = "0".repeat(32);
-        for (op, params) in [
-            ("fileList", serde_json::json!({"rootId": id})),
-            (
-                "articleBuild",
-                serde_json::json!({"rootId": id, "mainRel": "main.tex"}),
-            ),
-        ] {
-            let req = serde_json::json!({"op": op, "params": params});
-            let e = cx.call(serde_json::from_value(req).unwrap()).unwrap_err();
-            assert!(!e.is_empty() && !e.contains('/'), "{op}: {e}");
-        }
-    }
 }

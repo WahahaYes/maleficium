@@ -9,20 +9,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use mfw_papers::bundle::{BundleProfile, Export};
+use mfw_papers::bundle::Export;
 use mfw_project::Dirs;
 use mfw_project::RootId;
-use mfw_project::fs::Rel;
+use mfw_project::outputs::JobStatus;
 use mfw_project::proc::CancelToken;
 use mfw_project::tex::{Install, TexStep};
-use mfw_project::watch::{WatchChange, WatchEvent};
-use mfw_structure::{Diagnostic, Finding, MissingDependency, Severity};
-use serde::{Deserialize, Serialize};
+use mfw_project::watch::WatchEvent;
+use mfw_structure::{Diagnostic, MissingDependency, Severity};
+use serde::Serialize;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::api::{ExportAnswer, LogTailParams, Request, Response};
-use crate::compile::{CompileFailure, CompileOutcome, JobOutcome, JobStatus};
+use crate::jobs::{Job, JobOutcome, Task};
 use crate::session::{Bus, SessionEvent};
 use crate::{Actor, Service};
 
@@ -30,7 +30,7 @@ use crate::{Actor, Service};
 const HELD: usize = 1000;
 /// How many entries a tail returns when it names no `max`.
 const DEFAULT_TAIL: usize = 100;
-/// How many problems, prechecks or files an entry lists.
+/// How many warnings or files an entry lists.
 const LISTED: usize = 50;
 /// How many files a message names.
 const NAMED: usize = 3;
@@ -61,19 +61,7 @@ pub struct LogEntry {
     pub message: String,
 }
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    TS,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Info,
@@ -114,6 +102,8 @@ pub enum LogKind {
         #[ts(as = "Option<String>", optional)]
         main: Option<Utf8UnixPathBuf>,
         what: ExportWhat,
+        /// What to check in what was exported: the first 50.
+        warnings: Vec<String>,
     },
 }
 
@@ -157,6 +147,7 @@ pub enum SessionWhat {
     TexInstalling,
     /// Or not: the message says that it was cancelled, or `error` why it failed.
     TexInstalled,
+    TexRemoved,
     WatchUnavailable {
         reason: String,
     },
@@ -164,43 +155,16 @@ pub enum SessionWhat {
     Problem {
         message: String,
     },
-    /// What the window shows: a file in the editor, or how the preview took a pdf.
-    Viewing {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        rel: Option<Rel>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        preview: Option<PreviewShown>,
-    },
-}
-
-/// How the window's preview took the pdf of the main file `main`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum PreviewShown {
-    Ok {
-        main: Rel,
-        /// Which writing of the pdf it is.
-        stamp: String,
-    },
-    Failed {
-        main: Rel,
-        error: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CompileWhat {
-    Started {
-        /// The first 50.
-        prechecks: Vec<Finding>,
-    },
+    Started,
     Finished {
         status: JobStatus,
         secs: f64,
-        /// The first 50.
+        /// Its errors and warnings, as its outcome has them.
         problems: Vec<Diagnostic>,
         /// How many problems are left out.
         more: usize,
@@ -221,7 +185,12 @@ pub enum FileOp {
         #[ts(as = "String")]
         to: Utf8UnixPathBuf,
     },
-    Trashed,
+    Trashed {
+        /// What `FileUndoTrash` takes to restore it; none when it failed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        token: Option<String>,
+    },
     Untrashed,
     Restored {
         rev: String,
@@ -239,6 +208,8 @@ pub enum FileOp {
     },
     /// By something outside the session. No files: some changes were missed.
     ChangedOnDisk,
+    /// What the compiles of a main file left was deleted.
+    Cleaned,
     /// Changed from outside while a client held unsaved text of them.
     Conflict,
 }
@@ -254,7 +225,6 @@ pub enum ExportWhat {
     },
     Bundle {
         dest: String,
-        profile: BundleProfile,
         /// How many widgets and bytes it holds; none when nothing was exported.
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -264,16 +234,6 @@ pub enum ExportWhat {
         bytes: Option<u64>,
     },
     Preview,
-}
-
-/// A [`LogKind`] by name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum KindName {
-    Session,
-    Compile,
-    File,
-    Export,
 }
 
 /// `all` in words, the first [`NAMED`] by name.
@@ -291,15 +251,6 @@ fn count(n: usize, what: &str) -> String {
 }
 
 impl LogKind {
-    fn name(&self) -> KindName {
-        match self {
-            LogKind::Session { .. } => KindName::Session,
-            LogKind::Compile { .. } => KindName::Compile,
-            LogKind::File { .. } => KindName::File,
-            LogKind::Export { .. } => KindName::Export,
-        }
-    }
-
     pub(crate) fn file(op: FileOp, rels: Vec<Utf8UnixPathBuf>) -> Self {
         LogKind::File { op, rels }
     }
@@ -331,22 +282,14 @@ impl LogKind {
                         let tried = "Install of the TeX files".to_owned();
                         return ("Installed the TeX files".to_owned(), tried);
                     }
+                    SessionWhat::TexRemoved => {
+                        let tried = "Removal of the TeX files".to_owned();
+                        return ("Removed the TeX files".to_owned(), tried);
+                    }
                     SessionWhat::WatchUnavailable { reason } => {
                         format!("Changes on disk are not noticed: {reason}")
                     }
-                    SessionWhat::Problem { message } => {
-                        format!("Something went wrong: {message}")
-                    }
-                    SessionWhat::Viewing { rel, preview } => match (preview, rel) {
-                        (Some(PreviewShown::Ok { main, .. }), _)
-                        | (Some(PreviewShown::Failed { main, .. }), _) => {
-                            let main = main.as_str();
-                            let tried = format!("Preview of {main}");
-                            return (format!("Showing the PDF of {main}"), tried);
-                        }
-                        (None, Some(rel)) => format!("Viewing {}", rel.as_str()),
-                        (None, None) => "No file is open".to_owned(),
-                    },
+                    SessionWhat::Problem { message } => message.clone(),
                 };
                 (done.clone(), done)
             }
@@ -374,7 +317,7 @@ impl LogKind {
                         };
                         format!("Compiled {main} in {secs:.1} s{colon}{found}{rest}")
                     }
-                    CompileWhat::Started { .. } | CompileWhat::Refused => {
+                    CompileWhat::Started | CompileWhat::Refused => {
                         format!("Compiling {main}")
                     }
                 };
@@ -390,7 +333,7 @@ impl LogKind {
                     }
                     FileOp::Created => (format!("Created {files}"), "Creation of"),
                     FileOp::Renamed { to } => (format!("Renamed {files} to {to}"), "Rename of"),
-                    FileOp::Trashed => (format!("Deleted {files}"), "Delete of"),
+                    FileOp::Trashed { .. } => (format!("Deleted {files}"), "Delete of"),
                     FileOp::Untrashed if rels.is_empty() => {
                         ("Brought back a file".to_owned(), "Undo of a delete")
                     }
@@ -411,6 +354,13 @@ impl LogKind {
                         (format!("{missed}: any file may have changed"), missed)
                     }
                     FileOp::ChangedOnDisk => (format!("{files} changed on disk"), "Change of"),
+                    FileOp::Cleaned => {
+                        let output = "the build output of";
+                        (
+                            format!("Cleaned {output} {files}"),
+                            "Clean of the build output of",
+                        )
+                    }
                     FileOp::Conflict => {
                         let them = if rels.len() == 1 { "it" } else { "them" };
                         let done = format!("{files} changed on disk while you were editing {them}");
@@ -453,15 +403,8 @@ impl LogKind {
     fn cut(&mut self) {
         match self {
             LogKind::File { rels, .. } => rels.truncate(LISTED),
-            LogKind::Compile { what, .. } => match what {
-                CompileWhat::Started { prechecks } => prechecks.truncate(LISTED),
-                CompileWhat::Finished { problems, more, .. } => {
-                    *more += problems.len().saturating_sub(LISTED);
-                    problems.truncate(LISTED);
-                }
-                CompileWhat::Refused => {}
-            },
-            LogKind::Session { .. } | LogKind::Export { .. } => {}
+            LogKind::Export { warnings, .. } => warnings.truncate(LISTED),
+            LogKind::Session { .. } | LogKind::Compile { .. } => {}
         }
     }
 }
@@ -472,11 +415,10 @@ impl From<&Export> for ExportWhat {
         match export {
             Export::Bundle(b) => ExportWhat::Bundle {
                 dest: b.path.clone(),
-                profile: b.profile,
                 widgets: None,
                 bytes: None,
             },
-            Export::Page(_) => ExportWhat::Preview,
+            Export::Page { .. } => ExportWhat::Preview,
         }
     }
 }
@@ -500,28 +442,6 @@ impl LogEntry {
     /// The session did or saw `what` by itself.
     pub(crate) fn session(root: Option<RootId>, what: SessionWhat) -> Self {
         Self::new(Actor::App, root, LogKind::Session { what })
-    }
-
-    /// The window shows the file `rel`, or its preview took a pdf as `preview` says.
-    pub(crate) fn viewing(
-        actor: Actor,
-        root: Option<RootId>,
-        rel: Option<Rel>,
-        mut preview: Option<PreviewShown>,
-    ) -> Self {
-        let failed = match &mut preview {
-            Some(PreviewShown::Failed { error, .. }) => {
-                *error = first_line(error);
-                Some(error.clone())
-            }
-            _ => None,
-        };
-        let what = SessionWhat::Viewing { rel, preview };
-        let kind = LogKind::Session { what };
-        match failed {
-            Some(reason) => Self::failed(actor, root, kind, reason),
-            None => Self::new(actor, root, kind),
-        }
     }
 
     /// `kind` was tried and failed for `reason`.
@@ -554,10 +474,7 @@ impl LogEntry {
     pub(crate) fn changed_on_disk(root: RootId, changes: Vec<WatchEvent>) -> Self {
         let named: Vec<String> = changes
             .iter()
-            .map(|c| match c.change {
-                WatchChange::Delete => format!("{} (deleted)", c.rel),
-                WatchChange::Create | WatchChange::Modify => c.rel.to_string(),
-            })
+            .map(|c| format!("{}{}", c.rel, if c.deleted { " (deleted)" } else { "" }))
             .collect();
         let rels = changes.into_iter().map(|c| c.rel).collect();
         let kind = LogKind::file(FileOp::ChangedOnDisk, rels);
@@ -576,7 +493,7 @@ impl LogEntry {
         outcome: &JobOutcome,
         secs: f64,
     ) -> Self {
-        let (mut warnings, root) = (0, Some(root));
+        let (mut found, root) = (0, Some(root));
         let reason = match outcome {
             JobOutcome::Compile(o) => {
                 if let LogKind::Compile { what, .. } = &mut kind {
@@ -588,17 +505,16 @@ impl LogEntry {
                         missing: o.missing.clone(),
                     };
                 }
-                why(o)
+                first_line(&o.message)
             }
             JobOutcome::Export(o) => {
                 if let Some(wrote) = &o.exported {
-                    warnings = wrote.warnings.len();
-                    if let LogKind::Export {
-                        what: ExportWhat::Bundle { widgets, bytes, .. },
-                        ..
-                    } = &mut kind
-                    {
-                        (*widgets, *bytes) = (Some(wrote.widgets), Some(wrote.bytes));
+                    found = wrote.warnings.len();
+                    if let LogKind::Export { what, warnings, .. } = &mut kind {
+                        *warnings = wrote.warnings.iter().map(|w| w.message.clone()).collect();
+                        if let ExportWhat::Bundle { widgets, bytes, .. } = what {
+                            (*widgets, *bytes) = (Some(wrote.widgets), Some(wrote.bytes));
+                        }
                     }
                 }
                 first_line(&o.message)
@@ -610,11 +526,48 @@ impl LogEntry {
                 ..Self::new(actor, root, kind)
             },
             JobStatus::Failed | JobStatus::TimedOut => Self::failed(actor, root, kind, reason),
-            JobStatus::Success if warnings > 0 => Self::new(actor, root, kind)
-                .say(&format!(": {}", count(warnings, "warning")))
+            JobStatus::Success if found > 0 => Self::new(actor, root, kind)
+                .say(&format!(": {}", count(found, "warning")))
                 .warn(),
             JobStatus::Success => Self::new(actor, root, kind),
         }
+    }
+}
+
+/// What the entries of `job` are about, before it ended.
+fn kind_of(job: &Job) -> LogKind {
+    let (id, main) = (Some(job.id.clone()), Some(job.main.clone()));
+    match &job.task {
+        Task::Compile => LogKind::Compile {
+            job: id,
+            main,
+            what: CompileWhat::Started,
+        },
+        Task::Export(export) => LogKind::Export {
+            job: id,
+            main,
+            what: export.into(),
+            warnings: Vec::new(),
+        },
+    }
+}
+
+/// Logs that the compile `job` begins.
+pub(crate) fn compiling(cx: &Service, job: &Job) {
+    cx.log()
+        .add(LogEntry::new(job.actor, Some(job.root), kind_of(job)));
+}
+
+/// Logs the end of `job`, which ran for `secs`. A page that the app makes for
+/// itself or its Article tab has none: the tab says why there is no page.
+pub(crate) fn job_ended(cx: &Service, job: &Job, outcome: &JobOutcome, secs: f64) {
+    let is_own =
+        job.task == Task::Export(Export::Page { open: false }) && job.actor != Actor::Agent;
+    let is_updated = matches!(outcome, JobOutcome::Export(o) if cx.refuses_updated(&o.message));
+    if !is_own && !is_updated {
+        let kind = kind_of(job);
+        cx.log()
+            .add(LogEntry::ended(job.actor, job.root, kind, outcome, secs));
     }
 }
 
@@ -659,25 +612,6 @@ fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
 
-/// Why a compile failed: TeX's first error, else the engine's error line, else
-/// what the outcome's message says.
-fn why(o: &CompileOutcome) -> String {
-    let first = o
-        .diagnostics
-        .iter()
-        .find(|d| d.severity == Severity::Error)
-        .filter(|_| o.status == JobStatus::Failed)
-        .filter(|_| o.failure == Some(CompileFailure::EngineError));
-    match first {
-        Some(d) => {
-            let message = first_line(&d.message);
-            let at = d.path.as_ref().map(|p| format!(" ({p}:{})", d.line));
-            format!("{message}{}", at.unwrap_or_default())
-        }
-        None => (o.error_line.clone()).unwrap_or_else(|| first_line(&o.message)),
-    }
-}
-
 /// What `req` does, when it changes something: the kind of its entry, as far
 /// as the call says it. A delete that is not confirmed is only a question.
 pub(crate) fn planned(req: &Request) -> Option<LogKind> {
@@ -686,6 +620,7 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
         job: None,
         main: main.map(|m| m.clone().into()),
         what,
+        warnings: Vec::new(),
     };
     Some(match req {
         Request::MainSet(p) => LogKind::Session {
@@ -709,12 +644,20 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
             file(FileOp::Renamed { to }, &p.old_rel)
         }
         Request::FileTrash(p) if p.confirm.as_deref() == Some(&*p.rel) => {
-            file(FileOp::Trashed, &p.rel)
+            file(FileOp::Trashed { token: None }, &p.rel)
         }
         Request::FileUndoTrash(p) => {
             let rel = mfw_project::fs::trashed_rel(&p.token);
             LogKind::file(FileOp::Untrashed, rel.into_iter().collect())
         }
+        Request::HistoryRestore(p) => {
+            let rev = p.rev.clone();
+            file(FileOp::Restored { rev }, &p.rel)
+        }
+        Request::OutputsClean(p) => file(FileOp::Cleaned, &p.main_rel),
+        Request::TexRemove(_) => LogKind::Session {
+            what: SessionWhat::TexRemoved,
+        },
         Request::CompileStart(p) => LogKind::Compile {
             job: None,
             main: p.main_rel.clone().map(Into::into),
@@ -744,7 +687,6 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
         Request::ExportBundle(p) => {
             let what = ExportWhat::Bundle {
                 dest: p.dest.clone(),
-                profile: p.profile,
                 widgets: None,
                 bytes: None,
             };
@@ -776,22 +718,26 @@ pub(crate) fn answered(
                 .warn(),
             None => done(kind),
         },
+        Response::FileTrash(trashed) => {
+            let LogKind::File { rels, .. } = kind else {
+                return None;
+            };
+            let token = Some(trashed.token.clone());
+            done(LogKind::file(FileOp::Trashed { token }, rels))
+        }
         Response::ReplaceApply(r) => {
             let op = FileOp::Replaced {
                 batch: Some(r.batch.clone()),
                 count: r.replacements,
             };
-            let open = r.edits.iter().map(|e| &e.rel);
-            let rels = r.written.iter().chain(open).cloned().collect();
-            done(LogKind::file(op, rels))
+            done(LogKind::file(op, r.written.clone()))
         }
         Response::ReplaceUndo(r) => {
             let LogKind::File { op, .. } = kind else {
                 return None;
             };
-            let open = r.edits.iter().map(|e| &e.rel);
-            let back = r.restored.iter().map(|f| &f.rel);
-            let undone = done(LogKind::file(op, back.chain(open).cloned().collect()));
+            let back = r.restored.iter().map(|f| f.rel.clone());
+            let undone = done(LogKind::file(op, back.collect()));
             let left: Vec<_> = r.skipped.iter().map(|s| &s.rel).collect();
             if left.is_empty() {
                 undone
@@ -800,25 +746,13 @@ pub(crate) fn answered(
             }
         }
         Response::TemplateCreate(made) if !made.written => return None,
-        Response::TemplateCreate(made) => {
-            done(LogKind::file(FileOp::Created, vec![made.main.clone()]))
-                .say(&format!(" in {}", made.path))
-        }
+        Response::TemplateCreate(made) => done(kind).say(&format!(" in {}", made.path)),
         Response::ExportPdf(ExportAnswer::Done(wrote)) => match &wrote.warning {
             Some(warning) => done(kind).say(&format!(": {warning}")).warn(),
             None => done(kind),
         },
         _ => done(kind),
     })
-}
-
-/// Where the entries go, besides the session's own memory.
-#[derive(Debug, Clone)]
-pub enum LogSink {
-    /// The file at `path`, which other processes may write too.
-    File { path: PathBuf },
-    /// Nowhere.
-    Memory,
 }
 
 /// The log file under `dirs`.
@@ -880,7 +814,8 @@ struct Held {
 
 /// A session's log.
 pub(crate) struct Log {
-    sink: LogSink,
+    /// Its file, which other processes may write too.
+    path: PathBuf,
     /// The last write failed.
     failing: AtomicBool,
     held: Mutex<Held>,
@@ -888,9 +823,9 @@ pub(crate) struct Log {
 }
 
 impl Log {
-    pub(crate) fn new(sink: LogSink) -> Self {
+    pub(crate) fn new(path: PathBuf) -> Self {
         Self {
-            sink,
+            path,
             failing: AtomicBool::new(false),
             held: Mutex::default(),
             bus: Bus::default(),
@@ -914,19 +849,17 @@ impl Log {
             }
             held.entries.push_back(entry.clone());
         }
-        if let LogSink::File { path } = &self.sink {
-            self.write(path, &entry);
-        }
+        self.write(&entry);
         self.bus.publish(&SessionEvent::Log(entry));
     }
 
     /// Writes `entry` to the file. A failure costs the file that entry, and is
     /// told once until a write succeeds.
-    fn write(&self, path: &Path, entry: &LogEntry) {
-        let written = append(path, entry).and_then(|file| {
+    fn write(&self, entry: &LogEntry) {
+        let written = append(&self.path, entry).and_then(|file| {
             if file.metadata()?.len() > FULL {
                 drop(file);
-                start_new(path)?;
+                start_new(&self.path)?;
             }
             Ok(())
         });
@@ -934,7 +867,7 @@ impl Log {
         if let Err(e) = written
             && !self.failing.load(Ordering::Relaxed)
         {
-            cannot_write(path, &e);
+            cannot_write(&self.path, &e);
         }
         self.failing.store(failed, Ordering::Relaxed);
     }
@@ -945,8 +878,6 @@ impl Log {
         let asked = held.entries.iter().rev().filter(|e| {
             p.since.is_none_or(|seq| e.seq > seq)
                 && p.root_id.is_none_or(|root| e.root_id == Some(root))
-                && p.min_level.is_none_or(|level| e.level >= level)
-                && p.kinds.as_ref().is_none_or(|k| k.contains(&e.kind.name()))
         });
         let mut tail: Vec<_> = asked.take(p.max.unwrap_or(DEFAULT_TAIL)).cloned().collect();
         tail.reverse();
@@ -989,529 +920,4 @@ pub fn install_panic_hook(path: PathBuf) {
         add_error(&path, what);
         before(panic);
     }));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testing::{call, folder, try_call};
-    use crate::{Attached, ClientKind, Service, ServiceConfig};
-    use mfw_project::outputs;
-    use mfw_project::proc::{self, CancelToken, ChildSpec, Ended};
-    use serde_json::{Value, json};
-    use std::cell::Cell;
-    use std::time::{Duration, Instant};
-
-    /// The log's entries since it was last asked, as "level actor type/what: message".
-    fn news(cx: &Service, seen: &Cell<u64>) -> Vec<String> {
-        news_but(cx, seen, &[])
-    }
-
-    /// The [`news`] without the entries that only say that some of `files`
-    /// changed on disk. The test itself changed those from outside, and the
-    /// system may tell of it late or more than once.
-    fn news_but(cx: &Service, seen: &Cell<u64>, files: &[&str]) -> Vec<String> {
-        let asked = serde_json::from_value(json!({"since": seen.get(), "max": HELD})).unwrap();
-        let mut entries = cx.log().tail(&asked);
-        seen.set(entries.last().map_or(seen.get(), |e| e.seq));
-        entries.retain(|e| match &e.kind {
-            LogKind::File {
-                op: FileOp::ChangedOnDisk,
-                rels,
-            } => rels.is_empty() || rels.iter().any(|rel| !files.contains(&rel.as_str())),
-            _ => true,
-        });
-        let told = entries.into_iter().map(|e| {
-            let v = serde_json::to_value(&e).unwrap();
-            assert!(!v.to_string().contains("SECRET"), "{v}");
-            let field = if v["kind"]["op"].is_null() {
-                "what"
-            } else {
-                "op"
-            };
-            let what = v["kind"][field]["type"].as_str().unwrap();
-            let (level, actor) = (v["level"].as_str().unwrap(), v["actor"].as_str().unwrap());
-            assert_eq!(e.error.is_some(), e.level == Level::Error, "{v}");
-            format!("{level} {actor} {what}: {}", e.message)
-        });
-        told.collect()
-    }
-
-    /// The [`news`] up to the entry that is `wanted`, waiting for it.
-    fn until(cx: &Service, seen: &Cell<u64>, wanted: impl Fn(&str) -> bool) -> Vec<String> {
-        let (t0, mut heard) = (Instant::now(), Vec::new());
-        while !heard.iter().any(|e: &String| wanted(e)) {
-            assert!(t0.elapsed().as_secs() < 20, "it never came: {heard:?}");
-            std::thread::sleep(Duration::from_millis(20));
-            heard.extend(news(cx, seen));
-        }
-        heard
-    }
-
-    /// Every operation that changes something writes one entry, as the client
-    /// that asked: what it did, or that it failed and why. One that only reads
-    /// writes none, even when it fails, nor does one that only asks to be
-    /// confirmed or that changed nothing. No entry holds a file's text.
-    #[test]
-    fn an_operation_that_changes_something_is_one_entry() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        let dir = &dunce::canonicalize(folder("log-ops")).unwrap();
-        let out = folder("log-ops-out");
-        std::fs::write(dir.join("a.tex"), "SECRET one SECRET").unwrap();
-        std::fs::write(dir.join("b.tex"), "b").unwrap();
-        std::fs::create_dir(dir.join("sec")).unwrap();
-        let window = &cx.attach(ClientKind::Window, "window");
-        let agent = &cx.attach(ClientKind::Agent, "claude-code");
-        let Response::ProjectOpen(opened) = call(window, "projectOpen", json!({"path": dir}))
-        else {
-            panic!("not opened");
-        };
-        let seen = &Cell::new(0);
-        let version = env!("CARGO_PKG_VERSION");
-        let told = || news_but(cx, seen, &["a.tex", "b.tex", "sec"]);
-        assert_eq!(
-            told(),
-            [
-                format!("info app started: Maleficium {version} started"),
-                "info app agentConnected: Agent connected: claude-code".to_owned(),
-                format!("info app projectOpened: Opened {}", dir.display()),
-            ]
-        );
-
-        let run = |by: &Attached, op: &str, params: Value| {
-            let mut params = params;
-            if op != "templateCreate" {
-                params["rootId"] = json!(opened.root_id);
-            }
-            let answer = try_call(by, op, params);
-            (answer, told())
-        };
-        let big = format!("SECRET{}", "x".repeat(2 * 1024 * 1024));
-        let at = |name: &str| out.join(name).to_string_lossy().into_owned();
-        let zip = json!({"dest": at("a.zip")});
-        let zipped = format!("info user zip: Exported the sources to {}", at("a.zip"));
-        #[rustfmt::skip]
-        let rows = [
-            (agent, "fileSave", json!({"rel": "a.tex", "text": "SECRET two SECRET", "base": "SECRET one SECRET"}), "info agent saved: Saved a.tex"),
-            (window, "fileSave", json!({"rel": "a.tex", "text": "x", "base": "old"}), "error user saved: Save of a.tex failed: changed on disk: reload or keep your edits first"),
-            (window, "fileSave", json!({"rel": "new.tex", "text": "", "base": null}), "info user created: Created new.tex"),
-            (window, "fileSave", json!({"rel": "new.tex", "text": big, "base": ""}), "warn user saved: Saved new.tex, but not in its history: it is over 2 MB"),
-            (window, "fileRename", json!({"oldRel": "a.tex", "newRel": "b.tex"}), "error user renamed: Rename of a.tex failed: b.tex already exists: move or rename it first"),
-            (window, "fileRename", json!({"oldRel": "b.tex", "newRel": "c.tex"}), "info user renamed: Renamed b.tex to c.tex"),
-            (window, "mainSet", json!({"rel": "a.tex"}), "info user mainSet: The main file is a.tex"),
-            (agent, "packageAddInteractive", json!({"mainRel": "sec/m.tex"}), "info agent created: Created sec/maleficium-interactive.sty"),
-            (agent, "packageAddInteractive", json!({"mainRel": "sec/m.tex"}), "error agent created: Creation of sec/maleficium-interactive.sty failed: sec/maleficium-interactive.sty already exists; it is left as it is"),
-            (window, "replaceApply", json!({"token": "r0"}), "error user replaced: Replace failed: unknown or expired replace plan: preview again"),
-            (window, "exportZip", zip.clone(), &zipped),
-            (window, "exportZip", zip, ""),
-            (agent, "fileTrash", json!({"rel": "c.tex"}), ""),
-            (window, "fileRead", json!({"rel": "gone.tex"}), ""),
-            (window, "viewReport", json!({"rel": "a.tex"}), "info user viewing: Viewing a.tex"),
-            (window, "viewReport", json!({"preview": {"type": "ok", "main": "a.tex", "stamp": "1-2"}}), "info user viewing: Showing the PDF of a.tex"),
-            (window, "viewReport", json!({"preview": {"type": "failed", "main": "a.tex", "error": "Invalid PDF structure\nSECRET"}}), "error user viewing: Preview of a.tex failed: Invalid PDF structure"),
-        ];
-        for (by, op, params, told) in rows {
-            let want: Vec<&str> = Some(told).into_iter().filter(|t| !t.is_empty()).collect();
-            assert_eq!(run(by, op, params).1, want);
-        }
-        let welcome = || run(window, "templateCreate", json!({"template": "welcome"}));
-        let (Ok(Response::TemplateCreate(made)), told) = welcome() else {
-            panic!("no welcome");
-        };
-        let created = format!("info user created: Created welcome.tex in {}", made.path);
-        assert_eq!(told, [created]);
-        assert!(welcome().1.is_empty(), "it was there");
-
-        // What takes the answer of an earlier call.
-        let sty = "sec/maleficium-interactive.sty";
-        let confirmed = json!({"rel": sty, "confirm": sty});
-        let (gone, told) = run(agent, "fileTrash", confirmed);
-        assert_eq!(told, [format!("info agent trashed: Deleted {sty}")]);
-        let Ok(Response::FileTrash(gone)) = gone else {
-            panic!("{gone:?}");
-        };
-        std::fs::remove_dir(dir.join("sec")).unwrap();
-        until(cx, seen, |e| e.contains("sec (deleted)"));
-        let undo = json!({"token": gone.token});
-        for told in [
-            format!("info agent untrashed: Brought back {sty}"),
-            format!(
-                "error agent untrashed: Undo of the delete of {sty} failed: no longer in the trash: {sty}"
-            ),
-        ] {
-            let mut heard = run(agent, "fileUndoTrash", undo.clone()).1;
-            // The folder's removal may be told again until the undo makes it.
-            heard.retain(|e| !e.contains("sec (deleted)"));
-            assert_eq!(heard, [told]);
-        }
-        let plan =
-            json!({"query": {"pattern": "SECRET"}, "replacement": "SECRET!", "mainRel": null});
-        let (plan, told) = run(agent, "replacePreview", plan);
-        assert!(told.is_empty(), "{told:?}");
-        let Ok(Response::ReplacePreview(plan)) = plan else {
-            panic!("{plan:?}");
-        };
-        std::fs::remove_file(dir.join("a.tex")).unwrap();
-        let (_, told) = run(agent, "replaceApply", json!({"token": plan.token}));
-        assert!(
-            told.len() == 1 && told[0].starts_with("error agent replaced: Replace failed: "),
-            "{told:?}"
-        );
-
-        // The folder that the undo made again is the agent's too.
-        std::fs::write(dir.join("last.tex"), "x").unwrap();
-        let heard = until(cx, seen, |e| e.contains("last.tex"));
-        assert!(!heard.iter().any(|e| e.contains("sec")), "{heard:?}");
-    }
-
-    /// A replace names how many matches in how many files, and its undo how
-    /// many files it put back. A restored revision is an entry of its file, after
-    /// one for the unsaved text that was saved first.
-    #[test]
-    fn a_replace_and_a_restore_are_entries_of_their_files() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        let dir = folder("log-replace");
-        std::fs::write(dir.join("a.tex"), "old old").unwrap();
-        std::fs::write(dir.join("b.tex"), "old").unwrap();
-        let root = cx.open(&dir.to_string_lossy()).unwrap().id();
-        let agent = &cx.attach(ClientKind::Agent, "agent");
-        let plan = json!({"rootId": root, "query": {"pattern": "old"}, "replacement": "new"});
-        let Response::ReplacePreview(plan) = call(agent, "replacePreview", plan) else {
-            panic!("no plan");
-        };
-        let seen = &Cell::new(0);
-        news(cx, seen);
-        let heard = || news_but(cx, seen, &["a.tex", "b.tex"]);
-        let apply = json!({"rootId": root, "token": plan.token});
-        let Response::ReplaceApply(done) = call(agent, "replaceApply", apply) else {
-            panic!("not replaced");
-        };
-        let told = "info agent replaced: Replaced 3 matches in 2 files";
-        assert_eq!(heard(), [told]);
-        let undo = json!({"rootId": root, "batch": done.batch});
-        call(agent, "replaceUndo", undo);
-        let told = "info agent replaceUndone: Undid a replace in 2 files";
-        assert_eq!(heard(), [told]);
-        let restored = "info agent restored: Restored an earlier version of a.tex";
-        let typed = |base: &str| json!({"text": "typed", "base": base});
-        #[rustfmt::skip]
-        let rows = [
-            ("1", json!(null), vec![restored]),
-            ("99", json!(null), vec!["error agent restored: Restore of an earlier version of a.tex failed: the revision is not in history"]),
-            ("1", typed("old old"), vec!["info agent saved: Saved a.tex", restored]),
-            ("1", typed("stale"), vec![
-                "error agent saved: Save of a.tex failed: changed on disk: reload or keep your edits first",
-                "error agent restored: Restore of an earlier version of a.tex failed: changed on disk: reload or keep your edits first",
-            ]),
-        ];
-        for (rev, unsaved, told) in rows {
-            let params = json!({"rootId": root, "rel": "a.tex", "rev": rev, "unsaved": unsaved});
-            let restore = json!({"op": "historyRestore", "params": params});
-            let _ = agent.blob(serde_json::from_value(restore).unwrap());
-            assert_eq!(heard(), told);
-        }
-    }
-
-    /// A compile is an entry when it starts and one when it ends, by whoever
-    /// asked for it, also when it had to wait for another. A refused one is one
-    /// entry. An export is one entry, at its end. An engine log that cannot be
-    /// kept is an entry of its own.
-    #[test]
-    fn a_job_is_logged_as_it_ends() {
-        let dir = folder("log-jobs");
-        let mut config = ServiceConfig::scratch();
-        let engine = dir.join("engine");
-        std::fs::copy(config.engine.exe.take().unwrap(), &engine).unwrap();
-        config.engine.exe = Some(engine.clone());
-        let cx = &Service::new(config);
-        let paper = dir.join("paper");
-        std::fs::create_dir(&paper).unwrap();
-        std::fs::write(paper.join("main.tex"), "x").unwrap();
-        let errors: Vec<_> = (1..=60)
-            .map(|n| json!({"err": format!("error: main.tex:{n}: Undefined control sequence")}))
-            .chain([json!({"err": "l.1 SECRET"}), json!({"exit": 1})])
-            .collect();
-        let pdf = json!({"write": {"path": "{outdir}/main.pdf", "text": "%PDF%%EOF"}});
-        let script = [
-            json!({"compile": [{"err": "warning: main.tex:2: Overfull"}, pdf]}),
-            json!({"compile": errors}),
-            json!({"compile": [{"hang": "pipes-open"}]}),
-            json!({"compile": [pdf]}),
-            json!({"compile": [pdf]}),
-            json!({"convert": [{"exit": 1}]}),
-        ];
-        let script = script.map(|line| line.to_string()).join("\n");
-        std::fs::write(paper.join("fake-engine.jsonl"), script).unwrap();
-        let root = cx.open(&paper.to_string_lossy()).unwrap().id();
-        let agent = &cx.attach(ClientKind::Agent, "agent");
-        call(
-            agent,
-            "fileStat",
-            json!({"rootId": root, "rel": "main.tex"}),
-        );
-        let seen = &Cell::new(0);
-        news(cx, seen);
-        let start = || {
-            let started = call(agent, "compileStart", json!({"rootId": root}));
-            let Response::CompileStart(started) = started else {
-                panic!("{started:?}");
-            };
-            started.job
-        };
-        let end = |job: &str| {
-            let poll = json!({"job": job, "waitMs": 30_000});
-            let Response::JobPoll(record) = call(agent, "jobPoll", poll) else {
-                panic!("no record");
-            };
-            record.outcome.expect("it ended")
-        };
-        // The engine counts its runs in the project.
-        let files = [
-            "main.tex",
-            "fake-engine.jsonl",
-            "fake-engine.count-compile",
-            "fake-engine.count-convert",
-        ];
-        // Seconds vary.
-        let told = || -> Vec<String> {
-            let digits = |c: char| c.is_ascii_digit() || c == '.';
-            let timeless = |e: String| match e.split_once(" in ") {
-                Some((what, rest)) => format!("{what} in N{}", rest.trim_start_matches(digits)),
-                None => e,
-            };
-            let news = news_but(cx, seen, &files);
-            news.into_iter().map(timeless).collect()
-        };
-
-        end(&start());
-        let started = "info agent started: Compiling main.tex";
-        let good = "info agent finished: Compiled main.tex in N s: 1 warning";
-        assert_eq!(told(), [started, good]);
-        end(&start());
-        let bad = "error agent finished: main.tex failed: Undefined control sequence (main.tex:1)";
-        assert_eq!(told(), [started, bad]);
-        let last = |name: &str| {
-            let asked = json!({"kinds": [name], "max": 1, "rootId": root});
-            let last = cx.log().tail(&serde_json::from_value(asked).unwrap());
-            serde_json::to_value(&last[0]).unwrap()
-        };
-        let failed = last("compile");
-        let what = &failed["kind"]["what"];
-        assert_eq!(what["problems"].as_array().unwrap().len(), 50);
-        assert_eq!(what["more"], 10);
-        assert!(!failed.to_string().contains("SECRET"), "{failed}");
-
-        let runs = || std::fs::read_to_string(paper.join("fake-engine.count-compile")).unwrap();
-        let hanging = start();
-        let t0 = Instant::now();
-        while runs() != "3" && t0.elapsed().as_secs() < 10 {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        std::fs::write(paper.join("main.tex"), "y").unwrap();
-        let queued = start();
-        assert_ne!(hanging, queued);
-        let cancelled = "info agent finished: Compile of main.tex cancelled";
-        call(agent, "jobCancel", json!({"job": queued}));
-        assert_eq!(told(), [started, cancelled], "it never ran");
-        let queued = start();
-        call(agent, "jobCancel", json!({"job": hanging}));
-        end(&hanging);
-        end(&queued);
-        let waited = "info agent finished: Compiled main.tex in N s";
-        assert_eq!(told(), [cancelled, started, waited]);
-
-        let dest = dir.join("web").to_string_lossy().into_owned();
-        let bundle =
-            json!({"rootId": root, "mainRel": "main.tex", "dest": dest, "profile": "folder"});
-        let Response::ExportBundle(ExportAnswer::Done(job)) = call(agent, "exportBundle", bundle)
-        else {
-            panic!("no export");
-        };
-        end(&job.job);
-        let heard = told();
-        let export = format!("error agent bundle: Export of main.tex to {dest} failed: ");
-        assert!(
-            heard.len() == 1 && heard[0].starts_with(&export),
-            "{heard:?}"
-        );
-
-        // What fails beside a job, which ends as it would have.
-        let main = dunce::canonicalize(&paper).unwrap().join("main.tex");
-        let out = outputs::main_outputs(cx.dirs().cache(), &main).unwrap();
-        let kept = outputs::log_file(&out.outdir, &out.main_file);
-        std::fs::remove_file(&kept).unwrap();
-        std::fs::create_dir(&kept).unwrap();
-        end(&start());
-        let heard = told();
-        let wrong = "warn app problem: Something went wrong: engine log not kept at ";
-        assert!(
-            heard.len() == 3 && heard[1].starts_with(wrong) && heard[2] == waited,
-            "{heard:?}"
-        );
-
-        let mut bytes = std::fs::read(&engine).unwrap();
-        bytes.push(0);
-        std::fs::write(dir.join("engine.new"), bytes).unwrap();
-        std::fs::rename(dir.join("engine.new"), &engine).unwrap();
-        try_call(agent, "compileStart", json!({"rootId": root})).unwrap_err();
-        assert_eq!(
-            told(),
-            [
-                "warn app updated: Maleficium was updated",
-                "error agent refused: Can't compile: Maleficium was updated: restart it, or reconnect an agent whose session is private. An app without a window ends once its jobs do, and the agent's next message starts the new one",
-            ]
-        );
-    }
-
-    /// What changes from outside is one entry for each batch, and a warning
-    /// when a client holds other text of the file. Once a project's folder is
-    /// replaced the log says that nothing more is noticed.
-    #[test]
-    fn changes_from_outside_are_logged() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        let dir = &folder("log-watch");
-        for name in ["a.tex", "b.tex"] {
-            std::fs::write(dir.join(name), "x").unwrap();
-        }
-        let window = &cx.attach(ClientKind::Window, "window");
-        let open = call(window, "projectOpen", json!({"path": dir}));
-        let Response::ProjectOpen(open) = open else {
-            panic!("{open:?}");
-        };
-        let typed = json!({"rootId": open.root_id, "rel": "a.tex", "text": "typed"});
-        call(window, "bufferSync", typed);
-        let seen = &Cell::new(0);
-        news(cx, seen);
-        // macOS may tell late that the files were made, along with a change.
-        let changed = |want: &str| {
-            until(cx, seen, |e| {
-                e.starts_with("info app changedOnDisk: ") && e.contains(want)
-            })
-        };
-        let until = |want: &str| until(cx, seen, |e| e == want);
-        // A new permission is no change of the text. Windows does not tell them
-        // apart, and macOS may tell of an earlier change along with it.
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = PermissionsExt::from_mode(0o444);
-            std::fs::set_permissions(dir.join("a.tex"), mode).unwrap();
-        }
-        std::fs::write(dir.join("b.tex"), "y").unwrap();
-        let heard = changed("b.tex");
-        let lost = |e: &String| e.contains("conflict: ") && e.contains("b.tex");
-        assert!(!heard.iter().any(lost), "{heard:?}");
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert!(!heard.iter().any(|e| e.contains("a.tex")), "{heard:?}");
-            let mode = PermissionsExt::from_mode(0o644);
-            std::fs::set_permissions(dir.join("a.tex"), mode).unwrap();
-        }
-        std::fs::write(dir.join("a.tex"), "y").unwrap();
-        until("warn app conflict: a.tex changed on disk while you were editing it");
-        std::fs::remove_file(dir.join("b.tex")).unwrap();
-        changed("b.tex (deleted)");
-
-        let moved = folder("log-watch-moved");
-        std::fs::rename(dir, moved.join("away")).unwrap();
-        std::fs::create_dir(dir).unwrap();
-        std::fs::write(dir.join("c.tex"), "x").unwrap();
-        assert!(!crate::session::is_watched(cx, open.root_id));
-        until(
-            "warn app watchUnavailable: Changes on disk are not noticed: the project folder was moved or replaced, or its watcher failed",
-        );
-    }
-
-    /// A new file is started once the old one is past 5 MB, and one old file
-    /// is kept; while another session does that, a session only adds to it. A
-    /// log that cannot be written fails nothing.
-    #[test]
-    fn a_full_log_file_is_renamed_by_one_session_at_a_time() {
-        for starts in [false, true] {
-            let mut config = ServiceConfig::scratch();
-            let path = file(&config.dirs);
-            let old = path.with_file_name("log.1.jsonl");
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, "x".repeat(FULL as usize) + "\n").unwrap();
-            std::fs::write(&old, "older\n").unwrap();
-            let other = File::create(path.with_extension("lock")).unwrap();
-            if !starts {
-                other.lock().unwrap();
-            }
-            config.log = LogSink::File { path: path.clone() };
-            let agent = Service::new(config).attach(ClientKind::Agent, "agent");
-            let text = std::fs::read_to_string(&path).unwrap();
-            let last: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
-            assert_eq!(last["message"], "Agent connected: agent");
-            assert_eq!(text.lines().count(), if starts { 1 } else { 3 });
-            let kept = std::fs::read_to_string(&old).unwrap();
-            assert_eq!(kept != "older\n", starts);
-            assert_eq!(kept.contains("\"started\""), starts);
-            drop(agent);
-        }
-
-        let mut config = ServiceConfig::scratch();
-        let blocked = folder("log-blocked").join("file");
-        std::fs::write(&blocked, "").unwrap();
-        config.log = LogSink::File {
-            path: blocked.join("log.jsonl"),
-        };
-        let cx = &Service::new(config);
-        assert_eq!(news(cx, &Cell::new(0)).len(), 1);
-    }
-
-    /// Only the newest entries are held.
-    #[test]
-    fn a_tail_is_the_newest_entries_asked_for() {
-        let cx = &Service::new(ServiceConfig::scratch());
-        for n in 0..HELD {
-            let name = n.to_string();
-            let left = LogEntry::session(None, SessionWhat::AgentLeft { name });
-            cx.log().add(if n % 2 == 0 { left } else { left.warn() });
-        }
-        let seqs = |asked: Value| -> Vec<u64> {
-            let entries = cx.log().tail(&serde_json::from_value(asked).unwrap());
-            entries.iter().map(|e| e.seq).collect()
-        };
-        assert_eq!(seqs(json!({"max": 5000})).len(), HELD);
-        assert_eq!(seqs(json!({})).len(), DEFAULT_TAIL);
-        assert_eq!(seqs(json!({"since": 999})), [1000, 1001]);
-        assert_eq!(seqs(json!({"minLevel": "warn", "max": 2})), [999, 1001]);
-        assert!(seqs(json!({"kinds": ["file", "compile"]})).is_empty());
-    }
-
-    /// Runs this test again in a process of its own, where it panics.
-    #[test]
-    fn a_panic_is_in_the_log_file() {
-        const LOG: &str = "MALEFICIUM_TEST_CRASH_LOG";
-        if let Some(path) = std::env::var_os(LOG) {
-            install_panic_hook(path.into());
-            panic!("out of paper\nand more");
-        }
-        let dir = folder("log-crash");
-        let path = dir.join("sub/log.jsonl");
-        let mut spec = ChildSpec::new(std::env::current_exe().unwrap(), &dir);
-        spec.args = vec![
-            "log::tests::a_panic_is_in_the_log_file".into(),
-            "--exact".into(),
-        ];
-        spec.env = vec![(LOG.into(), (&path).into())];
-        let ended = proc::run(
-            &spec,
-            Duration::from_secs(60),
-            &CancelToken::new(),
-            &mut |_, _| {},
-        );
-        assert!(
-            matches!(ended, Ended::Exited(s) if !s.success()),
-            "{ended:?}"
-        );
-        let text = std::fs::read_to_string(&path).unwrap();
-        let entry: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(entry["kind"]["what"]["message"], "out of paper");
-        let message = entry["message"].as_str().unwrap();
-        assert!(message.starts_with("Maleficium crashed: out of paper at log.rs:"));
-        assert_eq!(entry["level"], "error");
-    }
 }

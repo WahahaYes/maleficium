@@ -1,96 +1,11 @@
-// article.ts — view logic for the in-app Article tab.
+// article.ts — what the Article tab's frame may do.
 //
-// The article renders its bundle bytes in a sandboxed frame of the main
-// window. Neither it nor a widget in it can call an app command:
+// Neither the page nor a widget in it can call an app command:
 // - The frame has no origin, and Tauri refuses an `ipc:` request without one.
 // - On Linux and macOS a frame never holds the invoke key, which Tauri asks of
 //   every call.
 // - On Windows a frame does hold it, but the messages a frame posts are not
 //   delivered to the app.
-//
-// Editor-to-article sync is forward-only: the caret's section maps to an
-// anchor (below) and the frame scrolls there. There is no inverse sync:
-// the article never reports back (no tex-line granularity either), and a
-// message from the frame is dropped.
-
-import { readPref, writePref } from './prefs';
-
-/** One editor section that can own the caret, with its buffer line. */
-export interface SectionLine {
-  line: number;
-  title: string;
-}
-
-/** Collapse whitespace so latexml numbers compare against plain titles. */
-function flatTitle(s: string): string {
-  return s.split(/\s+/).join(' ').trim();
-}
-
-/**
- * Whether an anchor's heading names an editor section: exact, or the
- * anchor's latexml number prefix plus the title ("1 First" owns "First").
- */
-export function anchorMatchesSection(anchorText: string, title: string): boolean {
-  const a = flatTitle(anchorText);
-  const t = flatTitle(title);
-  if (!a || !t) return false;
-  return a === t || a.endsWith(' ' + t);
-}
-
-/**
- * The anchor the caret's line belongs to: the last section at or above the
- * line, walked back until one names an anchor (a deeper subsection the
- * article flattened away falls back to its parent). Occurrence-aware: the
- * Nth same-titled section takes the Nth same-titled anchor. Null when
- * nothing matches (no anchors, no sections, or titles the article lacks).
- */
-export function anchorForLine(
-  line: number,
-  sections: readonly SectionLine[],
-  anchors: readonly { id: string; text: string }[],
-): string | null {
-  if (!anchors.length || !sections.length) return null;
-  let at = -1;
-  for (let k = 0; k < sections.length; k++) {
-    if (sections[k].line <= line) at = k;
-    else break;
-  }
-  if (at < 0) at = 0;
-  for (let j = at; j >= 0; j--) {
-    const title = flatTitle(sections[j].title);
-    if (!title) continue;
-    let occ = 0;
-    for (let k = 0; k <= j; k++) {
-      if (flatTitle(sections[k].title) === title) occ++;
-    }
-    let seen = 0;
-    for (const a of anchors) {
-      if (!anchorMatchesSection(a.text, title)) continue;
-      seen++;
-      if (seen === occ) return a.id;
-    }
-  }
-  return null;
-}
-
-/** The parent-to-frame scroll the bytes answer (reader.js scrolls + flashes). */
-export function articleScrollMessage(id: string): { mfw: 1; type: 'article-scroll'; id: string } {
-  return { mfw: 1, type: 'article-scroll', id };
-}
-
-/**
- * Whether the Article tab should load by itself: it is open, the main file
- * has another pdf than the one last tried, and neither a compile of it nor a load
- * runs.
- */
-export function shouldLoadArticle(
-  open: boolean,
-  triedStamp: string | null,
-  docStamp: string | null,
-  busy: boolean,
-): boolean {
-  return open && !busy && docStamp != null && docStamp !== triedStamp;
-}
 
 /**
  * The article frame's sandbox: what the page's widgets may do in an export
@@ -99,53 +14,3 @@ export function shouldLoadArticle(
  */
 export const ARTICLE_SANDBOX =
   'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals allow-pointer-lock';
-
-/** Zoom bounds for the article frame, in percent. */
-export const ARTICLE_ZOOM_MIN = 50;
-export const ARTICLE_ZOOM_MAX = 200;
-const ARTICLE_ZOOM_STEP = 25;
-
-/** Clamp a zoom percent into the article range. */
-export function clampArticleZoom(percent: number): number {
-  if (!Number.isFinite(percent)) return 100;
-  return Math.min(ARTICLE_ZOOM_MAX, Math.max(ARTICLE_ZOOM_MIN, Math.round(percent)));
-}
-
-/** Step the zoom up or down one notch, clamped. */
-export function stepArticleZoom(percent: number, dir: 'in' | 'out'): number {
-  return clampArticleZoom(percent + (dir === 'in' ? ARTICLE_ZOOM_STEP : -ARTICLE_ZOOM_STEP));
-}
-
-/** The zoom label the toolbar shows. */
-export function articleZoomLabel(percent: number): string {
-  return `${clampArticleZoom(percent)}%`;
-}
-
-/** The Article tab's colour mode: the app's own (system), light or dark. */
-export type ArticleMode = 'system' | 'light' | 'dark';
-
-/** The light or dark the article shows: `system` follows the app's theme. */
-export function resolveArticleMode(choice: ArticleMode, appDark: boolean): 'light' | 'dark' {
-  if (choice === 'system') return appDark ? 'dark' : 'light';
-  return choice;
-}
-
-/** The message that sets the frame's mode (its own toggle then hides). */
-export function articleModeMessage(mode: 'light' | 'dark'): {
-  mfw: 1;
-  type: 'article-mode';
-  mode: 'light' | 'dark';
-} {
-  return { mfw: 1, type: 'article-mode', mode };
-}
-
-/** The remembered choice on this device (system when none). */
-export function loadArticleMode(): ArticleMode {
-  const v = readPref('articleMode');
-  return v === 'light' || v === 'dark' ? v : 'system';
-}
-
-/** Remember the choice on this device. */
-export function saveArticleMode(mode: ArticleMode): void {
-  writePref('articleMode', mode);
-}

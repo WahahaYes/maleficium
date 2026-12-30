@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>What a widget gets of the site around it</title>
+<a href="/account" target="_top">Leave the paper</a>
+<button onclick="this.textContent = 'Stayed'">Stay</button>
+<ul></ul>
+<script>
+  const attempts = {
+    'read the page': () => parent.document.body.textContent,
+    'change the page': () => (parent.document.title = 'Taken over'),
+    'read what the site stores': () => localStorage.getItem('login'),
+    'change what the site stores': () => localStorage.setItem('login', 'stolen'),
+    'read the cookies': () => document.cookie,
+    'read another page': async () => (await fetch('/account')).text(),
+  };
+  for (const [name, attempt] of Object.entries(attempts)) {
+    Promise.resolve()
+      .then(attempt)
+      .then(
+        () => 'done',
+        () => 'refused',
+      )
+      .then((result) => {
+        const line = document.createElement('li');
+        line.textContent = `${name}: ${result}`;
+        document.querySelector('ul').append(line);
+      });
+  }
+</script>

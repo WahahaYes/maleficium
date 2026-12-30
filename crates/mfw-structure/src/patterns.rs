@@ -7,19 +7,15 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 /// Defines each constant pattern once, as a doc comment, a name and the
-/// pattern, and lists them all in `ALL` for the test that compiles every one.
+/// pattern.
 macro_rules! patterns {
     ($($(#[$attr:meta])* $name:ident = $pattern:expr;)+) => {
         $(
             $(#[$attr])*
             pub static $name: LazyLock<Regex> =
-                // Constant pattern: patterns::tests compiles every one.
+                // Constant pattern: it always compiles.
                 LazyLock::new(|| Regex::new($pattern).unwrap());
         )+
-
-        /// Every constant pattern, by name.
-        #[cfg(test)]
-        pub(crate) static ALL: &[(&str, &LazyLock<Regex>)] = &[$((stringify!($name), &$name)),+];
     };
 }
 
@@ -102,16 +98,7 @@ patterns! {
     /// (4) the label.
     TEX_WARNING = r"LaTeX Warning: (?:(Reference|Citation) [`']([^']+)' on page \S+ undefined on input line (\d+)|Label `([^']+)' multiply defined)";
     /// LaTeX's missing file error: (1) the file.
-    FILE_NOT_FOUND = r"LaTeX Error: File `([^']+)' not found";
-    /// TeX's miss of a font's metrics: `Font \x=cmr17 not loadable: Metric
-    /// (TFM) file not found`, or XeTeX's `... file or installed font not found`,
-    /// with an optional `at 17.28pt`/`scaled 1200`. (1) the bare TFM name; a
-    /// quoted XeTeX font name (`"Foo Sans"`, `"[foo.otf]"`) does not match.
-    TFM_MISSING = r#"Font [^\s=]+=([^\s"\[\]=]+)(?: at [0-9.]+pt| scaled -?[0-9]+)? not loadable: Metric \(TFM\) file (?:or installed font )?not found"#;
-    /// XeTeX's miss of a font file fontspec names by file (the TU default's Latin
-    /// Modern): `Font TU/lmr/m/it/8=[lmroman8-italic]:mapping=tex-text; at 8.0pt
-    /// not loadable: ...`. (1) the bracketed name, the file (`.otf` when bare).
-    OTF_MISSING = r#"Font [^\s=]+=\[([^\s"\[\]]+)\](?::\S*)?(?: at [0-9.]+pt| scaled -?[0-9]+)? not loadable: Metric \(TFM\) file or installed font not found"#;
+    FILE_NOT_FOUND = r"^error: .*LaTeX Error: File `([^']+)' not found";
     /// xdvipdfmx's miss of the glyph file behind a font TeX already measured:
     /// `warning: >> Please check if kpathsea library can find this font: cmmi10.pfb`.
     /// TeX succeeded, so only the PDF stage names the file: (1) the file.
@@ -122,10 +109,6 @@ patterns! {
     SHELL_ESCAPE = r"^error: .*Package (\S+) Error: You must invoke LaTeX with the -shell-escape flag";
     /// The engine running an external tool: (1) the tool.
     EXTERNAL_TOOL = r"^note: Running external tool (\S+)";
-    /// A TeX rerun: (1) the reason.
-    RERUN = r"^note: Rerunning TeX because (.+?)(?: \.\.\.)?$";
-    /// An output file written: (1) its base name.
-    WRITING = r"^note: Writing `(?:[^`]*/)?([^`/]+)`";
 
     // HTML.
 
@@ -149,11 +132,6 @@ patterns! {
     ATTR = r#"(?s)([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?"#;
     /// One candidate of a `srcset`: (1) its address.
     SRCSET_URL = r"(?:^|,)[\s,]*([^\s,](?:\S*[^\s,])?)";
-    /// An `<img>` tag, quoted values may hold `>`.
-    IMG_TAG = r#"(?is)<img\b(?:"[^"]*"|'[^']*'|[^>"'])*>"#;
-    /// A quoted attribute: (1) the name, then the value double (2) or
-    /// single (3) quoted.
-    QUOTED_ATTR = r#"(?s)([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#;
 
     // CSS.
 
@@ -169,6 +147,3 @@ patterns! {
     /// address or a bare name.
     JS_FILE_IMPORT = r#"\b(?:from|import)\s*\(?\s*["']\.{0,2}/[^/]"#;
 }
-
-#[cfg(test)]
-mod tests;

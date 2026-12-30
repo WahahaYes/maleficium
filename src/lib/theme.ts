@@ -1,18 +1,10 @@
-// theme.ts — single source for palette, type scale, density.
-//
-// Scalars only. Dark default; `light` ships in the same factory. One
-// density knob (comfortable/compact), no per-component density props.
+// theme.ts — single source for the themes' colors and the type scale.
 
-import { createTheme, lighten } from '@mui/material';
-import type { Shadows } from '@mui/material/styles';
+import { createTheme } from '@mui/material';
+import { darken, getContrastRatio, lighten, type Shadows } from '@mui/material/styles';
 import type { AppearancePrefs } from './appearance';
-import { THEME_CATALOG } from './themeCatalog';
-import { parseVscodeTheme, resolveTier1 } from './vscodeTheme';
 
-export type Density = 'comfortable' | 'compact';
 export type ThemeMode = 'dark' | 'light';
-/** How PDF pages render in a dark theme: as printed, dimmed, or inverted. */
-export type PageDim = 'off' | 'dim' | 'invert';
 
 declare module '@mui/material/styles' {
   interface Theme {
@@ -23,23 +15,128 @@ declare module '@mui/material/styles' {
   }
 }
 
-/** CSS filters for PDF page canvases in a dark theme. */
-export const PAGE_FILTERS: Record<PageDim, string> = {
-  off: 'none',
-  dim: 'brightness(0.82) contrast(1.05)',
-  invert: 'invert(0.88) hue-rotate(180deg)',
+/** The colors of a theme. */
+interface Colors {
+  mode: ThemeMode;
+  background: string;
+  /** Menus, dialogs and the editor. */
+  paper: string;
+  text: string;
+  red: string;
+  yellow: string;
+  /** Success, and math in the editor. */
+  green: string;
+  /** Buttons, links, and commands in the editor. */
+  blue: string;
+}
+
+const DEFAULTS: Record<ThemeMode, Colors> = {
+  dark: {
+    mode: 'dark',
+    background: '#1a1b26',
+    paper: '#24283b',
+    text: '#fff',
+    red: '#f7768e',
+    yellow: '#e0af68',
+    green: '#9ece6a',
+    blue: '#7aa2f7',
+  },
+  light: {
+    mode: 'light',
+    background: '#fafafa',
+    paper: '#ffffff',
+    text: 'rgba(0, 0, 0, 0.87)',
+    red: '#d32f2f',
+    yellow: '#ed6c02',
+    green: '#2e7d32',
+    blue: '#34548a',
+  },
 };
 
-/** The page filter for a theme: light themes always show pages as printed. */
-export function pageFilter(dark: boolean, dim: PageDim): string {
-  return dark ? PAGE_FILTERS[dim] : PAGE_FILTERS.off;
-}
+/** The bundled themes; `id` is what AppearancePrefs.accent stores. */
+export const THEMES: (Colors & { id: string; name: string })[] = [
+  {
+    id: 'catppuccin-latte',
+    name: 'Catppuccin Latte',
+    mode: 'light',
+    background: '#eff1f5',
+    paper: '#f4f5f8',
+    text: '#4c4f69',
+    red: '#d20f39',
+    yellow: '#fe640b',
+    green: '#40a02b',
+    blue: '#1e66f5',
+  },
+  {
+    id: 'catppuccin-mocha',
+    name: 'Catppuccin Mocha',
+    mode: 'dark',
+    background: '#1e1e2e',
+    paper: '#393947',
+    text: '#cdd6f4',
+    red: '#f38ba8',
+    yellow: '#fab387',
+    green: '#a6e3a1',
+    blue: '#89b4fa',
+  },
+  {
+    id: 'github-dark',
+    name: 'GitHub Dark',
+    mode: 'dark',
+    background: '#0d1117',
+    paper: '#2a2d32',
+    text: '#e6edf3',
+    red: '#f85149',
+    yellow: '#d29922',
+    green: '#3fb950',
+    blue: '#2f81f7',
+  },
+  {
+    id: 'github-light',
+    name: 'GitHub Light',
+    mode: 'light',
+    background: '#ffffff',
+    paper: '#ffffff',
+    text: '#1f2328',
+    red: '#cf222e',
+    yellow: '#9a6700',
+    green: '#1a7f37',
+    blue: '#0969da',
+  },
+  {
+    id: 'nord',
+    name: 'Nord',
+    mode: 'dark',
+    background: '#2e3440',
+    paper: '#474c56',
+    text: '#d8dee9',
+    red: '#bf616a',
+    yellow: '#ebcb8b',
+    green: '#a3be8c',
+    blue: '#88c0d0',
+  },
+  {
+    id: 'solarized-light',
+    name: 'Solarized Light',
+    mode: 'light',
+    background: '#fdf6e3',
+    paper: '#fdf9ec',
+    text: '#657b83',
+    red: '#dc322f',
+    yellow: '#b58900',
+    green: '#2aa198',
+    blue: '#268bd2',
+  },
+];
+
+/** The CSS filter of a dimmed PDF page. */
+const DIMMED = 'brightness(0.82) contrast(1.05)';
 
 export const typeScale = {
   editorMono: 14,
   ui: 13,
   caption: 11,
-  /** Dense rows: log lines, the outline filter field. */
+  /** Dense rows: log lines. */
   dense: 12,
   /** Chords, accelerators, and log lines outside the editor. */
   uiMonoFamily: 'monospace',
@@ -51,62 +148,44 @@ const flatShadows = Array.from({ length: 25 }, (_, i) =>
   i === 0 ? 'none' : i === 1 ? '0 0 0 1px rgba(0, 0, 0, 0.08)' : '0 0 0 1px rgba(0, 0, 0, 0.06)',
 ) as Shadows;
 
-/** Vendored hues for a named accent; null keeps the built-in palette. */
-function tier1For(accent: string) {
-  const entry = THEME_CATALOG.find((e) => e.id === accent);
-  if (!entry) return null;
-  try {
-    return resolveTier1(parseVscodeTheme(entry.source));
-  } catch {
-    // A bundled theme that does not parse falls back to the default palette.
-    return null;
+/** WCAG AA for normal-size text. */
+const MIN_CONTRAST = 4.5;
+
+/** `color`, lightened on a dark background or darkened on a light one until
+ *  it reaches MIN_CONTRAST against `background`. */
+export function readable(color: string, background: string, dark: boolean): string {
+  let c = color;
+  for (let step = 0; getContrastRatio(c, background) < MIN_CONTRAST && step < 20; step += 1) {
+    c = dark ? lighten(c, 0.1) : darken(c, 0.1);
   }
+  return c;
 }
 
 /** App theme factory: prefs in, MUI theme out. */
 export function createAppTheme(prefs: AppearancePrefs) {
-  const { density } = prefs;
-  const t1 = tier1For(prefs.accent);
-  const dark = t1 ? t1.isDark : prefs.mode === 'dark';
-  const background = {
-    default: t1?.background ?? (dark ? '#1a1b26' : '#fafafa'),
-    paper: t1 ? lighten(t1.background, dark ? 0.12 : 0.35) : dark ? '#24283b' : '#ffffff',
-  };
+  const c = THEMES.find((t) => t.id === prefs.accent) ?? DEFAULTS[prefs.mode];
+  const dark = c.mode === 'dark';
+  /** Read as text on both the window, as in the log, and on paper, as in a notice. */
+  const text = (color: string) => readable(readable(color, c.background, dark), c.paper, dark);
   return createTheme({
-    preview: { pageFilter: pageFilter(dark, prefs.pageDim) },
+    preview: { pageFilter: dark && prefs.dimPages ? DIMMED : 'none' },
     palette: {
-      mode: dark ? 'dark' : 'light',
-      primary: { main: t1?.blue ?? (dark ? '#7aa2f7' : '#34548a') },
-      ...(dark
-        ? {
-            secondary: { main: '#bb9af7' },
-            success: { main: t1?.green ?? '#9ece6a' },
-            warning: { main: t1?.yellow ?? '#e0af68' },
-            error: { main: t1?.red ?? '#f7768e' },
-            ...(t1 ? { info: { main: t1.blue } } : {}),
-          }
-        : {
-            ...(t1
-              ? {
-                  success: { main: t1.green },
-                  warning: { main: t1.yellow },
-                  error: { main: t1.red },
-                  info: { main: t1.blue },
-                }
-              : {}),
-          }),
-      background,
-      ...(t1 ? { text: { primary: t1.foreground } } : {}),
+      mode: c.mode,
+      primary: { main: c.blue },
+      success: { main: text(c.green) },
+      warning: { main: text(c.yellow) },
+      error: { main: text(c.red) },
+      background: { default: c.background, paper: c.paper },
+      text: { primary: c.text },
     },
     typography: {
-      fontSize: 13 * prefs.uiScale,
+      fontSize: typeScale.ui,
       fontFamily: 'Inter, system-ui, sans-serif',
       fontWeightLight: 400,
       fontWeightRegular: 400,
       fontWeightMedium: 500,
       fontWeightBold: 700,
     },
-    spacing: density === 'compact' ? 4 : 8,
     shape: { borderRadius: 8 },
     shadows: flatShadows,
     transitions: {

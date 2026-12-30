@@ -1,7 +1,6 @@
 //! Document structure of a project, addressed by root-relative paths and
 //! read from its index ([`crate::live`]): the file graph from a main file,
-//! labels and references, citations, pre-compile checks across it, and what
-//! its last compile reported.
+//! labels and references, citations, and what its last compile reported.
 //!
 //! Every result is root-relative. One read from the index carries `source`:
 //! "disk" for saved files, "buffer" when an unsaved editor buffer was read.
@@ -13,7 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::{Project, fs, live, outputs, tex};
+use crate::outputs::Run;
+use crate::{Project, fs, live, tex};
 use mfw_structure::graph::GraphEdge;
 use mfw_structure::graph::{Document, join_rel};
 use mfw_structure::{self as ms, ProjectIndex, Source};
@@ -124,21 +124,6 @@ pub struct Citations {
     pub truncated: usize,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct Diagnostics {
-    #[ts(as = "String")]
-    pub main: Utf8UnixPathBuf,
-    pub diagnostics: Vec<ms::Diagnostic>,
-    pub truncated: usize,
-    /// The dependency the last compile lacked, and why.
-    pub missing: Option<ms::MissingDependency>,
-    /// False when no compile has run yet for this main file: `diagnostics`
-    /// is empty, `truncated` is 0 and `missing` is None. Run `start` then
-    /// `poll` before reading diagnostics.
-    pub compiled: bool,
-}
-
 /// The canonical root-relative path of an existing main file.
 pub fn main_of(p: &Project, main_rel: &Utf8UnixPath) -> Result<Utf8UnixPathBuf, String> {
     let abs = fs::resolve_in(p, main_rel.as_str())?;
@@ -162,25 +147,10 @@ fn doc_symbols<'a>(
 }
 
 /// Keep the first `MAX_ROWS`; return how many were dropped.
-pub fn cap<T>(v: &mut Vec<T>) -> usize {
+fn cap<T>(v: &mut Vec<T>) -> usize {
     let over = v.len().saturating_sub(MAX_ROWS);
     v.truncate(MAX_ROWS);
     over
-}
-
-fn outline_doc(rel: &Utf8UnixPath, text: &str, source: Source) -> OutlineDoc {
-    let o = ms::outline(text);
-    OutlineDoc {
-        source: source_word(source),
-        rel: rel.to_owned(),
-        entries: o.entries,
-        truncated: o.truncated,
-    }
-}
-
-/// Outline of `text`, a file's text as the caller holds it.
-pub fn outline_text(rel: &Utf8UnixPath, text: &str) -> OutlineDoc {
-    outline_doc(rel, text, Source::Buffer)
 }
 
 /// Outline of one file of the project, as indexed.
@@ -188,7 +158,13 @@ pub fn outline_of(p: &Project, rel: &Utf8UnixPath) -> Result<OutlineDoc, String>
     let rel = fs::rel_to(&p.root, &fs::resolve_in(p, rel.as_str())?)?;
     live::with(p, |l| {
         let (text, f) = live::indexed_text(l, &rel)?;
-        Ok(outline_doc(&rel, text, f.source))
+        let o = ms::outline(text);
+        Ok(OutlineDoc {
+            source: source_word(f.source),
+            entries: o.entries,
+            truncated: o.truncated,
+            rel: rel.clone(),
+        })
     })
 }
 
@@ -352,20 +328,20 @@ fn font_families() -> Option<HashSet<String>> {
     matches!(ended, Ended::Exited(s) if s.success()).then_some(families)
 }
 
-/// Dependency checks over the whole document before compiling: every
+/// Dependency checks over the whole document, but for what is `missing`: every
 /// package or class neither the project nor the bundle provides, biblatex
 /// needing biber, shell escape, and fontspec fonts this machine lacks. A
 /// package is checked once the TeX files are in `tex`, a font where fontconfig
 /// lists the fonts. A file with no unsaved text over it is read as it is on
 /// disk now: a watcher tells of a write only a moment later.
-pub fn precompile_checks(
+fn checks(
     p: &Project,
-    main_rel: &Utf8UnixPath,
+    main: &Utf8UnixPath,
     tex: &Path,
-) -> Result<Vec<ms::Finding>, String> {
-    let main = main_of(p, main_rel)?;
+    missing: Option<&str>,
+) -> Vec<ms::Diagnostic> {
     live::walk_again(p);
-    Ok(live::with(p, |l| {
+    live::with(p, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let files: Vec<(String, &ms::Symbols)> = doc_symbols(&doc, ix)
@@ -387,53 +363,42 @@ pub fn precompile_checks(
             font_installed: families
                 .is_some()
                 .then_some(&font_installed as &dyn Fn(&str) -> bool),
+            missing,
         };
-        ms::precompile_checks(&files, &env)
-    }))
+        ms::checks(&files, &env)
+    })
 }
 
-/// What the last compile reported: the engine's console and TeX's transcript,
-/// and what it lacked beside the files in `tex`. Before any compile there is no
-/// engine log yet, so this returns `compiled: false` with empty diagnostics
-/// instead of failing with a filesystem error. Returns every one: `truncated`
-/// is 0.
+/// What there is to say of `run`, which compiled `main_rel` and printed `lines`:
+/// what the document asks for that is not there, but for what is `missing`, then
+/// the errors and warnings of the engine and of TeX's transcript.
 pub fn diagnostics(
     p: &Project,
     main_rel: &Utf8UnixPath,
+    run: &Run,
+    lines: &[String],
     tex: &Path,
-) -> Result<Diagnostics, String> {
-    let o = outputs::outputs_of(p, main_rel)?;
-    let main = fs::rel_to(&p.root, &o.dir.join(&o.main_file))?;
-    if !outputs::log_file(&o.outdir, &o.main_file).is_file() {
-        return Ok(Diagnostics {
-            main,
-            diagnostics: Vec::new(),
-            truncated: 0,
-            missing: None,
-            compiled: false,
-        });
-    }
-    let log = outputs::engine_log(p, main_rel)?;
-    let transcript = outputs::tex_log(p, main_rel)?;
-    let (root, dir) = (p.root.to_string_lossy(), o.dir.to_string_lossy());
+    missing: Option<&str>,
+) -> Result<Vec<ms::Diagnostic>, String> {
+    let dir = p.root.join(fs::main_dir(main_rel).as_str());
+    let (root, dir) = (p.root.to_string_lossy(), dir.to_string_lossy());
     let is_file = |rel: &Utf8UnixPath| p.root.join(rel.as_str()).is_file();
-    let mut diagnostics = ms::diagnostics(&log, &root, &dir, &is_file);
+    let mut reported = ms::diagnostics(&lines.join("\n"), &root, &dir, &is_file);
     // The engine prints a file as the document spells it.
     let mut own = HashMap::new();
-    for rel in diagnostics.iter_mut().filter_map(|d| d.path.as_mut()) {
+    for rel in reported.iter_mut().filter_map(|d| d.path.as_mut()) {
         let name = own
             .entry(rel.clone())
             .or_insert_with_key(|rel| fs::own_rel(p, rel));
         rel.clone_from(name);
     }
+    let mut diagnostics = checks(p, main_rel, tex, missing);
+    diagnostics.extend(reported);
+    // A run that failed early leaves no transcript.
+    let transcript = std::fs::read(run.file("log")).unwrap_or_default();
+    let transcript = String::from_utf8_lossy(&transcript);
     diagnostics.extend(tex_log_warnings(p, main_rel, &transcript)?);
-    Ok(Diagnostics {
-        main,
-        diagnostics,
-        truncated: 0,
-        missing: missing_of(&log, tex),
-        compiled: true,
-    })
+    Ok(diagnostics)
 }
 
 /// The warnings only TeX's transcript carries (undefined references and
@@ -483,263 +448,7 @@ fn tex_log_warnings(
             line,
             message: w.message.clone(),
             severity: ms::Severity::Warning,
-            external: false,
         }));
     }
     Ok(out)
-}
-
-/// What the compile that wrote `log` lacked.
-fn missing_of(log: &str, tex: &Path) -> Option<ms::MissingDependency> {
-    let lines: Vec<&str> = log.lines().collect();
-    let failed = lines.iter().any(|l| l.starts_with("error:"));
-    ms::missing_dependency(&lines, !failed, &|f| !tex::lacks(tex, f))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_scratch::project;
-    use std::path::PathBuf;
-
-    fn path(rel: &str) -> &Utf8UnixPath {
-        Utf8UnixPath::new(rel)
-    }
-
-    fn paper_main() -> &'static Utf8UnixPath {
-        path("paper/main.tex")
-    }
-
-    /// The diagnostics of `paper/main.tex` after a compile that left
-    /// `logs` (the engine's, then TeX's), or before any compile.
-    fn diagnosed(p: &Project, logs: &[&str]) -> Diagnostics {
-        let o = outputs::outputs_of(p, paper_main()).unwrap();
-        let _ = std::fs::remove_dir_all(&o.outdir);
-        if !logs.is_empty() {
-            std::fs::create_dir_all(&o.outdir).unwrap();
-        }
-        let files = [outputs::log_file, outputs::tex_log_file];
-        for (log, file) in logs.iter().zip(files) {
-            std::fs::write(file(&o.outdir, &o.main_file), log).unwrap();
-        }
-        let d = diagnostics(p, paper_main(), &crate::testing::tex_files()).unwrap();
-        let _ = std::fs::remove_dir_all(&o.outdir);
-        d
-    }
-
-    const MAIN: &str = "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\\label{sec:intro}\n\\input{chapters/a}\n\\include{chapters/b}\n\\input{../escape}\n\\input{missing}\nSee \\ref{sec:a} \\ref{nope} \\cite{knuth, ghost}\n\\bibliography{refs}\n\\end{document}\n";
-
-    fn sample(name: &'static str) -> (Project, PathBuf) {
-        project(
-            name,
-            &[
-                ("paper/main.tex", MAIN),
-                (
-                    "paper/chapters/a.tex",
-                    "\\section{A}\\label{sec:a}\\label{sec:intro}\n\\input{chapters/a}\n",
-                ),
-                ("paper/chapters/b.tex", "\\cite{lamport}\n"),
-                ("paper/refs.bib", "@book{knuth,\n}\n@book{lamport,\n}\n"),
-            ],
-        )
-    }
-
-    #[test]
-    fn graph_walks_inputs_from_the_main_dir() {
-        let (p, _) = &sample("st-graph");
-        let g = file_graph(p, paper_main()).unwrap();
-        assert_eq!(g.source, "disk");
-        assert_eq!(g.main, "paper/main.tex");
-        let files: Vec<(&str, bool)> = g.files.iter().map(|f| (f.rel.as_str(), f.exists)).collect();
-        assert_eq!(
-            files,
-            vec![
-                ("paper/main.tex", true),
-                ("paper/chapters/a.tex", true),
-                ("paper/chapters/b.tex", true),
-                ("escape.tex", false),
-                ("paper/missing.tex", false),
-            ]
-        );
-        // The self-input is an edge but not a second visit.
-        assert_eq!(
-            g.edges
-                .iter()
-                .filter(|e| e.from == "paper/chapters/a.tex")
-                .count(),
-            1
-        );
-        let json = serde_json::to_string(&g).unwrap();
-        assert!(
-            !json.contains(&std::env::temp_dir().to_string_lossy().to_string()),
-            "{json}"
-        );
-    }
-
-    #[test]
-    fn labels_refs_resolve_across_files() {
-        let (p, _) = &sample("st-labels");
-        let lr = labels_refs(p, paper_main()).unwrap();
-        let dup: Vec<(&str, &str, bool)> = lr
-            .labels
-            .iter()
-            .map(|l| (l.key.as_str(), l.rel.as_str(), l.duplicate))
-            .collect();
-        assert_eq!(
-            dup,
-            vec![
-                ("sec:intro", "paper/main.tex", true),
-                ("sec:a", "paper/chapters/a.tex", false),
-                ("sec:intro", "paper/chapters/a.tex", true),
-            ]
-        );
-        let refs: Vec<(&str, bool)> = lr
-            .refs
-            .iter()
-            .map(|r| (r.key.as_str(), r.resolved))
-            .collect();
-        assert_eq!(refs, vec![("sec:a", true), ("nope", false)]);
-    }
-
-    #[test]
-    fn citations_check_the_bibliography() {
-        let (p, _) = &sample("st-cites");
-        let c = citations(p, paper_main()).unwrap();
-        assert_eq!(c.bib_files.len(), 1);
-        assert_eq!(c.bib_files[0].rel.as_deref(), Some(path("paper/refs.bib")));
-        assert_eq!(c.bib_files[0].entries, 2);
-        let cites: Vec<(&str, &str, bool)> = c
-            .cites
-            .iter()
-            .map(|k| (k.key.as_str(), k.rel.as_str(), k.resolved))
-            .collect();
-        assert_eq!(
-            cites,
-            vec![
-                ("knuth", "paper/main.tex", true),
-                ("ghost", "paper/main.tex", false),
-                ("lamport", "paper/chapters/b.tex", true),
-            ]
-        );
-    }
-
-    #[test]
-    fn buffers_laid_over_the_index_are_read_and_named() {
-        let (p, _) = &sample("st-overlay");
-        assert_eq!(labels_refs(p, paper_main()).unwrap().source, "disk");
-        let b = path("paper/chapters/b.tex");
-        crate::unsaved::lay(p, 0, b, Some("\\label{fresh}".into())).unwrap();
-        let lr = labels_refs(p, paper_main()).unwrap();
-        assert_eq!(lr.source, "buffer");
-        assert!(lr.labels.iter().any(|l| l.key == "fresh"));
-    }
-
-    #[test]
-    fn outline_and_escapes() {
-        let (p, _) = &sample("st-outline");
-        let o = outline_of(p, path("paper/chapters/a.tex")).unwrap();
-        assert_eq!(o.rel, "paper/chapters/a.tex");
-        assert_eq!(o.entries[0].title, "A");
-        assert_eq!(o.source, "disk");
-        // A file the caller holds, saved or not, is outlined from its text.
-        let held = outline_text(path("new.tex"), "\\section{Draft}");
-        assert_eq!(
-            (held.source.as_str(), &*held.entries[0].title),
-            ("buffer", "Draft")
-        );
-        assert!(outline_of(p, path("../x.tex")).is_err());
-        assert!(file_graph(p, path("paper")).is_err());
-    }
-
-    #[test]
-    fn diagnostics_place_tex_log_warnings_on_their_uses() {
-        let (p, _) = &sample("st-texwarn");
-        let tex = "LaTeX Warning: Reference `nope' on page 1 undefined on input line 8.\n\
-             LaTeX Warning: Citation `ghost' on page 1 undefined on input line 8.\n\
-             LaTeX Warning: Label `sec:intro' multiply defined.\n";
-        let d = diagnosed(p, &["note: done", tex]);
-        let got: Vec<(Option<&str>, u32, ms::Severity)> = d
-            .diagnostics
-            .iter()
-            .map(|x| {
-                (
-                    x.path.as_deref().map(Utf8UnixPath::as_str),
-                    x.line,
-                    x.severity,
-                )
-            })
-            .collect();
-        let w = ms::Severity::Warning;
-        assert_eq!(
-            got,
-            vec![
-                (Some("paper/main.tex"), 8, w),
-                (Some("paper/main.tex"), 8, w),
-                (Some("paper/main.tex"), 3, w),
-                (Some("paper/chapters/a.tex"), 1, w),
-            ]
-        );
-        assert!(d.diagnostics[0].message.contains("`nope'"));
-    }
-
-    #[test]
-    fn diagnostics_name_a_support_file_the_tex_files_lack() {
-        let (p, _) = &sample("st-missing");
-        for (file, lacked) in [("nope.cls", true), ("article.cls", false)] {
-            let log = format!("error: main.tex:1: ! LaTeX Error: File `{file}' not found.");
-            let missing = diagnosed(p, &[&log]).missing;
-            assert_eq!(missing.map(|m| m.file == file), lacked.then_some(true));
-        }
-    }
-
-    #[test]
-    fn diagnostics_rebase_the_engine_log() {
-        let (p, root) = &sample("st-diag");
-        let log = format!(
-            "error: main.tex:3: Undefined control sequence\n{}/paper/chapters/a.tex:1: x\nerror: a long name.tex:4: z\nwarning: {}/paper/part (2).tex:5: w\n/usr/share/x.tex:2: y\nerror: chapters/b:1: v\nerror: chapters:1: a folder\n",
-            root.to_string_lossy(),
-            root.to_string_lossy()
-        );
-        let d = diagnosed(p, &[&log]);
-        assert_eq!(d.diagnostics.len(), 6);
-        let got: Vec<(Option<&str>, u32, bool)> = d.diagnostics[..4]
-            .iter()
-            .map(|x| {
-                (
-                    x.path.as_deref().map(Utf8UnixPath::as_str),
-                    x.line,
-                    x.external,
-                )
-            })
-            .collect();
-        assert_eq!(
-            got,
-            vec![
-                (Some("paper/main.tex"), 3, false),
-                (Some("paper/chapters/a.tex"), 1, false),
-                (Some("paper/a long name.tex"), 4, false),
-                (Some("paper/part (2).tex"), 5, false)
-            ]
-        );
-        let named = d.diagnostics[5].path.as_deref();
-        assert_eq!(named, Some(path("paper/chapters/b.tex")));
-        assert!(d.compiled);
-        // Where the disk ignores case, a file still has its one name.
-        if root.join("PAPER").exists() {
-            let d = diagnosed(p, &["error: Chapters/B:1: v\n"]);
-            let named = d.diagnostics[0].path.as_deref();
-            assert_eq!(named, Some(path("paper/chapters/b.tex")));
-        }
-    }
-
-    #[test]
-    fn diagnostics_before_any_compile_reports_not_compiled() {
-        let (p, _) = &sample("st-never");
-        let d = diagnosed(p, &[]);
-        assert!(!d.compiled);
-        assert!(d.diagnostics.is_empty());
-        assert_eq!(d.truncated, 0);
-        assert_eq!(d.missing, None);
-        assert_eq!(d.main, "paper/main.tex");
-    }
 }

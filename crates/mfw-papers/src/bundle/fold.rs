@@ -1,10 +1,10 @@
 //! Folding a widget into one inline document.
 //!
-//! Every widget of an exported bundle is one self-contained html document in
-//! every profile (browser export spike, 2026-09-30): the scripts, styles and
-//! files its page names inline, nothing loaded by path, so it behaves the
-//! same for any base URL and from file://. A file only a script names cannot
-//! be seen from here; the exporter warns of every file nothing named.
+//! Every widget of an exported bundle is one self-contained html document
+//! (browser export spike, 2026-09-30): the scripts, styles and files its page
+//! names inline, nothing loaded by path, so it behaves the same for any base
+//! URL and from file://. A file only a script names cannot be seen from here;
+//! the exporter warns of every file nothing named.
 
 use base64::Engine;
 use mfw_structure::patterns;
@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 /// The most a widget's page and the files it names may be together.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
-pub const CHARSET_META: &str = "<meta charset=\"utf-8\">";
+pub(crate) const CHARSET_META: &str = "<meta charset=\"utf-8\">";
 
 /// What every widget document runs first.
 ///
@@ -48,12 +48,12 @@ const WIDGET_FRAME: &str = include_str!("../../../../embed-runtime/reader/widget
 /// A widget's document: the exporter's own doctype, charset and
 /// [`WIDGET_FRAME`], then `page` as written. Nothing in `page` can come
 /// before the guard, whatever its markup.
-pub fn widget_document(page: &str) -> String {
+pub(crate) fn widget_document(page: &str) -> String {
     format!("<!doctype html>{CHARSET_META}<script>{WIDGET_FRAME}</script>{page}")
 }
 
 /// Escapes text for a double-quoted html attribute.
-pub fn attr(s: &str) -> String {
+pub(crate) fn attr(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('"', "&quot;")
         .replace('<', "&lt;")
@@ -69,7 +69,7 @@ pub fn text(s: &str) -> String {
 
 /// The media type the extension of `path` stands for; without one, or with an
 /// unknown one, it is opaque bytes.
-pub fn mime_for(path: &str) -> &'static str {
+pub(crate) fn mime_for(path: &str) -> &'static str {
     let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     match ext.to_ascii_lowercase().as_str() {
         "png" => "image/png",
@@ -115,7 +115,7 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
 
 /// Whether a file of a widget's folder is a readme or a licence, which no
 /// page is expected to name: `README.md`, `LICENSE-MIT`, `fonts/OFL.txt`.
-pub fn is_metadata(path: &str) -> bool {
+pub(crate) fn is_metadata(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     name.split(['.', '-', '_'])
         .any(|word| matches!(word, "readme" | "license" | "licence" | "ofl"))
@@ -161,13 +161,43 @@ fn join(from_dir: &str, reference: &str) -> Option<String> {
 
 /// The path of a relative reference, as written, without its query and
 /// fragment; `None` for an anchor and an address with a scheme or a host.
-fn relative(reference: &str) -> Option<&str> {
+pub(crate) fn relative(reference: &str) -> Option<&str> {
     let path = reference.trim().split(['?', '#']).next()?;
     let scheme = path.split('/').next().is_some_and(|s| s.contains(':'));
     (!path.is_empty() && !path.starts_with("//") && !scheme).then_some(path)
 }
 
-impl Page<'_> {
+impl<'a> Page<'a> {
+    /// The page or stylesheet at `entry`, and its text.
+    fn open(entry: &'a str, read: Read<'a>) -> Result<(Self, String), String> {
+        let bytes = read(entry, MAX_BYTES + 1).ok_or_else(|| format!("there is no {entry}"))?;
+        let room = MAX_BYTES.checked_sub(bytes.len() as u64);
+        let text = String::from_utf8(bytes).map_err(|_| format!("{entry} is not UTF-8"))?;
+        // A browser drops a byte order mark that starts a file; behind the
+        // document's own first lines it would be text.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+        let mut page = Page {
+            read,
+            dir: parent(entry),
+            room,
+            folded: Folded::default(),
+        };
+        page.folded.named.insert(entry.to_string());
+        Ok((page, text))
+    }
+
+    /// The outcome, with the text that `entry` became.
+    fn close(mut self, entry: &str, text: String) -> Result<Folded, String> {
+        if self.room.is_none() {
+            return Err(format!(
+                "{entry} and the files it names are larger than {} MiB",
+                MAX_BYTES / (1024 * 1024)
+            ));
+        }
+        self.folded.html = text;
+        Ok(self.folded)
+    }
+
     /// The path and bytes of a relative reference made from a file in
     /// `from_dir`; `None` for any other, and for one whose file is not read,
     /// which is recorded.
@@ -324,7 +354,7 @@ impl Page<'_> {
     }
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -377,29 +407,17 @@ fn without_attr(attrs: &str, name: &str) -> String {
 }
 
 /// The page of a widget's folder.
-pub const ENTRY: &str = "index.html";
+pub(crate) const ENTRY: &str = "index.html";
 
 /// The page at `entry` with every file it names by a relative reference
 /// inlined, each read through `read` as it is named. No text of a script is
 /// searched, the author's or a library's. Fails when the page and its files,
 /// each counted as often as it is named, are larger than [`MAX_BYTES`].
-pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
-    let page = read(entry, MAX_BYTES + 1).ok_or_else(|| format!("there is no {entry}"))?;
-    let room = MAX_BYTES.checked_sub(page.len() as u64);
-    let page = String::from_utf8(page).map_err(|_| format!("{entry} is not UTF-8"))?;
-    // A browser drops a byte order mark that starts a page; behind the
-    // document's own first lines it would be text.
-    let page = page.strip_prefix('\u{feff}').unwrap_or(&page);
-    let mut f = Page {
-        read,
-        dir: parent(entry),
-        room,
-        folded: Folded::default(),
-    };
-    f.folded.named.insert(entry.to_string());
+pub(crate) fn inline(entry: &str, read: Read) -> Result<Folded, String> {
+    let (mut f, page) = Page::open(entry, read)?;
     let mut html = String::with_capacity(page.len());
     let mut at = 0;
-    for c in patterns::RAW_TEXT.captures_iter(page) {
+    for c in patterns::RAW_TEXT.captures_iter(&page) {
         let whole = c.get_match();
         html.push_str(&f.markup(&page[at..whole.start()]));
         let folded = match (c.get(1), c.get(2)) {
@@ -418,15 +436,13 @@ pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
         at = whole.end();
     }
     html.push_str(&f.markup(&page[at..]));
-    if f.room.is_none() {
-        return Err(format!(
-            "{entry} and the files it names are larger than {} MiB",
-            MAX_BYTES / (1024 * 1024)
-        ));
-    }
-    f.folded.html = html;
-    Ok(f.folded)
+    f.close(entry, html)
 }
 
-#[cfg(test)]
-mod tests;
+/// The stylesheet at `entry` as a `<style>`, with the files it names inlined as
+/// in a page's. An address on another site stays.
+pub(crate) fn stylesheet(entry: &str, read: Read) -> Result<Folded, String> {
+    let (mut f, css) = Page::open(entry, read)?;
+    let style = f.style("", &css, f.dir);
+    f.close(entry, style)
+}

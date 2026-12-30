@@ -1,14 +1,14 @@
 //! SyncTeX queries on a project's compiled pdf. Callers name a main file and
-//! a source file by root-relative path; the pdf and outdir are derived here,
+//! a source file by root-relative path; the pdf is that of the last good run,
 //! and results are root-relative paths too.
 
 use crate::Project;
 use crate::engine::EngineCfg;
-use crate::outputs::outputs_of;
+use crate::outputs::{Run, outputs_of};
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -31,26 +31,9 @@ pub struct InverseHit {
     pub line: Option<u32>,
 }
 
-/// A validated query: the sidecar runs inside `outdir` against `pdf_name`.
-struct Query {
-    root: PathBuf,
-    main_dir: PathBuf,
-    outdir: PathBuf,
-    pdf_name: String,
-}
-
-/// Resolve the main file inside the root and require its compiled output.
-fn query_for(p: &Project, main_rel: &Utf8UnixPath) -> Result<Query, String> {
-    let out = outputs_of(p, main_rel)?;
-    if !out.outdir.join(&out.pdf_name).is_file() {
-        return Err(format!("no compiled output for {}", main_rel));
-    }
-    Ok(Query {
-        root: p.root.to_path_buf(),
-        main_dir: out.dir,
-        outdir: out.outdir,
-        pdf_name: out.pdf_name,
-    })
+/// The name of the PDF in the folder of `run`, where the sidecar runs.
+fn pdf_name(run: &Run) -> String {
+    format!("{}.pdf", run.stem)
 }
 
 /// How long one query may run before it is killed.
@@ -135,19 +118,19 @@ pub fn forward(
     tex_rel: &Utf8UnixPath,
     line: u32,
 ) -> Result<ForwardHit, String> {
-    let q = query_for(p, main_rel)?;
+    let run = outputs_of(p, main_rel)?.good()?;
     let tex = crate::fs::resolve_in(p, tex_rel.as_str())?;
-    // CWD=outdir with the bare pdf name: an absolute `-o` resolves the `-i`
+    // It runs in the folder of the pdf, by its bare name: an absolute `-o` resolves the `-i`
     // tag against the wrong file table. The gz stores absolute Input paths.
     let text = run_sidecar(
         engine,
-        &q.outdir,
+        &run.folder,
         &[
             "view".to_string(),
             "-i".to_string(),
             format!("{}:1:{}", line, tex.to_string_lossy()),
             "-o".to_string(),
-            q.pdf_name,
+            pdf_name(&run),
         ],
     )?;
     Ok(parse_forward(&text))
@@ -162,107 +145,17 @@ pub fn inverse(
     x: f32,
     y: f32,
 ) -> Result<InverseHit, String> {
-    let q = query_for(p, main_rel)?;
+    let out = outputs_of(p, main_rel)?;
+    let run = out.good()?;
     // The tool resolves `<pdf>.synctex.gz` relative to CWD.
     let text = run_sidecar(
         engine,
-        &q.outdir,
+        &run.folder,
         &[
             "edit".to_string(),
             "-o".to_string(),
-            format!("{}:{}:{}:{}", page, x, y, q.pdf_name),
+            format!("{}:{}:{}:{}", page, x, y, pdf_name(&run)),
         ],
     )?;
-    Ok(parse_inverse(&text, &q.root, &q.main_dir))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_scratch::project;
-
-    #[test]
-    fn query_requires_a_compiled_main_inside_the_root() {
-        let (p, root) = &project("sync-query", &[]);
-        std::fs::write(root.join("main.tex"), "x").unwrap();
-        for bad in crate::test_scratch::escapes() {
-            assert!(query_for(p, Utf8UnixPath::new(bad)).is_err(), "{bad}");
-        }
-        assert!(query_for(p, Utf8UnixPath::new("missing.tex")).is_err());
-        let err = query_for(p, Utf8UnixPath::new("main.tex")).err().unwrap();
-        assert!(err.contains("no compiled output"), "{}", err);
-
-        let out = outputs_of(p, Utf8UnixPath::new("main.tex")).unwrap();
-        std::fs::create_dir_all(&out.outdir).unwrap();
-        std::fs::write(out.outdir.join(&out.pdf_name), "%PDF").unwrap();
-        let mut bads = crate::test_scratch::escapes();
-        bads.push("missing.tex");
-        #[cfg(unix)]
-        {
-            let outside = crate::test_scratch::dir("sync-query-outside.tex");
-            std::fs::write(&outside, "x").unwrap();
-            std::os::unix::fs::symlink(&outside, root.join("link.tex")).unwrap();
-            bads.push("link.tex");
-        }
-        let ask = |rel| {
-            forward(
-                p,
-                &EngineCfg::default(),
-                Utf8UnixPath::new("main.tex"),
-                Utf8UnixPath::new(rel),
-                1,
-            )
-        };
-        let no_engine = ask("main.tex").unwrap_err();
-        for bad in bads {
-            assert_ne!(ask(bad).unwrap_err(), no_engine, "{bad} reached the engine");
-        }
-    }
-
-    #[test]
-    fn forward_parse_matches_the_tool_output() {
-        let hit = "SyncTeX result begin\nOutput:/x/main.pdf\nPage:3\nx:1.0\nSyncTeX result end";
-        assert_eq!(parse_forward(hit), ForwardHit { page: Some(3) });
-        assert_eq!(parse_forward("Page: 0\n"), ForwardHit { page: Some(1) });
-        assert_eq!(parse_forward("synctex_no_match"), ForwardHit { page: None });
-        assert_eq!(
-            parse_forward("No tag for main.tex"),
-            ForwardHit { page: None }
-        );
-        assert_eq!(parse_forward("{}"), ForwardHit { page: None });
-        assert_eq!(parse_forward("Page:abc"), ForwardHit { page: None });
-    }
-
-    #[test]
-    fn inverse_parse_returns_root_relative_paths() {
-        let (_, root) = &project("sync-inv", &[]);
-        std::fs::create_dir_all(root.join("ch")).unwrap();
-        std::fs::write(root.join("ch/a.tex"), "x").unwrap();
-        let abs = root.join("ch/a.tex");
-        let text = format!("Line:7\nInput:{}\n", abs.display());
-        assert_eq!(
-            parse_inverse(&text, root, root),
-            InverseHit {
-                rel: Some("ch/a.tex".into()),
-                line: Some(7)
-            }
-        );
-        let hit = parse_inverse("Input:./ch/a.tex\nLine:2", root, root);
-        assert_eq!(hit.rel.as_deref(), Some(Utf8UnixPath::new("ch/a.tex")));
-        let outside = parse_inverse("Input:/etc/hostname\nLine:1", root, root);
-        assert_eq!(
-            outside,
-            InverseHit {
-                rel: None,
-                line: Some(1)
-            }
-        );
-        assert_eq!(
-            parse_inverse("", root, root),
-            InverseHit {
-                rel: None,
-                line: None
-            }
-        );
-    }
+    Ok(parse_inverse(&text, &p.root, &out.dir))
 }

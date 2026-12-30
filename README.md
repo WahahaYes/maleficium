@@ -12,11 +12,11 @@ A fully local LaTeX editor, built in Rust and Tauri. It has an MCP server so AI 
 
 - **Local and private.** No account, no cloud, no telemetry. Your projects stay in your folders ([privacy](PRIVACY.md)).
 - **Nothing else to install.** The TeX engine is bundled. The first time, Maleficium asks to download the TeX files, about 1.5 GB, and after that it works offline.
-- **Made to be changed.** Open source. Templates are folders, themes are VS Code theme files.
+- **Made to be changed.** Open source. Templates are folders, and a theme is seven colors in one file.
 
 ## Features
 
-- **One-key compile** (Ctrl+R), with a pre-check for missing packages, fonts, and tools.
+- **One-key compile** (Ctrl+R) that names every missing package, font, and tool at once.
 - **SyncTeX both ways:** double-click source to find it in the PDF, click the PDF to jump back.
 - **Navigation:** file tree, outline, go to definition, quick file finder (Ctrl+P).
 - **Project-wide search and replace**, previewed first and undone in one step.
@@ -91,7 +91,7 @@ Other installs and clients: [docs/MCP.md](docs/MCP.md).
 - macOS and Windows builds are unsigned previews, less tested than Linux.
 - No automatic updates. Check the releases page.
 - Until 1.0, settings and history may not carry over between versions.
-- The engine is Tectonic only. Documents that need `biber` or shell escape rely on tools outside the app; the pre-check flags them.
+- The engine is Tectonic only. Documents that need `biber` or shell escape rely on tools outside the app; a compile's list of problems names them.
 
 ## Documentation
 
@@ -100,7 +100,6 @@ Other installs and clients: [docs/MCP.md](docs/MCP.md).
 - [Interactive papers](docs/INTERACTIVE-PAPERS.md)
 - [MCP server setup](docs/MCP.md)
 - [Built-in templates](crates/mfw-project/templates/README.md)
-- [Test harnesses](e2e/README.md)
 - [Privacy](PRIVACY.md) and [changelog](CHANGELOG.md)
 
 ## License

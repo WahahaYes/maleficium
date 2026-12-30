@@ -12,6 +12,7 @@ import { overlayDelta } from '../lib/project-index';
 import { partsOf, type ProjectFile } from '../lib/projectFile';
 import type { BufferState } from '../lib/buffers';
 import { request } from '../lib/service.tauri';
+import { tell } from '../lib/tell';
 import { workspace } from '../lib/workspace';
 
 const OVERLAY_DEBOUNCE_MS = 300;
@@ -45,7 +46,7 @@ export function useBufferSync(
       }
       const send = ([rel, text]: (typeof delta)[number]) =>
         request('bufferSync', { rootId: projectId, rel, text }).catch((e: unknown) =>
-          workspace.setStatus('project index not updated: ' + errorText(e, 120)),
+          tell(`${rel} is not up to date in the project index: ${errorText(e)}`),
         );
       // One after the other, so an older text never lands last.
       pending.current = pending.current.then(() => Promise.all(delta.map(send)));

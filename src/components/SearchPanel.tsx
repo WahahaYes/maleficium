@@ -22,13 +22,7 @@ import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import FindReplaceIcon from '@mui/icons-material/FindReplace';
-import type {
-  Hit,
-  Query,
-  ReplaceApplied,
-  ReplacePreview,
-  SearchResult,
-} from '../lib/generated/index';
+import type { Hit, Query, ReplacePreview, SearchResult } from '../lib/generated/index';
 import { hitParts, replaceSummary, searchSummary } from '../lib/search.view';
 import { typeScale } from '../lib/theme';
 
@@ -40,8 +34,8 @@ export interface SearchPanelProps {
   onOpenHit: (rel: string, hit: Hit) => void;
   /** Plans a replace; writes nothing. */
   runPreview: (q: Query, replacement: string) => Promise<ReplacePreview>;
-  /** Applies a plan by token; rejects when it went stale. */
-  runApply: (token: string) => Promise<ReplaceApplied>;
+  /** Saves the open files and applies a plan by token; rejects when it went stale. */
+  runApply: (token: string) => Promise<void>;
   /** The last replace, while it can still be undone. */
   lastReplace: { replacements: number; files: number } | null;
   onUndoReplace: () => void;
@@ -131,18 +125,13 @@ export default function SearchPanel({
   const applyPlan = () => {
     if (!plan) return;
     setApplying(true);
+    // The log says why one failed.
     runApply(plan.token)
-      .then(
-        () => {
-          setPlan(null);
-          setError(null);
-        },
-        (e: unknown) => {
-          setPlan(null);
-          setError(String(e));
-        },
-      )
-      .finally(() => setApplying(false));
+      .catch(() => {})
+      .finally(() => {
+        setPlan(null);
+        setApplying(false);
+      });
   };
 
   useEffect(() => {

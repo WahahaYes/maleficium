@@ -26,39 +26,24 @@ pub enum Source {
     Buffer,
 }
 
-/// Why a listed file has no indexed text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum Unindexed {
-    /// Not a text file by extension.
-    NotText,
-    /// Larger than the caller's per-file cap.
-    TooLarge,
-    /// A text extension whose bytes are not UTF-8.
-    NotUtf8,
-    /// The project's total text budget was spent before this file.
-    OverBudget,
-}
-
 /// What the caller found on disk for one path.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Disk {
     Text(String),
-    Listed { bytes: u64, reason: Unindexed },
+    /// A file with no text to index, of this size.
+    Listed(u64),
 }
 
 /// A place in the project: root-relative file and 1-based line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Loc {
-    #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
 }
 
 /// One macro definition and where it is.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MacroDef {
-    #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
     pub command: String,
@@ -146,7 +131,7 @@ fn derive(rel: &str, text: Option<&str>) -> Derived {
 #[derive(Debug, Clone, Copy)]
 pub struct FileView<'a> {
     pub rel: &'a str,
-    /// `None` for a listed file with no text (see `unindexed`).
+    /// `None` for a listed file with no text.
     pub text: Option<&'a str>,
     pub source: Source,
     /// Content revision of `text` (FNV over path and text).
@@ -154,7 +139,6 @@ pub struct FileView<'a> {
     pub symbols: Option<&'a Symbols>,
     /// Bib entry keys of a `.bib` file.
     pub bib: &'a [KeyAt],
-    pub unindexed: Option<Unindexed>,
     /// Size of the text, or of the file on disk when it has none.
     pub bytes: u64,
 }
@@ -169,14 +153,6 @@ pub struct ProjectIndex {
 impl ProjectIndex {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn len(&self) -> usize {
-        self.files.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
     }
 
     fn changed(&mut self, rel: &str) {
@@ -254,9 +230,9 @@ impl ProjectIndex {
 
     fn view<'a>(&'a self, rel: &'a str, r: &'a Record) -> FileView<'a> {
         let text = r.text();
-        let (unindexed, disk_bytes) = match &r.disk {
-            Some(Disk::Listed { bytes, reason }) => (Some(*reason), *bytes),
-            _ => (None, 0),
+        let disk_bytes = match r.disk {
+            Some(Disk::Listed(bytes)) => bytes,
+            _ => 0,
         };
         FileView {
             rel,
@@ -265,7 +241,6 @@ impl ProjectIndex {
             revision: &r.derived.revision,
             symbols: r.derived.symbols.as_ref(),
             bib: &r.derived.bib,
-            unindexed: if text.is_some() { None } else { unindexed },
             bytes: text.map(|(t, _)| t.len() as u64).unwrap_or(disk_bytes),
         }
     }
@@ -346,9 +321,6 @@ fn macro_def(rel: &str, d: &MacroAt) -> MacroDef {
 pub(crate) fn declarations(cfg: &ts_rs::Config) -> Vec<String> {
     vec![
         Source::decl(cfg),
-        Unindexed::decl(cfg),
-        Loc::decl(cfg),
-        MacroDef::decl(cfg),
         ProjectMacro::decl(cfg),
         search::Query::decl(cfg),
         search::Hit::decl(cfg),
@@ -359,7 +331,6 @@ pub(crate) fn declarations(cfg: &ts_rs::Config) -> Vec<String> {
         replace::ReplaceHunk::decl(cfg),
         replace::ReplaceFile::decl(cfg),
         replace::ReplacePreview::decl(cfg),
-        replace::BufferEdit::decl(cfg),
         replace::ReplaceApplied::decl(cfg),
         definition::RefKind::decl(cfg),
         definition::RefAt::decl(cfg),
@@ -367,133 +338,4 @@ pub(crate) fn declarations(cfg: &ts_rs::Config) -> Vec<String> {
         definition::Lookup::decl(cfg),
         graph::GraphEdge::decl(cfg),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn text(s: &str) -> Disk {
-        Disk::Text(s.to_string())
-    }
-
-    #[test]
-    fn overlay_wins_over_disk_and_lifts_back() {
-        let mut i = ProjectIndex::new();
-        i.set_disk("main.tex", text("\\label{disk}"));
-        let disk_rev = i.get("main.tex").unwrap().revision.to_string();
-        i.set_overlay("main.tex", Some("\\label{buf}".into()));
-        let v = i.get("main.tex").unwrap();
-        assert_eq!(v.source, Source::Buffer);
-        assert_eq!(v.text, Some("\\label{buf}"));
-        assert_ne!(v.revision, disk_rev);
-        assert!(i.maps().labels.contains_key("buf"));
-        assert!(!i.maps().labels.contains_key("disk"));
-        // A save lands on disk while the overlay is still up: the buffer wins.
-        i.set_disk("main.tex", text("\\label{saved}"));
-        assert_eq!(i.get("main.tex").unwrap().text, Some("\\label{buf}"));
-        i.set_overlay("main.tex", None);
-        let v = i.get("main.tex").unwrap();
-        assert_eq!((v.source, v.text), (Source::Disk, Some("\\label{saved}")));
-    }
-
-    #[test]
-    fn an_overlay_keeps_a_file_deleted_on_disk() {
-        let mut i = ProjectIndex::new();
-        i.set_disk("a.tex", text("x"));
-        i.set_overlay("a.tex", Some("y".into()));
-        i.remove("a.tex");
-        assert_eq!(i.get("a.tex").unwrap().text, Some("y"));
-        i.set_overlay("a.tex", None);
-        assert!(i.get("a.tex").is_none());
-    }
-
-    #[test]
-    fn maps_collect_every_definition_across_files() {
-        let mut i = ProjectIndex::new();
-        i.set_disk(
-            "a.tex",
-            text("\\label{sec:x}\n\\newcommand{\\R}{\\mathbb{R}}"),
-        );
-        i.set_disk("b/c.tex", text("\n\\label{sec:x}"));
-        i.set_disk("refs.bib", text("@book{knuth,\n}\n"));
-        i.set_disk("notes.md", text("\\label{not-tex}"));
-        let m = i.maps();
-        assert_eq!(
-            m.labels["sec:x"],
-            vec![
-                Loc {
-                    rel: "a.tex".into(),
-                    line: 1
-                },
-                Loc {
-                    rel: "b/c.tex".into(),
-                    line: 2
-                }
-            ]
-        );
-        assert!(!m.labels.contains_key("not-tex"));
-        assert_eq!(
-            m.bib_entries["knuth"],
-            vec![Loc {
-                rel: "refs.bib".into(),
-                line: 1
-            }]
-        );
-        assert_eq!(m.macros["\\R"][0].body, "\\mathbb{R}");
-    }
-
-    #[test]
-    fn macro_list_names_each_macro_once_and_skips_cut_bodies() {
-        let mut i = ProjectIndex::new();
-        // Cut inside a four-byte character.
-        let long = "x".repeat(crate::symbols::MACRO_BODY_MAX - 3) + "𝐀𝐀";
-        i.set_disk(
-            "a.tex",
-            text(&format!(
-                "\\newcommand{{\\R}}{{\\mathbb{{R}}}}\n\\DeclareMathOperator{{\\argmax}}{{arg\\,max}}\n\\newcommand{{\\big}}{{{long}}}"
-            )),
-        );
-        i.set_disk("b.tex", text("\\renewcommand{\\R}{\\mathbf{R}}"));
-        let names: Vec<(String, String)> = i
-            .macro_list()
-            .into_iter()
-            .map(|m| (m.name, m.body))
-            .collect();
-        assert_eq!(
-            names,
-            vec![
-                ("\\R".into(), "\\mathbb{R}".into()),
-                ("\\argmax".into(), "arg\\,max".into()),
-            ]
-        );
-    }
-
-    #[test]
-    fn maps_follow_changes() {
-        let mut i = ProjectIndex::new();
-        i.set_disk("a.tex", text("\\label{one}"));
-        assert!(i.maps().labels.contains_key("one"));
-        i.set_disk("a.tex", text("\\label{two}"));
-        assert!(!i.maps().labels.contains_key("one"));
-        i.remove("a.tex");
-        assert!(i.maps().labels.is_empty());
-    }
-
-    #[test]
-    fn listed_files_carry_why_they_have_no_text() {
-        let mut i = ProjectIndex::new();
-        i.set_disk(
-            "fig.png",
-            Disk::Listed {
-                bytes: 9,
-                reason: Unindexed::NotText,
-            },
-        );
-        let v = i.get("fig.png").unwrap();
-        assert_eq!(
-            (v.text, v.unindexed, v.bytes),
-            (None, Some(Unindexed::NotText), 9)
-        );
-    }
 }

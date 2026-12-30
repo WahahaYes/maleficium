@@ -13,7 +13,6 @@ import SearchPanel from './SearchPanel';
 // over the outline; with no project open, the three ways to start one and
 // the recent projects.
 export default function SideColumn({
-  root,
   searchOpen,
   search,
   tree,
@@ -26,10 +25,10 @@ export default function SideColumn({
   recents,
   onOpenRecent,
 }: {
-  root: string | null;
   searchOpen: boolean;
   search: ComponentProps<typeof SearchPanel>;
-  tree: ComponentProps<typeof FileTree>;
+  /** Null when no project is open. */
+  tree: ComponentProps<typeof FileTree> | null;
   outlineVisible: boolean;
   outline: ComponentProps<typeof OutlineView>;
   width: number;
@@ -50,12 +49,12 @@ export default function SideColumn({
         flexDirection: 'column',
       }}
     >
-      {root && searchOpen ? (
+      {tree && searchOpen ? (
         <SearchPanel {...search} />
-      ) : root ? (
+      ) : tree ? (
         <>
           <Box sx={{ flexShrink: 0 }}>
-            <FileTree key={root} {...tree} />
+            <FileTree key={tree.root} {...tree} />
           </Box>
           {outlineVisible ? <OutlineView {...outline} /> : null}
         </>

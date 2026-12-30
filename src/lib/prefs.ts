@@ -7,9 +7,7 @@ const KEYS = {
   appearance: 'maleficium.appearance.v1',
   layout: 'maleficium.layout',
   previewZoom: 'maleficium.previewZoom.v1',
-  articleMode: 'maleficium.articleMode',
   autoCompile: 'maleficium.autoCompile.v1',
-  precheckPopup: 'maleficium.precheckPopup.v1',
   recentProjects: 'maleficium.recentProjects.v1',
 } as const;
 

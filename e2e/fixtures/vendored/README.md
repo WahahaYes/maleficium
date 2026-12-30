@@ -1,8 +1,8 @@
 # Vendored papers
 
-Real papers, vendored so the app and its harnesses meet the LaTeX people actually write: journal and conference classes, long preambles, split sources, big bibliographies, and packages the bundled engine may not handle. A paper that fails to compile is still useful: it records something the app needs to handle for real work.
+Real papers, vendored so the app meets the LaTeX people actually write: journal and conference classes, long preambles, split sources, big bibliographies, and packages the bundled engine may not handle. A paper that fails to compile is still useful: it records something the app needs to handle for real work.
 
-Each folder is one paper. Its `README.md` records where it came from, its license, what was changed, and how it builds. Its `fixture.json` names the main file and whether it is expected to compile error-free; `e2e/papers-run.py` scores the papers against it. List the folders to see which papers are here.
+Each folder is one paper. Its `README.md` records where it came from, its license, what was changed, and how it builds. Its `fixture.json` names the main file and whether it is expected to compile error-free. List the folders to see which papers are here.
 
 To add a paper:
 
@@ -15,5 +15,3 @@ To add a paper:
   ```json
   { "main": "paper.tex", "expect": "fail", "why": "minted needs shell escape" }
   ```
-
-- Run `python3 e2e/papers-run.py --paper <folder>` and record what it reports in the paper's README.

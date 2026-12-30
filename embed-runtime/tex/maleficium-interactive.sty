@@ -12,13 +12,13 @@
 % width= is 4:3.
 %
 % Usage:
-%   \maleficiumcontents{top}                   % optional: left (default), margin, top, inline or off
-%   \maleficiummeasure{wide}                   % optional: narrow, default, wide or full
-%   \maleficiumpdflink{top}                    % optional: off (default), top or end
-%   \maleficiumdescription{...}               % optional: the reader page's description;
-%                                              %   the abstract by default
-%   \maleficiumlanguage{en}                    % optional: the reader page's language tag
-%   \maleficiumcanonical{https://...}          % optional: the reader page's canonical url
+%   \maleficiumpage{              % optional, and so is each option of it
+%     contents = left,             %   the contents list: left (default), top or off
+%     width = normal,              %   the text's width: normal (default) or full
+%     pdflink = off,               %   a PDF link under the title: off (default) or on
+%     style = reader.css,          %   a stylesheet for the page
+%     description = {...},         %   the page's description, by default the abstract
+%     language = en}               %   the page's language tag, by default en
 %   \interactive[poster=figures/demo.png, height=8cm, alt={...}]{widgets/demo/}  % a folder with an index.html
 %   \interactive[poster=figures/b.png, alt={...}, options={sheet=goap, title={R\&D, 2026}}]{widgets/demo/}
 %
@@ -41,13 +41,11 @@
 % exporter writes the page's stylesheet from them.
 %
 % Reader and head lines (also written at the end of the document):
-%   reader|contents|<left|margin|top|inline|off>
-%   reader|measure|<narrow|default|wide|full>
-%   reader|pdflink|<off|top|end>
-%   meta|description|<text>       each only when the document gives it:
-%   meta|language|<tag>           the description as plain text, the others
-%   meta|canonical|<url>          detokenized; in every meta line a # comes
-%                                 out doubled and the parser halves it
+%   reader|contents|<left|top|off>
+%   reader|width|<normal|full>
+%   reader|pdflink|<off|on>
+%   meta|description|<text>       each only when the document gives it: the
+%   meta|language|<tag>           description as plain text, the tag as written
 %   graphics|<dir>                each \graphicspath entry, in order
 % Every widget should declare its text alternative with alt= (used as the
 % HTML img alt); a widget without one compiles with a warning and an empty
@@ -59,12 +57,8 @@
 % than stale.
 
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{maleficium-interactive}[2026/10/01 Maleficium interactive widgets]
+\ProvidesPackage{maleficium-interactive}[2026/12/29 Maleficium interactive widgets]
 
-\RequirePackage{keyval}
-% An unknown option is an error that names it (`zoom' undefined in families
-% `mfwi').
-\RequirePackage{xkeyval}
 \RequirePackage{graphicx}
 \RequirePackage{xcolor}
 \RequirePackage{tikz}
@@ -90,69 +84,28 @@
 \newlength{\mfw@dim}
 \newlength{\mfw@dimw}
 \newif\ifmfw@ok
-\def\mfw@contents{left}
-\def\mfw@measure{default}
-\def\mfw@pdflink{off}
 \def\mfw@floatlabel{}
 \newwrite\mfw@sidecar
 \newif\ifmfw@sidecar@open
 \newsavebox{\mfw@box}
 
 % -- keys --------------------------------------------------------------------
-% \interactive takes these keys and no other.
-\define@key{mfwi}{poster}{\def\mfw@poster{#1}}
-\define@key{mfwi}{width}{\def\mfw@width{#1}}
-\define@key{mfwi}{height}{\def\mfw@height{#1}}
-\define@key{mfwi}{id}{\def\mfw@id{#1}}
-\define@key{mfwi}{alt}{\def\mfw@alt{#1}}
-\define@key{mfwi}{options}{\mfw@encode{#1}}
+% \mfw@option{<command>}{<option>}{<code>}: an option of the command, whose
+% value the code takes as #1. A command takes the options defined here and no
+% other (\mfw@setoptions).
+\newcommand{\mfw@option}[2]{%
+  \csappto{mfw@options@#1}{,#2}%
+  \expandafter\newcommand\csname mfw@#1@#2\endcsname[1]}
+\mfw@option{interactive}{poster}{\def\mfw@poster{#1}}
+\mfw@option{interactive}{width}{\def\mfw@width{#1}}
+\mfw@option{interactive}{height}{\def\mfw@height{#1}}
+\mfw@option{interactive}{id}{\def\mfw@id{#1}}
+\mfw@option{interactive}{alt}{\def\mfw@alt{#1}}
+\mfw@option{interactive}{options}{\mfw@encode{#1}}
 \newcommand{\mfw@resetkeys}{%
   \def\mfw@poster{}\def\mfw@height{6cm}\def\mfw@width{}%
   \def\mfw@id{}\def\mfw@alt{}\def\mfw@encoded{}\def\mfw@lostposter{}%
 }
-
-% Reader flags: document-level reader settings. They change nothing in the
-% PDF; the last call of each is recorded as a reader line. Closed sets only:
-% anything else fails the compile like a bad id.
-\newcommand{\maleficiumcontents}[1]{%
-  \def\mfw@flag{#1}%
-  \mfw@ifin{\mfw@flag}{left,margin,top,inline,off}{%
-    \gdef\mfw@contents{#1}%
-  }{%
-    \PackageError{maleficium-interactive}%
-      {Contents flag `#1' must be left, margin, top, inline or off}%
-      {Pass \protect\maleficiumcontents{left}, \protect\maleficiumcontents{margin}, \protect\maleficiumcontents{top}, \protect\maleficiumcontents{inline} or \protect\maleficiumcontents{off}.}%
-  }%
-}
-\newcommand{\maleficiummeasure}[1]{%
-  \def\mfw@flag{#1}%
-  \mfw@ifin{\mfw@flag}{narrow,default,wide,full}{%
-    \gdef\mfw@measure{#1}%
-  }{%
-    \PackageError{maleficium-interactive}%
-      {Measure flag `#1' must be narrow, default, wide or full}%
-      {Pass \protect\maleficiummeasure{narrow}, \protect\maleficiummeasure{default}, \protect\maleficiummeasure{wide} or \protect\maleficiummeasure{full}.}%
-  }%
-}
-\newcommand{\maleficiumpdflink}[1]{%
-  \def\mfw@flag{#1}%
-  \mfw@ifin{\mfw@flag}{off,top,end}{%
-    \gdef\mfw@pdflink{#1}%
-  }{%
-    \PackageError{maleficium-interactive}%
-      {PDF link flag `#1' must be off, top or end}%
-      {Pass \protect\maleficiumpdflink{off}, \protect\maleficiumpdflink{top} or \protect\maleficiumpdflink{end}.}%
-  }%
-}
-
-% The reader page's head: recorded as meta lines, ignored by the PDF. The
-% description is defined with the string layer below.
-\def\mfw@m@description{}\def\mfw@m@language{}\def\mfw@m@canonical{}
-\newcommand{\maleficiumlanguage}[1]{\xdef\mfw@m@language{\detokenize{#1}}}
-\newcommand{\maleficiumcanonical}[1]{\xdef\mfw@m@canonical{\detokenize{#1}}}
-% #1 key, #2 the macro holding its value: a meta line unless it is empty.
-\newcommand{\mfw@meta}[2]{%
-  \ifx#2\empty\else\immediate\write\mfw@sidecar{meta|#1|#2}\fi}
 
 % -- strings -------------------------------------------------------------------
 % Id validation and slugifying run on the LaTeX3 string layer: hand-rolled
@@ -189,19 +142,56 @@
   \mfw_syncok:
 }
 \str_new:N \l_mfw_work_str
-% Sets \interactive's keys, every bare # in them a plain character, which the
-% definitions a key's value goes through can hold.
-\tl_new:N \l_mfw_keys_tl
-\cs_new_protected:Npn \mfw@interactivekeys #1 {
-  \tl_set:Nn \l_mfw_keys_tl {#1}
-  \regex_replace_all:nnN { \cP\# } { \cO\# } \l_mfw_keys_tl
-  \exp_args:NnV \setkeys { mfwi } \l_mfw_keys_tl
+% Sets the options #2 of the command \#1, every bare # in them a plain
+% character, which the definitions a value goes through can hold, and every
+% blank line a space.
+\tl_new:N \l_mfw_options_tl
+\cs_new_protected:Npn \mfw@setoptions #1#2 {
+  \tl_set:Nn \l_mfw_options_tl {#2}
+  \regex_replace_all:nnN { \cP\# } { \cO\# } \l_mfw_options_tl
+  \regex_replace_all:nnN { \c{par} } { \  } \l_mfw_options_tl
+  \exp_args:NnnV \keyval_parse:nnn
+    { \mfw_set:nn {#1} } { \mfw_set:nnn {#1} } \l_mfw_options_tl
+}
+\cs_new_protected:Npn \mfw_set:nn #1#2 { \mfw_known:nnn {#1} {#2} { \mfw_option:n {#2} } }
+\cs_new_protected:Npn \mfw_set:nnn #1#2#3
+  { \mfw_known:nnn {#1} {#2} { \use:c { mfw@#1@#2 } {#3} } }
+% #3 when the command \#1 has the option #2, else an error that names those it has.
+\cs_new_protected:Npn \mfw_known:nnn #1#2#3 {
+  \cs_if_exist:cTF { mfw@#1@ \tl_to_str:n {#2} } {#3}
+    {
+      \PackageError{maleficium-interactive}
+        {\c_backslash_str #1~has~no~option~`\tl_to_str:n {#2}':~use~
+          \mfw_words:vn { mfw@options@#1 } { and }}
+        {Correct~the~option~or~leave~it~out.}
+    }
+}
+% The comma list #1 in words, #2 before its last.
+\cs_new:Npn \mfw_words:nn #1#2 { \clist_use:nnnn {#1} { ~#2~ } { ,~ } { ~#2~ } }
+\cs_generate_variant:Nn \mfw_words:nn { v }
+% \mfw@choice{<option>}{<values>}: an option of \maleficiumpage that takes one
+% of these values, the first by default. \mfw@page@<option> holds it.
+\cs_new_protected:Npn \mfw@choice #1#2 {
+  \cs_new:cpx { mfw@page@#1 } { \clist_item:nn {#2} { 1 } }
+  \mfw@option{maleficiumpage}{#1}{
+    \clist_if_in:nnTF {#2} {##1}
+      { \cs_gset:cpn { mfw@page@#1 } {##1} }
+      {
+        \PackageError{maleficium-interactive}
+          {\c_backslash_str maleficiumpage:~#1~is~\mfw_words:nn {#2} { or },~
+            not~`\tl_to_str:n {##1}'}
+          {Write~one~of~them~after~#1=.}
+      }
+  }
 }
 % #2 as plain text into the string #1: an accent makes its letter, an escaped
 % character is the character, a symbol is its character in the text encoding,
-% and any other command leaves its text.
+% notes and labels go, and any other command leaves its text.
 \cs_new_protected:Npn \mfw@text #1#2 {
   \group_begin:
+    \text_declare_expand_equivalent:Nn \footnote { \use_none:n }
+    \text_declare_purify_equivalent:Nn \thanks { \use_none:n }
+    \text_declare_purify_equivalent:Nn \label { \use_none:n }
     \text_declare_purify_equivalent:Nn \& { \c_ampersand_str }
     \text_declare_purify_equivalent:Nn \TeX { TeX }
     \text_declare_purify_equivalent:Nn \LaTeX { LaTeX }
@@ -231,7 +221,6 @@
 }
 % The options= list as <name>=<value>&..., both percent-encoded UTF-8, into
 % \mfw@encoded. A ~ is a tilde here.
-\tl_new:N \l_mfw_options_tl
 \str_new:N \l_mfw_name_str
 \cs_new_protected:Npn \mfw@encode #1 {
   \tl_set:Nn \l_mfw_options_tl {#1}
@@ -261,7 +250,7 @@
 }
 \cs_new_protected:Npn \mfw_option:n #1 {
   \PackageError{maleficium-interactive}
-    {option~`\tl_to_str:n {#1}'~needs~a~value:~write~\tl_to_str:n {#1}=...}
+    {option~`\tl_to_str:n {#1}'~needs~a~value:~write~\tl_to_str:n {#1}={...}}
     {A~value~with~a~comma~goes~in~braces.}
 }
 \cs_generate_variant:Nn \str_set_convert:Nnnn { NV }
@@ -308,17 +297,6 @@
 }
 \cs_new_protected:Npn \mfw@check@nobar #1 { \exp_args:NV \mfw_nobar:n #1 }
 
-% The description as plain text: notes and labels dropped, other commands
-% reduced to their text.
-\newcommand{\maleficiumdescription}[1]{
-  \group_begin:
-    \text_declare_expand_equivalent:Nn \footnote { \use_none:n }
-    \text_declare_purify_equivalent:Nn \thanks { \use_none:n }
-    \text_declare_purify_equivalent:Nn \label { \use_none:n }
-    \text_declare_purify_equivalent:Nn \# { \c_hash_str \c_hash_str }
-    \str_gset:Nx \mfw@m@description { \text_purify:n {#1} }
-  \group_end:
-}
 % One graphics line per \graphicspath entry in force at the end.
 \cs_new_protected:Npn \mfw@write@graphics {
   \cs_if_exist:NT \Ginput@path
@@ -343,10 +321,16 @@
   \renewcommand{\label}[1]{\mfw@orig@label{#1}%
     \ifmfw@infloat\gdef\mfw@floatlabel{#1}\mfw@flush{#1}\fi}%
 }
+% The number a \label anchors. The caption package has none in a float without a
+% \caption, but a message that cannot be written.
+\newcommand{\mfw@number}[1]{%
+  \ifx\@currentlabel\caption@undefinedlabel\def#1{}%
+  \else\protected@edef#1{\@currentlabel}\fi
+}
 \newcommand{\mfw@flush}[1]{%
   \ifx\mfw@pending\empty\else
     \def\mfw@lab{#1}\mfw@safe{\mfw@lab}{mfw@s@llab}%
-    \protected@edef\mfw@lateno{\@currentlabel}\mfw@safe{\mfw@lateno}{mfw@s@lfig}%
+    \mfw@number\mfw@lateno\mfw@safe{\mfw@lateno}{mfw@s@lfig}%
     \@for\mfw@p:=\mfw@pending\do{\ifx\mfw@p\empty\else
       \immediate\write\mfw@sidecar{float|\mfw@p|\mfw@s@llab|\mfw@s@lfig}\fi}%
     \gdef\mfw@pending{}%
@@ -365,8 +349,7 @@
 % A new panel clears the last one's label, but the float is still open:
 % unlike entering a float this never touches \ifmfw@infloat, so the outer
 % \caption\label still records. Without it a widget before its panel's
-% \caption\label reads its neighbour's label and figure number (whose value
-% may also hold caption internals no expansion survives), instead of empty.
+% \caption\label reads its neighbour's label and figure number, not empty.
 \newcommand{\mfw@clearsub}{\gdef\mfw@floatlabel{}\gdef\mfw@pending{}}
 \AtBeginEnvironment{subfigure}{\mfw@clearsub}
 \AtEndEnvironment{subfigure}{\mfw@clearsub}
@@ -374,7 +357,7 @@
 % counter still holds whatever came before and is left out.
 \newcommand{\mfw@snap@fig}{%
   \ifx\mfw@floatlabel\empty\def\mfw@figno{}%
-  \else\protected@edef\mfw@figno{\@currentlabel}\fi
+  \else\mfw@number\mfw@figno\fi
 }
 
 % Resolve the widget id: pinned, slugified, or w-<n>. Duplicates fail naming
@@ -424,7 +407,7 @@
 % -- sidecar -----------------------------------------------------------------
 % Values are fully expanded before detokenizing, so option macros arrive as
 % text. Raw characters (% # ~) never reach here with surprising catcodes:
-% keyval already tokenized them at the call site.
+% TeX already tokenized them at the call site.
 \newcommand{\mfw@safe}[2]{%
   \edef\mfw@tmp{#1}%
   \expandafter\edef\csname#2\endcsname{\expandafter\detokenize\expandafter{\mfw@tmp}}%
@@ -589,35 +572,44 @@
   \extractcolorspecs{mfwpage}\mfw@cm\mfw@cs
   \convertcolorspec{\mfw@cm}{\mfw@cs}{HTML}\mfw@hex
   \mfw@line{light}{--m-paper}{\mfw@hash\mfw@hex}}
-% -- reader styling ----------------------------------------------------------
-% \maleficiumreaderstyle{reader.css}: a stylesheet that the
-% reflowed reader applies after its own rules, in light and dark mode alike
-% (the PDF never changes). See docs/INTERACTIVE-PAPERS.md for what it
-% may hold; the exporter checks it.
-\def\mfw@r@style{}
-\newcommand{\maleficiumreaderstyle}[1]{%
+% -- the page -----------------------------------------------------------------
+% \maleficiumpage{<options>}: settings of the web page, which change nothing in
+% the PDF. An option left out keeps its value. The stylesheet applies after the
+% reader's own rules, in light and dark mode alike; the exporter checks it. See
+% docs/INTERACTIVE-PAPERS.md.
+\newcommand{\maleficiumpage}{\mfw@setoptions{maleficiumpage}}
+\mfw@choice{contents}{left,top,off}
+\mfw@choice{width}{normal,full}
+\mfw@choice{pdflink}{off,on}
+\def\mfw@page@style{}\def\mfw@page@description{}\def\mfw@page@language{}
+\mfw@option{maleficiumpage}{style}{%
   \edef\mfw@css{\detokenize{#1}}%
   \mfw@valid@css
   \ifmfw@ok
     \expandafter\mfw@needfile\expandafter{\mfw@css}%
-    \global\let\mfw@r@style\mfw@css
+    \global\let\mfw@page@style\mfw@css
   \else
     \PackageError{maleficium-interactive}%
-      {Reader style `\mfw@css' is not the path of a .css file}%
+      {\string\maleficiumpage: style is the path of a .css file, not `\mfw@css'}%
       {Write folders with /, and use no quotes and none of | \@backslashchar\space
        \@charlb\space \@charrb\space \string## $ \@percentchar\space & \string^ \string~}%
   \fi}
+\mfw@option{maleficiumpage}{description}{%
+  \mfw@text\mfw@page@description{#1}\global\let\mfw@page@description\mfw@page@description}
+\mfw@option{maleficiumpage}{language}{\xdef\mfw@page@language{\detokenize{#1}}}
+% A line of the kind #1 for the option #2, unless it has no value.
+\newcommand{\mfw@pageline}[2]{%
+  \ifcsempty{mfw@page@#2}{}%
+    {\immediate\write\mfw@sidecar{#1#2|\csname mfw@page@#2\endcsname}}}
 \newcommand{\mfw@write@paper}{%
   \mfw@open@sidecar
-  \immediate\write\mfw@sidecar{reader|contents|\mfw@contents}%
-  \immediate\write\mfw@sidecar{reader|measure|\mfw@measure}%
-  \immediate\write\mfw@sidecar{reader|pdflink|\mfw@pdflink}%
-  \mfw@meta{description}\mfw@m@description
-  \mfw@meta{language}\mfw@m@language
-  \mfw@meta{canonical}\mfw@m@canonical
+  \mfw@pageline{reader|}{contents}%
+  \mfw@pageline{reader|}{width}%
+  \mfw@pageline{reader|}{pdflink}%
+  \mfw@pageline{meta|}{description}%
+  \mfw@pageline{meta|}{language}%
+  \mfw@pageline{}{style}%
   \mfw@write@graphics
-  \ifx\mfw@r@style\empty\else
-    \immediate\write\mfw@sidecar{style|\mfw@r@style}\fi
   \mfw@usefont{\rmdefault}{\mfw@font@body}%
   \mfw@usefont{\sfdefault}{\mfw@font@heading}%
   \mfw@usefont{\ttdefault}{\mfw@font@mono}%
@@ -710,20 +702,13 @@
     \end{tikzpicture}}%
 }
 
-% \mfw@ifin{<key macro>}{<comma list>}{<yes>}{<no>}
-\newcommand{\mfw@ifin}[4]{%
-  \def\mfw@found{0}%
-  \@for\mfw@x:=#2\do{\ifx\mfw@x#1\def\mfw@found{1}\fi}%
-  \if1\mfw@found #3\else #4\fi
-}
-
 % -- the widget ---------------------------------------------------------------
 % \interactive: a folder whose index.html is the widget. The
 % app checks the folder, so a missing one is an error on the widget's line and
 % the PDF still shows the poster.
 \newcommand{\interactive}[2][]{%
   \mfw@resetkeys
-  \mfw@interactivekeys{#1}%
+  \mfw@setoptions{interactive}{#1}%
   \mfw@needposter
   \mfw@resolve@id\mfw@sizecanon
   \mfw@snap@fig

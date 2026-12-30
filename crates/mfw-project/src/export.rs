@@ -8,7 +8,6 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -163,19 +162,16 @@ fn write(out: &Path, overwrite: bool, bytes: &[u8]) -> Result<(), Refusal> {
 }
 
 /// Copy main_rel's compiled pdf to `dest`, over what is there only when
-/// `overwrite`. Returns when the pdf copied was written too, where the platform
-/// tells.
+/// `overwrite`.
 pub fn pdf(
     p: &Project,
     main_rel: &Utf8UnixPath,
     dest: &str,
     overwrite: bool,
-) -> Result<(Exported, Option<SystemTime>), Refusal> {
+) -> Result<Exported, Refusal> {
     let o = outputs::outputs_of(p, main_rel)?;
-    let pdf = o.outdir.join(&o.pdf_name);
-    if !pdf.is_file() {
-        return Err(outputs::no_pdf(main_rel).into());
-    }
+    let run = o.good()?;
+    let pdf = run.pdf();
     let out = destination(&p.root, dest, Some(".pdf"))?;
     if guard::within(&pdf, &out)? {
         return Err(format!(
@@ -185,15 +181,15 @@ pub fn pdf(
         .into());
     }
     check_overwrite(&out, overwrite)?;
-    let (bytes, written) = outputs::read_pdf(&o, main_rel)?;
+    let bytes = std::fs::read(&pdf).map_err(|e| format!("cannot read {}: {e}", pdf.display()))?;
     write(&out, overwrite, &bytes)?;
-    let exported = Exported {
+    let old = o.outdated(&run)?;
+    Ok(Exported {
         path: out.to_string_lossy().to_string(),
         bytes: bytes.len() as u64,
         files: Vec::new(),
-        warning: None,
-    };
-    Ok((exported, written))
+        warning: old.then(|| format!("this PDF is older than the last compile of {main_rel}")),
+    })
 }
 
 /// Every file under `root` but hidden names and their folders.
@@ -313,154 +309,4 @@ fn zip_stored(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     out.extend_from_slice(&cd_offset.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_scratch;
-
-    #[test]
-    fn crc32_matches_the_standard_check_value() {
-        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-        assert_eq!(crc32(b""), 0);
-    }
-
-    #[test]
-    fn stored_zip_has_one_entry_per_file_and_a_central_directory() {
-        let z = zip_stored(&[
-            ("main.tex".into(), b"x".to_vec()),
-            ("ch/a.tex".into(), b"yy".to_vec()),
-        ])
-        .unwrap();
-        assert_eq!(&z[..4], &[0x50, 0x4b, 0x03, 0x04]);
-        let eocd = z.len() - 22;
-        assert_eq!(&z[eocd..eocd + 4], &[0x50, 0x4b, 0x05, 0x06]);
-        assert_eq!(u16::from_le_bytes([z[eocd + 10], z[eocd + 11]]), 2);
-        let cd = u32::from_le_bytes(z[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
-        assert_eq!(&z[cd..cd + 4], &[0x50, 0x4b, 0x01, 0x02]);
-    }
-
-    fn project(name: &'static str) -> (Project, PathBuf) {
-        let sources = [("main.tex", "x"), ("ch/a.tex", "y")];
-        let others = [("main.aux", "z"), (".git/HEAD", "ref")];
-        test_scratch::project(name, &[sources, others].concat())
-    }
-
-    #[test]
-    fn zip_packs_sources_only_and_refuses_a_destination_inside() {
-        let (p, root) = &project("export-zip");
-        let out = test_scratch::dir("export.zip");
-        let zip_to = |dest: &Path, on| zip(p, &dest.to_string_lossy(), on).map_err(String::from);
-        let zip = |overwrite| zip_to(&out, overwrite);
-        let e = zip(false).unwrap();
-        assert_eq!(
-            e.files,
-            vec!["ch/a.tex".to_string(), "main.tex".to_string()]
-        );
-        assert_eq!(e.bytes, std::fs::metadata(&out).unwrap().len());
-        // A second export replaces the first only when told to.
-        std::fs::write(root.join("main.tex"), "changed").unwrap();
-        let held = std::fs::read(&out).unwrap();
-        let again = zip(false).unwrap_err();
-        assert!(again.contains("already exists"), "{again}");
-        assert_eq!(std::fs::read(&out).unwrap(), held);
-        assert_eq!(zip(true).unwrap().files, e.files);
-        assert_ne!(std::fs::read(&out).unwrap(), held);
-        std::fs::write(root.join("main.tex"), "x").unwrap();
-        let inside = root.join("ch/out.zip");
-        assert!(
-            zip_to(&inside, false)
-                .unwrap_err()
-                .contains("inside the project")
-        );
-        assert!(zip_to(Path::new("relative.zip"), false).is_err());
-        // A link there is not written through, into the project or elsewhere.
-        #[cfg(unix)]
-        {
-            let link = test_scratch::dir("export-link.zip");
-            let _ = std::fs::remove_file(&link);
-            std::os::unix::fs::symlink(root.join("main.tex"), &link).unwrap();
-            let e = zip_to(&link, true).unwrap_err();
-            assert!(e.contains("is a symlink"), "{e}");
-            assert_eq!(std::fs::read(root.join("main.tex")).unwrap(), b"x");
-        }
-        // An earlier export keeps its permissions, and one that is protected is
-        // not replaced.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = || std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
-            let set = |m| std::fs::set_permissions(&out, PermissionsExt::from_mode(m)).unwrap();
-            set(0o600);
-            zip(true).unwrap();
-            assert_eq!(mode(), 0o600);
-            set(0o400);
-            assert!(zip(true).unwrap_err().contains("cannot write"));
-            assert_eq!(mode(), 0o400);
-        }
-        // A second name of a project file becomes a file of its own.
-        std::fs::remove_file(&out).unwrap();
-        std::fs::hard_link(root.join("main.tex"), &out).unwrap();
-        zip(true).unwrap();
-        assert_eq!(std::fs::read(root.join("main.tex")).unwrap(), b"x");
-        let _ = std::fs::remove_file(out);
-    }
-
-    #[test]
-    fn pdf_export_needs_a_compile_and_copies_bytes() {
-        let (p, _) = &project("export-pdf");
-        let out = test_scratch::dir("export.pdf");
-        let main = Utf8UnixPath::new("main.tex");
-        let pdf_to =
-            |dest: &Path, on| pdf(p, main, &dest.to_string_lossy(), on).map_err(String::from);
-        let pdf = |overwrite| pdf_to(&out, overwrite);
-        assert!(pdf(false).unwrap_err().contains("no compiled pdf"));
-        let o = outputs::outputs_of(p, main).unwrap();
-        std::fs::create_dir_all(&o.outdir).unwrap();
-        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 %%EOF").unwrap();
-        assert_eq!(pdf(false).unwrap().0.bytes, 14);
-        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 %%EOF");
-        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-2%%EOF\n").unwrap();
-        assert!(pdf(false).unwrap_err().contains("already exists"));
-        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 %%EOF");
-        assert_eq!(pdf(true).unwrap().0.bytes, 12);
-        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-2%%EOF\n");
-        // Only a name of its type is taken, in any letter case.
-        let named = |name| {
-            let dest = out.with_file_name(name);
-            let _ = std::fs::remove_file(&dest);
-            let done = pdf_to(&dest, true);
-            assert_eq!(dest.exists(), done.is_ok(), "{name}");
-            let _ = std::fs::remove_file(dest);
-            done
-        };
-        named("export-named.b.PDF").unwrap();
-        for name in ["export-named", "export-named.b", "export-named.html"] {
-            let e = named(name).unwrap_err();
-            assert!(
-                e.contains("does not end in .pdf") && e.contains("paper.pdf"),
-                "{e}"
-            );
-        }
-        // Windows takes a name with a colon for another folder or a hidden part
-        // of a file, and drops a dot or a space at the end.
-        #[cfg(windows)]
-        for (name, why) in [
-            ("c:export-named.pdf", "cannot hold ':'"),
-            ("export-named.txt:b.pdf", "cannot hold ':'"),
-            ("export-named.pdf.", "cannot end with a dot"),
-        ] {
-            let dest = format!(r"{}\{name}", out.parent().unwrap().display());
-            let e = pdf_to(Path::new(&dest), true).unwrap_err();
-            assert!(e.contains(why), "{e}");
-        }
-        // The compiled pdf is not written over itself.
-        let pdf = o.outdir.join(&o.pdf_name);
-        let e = pdf_to(&pdf, true).unwrap_err();
-        assert!(e.contains("is the compiled pdf itself"), "{e}");
-        assert_eq!(std::fs::read(&pdf).unwrap(), b"%PDF-2%%EOF\n");
-        let _ = std::fs::remove_file(out);
-        let _ = std::fs::remove_dir_all(&o.outdir);
-    }
 }

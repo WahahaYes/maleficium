@@ -11,38 +11,19 @@ import {
   truncationNotice,
   type FileHistory,
 } from '../lib/history.view';
-import { sendText } from '../lib/files';
-import { partsOf, relOf, type ProjectFile } from '../lib/projectFile';
-import { changeFiles, inTurn } from '../lib/saveOpen';
-import { blob, request } from '../lib/service.tauri';
+import { partsOf, type ProjectFile } from '../lib/projectFile';
+import { changeFiles, onceSaved, wrote } from '../lib/saveOpen';
+import { request } from '../lib/service.tauri';
 import { inOpenProject, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
 export function useRevisionHistory() {
   const fileName = useWorkspace((s) => s.active?.path ?? null);
 
-  const [revisionCount, setRevisionCount] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   /** What the dialog lists; null when there is nothing to list. */
   const [listed, setListed] = useState<FileHistory | null>(null);
   const [restoringRev, setRestoringRev] = useState<string | null>(null);
-  /** Count the kept revisions of `path` again, as after a save of it. */
-  const refreshRevisionCount = useCallback(async (path: ProjectFile): Promise<void> => {
-    // A call that names a closed project opens it again.
-    if (!inOpenProject(path)) return;
-    setRevisionCount((await request('historyList', partsOf(path))).revisions.length);
-  }, []);
-  // The counter follows the active file.
-  useEffect(() => {
-    if (!fileName) return;
-    let live = true;
-    void request('historyList', partsOf(fileName)).then(({ revisions }) => {
-      if (live) setRevisionCount(revisions.length);
-    });
-    return () => {
-      live = false;
-    };
-  }, [fileName]);
   // The dialog lists the file that was showing: it closes when another one does.
   useEffect(() => () => setHistoryOpen(false), [fileName]);
 
@@ -61,42 +42,31 @@ export function useRevisionHistory() {
         summary: retentionSummary(retention),
         notice: truncationNotice(rows.length, retention),
       });
-      setRevisionCount(revisions.length);
     } else {
       setListed(null);
     }
     setHistoryOpen(true);
   }, [fileName]);
 
-  // Restore writes a revision of `file` back to disk; the store keeps the
-  // replaced state, with what was typed last, as a revision of its own, so the
-  // list is the way back.
+  // Restore writes a revision of `file` back to disk, once what was typed last is
+  // saved, and with that a revision of its own.
   const restoreRevision = useCallback(
     async (file: ProjectFile, rev: string) => {
       // The dialog of the project before still takes a click while it fades.
       if (!inOpenProject(file)) return;
-      const rel = relOf(file);
       setRestoringRev(rev);
       try {
-        const buffer = () => workspace.get().buffers.get(file);
         const restore = async () => {
-          const sent = buffer();
-          const unsaved = sent?.dirty ? { text: sent.value, base: sent.disk } : null;
-          const send = () => blob('historyRestore', { ...partsOf(file), rev, unsaved });
-          const bytes = await (unsaved ? sendText(file, send) : send());
-          const text = new TextDecoder().decode(bytes);
-          if (buffer()?.value === sent?.value) {
-            workspace.reload(file, text);
-            return 'restored ' + rel;
-          }
+          const text = await request('historyRestore', { ...partsOf(file), rev });
           // Typed while the request ran: the next save keeps the revision in history.
-          workspace.acknowledgeDisk(file, text);
-          return `restored ${rel} on disk; the editor keeps what you typed since`;
+          if (workspace.get().buffers.get(file)?.dirty) workspace.acknowledgeDisk(file, text);
+          else workspace.reload(file, text);
         };
-        workspace.setStatus(await changeFiles(() => inTurn(file, restore)));
+        await changeFiles(() => onceSaved(file, restore));
+        wrote(partsOf(file).rootId);
         await openHistory();
-      } catch (e) {
-        workspace.setStatus(`${rel} not restored: ${String(e)}`);
+      } catch {
+        // The log says why.
       } finally {
         setRestoringRev(null);
       }
@@ -105,12 +75,10 @@ export function useRevisionHistory() {
   );
 
   return {
-    revisionCount: fileName ? revisionCount : 0,
     historyOpen,
     setHistoryOpen,
     listed,
     restoringRev,
-    refreshRevisionCount,
     openHistory,
     restoreRevision,
   };

@@ -1,14 +1,8 @@
 // Generated from crates/mfw-structure. Do not edit:
 // change the Rust types, then run
-//   MALEFICIUM_WRITE_TS=1 cargo test
+//   cargo run -p mfw-service --example typescript
 
 export type Source = "disk" | "buffer";
-
-export type Unindexed = "not-text" | "too-large" | "not-utf8" | "over-budget";
-
-export type Loc = { rel: string, line: number, };
-
-export type MacroDef = { rel: string, line: number, command: string, params: number | null, body: string, };
 
 export type ProjectMacro = { 
 /**
@@ -123,8 +117,6 @@ token: string, files: Array<ReplaceFile>, replacements: number,
  */
 hunksTruncated: number, };
 
-export type BufferEdit = { rel: string, text: string, };
-
 export type ReplaceApplied = { 
 /**
  * History batch holding every file's prior content: undo restores it.
@@ -133,11 +125,7 @@ batch: string,
 /**
  * Files written on disk.
  */
-written: Array<string>, 
-/**
- * New text for files the caller keeps open, not written here.
- */
-edits: Array<BufferEdit>, replacements: number, };
+written: Array<string>, replacements: number, };
 
 export type RefKind = "label" | "citation" | "macro" | "input";
 

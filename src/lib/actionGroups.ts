@@ -3,13 +3,11 @@
 // return value, passed whole), so a command reaches its group, not a flat deps
 // list. Also the dialog names.
 
-import type { ViewPreset } from './commands';
 import type { ProjectFile } from './projectFile';
-import type { Density } from './theme';
-import type { ZoomAction } from './zoom';
+import type { Zoom } from './pdfView';
 
 /** Modal dialogs the menus open; one shows at a time. */
-export type AppDialog = 'shortcuts' | 'settings' | 'about' | 'goToLine' | 'rename';
+export type AppDialog = 'shortcuts' | 'settings' | 'about' | 'goToLine' | 'name';
 
 /** The editor bridge the Selection commands drive (EditorViewportHandle). */
 interface Viewport {
@@ -27,51 +25,42 @@ export interface ActionGroups {
   active: { path: ProjectFile | null; root: ProjectFile | null };
   /** useShellLayout. */
   shell: {
-    setPreset: (p: Exclude<ViewPreset, 'custom'>) => void;
     toggleTree: Run;
     togglePreview: Run;
     toggleLog: Run;
     toggleOutline: Run;
   };
-  appearance: { setTheme: (m: 'dark' | 'light') => void; setDensity: (d: Density) => void };
-  /** useProjectTree plus project-wide search. */
+  appearance: { setTheme: (m: 'dark' | 'light') => void };
+  /** useProject plus project-wide search. */
   project: {
     open: Run;
     openRoot: (root: string) => unknown;
     openWelcome: Run;
-    setRecentProjects: (r: string[]) => void;
+    clearRecents: Run;
     findInProject: Run;
     undoReplace: Run;
   };
-  /** Buffers, save, file ops (useFileOps), main file, history. */
+  /** The main file and history. */
   files: {
-    handleCreate: (dir: ProjectFile, name: string) => unknown;
-    handleDelete: (path: ProjectFile) => unknown;
-    handleClean: Run;
-    handleUndo: Run;
-    closeBuffer: (path: ProjectFile) => unknown;
+    clean: Run;
     save: Run;
     setMain: (path: ProjectFile) => unknown;
-    resolveExternal: (choice: 'reload' | 'keep') => unknown;
     openHistory: Run;
   };
   editor: {
     /** The mounted editor's handle, read when a command runs. */
     viewport: { readonly current: Viewport | null };
     goToDefinition: Run;
-    pickSection: (line: number) => void;
-    togglePick: (line: number) => void;
   };
   /** useCompile plus the preview's SyncTeX and zoom. */
   compile: {
     compile: Run;
     cancel: () => Promise<void>;
     handleCompileFile: (path: ProjectFile) => unknown;
-    openPrecheck: Run;
     autoCompile: boolean;
     setAutoCompile: (on: boolean) => void;
     forwardSync: Run;
-    zoom: (a: ZoomAction) => void;
+    zoom: (to: Zoom) => void;
   };
   /** useTexFiles. */
   texFiles: { remove: Run };
@@ -79,12 +68,13 @@ export interface ActionGroups {
   exporter: {
     exportPdfAs: Run;
     exportZipAs: Run;
-    exportBundleAs: (kind: 'folder' | 'single-file') => unknown;
+    exportBundleAs: Run;
     previewBundle: Run;
   };
   /** Dialogs: one modal, the palette (by prefix), templates. */
   dialogs: {
     show: (d: AppDialog) => void;
+    name: (does: 'create' | 'rename', at: ProjectFile) => void;
     palette: (prefix: '' | '>') => void;
     template: (open: boolean) => void;
   };

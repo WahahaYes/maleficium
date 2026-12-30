@@ -6,7 +6,7 @@ A paper stays a normal LaTeX document that compiles to the PDF a venue wants. It
 
 ## Setup
 
-Projects made from a template already hold `maleficium-interactive.sty`. It is an ordinary project file. For an older project, click **Add it to the project** where the pre-compile warnings say it is missing, and the app puts its copy next to your main file and compiles again; or copy [the package](../embed-runtime/tex/maleficium-interactive.sty) there yourself. An agent does the same with the `scaffold` tool's `add_interactive_package` action. If a compile says the package is older than the app, delete the file and add the package again.
+Projects made from a template already hold `maleficium-interactive.sty`. It is an ordinary project file. For an older project, click **Add it to the project** where the log says a compile lacks it, and the app puts its copy next to your main file and compiles again; or copy [the package](../embed-runtime/tex/maleficium-interactive.sty) there yourself. An agent does the same with the `scaffold` tool's `add_interactive_package` action. If a compile says the package is older than the app, delete the file and add the package again.
 
 ## A folder widget
 
@@ -189,7 +189,7 @@ A widget may load anything from any site, and its links, forms and dialogs work.
 
 ### In the Article tab
 
-The app's Article tab shows the page that **File > Preview in Browser** opens, but hides its "Download PDF" link: the PDF is in the tab beside it. A widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
+The app's Article tab shows the page that its **Open in Browser** button and **File > Preview in Browser** open, but hides the "Download PDF" link: the PDF is in the tab beside it. It follows the app's light or dark theme, and like the page in a browser it reloads after a compile and keeps your place. A widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
 
 - A link that opens a new tab opens a web address in your browser and a `mailto:` address in your mail program, at most one a second. Any other address does nothing.
 - A page shown with `embed-open` has no origin, so YouTube and Vimeo do not play.
@@ -201,7 +201,7 @@ The app's Article tab shows the page that **File > Preview in Browser** opens, b
 | --- | --- | --- |
 | another key, an `id` with a capital letter, a `\|` in `alt`, `poster` or the folder's path, an option with no value or given twice | an error on the widget's line that stops the compile | correct the widget |
 | a widget folder with no `index.html`, a path that names no folder (`.`, `..` or `/`), or a `:` or `\` in the path | an error on the widget's line that stops the export | move or rename the folder |
-| a widget folder at the path of another file of a folder export, such as one named `paper.pdf` or `index.html` | the export stops and names the path | rename the folder |
+| a widget folder at the path of another file of the export, such as one named `paper.pdf` or `index.html` | the export stops and names the path | rename the folder |
 | a widget folder outside the project with the name of another widget's folder in the export | the export stops and names both | rename one |
 | a file that only a script, an `<a>` or an `<iframe>` names | the export's warning names it if it is in the folder, and it does not load | name it with a `<link rel="data">` |
 | a `srcset` that names files, a module script that imports files, `@import` | an export warning | use `src`, or bundle into one file |
@@ -216,31 +216,49 @@ The app's Article tab shows the page that **File > Preview in Browser** opens, b
 
 ## Preview and export
 
-Each compile that succeeds also makes the paper's web page, in the app's own folder. **File > Preview in Browser** opens that page in your browser. Leave it open: when the page of a later compile is ready, it reloads and keeps your place. A compile that fails leaves the last page as it was. After a change to a widget, a figure or the page's stylesheet alone, choose **Preview in Browser** again, or **Reload** in the Article tab: no compile is needed. To keep or share a page, export it.
+Each compile that succeeds also makes the paper's web page, in the app's own folder. **File > Preview in Browser** opens that page in your browser. Leave it open: when the page of a later compile is ready, it reloads and keeps your place. A compile that fails leaves the last page as it was. A change to a widget, a figure or the page's stylesheet alone shows after the next compile, or when you choose **Preview in Browser** again. To keep or share a page, export it.
 
-**File > Export Paper Bundle** writes it as a folder (for a web server) or one file (for email or opening from disk). Neither writes into your project.
+**File > Export Paper Bundle** writes it as a folder, for a web server or to open from disk, outside your project.
 
-The bundle's `index.html` is the paper reflowed for the screen, with each widget in place. A folder ships `paper.pdf` beside the page; a single file carries the PDF only when the page links it. LaTeX the converter can't read shows as raw source and is listed in the export's warnings. When the compiled PDF is older than the last compile, because that one failed or was cancelled, or ended while the page was being made, the export still goes through and a warning says so.
+The bundle's `index.html` is the paper reflowed for the screen, with each widget in place. `paper.pdf` is beside the page. LaTeX the converter can't read shows as raw source and is listed in the export's warnings. When the compiled PDF is older than the last compile, because that one failed or was cancelled, or ended while the page was being made, the export still goes through and a warning says so.
 
-`\maleficiumcontents` places the reflowed article's contents list: `left` (the default) sets it beside the text when there is room and in the text, after the abstract, otherwise; `margin` does the same but keeps the text centered and hangs the list in the margin to its left, which suits a host that centers its own content around the paper (with `\maleficiummeasure{full}` the text leaves no margin, so the list stays in the text); `top` sets it in the text under the title, before the abstract; `inline` in the text after the abstract; `off` drops it. In the text the list is always open.
+`\maleficiumpage` sets the page up. The PDF ignores it, and every option may be left out:
 
-`\maleficiumpdflink` adds a "Download PDF" link to the page: `top` sets it under the title, before the abstract and a top contents list; `end` at the end of the article, just before the colophon; `off`, the default, shows none.
+```latex
+\maleficiumpage{
+  contents = left,
+  width = normal,
+  pdflink = off,
+  style = reader.css,
+  description = {...},
+  language = en
+}
+```
 
-Three optional commands fill the page's head for search and sharing. `\maleficiumdescription{...}` sets its description, which is otherwise the abstract. `\maleficiumlanguage{pt-BR}` sets its language tag, `en` when absent. `\maleficiumcanonical{https://example.org/posts/paper/}` adds a canonical link, for a paper you post at one address; write `%` in it as `\%`. The PDF ignores all three. The page uses the language and url as written.
+| Option | Value |
+| --- | --- |
+| `contents` | `left` (the default) sets the contents list beside the text when there is room, and in the text after the abstract otherwise. `top` sets it in the text, under the title. `off` drops it |
+| `width` | `normal` (the default) keeps lines at a length that reads well. `full` gives the text and the figures the whole width |
+| `pdflink` | `on` adds a "Download PDF" link under the title. `off` is the default |
+| `style` | a stylesheet of yours: see [Styling the reader](#styling-the-reader) |
+| `description` | the page's description for search and sharing, otherwise the abstract. Put it in braces |
+| `language` | the page's language tag, such as `pt-BR`, used as written. `en` is the default |
 
-Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Maleficium, such as a site's build, and the export is reproducible: the same sources give a byte-identical bundle, PDF included. The PDF's dates and `\today` then show that moment. Without it, each compile stamps the PDF with the time it ran.
+An unknown option, or a value that `contents`, `width` or `pdflink` does not have, stops the compile with an error that names the ones there are.
+
+Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Maleficium, such as a site's build, and the export is reproducible: the same sources give a byte-identical bundle, PDF included. A paper that loads `hyperxmp`, as some journal classes do, still gets the time of the compile in its PDF's metadata. The PDF's dates and `\today` then show that moment. Without it, each compile stamps the PDF with the time it ran.
 
 ## Hosting a bundle
 
-An exported bundle is a static site. Upload the folder, or the one file, and let the site build add the chrome it needs. These anchors stay where they are, whatever version of Maleficium wrote the bundle:
+An exported bundle is a static site. Upload the folder, and let the site build add the chrome it needs. These anchors stay where they are, whatever version of Maleficium wrote the bundle:
 
-- The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description and canonical link, when it has them, follow `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` and `link[rel="canonical"]` from the bundle.
-- The head names what made the page: `<meta name="generator" content="Maleficium …">`, with the version, and with `(folder)` after it in a folder. An export replaces a folder that is not empty only when its `index.html` has that line with `(folder)` and names no other generator, and then deletes everything in it. Export to a folder of its own, and copy it into your site from there.
+- The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description, when it has one, follows `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` from the bundle.
+- The head names what made the page: `<meta name="generator" content="Maleficium …">`, with the version after it. An export replaces a folder that is not empty only when its `index.html` has that line and names no other generator, and then deletes everything in it. Export to a folder of its own, and copy it into your site from there.
 - The page has exactly one `<main>` start tag, written `<main>` with no attributes, and one `</main>`, both children of `<body>`. Add top-of-page chrome, such as a back link or a banner, right after `<main>`, or set the page in your own layout: a masthead before `<main>`, a footer after `</main>`, a wrapper around both.
-- `<main>`'s width, margins and padding are yours to set: any rule of yours on `main` wins over the reader's. The paper lays itself out in the width `<main>` has, not the window's: a paper with its contents on the `left` sets the list beside the text once `<main>` has 62rem inside its padding, and in the text, after the abstract, below that; with `margin`, from 74rem.
+- `<main>`'s width, margins and padding are yours to set: any rule of yours on `main` wins over the reader's. The paper lays itself out in the width `<main>` has, not the window's: a paper with its contents on the `left` sets the list beside the text once `<main>` has 62rem inside its padding, and in the text, after the abstract, below that.
 - The reader's rules style only what is inside `<main>` and the reader's own elements, whose classes start with `m-`. Chrome a host puts beside `<main>` inherits the body's font and colours and nothing else, apart from `box-sizing: border-box` on every element and smooth scrolling; set your own on your wrapper.
 - A host with its own light and dark control sets `data-m-mode` on `<html>` to `light`, `dark` or `system` before the body loads, for example from a script after `</title>`. The reader then follows the attribute, page and widgets, whenever the host changes it, hides its own mode button and remembers nothing.
-- A folder ships `paper.pdf` beside `index.html` whatever the paper asks, so a host can link it itself. A page with `\maleficiumpdflink` holds one `<a id="pdf-link">`, its download link.
+- The folder holds `paper.pdf` beside `index.html` whatever the paper asks, so a host can link it itself. A page with `pdflink = on` holds one `<a id="pdf-link">`, its download link.
 - A widget can show a page of your site, in its own frame or with `embed-open`, and the browser may send the reader's cookies with it. `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'` let it in, as the paper around it is your site's too. Serve a page that no widget may show, such as one with account settings, with `X-Frame-Options: DENY` or `frame-ancestors 'none'`.
 - `<footer class="m-colophon">`, the "Made with Maleficium" line, is the last thing inside `<main>`, so chrome a host adds after `</main>` follows it. A host may remove it, for example from a feed.
 
@@ -251,7 +269,7 @@ A new version never moves those anchors, changes the mode attribute, lets the re
 The reader has light and dark modes. To restyle it, name a stylesheet in your source:
 
 ```latex
-\maleficiumreaderstyle{reader.css}
+\maleficiumpage{style = reader.css}
 ```
 
 ```css
@@ -266,11 +284,11 @@ The reader has light and dark modes. To restyle it, name a stylesheet in your so
 }
 ```
 
-It applies after the reader's own rules. Set the `--m-*` variables for both modes. The stylesheet, and the fonts and images its `url()`s name, may be outside the project; they are inlined so the page works offline. The path may hold spaces and accents, but no quotes and none of `|`, `\`, `{`, `}`, `#`, `$`, `%`, `&`, `^` and `~`. `@import`, remote URLs and `</` are refused with a warning.
+It applies after the reader's own rules. Set the `--m-*` variables for both modes. The stylesheet, and the fonts and images its `url()`s name, may be outside the project; they are inlined so the page works offline. The path may hold spaces and accents, but no quotes and none of `|`, `\`, `{`, `}`, `#`, `$`, `%`, `&`, `^` and `~`. An address on another site stays as written, and the page then needs that site. A file that is not there is named in a warning. Of files of your own, only those in `url()` are inlined: put the rules of a stylesheet that `@import` names into this one.
 
 The colours, fonts, `--m-size-base` and `--m-radius` also reach every widget. A widget gets [the page's colours and fonts](#colours-and-fonts) with the values they have when it loads and when the mode changes, those from `@media` included. Nothing reports a misspelt variable name or a value CSS cannot use. Other rules style the page only. The PDF does not change.
 
-A graphic, a poster or a TikZ drawing that stands alone sits on the paper's own colour in both modes: the one `\pagecolor` sets after the package loads, or white. A stylesheet can set it as `--m-paper`. A drawing without labels whose every line and shape has a colour of its own has no ground. Neither has one in a line of text, a plain table's cell or a caption, where what its author gave no colour takes the text's, or stays black when the drawing fills a shape with a colour. In a figure's line of text, one that has a label or leaves a line or shape without a colour still has the ground when it is 40 px or more in height or width, or fills a shape with a colour. A widget's frame has the page's background, `--m-color-bg`.
+A graphic, a poster or a TikZ drawing that stands alone sits on the paper's own colour in both modes: the one `\pagecolor` sets after the package loads, or white. A stylesheet can set it as `--m-paper`. A drawing without labels whose every line and shape has a colour of its own has no ground. Neither has one in a line of text, a plain table's cell or a caption, where what its author gave no colour takes the text's, or stays black when the drawing fills a shape with a colour. In a figure's line of text, one that has a label or leaves a line or shape without a colour still has the ground when it is 40 px or more in height or width. A widget's frame has the page's background, `--m-color-bg`.
 
 ## Limits
 

@@ -1,6 +1,6 @@
 // Generated from crates/mfw-structure. Do not edit:
 // change the Rust types, then run
-//   MALEFICIUM_WRITE_TS=1 cargo test
+//   cargo run -p mfw-service --example typescript
 
 export type OutlineKind = "section" | "label" | "figure" | "table" | "input";
 
@@ -14,35 +14,13 @@ export type Severity = "error" | "warning";
 
 export type Diagnostic = { 
 /**
- * Root-relative source path; `None` when `external`.
+ * Root-relative source path; `None` for a source outside the project.
  */
-path?: string, line: number, message: string, severity: Severity, 
-/**
- * The source resolves outside the project root.
- */
-external: boolean, };
+path?: string, line: number, message: string, severity: Severity, };
 
 export type MissingReason = "not-in-bundle" | "system-font" | "external-tool" | "shell-escape-required";
 
 export type MissingDependency = { file: string, reason: MissingReason, };
-
-export type CompilePhase = "tex-files" | "format" | "tex" | "bibliography" | "xdvipdfmx" | "writing";
-
-export type CheckKind = "not-in-bundle" | "external-tool" | "shell-escape" | "system-font";
-
-export type Finding = { kind: CheckKind, 
-/**
- * The package, class, tool or font the document asks for.
- */
-name: string, 
-/**
- * Root-relative file and 1-based line of the request.
- */
-path: string, line: number, 
-/**
- * A change that removes the need, when one exists.
- */
-suggestion?: string, };
 
 /** Extensions (lowercase, with the dot) of files that open as text. */
 export const TEXT_EXTENSIONS: readonly string[] = [

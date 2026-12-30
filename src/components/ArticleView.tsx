@@ -2,139 +2,89 @@
 //
 // The page Preview in Browser shows, without its PDF link, in a sandboxed
 // frame (ARTICLE_SANDBOX; lib/article.ts says why it cannot call the app). The
-// frame loads the page from its own URL (the app's shelf, via the
-// `maleficium-article` scheme), never as srcdoc: a srcdoc inherits the window's
-// CSP, which refuses the reader's inline script, so nothing would mount. From
-// its URL the page and its widgets run as they do in a browser, with the
-// network.
-// Editor-to-article sync is forward-only: the caret's anchor posts into the
-// frame and the bytes scroll to it; the article reports nothing back.
+// frame loads the page from its own URL (the `maleficium-article` scheme), never
+// as srcdoc: a srcdoc inherits the window's CSP, which refuses the reader's
+// inline script, so nothing would mount. From its URL the page and its widgets
+// run as they do in a browser, with the network.
+//
+// The page follows later compiles by itself. The tab asks for it after each one
+// only to say why there is no new page.
 
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
-import { useEffect, useRef } from 'react';
-import { ARTICLE_SANDBOX, articleModeMessage, articleScrollMessage } from '../lib/article';
+import { useTheme } from '@mui/material/styles';
+import { useEffect, useRef, useState } from 'react';
+import { ARTICLE_SANDBOX } from '../lib/article';
+import { openArticle } from '../lib/article.tauri';
+import type { ProjectFile } from '../lib/projectFile';
+import { needsTexFiles } from '../lib/texFiles';
 
-export interface ArticleViewProps {
-  /** The reader page's URL, or null before the first load. */
-  src: string | null;
-  loading: boolean;
-  error: string | null;
-  /** False with no compiled output to read (nothing to load yet). */
-  canLoad: boolean;
-  /** True while a compile runs (the page would describe the old document). */
-  compiling: boolean;
-  zoomPercent: number;
-  onLoad: () => void;
-  /** The caret section's anchor, or null when the caret names none. */
-  anchorId: string | null;
-  /** The colour mode the article shows (the frame's own toggle hides). */
-  mode: 'light' | 'dark';
+interface ArticleViewProps {
+  /** The main file whose pdf shows; null without one. */
+  source: ProjectFile | null;
+  /** The path of that pdf, which each compile that succeeds changes. */
+  pdfPath: string | null;
 }
 
-export default function ArticleView({
-  src,
-  loading,
-  error,
-  canLoad,
-  compiling,
-  zoomPercent,
-  onLoad,
-  anchorId,
-  mode,
-}: ArticleViewProps) {
-  const frameRef = useRef<HTMLIFrameElement>(null);
+/** The page's address, and why there is no newer one. */
+type Page = { src?: string; error?: string };
 
-  // Forward-only sync: post the caret's anchor into the frame, where the
-  // page scrolls to it. The post repeats twice, and the frame's load posts
-  // again: a fresh page may not have its listener yet. The article never
-  // replies.
-  useEffect(() => {
-    if (!src || !anchorId) return;
-    const msg = articleScrollMessage(anchorId);
-    const post = () => frameRef.current?.contentWindow?.postMessage(msg, '*');
-    post();
-    const t = setInterval(post, 250);
-    const stop = setTimeout(() => clearInterval(t), 500);
-    return () => {
-      clearInterval(t);
-      clearTimeout(stop);
-    };
-  }, [src, anchorId]);
+async function openPage(source: ProjectFile): Promise<Page> {
+  try {
+    const missing = await needsTexFiles();
+    return missing ? { error: missing } : { src: await openArticle(source) };
+  } catch (e) {
+    return { error: String(e) };
+  }
+}
 
-  // The app sets the article's colour mode; like the scroll, the post
-  // repeats briefly (and again on load) so a fresh page hears it.
+export default function ArticleView({ source, pdfPath }: ArticleViewProps) {
+  const { mode } = useTheme().palette;
+  const [opened, setOpened] = useState<(Page & { of: ProjectFile }) | null>(null);
+  const page = opened?.of === source ? opened : null;
   useEffect(() => {
-    if (!src) return;
-    const msg = articleModeMessage(mode);
-    const post = () => frameRef.current?.contentWindow?.postMessage(msg, '*');
-    post();
-    const t = setInterval(post, 250);
-    const stop = setTimeout(() => clearInterval(t), 1000);
+    if (!source) return;
+    let left = false;
+    void openPage(source).then((page) => {
+      // Without a new page the last one stays.
+      if (!left)
+        setOpened((last) => ({
+          src: last?.of === source ? last.src : undefined,
+          ...page,
+          of: source,
+        }));
+    });
     return () => {
-      clearInterval(t);
-      clearTimeout(stop);
+      left = true;
     };
+  }, [source, pdfPath]);
+
+  // Not the `src` attribute, whose every change is a step for Back to undo.
+  // Another fragment tells the page of the mode without loading it again.
+  const frame = useRef<HTMLIFrameElement>(null);
+  const src = page?.src;
+  useEffect(() => {
+    if (src) frame.current?.contentWindow?.location.replace(`${src}#m-mode=${mode}`);
   }, [src, mode]);
 
-  // Once the page has loaded its listener is there: post the current mode
-  // and caret anchor, whatever the repeats above missed.
-  const onFrameLoad = () => {
-    const win = frameRef.current?.contentWindow;
-    if (!win) return;
-    win.postMessage(articleModeMessage(mode), '*');
-    if (anchorId) win.postMessage(articleScrollMessage(anchorId), '*');
-  };
-
-  let body: React.ReactNode = null;
-  if (loading) body = <Typography variant="body1">Loading article…</Typography>;
-  if (!body && error)
-    body = (
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, p: 2 }}>
-        <Typography variant="body1" color="error">
-          {error}
+  const text =
+    page?.error ??
+    (page ? null : source ? 'Loading article…' : 'No article yet: compile the paper first');
+  return (
+    <>
+      {text ? (
+        <Typography color={page ? 'error' : undefined} sx={{ p: 2 }}>
+          {text}
         </Typography>
-        <Box>
-          <Button size="small" onClick={onLoad} disabled={compiling}>
-            Try again
-          </Button>
-        </Box>
-      </Box>
-    );
-
-  if (!body && !src) {
-    if (compiling) body = <Typography variant="body1">Compiling…</Typography>;
-    else if (!canLoad)
-      body = <Typography variant="body1">No article yet — compile the paper first</Typography>;
-    // The tab is about to load it.
-    else body = <Typography variant="body1">Loading article…</Typography>;
-  }
-
-  if (!body && src) {
-    body = (
-      <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
+      ) : null}
+      {src ? (
         <iframe
-          ref={frameRef}
+          ref={frame}
           title="Article"
           sandbox={ARTICLE_SANDBOX}
           allowFullScreen
-          referrerPolicy="no-referrer"
-          src={src}
-          onLoad={onFrameLoad}
-          style={
-            {
-              width: '100%',
-              height: '100%',
-              border: 0,
-              backgroundColor: 'transparent',
-              zoom: zoomPercent / 100,
-            } as React.CSSProperties
-          }
+          style={{ flex: 1, minHeight: 0, border: 0 }}
         />
-      </Box>
-    );
-  }
-
-  return <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{body}</Box>;
+      ) : null}
+    </>
+  );
 }

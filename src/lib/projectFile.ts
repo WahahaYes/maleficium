@@ -2,7 +2,7 @@
 //
 // Files compare as text. A name comes from the service, which spells it as the
 // disk does, or was just made by the user. A rename outside the app may leave an
-// open file with its earlier letter case (see `touched`).
+// open file with its earlier letter case.
 
 declare const named: unique symbol;
 

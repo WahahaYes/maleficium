@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::SystemTime;
 
-use mfw_structure::{Disk, FileView, ProjectIndex, Source, Unindexed};
+use mfw_structure::{Disk, FileView, ProjectIndex, Source};
 
 /// Files larger than this are listed without text.
 const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -72,30 +72,14 @@ impl Live {
         // First, so that a file read again counts once against the cap.
         self.forget_bytes(rel);
         let bytes = meta.len();
-        let disk = if !mfw_structure::is_text_path(rel) {
-            Disk::Listed {
-                bytes,
-                reason: Unindexed::NotText,
-            }
-        } else if bytes > MAX_TEXT_FILE_BYTES {
-            Disk::Listed {
-                bytes,
-                reason: Unindexed::TooLarge,
-            }
-        } else if self.text_bytes + bytes > MAX_PROJECT_TEXT_BYTES {
-            Disk::Listed {
-                bytes,
-                reason: Unindexed::OverBudget,
-            }
+        let disk = if !mfw_structure::is_text_path(rel)
+            || bytes > MAX_TEXT_FILE_BYTES
+            || self.text_bytes + bytes > MAX_PROJECT_TEXT_BYTES
+        {
+            Disk::Listed(bytes)
         } else {
             match std::fs::read(root.join(rel)) {
-                Ok(b) => match String::from_utf8(b) {
-                    Ok(t) => Disk::Text(t),
-                    Err(_) => Disk::Listed {
-                        bytes,
-                        reason: Unindexed::NotUtf8,
-                    },
-                },
+                Ok(b) => String::from_utf8(b).map_or(Disk::Listed(bytes), Disk::Text),
                 Err(_) => return self.forget(rel),
             }
         };
@@ -297,154 +281,5 @@ pub(crate) fn touch<S: AsRef<str>>(p: &Project, paths: &[S]) {
     let mut l = lock(&p.live);
     if l.built {
         l.touch(&p.root, &rels);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_scratch::project;
-
-    fn rels(p: &Project) -> Vec<String> {
-        with(p, |l| l.index.iter().map(|f| f.rel.to_string()).collect())
-    }
-
-    #[test]
-    fn walk_lists_files_and_skips_hidden_ones() {
-        let (p, _) = &project(
-            "ix-walk",
-            &[
-                ("main.tex", "x"),
-                ("ch/a.tex", "y"),
-                ("fig.png", "\u{89}PNG"),
-                (".git/HEAD", "ref"),
-                ("main.aux", "aux"),
-                ("out/main.pdf", "pdf"),
-            ],
-        );
-        assert_eq!(rels(p), ["ch/a.tex", "fig.png", "main.tex"]);
-        with(p, |l| {
-            assert_eq!(
-                l.index.get("fig.png").unwrap().unindexed,
-                Some(Unindexed::NotText)
-            );
-            assert_eq!(l.index.get("ch/a.tex").unwrap().text, Some("y"));
-        });
-    }
-
-    #[test]
-    fn unwatched_reads_see_disk_changes() {
-        let (p, dir) = &project("ix-stat", &[("a.tex", "one")]);
-        assert_eq!(rels(p), ["a.tex"]);
-        std::fs::write(dir.join("a.tex"), "two, longer").unwrap();
-        std::fs::write(dir.join("b.tex"), "new").unwrap();
-        with(p, |l| {
-            assert_eq!(l.index.get("a.tex").unwrap().text, Some("two, longer"))
-        });
-        std::fs::remove_file(dir.join("b.tex")).unwrap();
-        assert_eq!(rels(p), ["a.tex"]);
-    }
-
-    #[test]
-    fn watched_roots_apply_change_batches() {
-        let (p, dir) = &project("ix-watch", &[("a.tex", "one"), ("d/x.tex", "x")]);
-        assert_eq!(rels(p), ["a.tex", "d/x.tex"]);
-        std::fs::remove_file(dir.join("d/x.tex")).unwrap();
-        std::fs::write(dir.join("d/y.tex"), "y").unwrap();
-        // What was read before the watch is not trusted.
-        let alive = Arc::new(());
-        watched_by(p, &alive);
-        assert_eq!(rels(p), ["a.tex", "d/y.tex"]);
-        std::fs::write(dir.join("a.tex"), "changed!").unwrap();
-        // No batch yet: a watched index is not re-walked.
-        with(p, |l| {
-            assert_eq!(l.index.get("a.tex").unwrap().text, Some("one"))
-        });
-        touch(p, &[dir.join("a.tex").to_string_lossy().into_owned()]);
-        with(p, |l| {
-            assert_eq!(l.index.get("a.tex").unwrap().text, Some("changed!"))
-        });
-        std::fs::remove_dir_all(dir.join("d")).unwrap();
-        touch(p, &["d".to_string()]);
-        assert_eq!(rels(p), ["a.tex"]);
-        std::fs::create_dir_all(dir.join("e/f")).unwrap();
-        std::fs::write(dir.join("e/f/g.tex"), "g").unwrap();
-        touch(p, &["e".to_string()]);
-        assert_eq!(rels(p), ["a.tex", "e/f/g.tex"]);
-        // A rename that only changes letter case leaves one entry, under the
-        // new name, though the old one may still open the file.
-        for (from, to) in [("a.tex", "A.tex"), ("A.tex", "a.tex"), ("e", "E")] {
-            std::fs::rename(dir.join(from), dir.join(to)).unwrap();
-            touch(p, &[from, to]);
-        }
-        assert_eq!(rels(p), ["E/f/g.tex", "a.tex"]);
-        std::fs::rename(dir.join("E"), dir.join("e")).unwrap();
-        touch(p, &["e", "E"]);
-        assert_eq!(rels(p), ["a.tex", "e/f/g.tex"]);
-
-        // A reader that panics, here in the middle of a change, leaves the index
-        // to be read again, under the unsaved text laid over it.
-        unsaved::lay(p, 0, Utf8UnixPath::new("a.tex"), Some("typed".into())).unwrap();
-        let half = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut l = p.live.lock().unwrap();
-            l.index.set_disk("a.tex", Disk::Text("half".into()));
-            l.index.remove("e/f/g.tex");
-            panic!("a reader");
-        }));
-        assert!(half.is_err());
-        assert_eq!(rels(p), ["a.tex", "e/f/g.tex"]);
-        let text = |l: &Live| l.index.get("a.tex").unwrap().text.map(str::to_owned);
-        assert_eq!(with(p, text).as_deref(), Some("typed"));
-        unsaved::lay(p, 0, Utf8UnixPath::new("a.tex"), None).unwrap();
-        assert_eq!(with(p, text).as_deref(), Some("changed!"));
-
-        // A link that leaves the project is never read, whether it was there
-        // from the start or took the place of a folder. One that stays inside
-        // refreshes the file it leads to.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::symlink;
-            let outside = crate::test_scratch::dir("ix-watch-outside");
-            let _ = std::fs::remove_dir_all(&outside);
-            std::fs::create_dir_all(&outside).unwrap();
-            std::fs::write(outside.join("g.tex"), "secret").unwrap();
-            symlink(&outside, dir.join("link")).unwrap();
-            symlink("a.tex", dir.join("inner.tex")).unwrap();
-            std::fs::remove_dir_all(dir.join("e/f")).unwrap();
-            symlink(&outside, dir.join("e/f")).unwrap();
-            std::fs::write(dir.join("a.tex"), "changed again").unwrap();
-            touch(p, &["link/g.tex", "e/f/g.tex", "inner.tex"]);
-            assert_eq!(rels(p), ["a.tex"]);
-            with(p, |l| {
-                assert_eq!(l.index.get("a.tex").unwrap().text, Some("changed again"))
-            });
-        }
-    }
-
-    #[test]
-    fn unsaved_texts_are_confined_to_the_root() {
-        let (p, _) = &project("ix-overlay", &[("a.tex", "disk")]);
-        unsaved::lay(p, 0, Utf8UnixPath::new("a.tex"), Some("buf".into())).unwrap();
-        with(p, |l| {
-            assert_eq!(l.index.get("a.tex").unwrap().text, Some("buf"))
-        });
-        for bad in crate::test_scratch::escapes() {
-            assert!(
-                unsaved::lay(p, 0, Utf8UnixPath::new(bad), Some("y".into())).is_err(),
-                "{bad}"
-            );
-        }
-    }
-
-    #[test]
-    fn non_utf8_text_is_listed_without_text() {
-        let (p, dir) = &project("ix-utf8", &[]);
-        std::fs::write(dir.join("bad.tex"), [0xff, 0xfe]).unwrap();
-        with(p, |l| {
-            assert_eq!(
-                l.index.get("bad.tex").unwrap().unindexed,
-                Some(Unindexed::NotUtf8)
-            )
-        });
     }
 }

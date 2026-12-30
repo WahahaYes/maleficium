@@ -1,17 +1,16 @@
 // commandTable.ts — the commands, one row each, in menu order.
 //
 // A row is the only declaration of a command: its id, where it sits in the
-// menus, its label, its chord as data, when it is enabled, visible or checked,
+// menus, its label, its chord as data, when it is enabled or checked,
 // and what it runs. Menus, the palette, the chord matcher and chord labels
 // derive from the rows (commands.ts, keymap.ts). The table is static: nothing
 // in it depends on render state.
 
+import { closeBuffer } from '../hooks/useBufferManager';
 import type { ActionGroups } from './actionGroups';
 import type { MenuContext } from './commands';
-import { errorText } from './errorText';
+import { deleteFile, undoDelete } from './files';
 import { baseName } from './paths';
-import { pruneRecentProjects } from './recentProjects';
-import { workspace } from './workspace';
 
 /** The menus, in menu-bar order: id and title. */
 export const SECTIONS = [
@@ -44,14 +43,12 @@ export interface Chord {
 }
 
 /** A generated submenu row: its parent's command with an argument. */
-export interface CommandItem {
-  key: string;
+interface CommandItem {
   label: string;
-  checked?: boolean;
   run: (g: ActionGroups) => unknown;
 }
 
-export interface CommandRow {
+interface CommandRow {
   /** `domain.verb-noun`. */
   id: string;
   section: SectionId;
@@ -62,8 +59,6 @@ export interface CommandRow {
   chord?: Chord;
   /** Absent means always enabled. */
   enabled?: (ctx: MenuContext) => boolean;
-  /** Absent means always visible. */
-  visible?: (ctx: MenuContext) => boolean;
   checked?: (ctx: MenuContext) => boolean;
   /** Absent on a row that only opens a submenu. */
   run?: (g: ActionGroups) => unknown;
@@ -75,15 +70,9 @@ export interface CommandRow {
 
 const hasProject = (ctx: MenuContext) => ctx.hasProject;
 const pdfOpen = (ctx: MenuContext) => ctx.pdfOpen;
-const reloadPending = (ctx: MenuContext) => ctx.reloadPending;
 const editorReady = (ctx: MenuContext) => ctx.editorReady;
-const hasOutline = (ctx: MenuContext) => ctx.editorReady && ctx.outlineLines.length > 0;
-const idle = (ctx: MenuContext) => !ctx.compiling;
 
-/** Outline submenus cap at 25 rows; the full outline lives in the tree column. */
-const PICK_CAP = 25;
-
-export const COMMANDS = [
+const COMMANDS = [
   {
     id: 'file.open-project',
     section: 'file',
@@ -100,7 +89,6 @@ export const COMMANDS = [
     enabled: (ctx) => ctx.recentProjects.length > 0,
     items: (ctx) =>
       ctx.recentProjects.map((root) => ({
-        key: root,
         label: baseName(root) || root,
         run: (g) => g.project.openRoot(root),
       })),
@@ -110,11 +98,7 @@ export const COMMANDS = [
         section: 'file',
         group: 'open',
         label: 'Clear Recents',
-        visible: (ctx) => ctx.recentProjects.length > 0,
-        run: (g) => {
-          pruneRecentProjects(() => false);
-          g.project.setRecentProjects([]);
-        },
+        run: (g) => g.project.clearRecents(),
       },
     ],
   },
@@ -134,8 +118,7 @@ export const COMMANDS = [
     label: 'New File…',
     enabled: hasProject,
     run: (g) => {
-      if (g.active.root) return g.files.handleCreate(g.active.root, 'untitled.tex');
-      workspace.setStatus('New File needs an open project');
+      if (g.active.root) g.dialogs.name('create', g.active.root);
     },
   },
   {
@@ -151,6 +134,7 @@ export const COMMANDS = [
     group: 'file',
     label: 'Save',
     chord: { key: 's', mod: true },
+    enabled: editorReady,
     run: (g) => g.files.save(),
   },
   {
@@ -161,7 +145,7 @@ export const COMMANDS = [
     chord: { key: 'w', mod: true },
     enabled: (ctx) => ctx.hasDocument,
     run: (g) => {
-      if (g.active.path) return g.files.closeBuffer(g.active.path);
+      if (g.active.path) return closeBuffer(g.active.path);
     },
   },
   {
@@ -173,22 +157,6 @@ export const COMMANDS = [
     run: (g) => {
       if (g.active.path) return g.files.setMain(g.active.path);
     },
-  },
-  {
-    id: 'file.reload',
-    section: 'file',
-    group: 'file',
-    label: 'Reload from Disk',
-    visible: reloadPending,
-    run: (g) => g.files.resolveExternal('reload'),
-  },
-  {
-    id: 'file.keep-mine',
-    section: 'file',
-    group: 'file',
-    label: 'Keep Mine',
-    visible: reloadPending,
-    run: (g) => g.files.resolveExternal('keep'),
   },
   {
     id: 'file.export-pdf',
@@ -210,26 +178,9 @@ export const COMMANDS = [
     id: 'file.export-bundle',
     section: 'file',
     group: 'export',
-    label: 'Export Paper Bundle',
+    label: 'Export Paper Bundle…',
     enabled: pdfOpen,
-    children: [
-      {
-        id: 'file.export-bundle-folder',
-        section: 'file',
-        group: 'export',
-        label: 'Folder for Web Hosting…',
-        enabled: pdfOpen,
-        run: (g) => g.exporter.exportBundleAs('folder'),
-      },
-      {
-        id: 'file.export-bundle-single-file',
-        section: 'file',
-        group: 'export',
-        label: 'Single File for Email…',
-        enabled: pdfOpen,
-        run: (g) => g.exporter.exportBundleAs('single-file'),
-      },
-    ],
+    run: (g) => g.exporter.exportBundleAs(),
   },
   {
     id: 'file.preview-in-browser',
@@ -244,8 +195,8 @@ export const COMMANDS = [
     section: 'file',
     group: 'build',
     label: 'Clean Build Output',
-    enabled: hasProject,
-    run: (g) => g.files.handleClean(),
+    enabled: (ctx) => ctx.hasMain,
+    run: (g) => g.files.clean(),
   },
   {
     id: 'file.quit',
@@ -260,7 +211,7 @@ export const COMMANDS = [
     group: 'undo',
     label: (ctx) => (ctx.undoDelete ? `Undo Delete of ${ctx.undoDelete}` : 'Undo Delete'),
     enabled: (ctx) => ctx.undoDelete !== null,
-    run: (g) => g.files.handleUndo(),
+    run: () => undoDelete(),
   },
   {
     id: 'edit.find',
@@ -304,8 +255,7 @@ export const COMMANDS = [
     label: 'Rename…',
     enabled: (ctx) => ctx.hasDocument,
     run: (g) => {
-      if (g.active.path) g.dialogs.show('rename');
-      else workspace.setStatus('Rename needs an open file');
+      if (g.active.path) g.dialogs.name('rename', g.active.path);
     },
   },
   {
@@ -315,7 +265,7 @@ export const COMMANDS = [
     label: 'Delete',
     enabled: (ctx) => ctx.hasDocument,
     run: (g) => {
-      if (g.active.path) return g.files.handleDelete(g.active.path);
+      if (g.active.path) return deleteFile(g.active.path);
     },
   },
   {
@@ -364,38 +314,6 @@ export const COMMANDS = [
     run: (g) => g.editor.goToDefinition(),
   },
   {
-    id: 'selection.pick-one',
-    section: 'selection',
-    group: 'go',
-    label: 'Go to Section…',
-    enabled: hasOutline,
-    items: (ctx) =>
-      ctx.outlineLines.slice(0, PICK_CAP).map((o) => ({
-        key: String(o.line),
-        label: `${o.line}: ${o.title}`.slice(0, 60),
-        run: (g) => g.editor.pickSection(o.line),
-      })),
-  },
-  {
-    id: 'selection.pick-many',
-    section: 'selection',
-    group: 'go',
-    label: (ctx) =>
-      `Pick Sections${ctx.outlinePicks.length > 0 ? ` (${ctx.outlinePicks.length})` : ''}…`,
-    enabled: hasOutline,
-    items: (ctx) =>
-      ctx.outlineLines.slice(0, PICK_CAP).map((o) => {
-        const picked = ctx.outlinePicks.includes(o.line);
-        const anyPicked = ctx.outlinePicks.length > 0;
-        return {
-          key: String(o.line),
-          label: `${picked ? '✓ ' : ''}${o.line}: ${o.title}`.slice(0, anyPicked ? 62 : 60),
-          checked: anyPicked ? picked : undefined,
-          run: (g) => g.editor.togglePick(o.line),
-        };
-      }),
-  },
-  {
     id: 'view.command-palette',
     section: 'view',
     group: 'palette',
@@ -404,45 +322,12 @@ export const COMMANDS = [
     run: (g) => g.dialogs.palette('>'),
   },
   {
-    id: 'view.layout',
-    section: 'view',
-    group: 'panels',
-    label: (ctx) =>
-      `Layout: ${ctx.preset === 'both' ? 'Editor + Preview' : ctx.preset === 'editor' ? 'Editor Only' : ctx.preset === 'preview' ? 'Preview Only' : 'Custom'}`,
-    children: [
-      {
-        id: 'view.preset-both',
-        section: 'view',
-        group: 'panels',
-        label: 'Editor + Preview',
-        checked: (ctx) => ctx.preset === 'both',
-        run: (g) => g.shell.setPreset('both'),
-      },
-      {
-        id: 'view.preset-editor',
-        section: 'view',
-        group: 'panels',
-        label: 'Editor Only',
-        checked: (ctx) => ctx.preset === 'editor',
-        run: (g) => g.shell.setPreset('editor'),
-      },
-      {
-        id: 'view.preset-preview',
-        section: 'view',
-        group: 'panels',
-        label: 'Preview Only',
-        checked: (ctx) => ctx.preset === 'preview',
-        run: (g) => g.shell.setPreset('preview'),
-      },
-    ],
-  },
-  {
     id: 'view.toggle-tree',
     section: 'view',
     group: 'panels',
     label: 'File Tree',
     chord: { key: 'b', mod: true },
-    checked: (ctx) => ctx.view.tree,
+    checked: (ctx) => ctx.treeVisible,
     run: (g) => g.shell.toggleTree(),
   },
   {
@@ -450,7 +335,7 @@ export const COMMANDS = [
     section: 'view',
     group: 'panels',
     label: 'Preview Pane',
-    checked: (ctx) => ctx.view.preview,
+    checked: (ctx) => ctx.previewVisible,
     run: (g) => g.shell.togglePreview(),
   },
   {
@@ -501,7 +386,7 @@ export const COMMANDS = [
         label: 'Fit Width',
         chord: { key: '0', mod: true },
         enabled: pdfOpen,
-        run: (g) => g.compile.zoom('fit-width'),
+        run: (g) => g.compile.zoom('page-width'),
       },
       {
         id: 'view.zoom-fit-page',
@@ -509,7 +394,7 @@ export const COMMANDS = [
         group: 'preview',
         label: 'Fit Page',
         enabled: pdfOpen,
-        run: (g) => g.compile.zoom('fit-page'),
+        run: (g) => g.compile.zoom('page-fit'),
       },
     ],
   },
@@ -538,30 +423,6 @@ export const COMMANDS = [
     ],
   },
   {
-    id: 'view.density',
-    section: 'view',
-    group: 'appearance',
-    label: (ctx) => `Density: ${ctx.density === 'compact' ? 'Compact' : 'Comfortable'}`,
-    children: [
-      {
-        id: 'view.density-comfortable',
-        section: 'view',
-        group: 'appearance',
-        label: 'Comfortable',
-        checked: (ctx) => ctx.density === 'comfortable',
-        run: (g) => g.appearance.setDensity('comfortable'),
-      },
-      {
-        id: 'view.density-compact',
-        section: 'view',
-        group: 'appearance',
-        label: 'Compact',
-        checked: (ctx) => ctx.density === 'compact',
-        run: (g) => g.appearance.setDensity('compact'),
-      },
-    ],
-  },
-  {
     id: 'appearance.settings',
     section: 'view',
     group: 'appearance',
@@ -574,7 +435,7 @@ export const COMMANDS = [
     group: 'compile',
     label: 'Compile',
     chord: { key: 'r', mod: true },
-    enabled: idle,
+    enabled: (ctx) => !ctx.compiling && ctx.hasMain,
     run: (g) => g.compile.compile(),
   },
   {
@@ -582,7 +443,7 @@ export const COMMANDS = [
     section: 'tools',
     group: 'compile',
     label: 'Compile This File',
-    enabled: (ctx) => !ctx.compiling && ctx.hasDocument,
+    enabled: (ctx) => !ctx.compiling && ctx.hasTex,
     run: (g) => {
       if (g.active.path) return g.compile.handleCompileFile(g.active.path);
     },
@@ -593,11 +454,7 @@ export const COMMANDS = [
     group: 'compile',
     label: 'Cancel Compile',
     enabled: (ctx) => ctx.compiling,
-    run: (g) => {
-      void g.compile
-        .cancel()
-        .catch((e) => workspace.setStatus('cancel failed: ' + errorText(e, 120)));
-    },
+    run: (g) => g.compile.cancel(),
   },
   {
     id: 'tools.auto-compile',
@@ -606,14 +463,6 @@ export const COMMANDS = [
     label: 'Auto-Compile on Save',
     checked: (ctx) => ctx.autoCompile,
     run: (g) => g.compile.setAutoCompile(!g.compile.autoCompile),
-  },
-  {
-    id: 'tools.precheck-warnings',
-    section: 'tools',
-    group: 'project',
-    label: 'Show Pre-compile Warnings',
-    enabled: (ctx) => ctx.precheckCount > 0,
-    run: (g) => g.compile.openPrecheck(),
   },
   {
     id: 'tools.forward-sync',

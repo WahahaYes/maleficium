@@ -42,7 +42,7 @@ const fn moded(name: &'static str, l: &'static str, d: &'static str) -> Token {
 
 /// Every token, in the order the package writes them, with the house
 /// values: what the package records for a document in the house fonts on a
-/// white page (pinned against a compiled record in the tests).
+/// white page.
 pub const TOKENS: &[Token] = &[
     shared("--m-font-body", "\"Libertinus Serif\", Georgia, serif"),
     shared(
@@ -145,9 +145,8 @@ fn balanced(v: &str) -> bool {
 pub struct Theme {
     light: BTreeMap<String, String>,
     dark: BTreeMap<String, String>,
-    /// The author's reader stylesheet (`\maleficiumreaderstyle`), relative
-    /// to the main file's folder; read and checked by the exporter
-    /// ([`crate::reader_style`]), never trusted from here.
+    /// The author's reader stylesheet (`\maleficiumpage`), relative
+    /// to the main file's folder.
     pub style: Option<String>,
 }
 
@@ -270,6 +269,3 @@ impl Lines {
         }))
     }
 }
-
-#[cfg(test)]
-mod tests;

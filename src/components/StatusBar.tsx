@@ -1,31 +1,29 @@
-// StatusBar.tsx — fixed 32px bottom bar (phase + timer + pre-compile warnings
-// + main + restorables).
-//
-// Constant height; scalar props only. Each indicator is an icon whose tooltip
-// and aria-label carry its explanation. The revision count opens the History
-// dialog.
+// StatusBar.tsx — fixed 32px bottom bar: what goes on now (the compile and its
+// number of problems, an export), the main file and the restorables. Each
+// indicator is an icon whose tooltip and aria-label carry its explanation.
 
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
 import LinearProgress from '@mui/material/LinearProgress';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import CircleIcon from '@mui/icons-material/Circle';
-import HistoryIcon from '@mui/icons-material/History';
 import RestoreFromTrashIcon from '@mui/icons-material/RestoreFromTrash';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { useEffect, useState } from 'react';
-import type { StatusLine } from '../lib/compileStatus';
+import type { JobInfo, JobStatus } from '../lib/generated/api';
+import { useSessionLog } from '../hooks/useSession';
+import { doingOf } from '../lib/compileStatus';
+import { canCancel, statusText, type ExportRun } from '../lib/exportProgress';
+import { finishOf, lastCompile } from '../lib/logView';
 
-/** Theme palette key a status colour is drawn from. */
-type PaletteKey = 'success.main' | 'error.main' | 'warning.main' | 'text.secondary';
-
-const PHASE_COLOR: Record<StatusLine['phase'], PaletteKey> = {
-  idle: 'text.secondary',
-  installing: 'warning.main',
-  compiling: 'warning.main',
+/** The colour of how a compile ended. */
+const ENDED_COLOR: Record<JobStatus, string> = {
   success: 'success.main',
-  failure: 'error.main',
+  failed: 'error.main',
+  'timed-out': 'error.main',
+  cancelled: 'text.secondary',
 };
 
 /** An icon that names itself to assistive tech and on hover. */
@@ -52,28 +50,35 @@ function Elapsed({ since }: { since: number }) {
 export default function StatusBar({
   mainFile,
   deletedCount,
-  revisionCount,
-  revisionTitle,
-  onOpenHistory,
-  status,
-  warnings,
-  onOpenWarnings,
+  compile,
+  root,
+  view,
+  onShow,
+  run,
+  onCancelExport,
 }: {
   mainFile: string | null;
   /** Deleted files that can be restored. */
   deletedCount: number;
-  /** Revisions kept for the active file. */
-  revisionCount: number;
-  revisionTitle: string;
-  onOpenHistory: () => void;
-  status: StatusLine;
-  /** Pre-compile findings of the document on view; the chip opens their panel. */
-  warnings: number;
-  onOpenWarnings: () => void;
+  /** The compile of the document on view, while it waits or runs. */
+  compile: JobInfo | undefined;
+  /** The open project. */
+  root: string | null;
+  /** The document on view, whose last compile the number of problems is of. */
+  view: string | null;
+  /** Shows an entry in the log. */
+  onShow: (seq: number) => void;
+  /** The export that runs. */
+  run: ExportRun | null;
+  onCancelExport: () => void;
 }) {
-  const { phase, since, message, title } = status;
-  const color = PHASE_COLOR[phase];
-  const warningsTitle = `${warnings} pre-compile warning${warnings === 1 ? '' : 's'} — click to review`;
+  const log = useSessionLog();
+  const running = compile && doingOf(compile);
+  const last = running || view === null ? undefined : lastCompile(log, root, view);
+  const message = running?.doing ?? last?.message ?? '';
+  const finish = last && finishOf(last);
+  const problems = finish ? finish.problems.length + finish.more : 0;
+  const problemsTitle = `Show ${problems} problem${problems === 1 ? '' : 's'} in the log`;
   const trashTitle = `${deletedCount} deleted file${deletedCount === 1 ? '' : 's'} restorable (Edit → Undo Delete)`;
   return (
     <Box
@@ -89,33 +94,45 @@ export default function StatusBar({
         overflow: 'hidden',
       }}
     >
-      <Box sx={{ color, typography: 'caption', display: 'inline-flex', flexShrink: 0 }}>
-        {phase === 'idle' ? (
-          <CircleIcon fontSize="inherit" aria-hidden />
-        ) : (
-          <LabeledIcon label={`Compile status: ${phase}`}>
-            <CircleIcon fontSize="inherit" />
-          </LabeledIcon>
-        )}
+      <Box
+        sx={{
+          color: finish ? ENDED_COLOR[finish.status] : running ? 'warning.main' : 'text.secondary',
+          typography: 'caption',
+          display: 'inline-flex',
+          flexShrink: 0,
+        }}
+      >
+        <CircleIcon fontSize="inherit" aria-hidden />
       </Box>
-      <Tooltip title={title ?? message}>
+      <Tooltip title={message}>
         <Typography
           variant="caption"
           noWrap
           sx={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
         >
-          {phase === 'idle' ? null : phase}
-          {since === null ? null : <Elapsed key={since} since={since} />}
-          {phase === 'idle' ? null : ' · '}
+          {running?.since ? (
+            <>
+              compiling
+              <Elapsed key={running.since} since={running.since} />
+              {' · '}
+            </>
+          ) : null}
           {message}
         </Typography>
       </Tooltip>
-      {warnings > 0 ? (
-        <Tooltip title={warningsTitle}>
+      {run ? (
+        <Typography variant="caption" noWrap sx={{ flexShrink: 0 }}>
+          {statusText(run)}
+          <Button onClick={onCancelExport} disabled={!canCancel(run)} sx={{ py: 0 }}>
+            Cancel
+          </Button>
+        </Typography>
+      ) : null}
+      {last && problems > 0 ? (
+        <Tooltip title={problemsTitle}>
           <ButtonBase
-            onClick={onOpenWarnings}
-            data-testid="precheck-chip"
-            aria-label={warningsTitle}
+            onClick={() => onShow(last.seq)}
+            aria-label={problemsTitle}
             sx={{
               flexShrink: 0,
               gap: 0.5,
@@ -124,12 +141,14 @@ export default function StatusBar({
               borderRadius: 1,
               borderColor: 'divider',
               typography: 'caption',
-              color: 'warning.main',
+              color: finish?.problems.some((p) => p.severity === 'error')
+                ? 'error.main'
+                : 'warning.main',
               '&:hover': { bgcolor: 'action.hover' },
             }}
           >
             <WarningAmberIcon fontSize="inherit" aria-hidden />
-            {warnings}
+            {problems}
           </ButtonBase>
         </Tooltip>
       ) : null}
@@ -156,29 +175,7 @@ export default function StatusBar({
           {deletedCount}
         </Typography>
       ) : null}
-      {revisionCount > 0 ? (
-        <Tooltip title={revisionTitle}>
-          <ButtonBase
-            onClick={onOpenHistory}
-            aria-label={revisionTitle}
-            sx={{
-              flexShrink: 0,
-              gap: 0.5,
-              px: 0.5,
-              borderRadius: 0.5,
-              typography: 'caption',
-              color: 'text.secondary',
-              '&:hover': { color: 'text.primary', bgcolor: 'action.hover' },
-            }}
-          >
-            <HistoryIcon fontSize="inherit" aria-hidden />
-            {revisionCount}
-          </ButtonBase>
-        </Tooltip>
-      ) : null}
-      {phase === 'compiling' || phase === 'installing' ? (
-        <LinearProgress sx={{ width: 120, height: 2, flexShrink: 0 }} />
-      ) : null}
+      {running ? <LinearProgress sx={{ width: 120, height: 2, flexShrink: 0 }} /> : null}
     </Box>
   );
 }

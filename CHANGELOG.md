@@ -7,12 +7,12 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 ### Before you update
 
 - **Widgets from 0.5.0 must be replaced.** `\interactive` is the only widget left, and it names a folder that holds an `index.html`. `\interactiveruntime`, the built-in and custom runtimes, live equations, document params and linked selections are gone, and a paper that uses one no longer compiles or exports. [examples/widgets/](examples/widgets/) has six folders to copy: a Vega-Lite chart, a Plotly chart, a 3D model, a sortable table, a video and a YouTube video. See [A folder widget](docs/INTERACTIVE-PAPERS.md#a-folder-widget).
-- **Replace `maleficium-interactive.sty` in a paper that has it.** Delete the file and add the package again. With an older copy the PDF still compiles, but the export is refused with a message that says so. `framedomains=`, `resourcedomains=`, `\maleficiumtheme` and `\maleficiumreaderpdfnote` are gone: delete them. `\maleficiumcontents{on}` is now `{left}`.
+- **Replace `maleficium-interactive.sty` in a paper that has it.** Delete the file and add the package again. With an older copy the PDF still compiles, but the export is refused with a message that says so. `framedomains=`, `resourcedomains=`, `\maleficiumtheme`, `\maleficiumreaderpdfnote` and `\maleficiumcanonical` are gone: delete them. The other commands for the page are now options of [`\maleficiumpage`](docs/INTERACTIVE-PAPERS.md#preview-and-export).
 - **Open only papers you trust.** Widgets run without asking, in the Article tab too, and may load anything from any site. A paper can also read and write files with your permissions while it compiles.
 - **The first compile downloads the TeX files,** about 1.5 GB (3.1 GB on disk). The window asks first. After that no compile uses the network. **Help › Remove TeX Files…** deletes them.
 - **Some things start over.** File History, deleted files and the choice of main file from 0.5.0 cannot be reached, nor can saved templates, though their files stay in the app's data folder. The theme, the layout and the recent projects are reset once.
 - **Delete an old folder export once before you export over it.** The app replaces only a folder that this version or a later one wrote.
-- **Agents start with `maleficium --mcp`, and their tools changed.** The separate `maleficium-mcp` is gone. There are 11 tools, every field is camelCase, and the old names have no aliases. See [MCP server](docs/MCP.md).
+- **Agents start with `maleficium --mcp`, and their tools changed.** The separate `maleficium-mcp` is gone. There are ten tools, every field is camelCase, and the old names have no aliases. An agent reads and lists files with its own tools: `file` is gone, and so is `structure` `document_structure`. See [MCP server](docs/MCP.md).
 - **The macOS app needs macOS 14 or later.**
 - **These folders are no longer read and can be deleted:** `.maleficium/` beside your papers, `maleficium-widgets/`, `bundle-previews/` and `article-previews/` in the app's data folder, and `maleficium-tectonic` and `poster-webview` in its cache folder.
 
@@ -21,18 +21,31 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 **You and your agents**
 
 - **One session for all.** `maleficium --mcp` joins the app that is open, or starts it without a window. The preview and the status bar show an agent's compile like your own, and you can stop it. You and your agents have the same main file. See [The app and its agents](docs/MCP.md#the-app-and-its-agents).
-- **Agents leave unsaved text alone.** An agent's delete or undo is refused, or skips the file, when you have unsaved text in it. Its searches find what you typed.
+- **Agents leave unsaved text alone.** An agent's delete or replace is refused when you have unsaved text in the file, and its undo is refused or skips that file. Its searches find what you typed.
 - **The app runs on without its window while an agent is connected.** Closing the window saves the open files. **File › Quit** ends everything. Starting Maleficium while it is open shows the open window.
-- **The log says who did what.** The Log panel lists what you, an agent or the app did, and can be filtered. It no longer opens itself after a compile.
+- **The log says who did what.** The Log panel lists what you, an agent or the app did. It no longer opens itself after a compile.
 
 **The window**
 
-- **The app follows changes on disk as they happen.**
-- **The status bar says what the app did,** failed saves and exports included, and names a file by its path in the project.
+- **The app follows changes on disk as they happen,** or within a few seconds where the system cannot watch a folder.
+- **What went wrong stays on the screen.** A failed save or an export with warnings shows as a notice above the log until you close it, and is in the log. What worked is in the log only. The dialog after an export is gone: **Show** in the notice opens the export's warnings in the log.
+- **A compile has one list of problems** in the log: the packages, fonts and programs that are not there, its errors and its warnings. The number in the status bar opens it. The pre-compile panel is gone, with its menu row and its setting.
+- **Deleting a file no longer asks.** A notice offers Undo for ten seconds, and **Edit › Undo Delete** brings the file back later.
+- **The PDF stays where you read it.** After a compile, or a look at the Article tab, the view moved to the top of the page. Each PDF now comes back to its place until the app closes.
+- **A PDF has one zoom for all its pages.** **Fit Width** and **Fit Page** go by the page in view when you choose them, so a landscape page in a portrait paper can run past the edge. Two PDFs side by side each keep their own zoom: the toolbar zooms its own PDF, the menu and its keys zoom both, and the next one opens at the zoom you set last. The saved zoom is reset once.
+- **The keyboard reaches the PDF.** Tab goes to it, and Page Up, Page Down and the arrow keys scroll it.
+- **File › New File… asks for the name** in place of making `untitled.tex`.
+- **File History follows a rename** made in the app, and so does the undo of Replace All.
+- **Replace All saves the open files first** and writes the new text to disk. So does its undo.
+- **Auto-Compile on Save follows every change you make in the window,** also Replace All and its undo, a restored version, and text that is saved as you switch or close files. What an agent or another program writes does not start it.
+- **A command that cannot run is greyed out,** such as Compile in a project without a main file.
 - **A compile asked for while one runs waits its turn,** and reads the files as they are when it begins.
-- **A bar offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.
-- **Filter files finds a file in any folder.**
+- **Clean Build Output removes the output of the main file only.** The other papers in its folder keep theirs.
+- **The status bar shows what the engine runs in the engine's own words,** and a failed compile gives its first error with the file and line.
+- **A notice offers a restart after Maleficium was updated.** Nothing compiled until then, and only the failed compile said why.
 - **With no project to reopen, the app opens the Welcome project.**
+- **Three templates are left: journal paper, book and resume.** Article, report, letter, assignment, slides and CV are gone, and so are Save Project as Template and Import Folder as Template.
+- **The window has less in it.** Gone are the close-tabs menu, Go to Section, Pick Sections, the filters of the file tree and the outline, the revision count in the status bar, the fixed zoom percentages, the layout presets, density, interface scale, inverted PDF pages and video in the file preview. Themes are the default and six others: GitHub Light and Dark, Catppuccin Latte and Mocha, Nord and Solarized Light. When a file changes outside Maleficium under unsaved text, a dialog asks which one to keep; the menu rows for that are gone.
 - **Save Project as Template and Import Folder as Template are gone.** The gallery lists the templates that ship with the app.
 
 **Widgets and exported pages**
@@ -40,10 +53,12 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **A widget is a web page like any other.** Links, downloads, forms, dialogs and fullscreen work in it, and `options={name=value}` lets several figures show one folder in different ways. It gets the reader's colours, fonts and colour mode.
 - **A widget's poster is the PDF, PNG or JPEG that `poster=` names.** Without one, the PDF and the page show a box labelled "Interactive figure" until the widget runs. `alt=` is optional, with a warning.
 - **An export replaces nothing unless it is told to.** The app asks, agents pass `overwrite: true`, and the command line takes `--overwrite`.
-- **An export holds less.** A folder export has no `assets/`, `theme/` or `manifest.json`: posters are in `figures/`, and each widget is at its folder's own path. A single file no longer carries the PDF. The `hosted` profile is gone; use `folder`, which wrote the same.
-- **`\maleficiumpdflink{top|end}` adds a link to the PDF.** There is none by default, and the line about the version of record is gone.
-- **`\maleficiumcontents` places the contents list:** `left`, `margin`, `top`, `inline` or `off`.
-- **TikZ drawings show in the exported page,** and so do figures from outside the project. `\graphicspath` and the page's description, language and canonical link work from any file of the paper.
+- **Every export is a folder.** The export as one file is gone, and so are `--single-file` and the choice of a profile.
+- **An export holds less.** It has no `assets/`, `theme/` or `manifest.json`: posters are in `figures/`, and each widget is at its folder's own path.
+- **One command sets up the page.** `\maleficiumpage{contents=top, width=full, pdflink=on}` places the contents list, sets the text's width and adds a link to the PDF; `style=`, `description=` and `language=` are options too. There is no PDF link by default, and the line about the version of record is gone. An unknown option or value is an error that names the ones there are, in `\interactive` too.
+- **TikZ drawings show in the exported page,** and so do figures from outside the project. `\graphicspath` and the page's description and language work from any file of the paper.
+- **Proofs read as plain text.** They no longer start folded.
+- **The Article tab is a plain view of the page.** It reloads by itself after a compile and keeps your place, and it follows the app's light or dark theme. Its one button is **Open in Browser**. The reload button, the zoom and its own colour mode are gone, and it no longer follows the editor's caret. A changed widget shows after the next compile.
 - **A folder export opens from disk,** widgets included.
 - **A site can put an exported paper between its own header and footer.** See [Hosting a bundle](docs/INTERACTIVE-PAPERS.md#hosting-a-bundle).
 - **A reader stylesheet's variables take any CSS value.** The chart palette and the figure colours are gone from them.
@@ -66,13 +81,15 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **The preview and the Article tab follow the main file,** also after it is changed, renamed or deleted, and after a switch of project.
 - **An error in a file included without `.tex`, or whose name has a space or brackets, points at that file.**
 - **What is missing is said once:** a package, a font, a program such as `biber`, or a package that needs shell escape.
-- **The keyboard stays where it belongs.** Dialogs and menus could send what you typed, or Enter, into the file behind them. Select All in the right-click menu selects the whole file.
+- **The keyboard stays where it belongs.** Dialogs and menus could send what you typed, or Enter, into the file behind them, and shortcuts such as Ctrl+W still worked behind an open menu. Select All in the right-click menu selects the whole file.
 - **Folders in the file tree open with one click and follow their files.**
-- **The app takes less memory.** Every PDF you had opened stayed in memory until the app closed.
+- **The app takes less memory.** Every PDF you had opened stayed in memory until the app closed, and a long or zoomed PDF took several times what it needs.
 - **Preview in Browser follows your compiles.** Leave the page open: after each compile that succeeds it reloads by itself and keeps your place. The Article tab shows the same page.
-- **The pages of the starter templates are fixed.** They showed raw commands, stray widths, words run together and two contents lists. `beamer` slides have their title and bullets, and citations follow the paper's own style.
-- **The exported page is closer to the paper.** It shows `\rule`, keeps side-by-side widgets clear of the text, shows no alt text as a caption, gives a short abstract the full width, leaves space after the date, and draws a template's math in dark mode. The arrow on a listing downloads it.
+- **The pages of the starter templates are fixed.** They showed raw commands, stray widths, words run together and two contents lists. Citations follow the paper's own style.
+- **The exported page is closer to the paper.** It shows `\rule`, keeps side-by-side widgets clear of the text, shows no alt text as a caption, gives a short abstract the full width, leaves space after the date, and draws a template's math in dark mode. The two sides of an `align` meet at the sign, a numbered equation is centred with its number at the edge, and code and algorithms have no blank lines between their lines. A `\paragraph` title runs into its text, a chapter's title is larger than a section's, and a `\thanks` is in the list of notes. Math has no light patches in dark mode, wherever `\pagecolor` stands, every mark at a proof's end is an open box, and a small coloured mark in a figure's line has no white ground. The arrow on a listing downloads it. A label in a drawing has the colour its author gave it.
+- **The exported page keeps what you put on it.** HTML from a converter binding, links of any kind and a reader stylesheet that loads fonts or pictures from another site stay as written. Publish only papers you trust.
 - **Text in non-Latin scripts is no longer cut inside a character,** which broke the Article tab and the export.
+- **macOS:** the preview names its keys with ⌘, as the menus do.
 - **Windows:** jumping between the source and the PDF works on a network share, and when the main file's name has an accent. The installer removes the old `maleficium-mcp.exe`.
 - **Linux:** the AppImage can open links and run `biber`.
 

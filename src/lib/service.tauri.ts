@@ -32,27 +32,10 @@ export async function blob<K extends keyof BlobParams>(
   return new Uint8Array(await invoke<ArrayBuffer>('blob', { req: { op, params } }));
 }
 
-const listeners = new Set<(e: SessionEvent) => void>();
-let channel: Promise<unknown> | null = null;
-
 /**
- * Hear every later session event. Resolves, once the session streams to
- * this window, to the unsubscribe; rejects when it cannot.
+ * Have `hear` told of every session event from now on, first of how things are.
+ * Rejects when the session cannot stream to this window.
  */
-export async function subscribe(cb: (e: SessionEvent) => void): Promise<() => void> {
-  if (!channel) {
-    const ch = new Channel<SessionEvent>();
-    ch.onmessage = (e) => {
-      for (const l of listeners) l(e);
-    };
-    channel = invoke('subscribe', { channel: ch }).catch((e: unknown) => {
-      channel = null;
-      throw e;
-    });
-  }
-  await channel;
-  listeners.add(cb);
-  return () => {
-    listeners.delete(cb);
-  };
+export async function subscribe(hear: (e: SessionEvent) => void): Promise<void> {
+  await invoke('subscribe', { channel: new Channel<SessionEvent>(hear) });
 }
