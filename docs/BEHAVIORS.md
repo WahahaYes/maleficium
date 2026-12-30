@@ -316,11 +316,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/papers.rs`
+
 ### `wrong-option-stops-compile`
 
 **Scenario:** Given an unknown option or value for a widget or for the page, when the paper compiles, then the compile stops at that line and names the valid ones or the rule.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/papers.rs`
 
 ### `page-options-shape-the-page`
 
@@ -334,11 +338,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/papers.rs`
+
 ### `missing-package-can-be-added`
 
 **Scenario:** Given a paper that lacks the interactive package, when the author chooses to add it, then it is placed beside the main file and the paper compiles again. A copy already there is never replaced, and one too old for the app stops the export with a message.
 
 **Cost:** an annoyance
+
+**Proved by:** `crates/mfw-service/tests/service/papers.rs`
 
 ## The exported page
 
@@ -489,6 +497,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given a template, when a project is made from it in a new or empty folder, then it has the interactive package and compiles without an error. A folder that holds files is refused.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/papers.rs`
 
 ## Install, start, update and quit
 

@@ -129,8 +129,7 @@ fn a_project_gets_no_files_but_the_authors() {
     w.window.call("fileSave", save);
     let compiled = w.window.compile("main.tex");
     assert_eq!(compiled["status"], "success", "{compiled}");
-    let preview = json!({ "mainRel": "main.tex", "open": false });
-    let previewed = w.window.outcome(&w.window.call("exportPreview", preview));
+    let previewed = w.window.preview("main.tex");
     assert_eq!(previewed["status"], "success", "{previewed}");
 
     expected.insert("project/parts/one.tex".to_owned(), edited.to_owned());

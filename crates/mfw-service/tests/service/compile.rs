@@ -5,7 +5,7 @@ use std::fs;
 
 use serde_json::{Value as Json, json};
 
-use crate::World;
+use crate::{World, problems};
 
 const PAPER: &str = r"\documentclass{article}\begin{document}Hello\end{document}";
 /// Compiles until it is cancelled.
@@ -162,17 +162,6 @@ fn problems_past_the_first_hundred_are_counted() {
     assert_eq!(listed.len(), 100);
     assert_eq!(listed[0], "error main.tex:242 Undefined control sequence");
     assert_eq!(compiled["truncated"], 21);
-}
-
-/// The problems of a compile, one to a line.
-fn problems(compiled: &Json) -> Vec<String> {
-    let listed = compiled["diagnostics"].as_array().unwrap().iter();
-    let text = |field: &Json| field.as_str().unwrap_or("none").to_owned();
-    let line = |d: &Json| {
-        let (severity, path) = (text(&d["severity"]), text(&d["path"]));
-        format!("{severity} {path}:{} {}", d["line"], text(&d["message"]))
-    };
-    listed.map(line).collect()
 }
 
 #[test]

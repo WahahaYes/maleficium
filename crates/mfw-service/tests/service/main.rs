@@ -5,6 +5,7 @@
 mod compile;
 mod files;
 mod history;
+mod papers;
 mod search;
 
 use std::cell::RefCell;
@@ -206,6 +207,13 @@ impl Client {
         self.outcome(&self.call("compileStart", json!({ "mainRel": main })))
     }
 
+    /// Exports the page of `main` for the Article tab and returns the outcome.
+    #[track_caller]
+    fn preview(&self, main: &str) -> Json {
+        let preview = json!({ "mainRel": main, "open": false });
+        self.outcome(&self.call("exportPreview", preview))
+    }
+
     /// Ends the test unless the job that a call `started` ends in success.
     #[track_caller]
     fn succeeded(&self, started: &Json) {
@@ -273,6 +281,17 @@ fn holds(found: &Json, wanted: &Json) -> bool {
         }
         _ => found == wanted,
     }
+}
+
+/// The problems of a compile, one to a line.
+fn problems(compiled: &Json) -> Vec<String> {
+    let listed = compiled["diagnostics"].as_array().unwrap().iter();
+    let text = |field: &Json| field.as_str().unwrap_or("none").to_owned();
+    let line = |d: &Json| {
+        let (severity, path) = (text(&d["severity"]), text(&d["path"]));
+        format!("{severity} {path}:{} {}", d["line"], text(&d["message"]))
+    };
+    listed.map(line).collect()
 }
 
 /// Writes a file, and the folders it lacks.
