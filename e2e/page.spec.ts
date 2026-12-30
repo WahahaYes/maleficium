@@ -239,8 +239,11 @@ test('an open preview shows a later compile at the same place', async ({ page },
   cpSync(path.join(PAGES, 'before'), shown, { recursive: true });
   cpSync(path.join(PAGES, 'after'), info.outputPath('next'), { recursive: true });
   await page.goto(pathToFileURL(path.join(shown, 'index.html')).href);
-  const read = page.getByText('Lettuce bolts in the heat');
+  const read = page.getByText('Lettuce bolts');
   await comeTo(page, 'A box');
+  // The card of a citation and the text of a note are no part of the place.
+  await read.getByRole('link', { name: '1', exact: true }).first().hover();
+  await expect(page.getByRole('tooltip')).toBeVisible();
   await read.evaluate((element) => {
     scrollBy({ top: element.getBoundingClientRect().top + 5, behavior: 'instant' });
   });
