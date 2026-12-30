@@ -306,7 +306,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `page-export-reports-what-it-lost`
 
-**Scenario:** Given a paper with a picture, a command or a widget file that the page cannot carry, when the page is exported, then the export lists a warning that names it, and the page shows a placeholder or the raw LaTeX in place of a picture or command.
+**Scenario:** Given a paper with a picture, a command or a widget file that the page cannot carry, when the page is exported, then the export lists a warning that names it, and the page shows a placeholder or the raw LaTeX in place of a picture or command. When the page cannot tell where each widget goes, a warning says why and they are all at its end.
 
 **Cost:** wrong output
 
@@ -371,6 +371,14 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Cost:** lost work
 
 **Proved by:** `e2e/page.spec.ts`
+
+### `paper-puts-no-script-on-the-page`
+
+**Scenario:** Given a paper that writes a script, a handler or an address of another site into its page, by a converter binding, a command of the converter or its stylesheet, when the page is opened and clicked, then none of it runs, and the page loads nothing but its own files. Such a stylesheet is left out, with a warning.
+
+**Cost:** lost work
+
+**Proved by:** `e2e/page.spec.ts`, `crates/mfw-service/tests/service/export.rs`
 
 ### `page-carries-the-paper`
 

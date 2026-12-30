@@ -132,17 +132,15 @@ patterns! {
     ATTR = r#"(?s)([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?"#;
     /// One candidate of a `srcset`: (1) its address.
     SRCSET_URL = r"(?:^|,)[\s,]*([^\s,](?:\S*[^\s,])?)";
-    /// An `<img>` tag, quoted values may hold `>`.
-    IMG_TAG = r#"(?is)<img\b(?:"[^"]*"|'[^']*'|[^>"'])*>"#;
-    /// A quoted attribute: (1) the name, then the value double (2) or
-    /// single (3) quoted.
-    QUOTED_ATTR = r#"(?s)([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#;
 
     // CSS.
 
     /// A `url(...)` reference: the target double (1) or single (2) quoted,
     /// or bare (3), possibly empty.
     CSS_URL = r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)"#;
+    /// The end of a function's name from its first escape on, as in `\75 rl(`: the
+    /// white space after a hex escape is part of it.
+    CSS_ESCAPED_FUNCTION = r"(?i)\\(?:[-\w\\]|[0-9a-f]\s{1,2})*(?:[-\w]|[0-9a-f]\s{1,2})\(";
     /// An `@import`: (1) the address.
     CSS_IMPORT = r#"(?i)@import\s*(?:url\(\s*)?["']?([^"')\s;]+)"#;
 

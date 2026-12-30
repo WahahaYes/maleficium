@@ -21,14 +21,12 @@ pub(crate) mod fold;
 mod reader;
 
 use crate::reflow;
-use crate::widgets::Widget;
 use mfw_project::engine::EngineCfg;
 use mfw_project::export::{self, Refusal};
 use mfw_project::outputs::{self, MainOutputs, Run};
 use mfw_project::proc::{self, CancelToken};
 use mfw_project::tex::Install;
 use mfw_project::{Project, guard};
-use mfw_structure::SHELL_ESCAPE_PACKAGES;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -122,8 +120,8 @@ pub enum BundleWarningKind {
     FoldLimit,
     /// The article has no title.
     Metadata,
-    /// The conversion to HTML reported errors (its log, or raw TeX latexml
-    /// left inline); the article was still produced.
+    /// The converter lacks a command, which the article then shows raw, or a
+    /// file that the paper loads.
     Conversion,
     /// The article's widget placeholders and the compile's widget sidecar
     /// disagree; the widgets are listed at the end of the article.
@@ -157,13 +155,6 @@ pub struct BundleExported {
     pub bytes: u64,
     pub widgets: u32,
     pub warnings: Vec<BundleWarning>,
-}
-
-fn option<'a>(w: &'a Widget, key: &str) -> Option<&'a str> {
-    w.options
-        .iter()
-        .find(|o| o.key == key)
-        .map(|o| o.value.as_str())
 }
 
 // ---- paper metadata -----------------------------------------------------
@@ -366,41 +357,6 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<String, String> {
 
 // ---- writing ------------------------------------------------------------
 
-/// Each widget's mount unit.
-fn mounts(list: &[Widget]) -> Vec<reflow::article::Mount<'_>> {
-    list.iter()
-        .map(|w| reflow::article::Mount {
-            id: &w.id,
-            figure: w.figure.as_deref(),
-            label: w.label.as_deref(),
-            alt: &w.alt,
-            width: w.width,
-            height: w.height,
-            // At the full line it is the column's own width.
-            fraction: author_width(w)
-                .map(|pt| pt / w.line_width)
-                .filter(|f| *f < 0.995),
-            folder: &w.folder,
-            options: option(w, "options").unwrap_or_default(),
-            poster: match crate::diagnostics::no_poster(w) {
-                Some(why) => Err(why),
-                None => Ok(w.poster.as_deref().unwrap_or_default()),
-            },
-        })
-        .collect()
-}
-
-/// The author's `width=` in points: the package canonicalizes it through a
-/// length, so a well-formed one ends in `pt`. Anything else is no width,
-/// never a failure.
-fn author_width(w: &Widget) -> Option<f64> {
-    option(w, "width")?
-        .strip_suffix("pt")?
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v > 0.0)
-}
-
 /// An app-owned scratch folder for one conversion, removed when the run ends
 /// either way.
 struct Scratch(PathBuf);
@@ -412,168 +368,28 @@ impl Drop for Scratch {
     }
 }
 
-/// At most this many log errors are quoted in the report.
-const QUOTED_ERRORS: usize = 5;
-
-/// The package that needs shell escape, if a missing bundle file is one. The
-/// converter never enables it.
-fn shell_escape_package(file: &str) -> Option<&str> {
-    let base = file.rsplit('/').next().unwrap_or(file);
-    let stem = base
-        .strip_suffix(".sty")
-        .or_else(|| base.strip_suffix(".cls"))?;
-    SHELL_ESCAPE_PACKAGES.iter().find(|p| **p == stem).copied()
-}
-
-/// The report lines for what the article pipeline found.
-fn article_warnings(
-    log: &str,
-    log_errors: &[String],
-    issues: &[reflow::article::Issue],
-) -> Vec<BundleWarning> {
-    use reflow::article::Issue;
-    let mut out = Vec::new();
-    // The generic quote skips undefined-macro detail lines: each macro gets
-    // its own warning below.
-    let quoted: Vec<&String> = log_errors
-        .iter()
-        .filter(|l| !l.starts_with("Error:undefined:"))
-        .collect();
-    if !quoted.is_empty() {
-        let shown = quoted
-            .iter()
-            .take(QUOTED_ERRORS)
-            .map(|l| l.as_str())
-            .collect::<Vec<_>>()
-            .join("; ");
-        let more = quoted.len().saturating_sub(QUOTED_ERRORS);
-        out.push(BundleWarning {
+/// What the conversion could not read: the commands that the article shows raw,
+/// with how often it does, those and the files that the `log` names.
+fn conversion_warnings(log: &str, mut undefined: BTreeMap<String, usize>) -> Vec<BundleWarning> {
+    for name in reflow::convert::named(log, "undefined macro") {
+        undefined.entry(name).or_default();
+    }
+    let commands = undefined.iter().map(|(name, places)| match places {
+        0 => format!("{name} is not defined, and left no mark in the article"),
+        n => format!("{name} is not defined: the article shows its raw LaTeX {n}x"),
+    });
+    let files = reflow::convert::named(log, "missing file");
+    commands
+        .chain(
+            files
+                .iter()
+                .map(|file| mfw_structure::missing_package_text(file)),
+        )
+        .map(|message| BundleWarning {
             kind: BundleWarningKind::Conversion,
-            message: format!(
-                "the conversion to HTML reported {} error{}; the article was still produced: {shown}{}",
-                quoted.len(),
-                if quoted.len() == 1 { "" } else { "s" },
-                if more > 0 { format!(" and {more} more") } else { String::new() }
-            ),
-        });
-    }
-    // One warning per undefined macro: the article's spots first, then any
-    // macro the log named that left no mark in the article.
-    let mut groups: BTreeMap<String, usize> = BTreeMap::new();
-    for i in issues {
-        if let Issue::Undefined(found) = i {
-            for u in found {
-                groups.insert(u.name.clone(), u.spots);
-            }
-        }
-    }
-    for u in reflow::convert::undefined_from_log(log) {
-        groups.entry(u.name).or_insert(u.spots);
-    }
-    let mut groups: Vec<(String, usize)> = groups.into_iter().collect();
-    groups.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    for (name, spots) in groups {
-        let where_ = if spots > 0 {
-            format!(
-                "{} spot{} in the article show{} raw TeX",
-                spots,
-                if spots == 1 { "" } else { "s" },
-                if spots == 1 { "s" } else { "" }
-            )
-        } else {
-            String::from("the converter reported it, but it left no mark in the article")
-        };
-        out.push(BundleWarning {
-            kind: BundleWarningKind::Conversion,
-            message: format!("{name} is not defined ({where_})."),
-        });
-    }
-    // Files the log says the bundle lacks: shell-escape packages report as
-    // such, the rest (too new for the pinned bundle, or never in TeX Live)
-    // get the project-folder hint.
-    let mut shell_reported: Vec<String> = Vec::new();
-    for file in reflow::convert::missing_from_log(log) {
-        if let Some(pkg) = shell_escape_package(&file) {
-            if !shell_reported.contains(&pkg.to_string()) {
-                shell_reported.push(pkg.to_string());
-            }
-        } else {
-            out.push(BundleWarning {
-                kind: BundleWarningKind::Conversion,
-                message: mfw_structure::missing_package_text(&file),
-            });
-        }
-    }
-    for line in log.lines() {
-        let lower = line.to_ascii_lowercase();
-        if lower.contains("shell-escape")
-            || lower.contains("shell escape")
-            || lower.contains("write18")
-        {
-            // The compile's shape names the package (`Package minted
-            // Error: ...`); otherwise any shell-escape package word on the
-            // line does.
-            let pkg = line
-                .find("Package ")
-                .and_then(|at| {
-                    line[at + "Package ".len()..]
-                        .split_whitespace()
-                        .next()
-                        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-'))
-                })
-                .filter(|w| !w.is_empty())
-                .map(str::to_string)
-                .or_else(|| {
-                    line.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
-                        .map(|w| w.trim_matches('-'))
-                        .find(|w| SHELL_ESCAPE_PACKAGES.contains(w))
-                        .map(str::to_string)
-                });
-            match pkg {
-                Some(p) if !shell_reported.contains(&p) => shell_reported.push(p),
-                None if !shell_reported.iter().any(|p| p.is_empty()) => {
-                    shell_reported.push(String::new());
-                }
-                _ => {}
-            }
-        }
-    }
-    for pkg in shell_reported {
-        out.push(BundleWarning {
-            kind: BundleWarningKind::Conversion,
-            message: if pkg.is_empty() {
-                String::from(
-                    "the conversion needs shell escape, which the converter never enables; the article was still produced.",
-                )
-            } else {
-                format!(
-                    "{pkg} needs shell escape, which the converter never enables; the article was still produced."
-                )
-            },
-        });
-    }
-    for i in issues {
-        out.push(match i {
-            Issue::Undefined(_) => continue,
-            Issue::Join(e) => BundleWarning {
-                kind: BundleWarningKind::WidgetJoin,
-                message: format!("the widgets could not be placed in the article ({e}); they are listed at its end"),
-            },
-            Issue::Poster { widget, why } => BundleWarning {
-                kind: BundleWarningKind::PlaceholderPoster,
-                message: format!("widget {widget} shows a placeholder: {why}"),
-            },
-            Issue::Figure(w) => BundleWarning {
-                kind: BundleWarningKind::Figure,
-                message: if w.file.is_empty() {
-                    format!("a figure is not shown: {}", w.reason.describe())
-                } else {
-                    format!("figure {} is not shown: {}", w.file, w.reason.describe())
-                },
-            },
-        });
-    }
-    out
+            message,
+        })
+        .collect()
 }
 
 /// Writes `rel` of an export. A widget's folder may have the path of
@@ -861,11 +677,11 @@ fn export_with(
     let Compiled { main_rel, o, run } = paper;
 
     // Both at once: the next compile removes them.
-    let compiled = crate::widgets::read(run, main_rel)?;
+    let mut compiled = crate::widgets::read(run, main_rel)?;
     let pdf = run.pdf();
     let pdf_bytes =
         std::fs::read(&pdf).map_err(|e| format!("cannot read {}: {e}", pdf.display()))?;
-    let (mut widgets, theme) = (compiled.widgets.clone(), &compiled.theme);
+    let theme = &compiled.theme;
     // The theme's values are checked again as the CSS is written.
     let theme_css = theme.css()?;
 
@@ -888,7 +704,7 @@ fn export_with(
         }
     }
 
-    for w in &mut widgets {
+    for w in &mut compiled.widgets {
         w.folder =
             plan_folder(&mut plan, &w.folder).map_err(|e| format!("widget {}: {e}", w.id))?;
     }
@@ -909,20 +725,10 @@ fn export_with(
     let front = front_matter(&converted, &run.stem, &mut plan.warnings);
     let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
-    let mount_units = mounts(&widgets);
-    let article = reflow::article::build(reflow::article::Input {
-        html: &converted,
-        main_dir: &main_dir,
-        paper: &compiled,
-        mounts: &mount_units,
-        contents: reader_flags.contents,
-        pdf_link: reader_flags.pdf_link,
-    })?;
-    plan.warnings.extend(article_warnings(
-        &conversion.log,
-        &reflow::convert::log_errors(&conversion.log),
-        &article.issues,
-    ));
+    let article = reflow::article::build(&converted, &main_dir, &compiled)?;
+    plan.warnings.extend(article.warnings);
+    plan.warnings
+        .extend(conversion_warnings(&conversion.log, article.undefined));
 
     plan.files.extend(article.files);
     check_sources(&out, &plan.files)?;
@@ -978,7 +784,7 @@ fn export_with(
         path: out.to_string_lossy().to_string(),
         bytes: total,
         // Report counts: saturate rather than fail a bundle already in place.
-        widgets: u32::try_from(widgets.len()).unwrap_or(u32::MAX),
+        widgets: u32::try_from(compiled.widgets.len()).unwrap_or(u32::MAX),
         warnings: plan.warnings,
     };
     Ok((exported, files))

@@ -12,7 +12,7 @@ description = "Interactive papers: the package, its widgets as a compile records
 base64 = "0.23.1"
 # The article's HTML is parsed and rewritten through this DOM.
 dom_query = { version = "0.30", default-features = false }
-# Rasterizes figure pdfs' first pages (src/raster.rs). No embedded fonts: Tectonic embeds every font.
+# Rasterizes figure pdfs' first pages (src/reflow/figures.rs). No embedded fonts: Tectonic embeds every font.
 hayro = { version = "0.10", default-features = false }
 mfw-project = { path = "../mfw-project" }
 mfw-structure = { path = "../mfw-structure" }

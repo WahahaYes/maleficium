@@ -174,17 +174,25 @@ fn a_zip_holds_the_sources_and_nothing_else() {
 }
 
 #[test]
-fn a_page_export_names_the_picture_and_the_command_it_lost() {
+fn a_page_export_names_what_it_lost() {
     // Only the engine that makes the PDF has `\XeTeXversion`.
-    let main = r"\documentclass{article}\usepackage{graphicx}
+    let main = r"\documentclass{article}\usepackage{graphicx,maleficium-interactive}
         \ifdefined\XeTeXversion\newcommand{\onlyinpdf}{}\fi
-        \begin{document}\includegraphics{plot.png} \onlyinpdf\end{document}";
-    let w = World::new(&[("main.tex", main)]);
+        \begin{document}\includegraphics{plot.png} \includegraphics{notes.png} \onlyinpdf
+        \newsavebox{\twice}\sbox{\twice}{\interactive[id=boxed]{widget/}}
+        \usebox{\twice} \usebox{\twice}\end{document}";
+    let w = World::new(&[
+        ("main.tex", main),
+        ("maleficium-interactive.sty", PACKAGE),
+        ("widget/index.html", "<!doctype html><p>A widget</p>"),
+    ]);
     fs::write(w.project.join("plot.png"), PICTURE).unwrap();
+    fs::write(w.project.join("notes.png"), PICTURE).unwrap();
     let page = w.folder.path().join("page");
     let compiled = w.window.compile("main.tex");
     assert_eq!(compiled["status"], "success", "{compiled}");
     fs::remove_file(w.project.join("plot.png")).unwrap();
+    w.write("notes.png", "a private note");
 
     let exported = export_page(&w, &page);
 
@@ -192,7 +200,12 @@ fn a_page_export_names_the_picture_and_the_command_it_lost() {
     let html = fs::read_to_string(page.join("index.html")).unwrap();
     for (lost, on_the_page) in [
         ("plot.png", "[Figure not shown: plot.png"),
+        ("notes.png", "[Figure not shown: notes.png"),
         (r"\onlyinpdf", r"\onlyinpdf"),
+        (
+            "places for 2",
+            "Interactive figures</h2><figure id=\"boxed\"",
+        ),
     ] {
         let names_it = |w: &Json| w["message"].as_str().unwrap().contains(lost);
         let warning = warnings.iter().find(|w| names_it(w));
@@ -201,6 +214,56 @@ fn a_page_export_names_the_picture_and_the_command_it_lost() {
         let text = warning["message"].as_str().unwrap();
         assert!(!text.contains("package"), "{text}");
         assert!(html.contains(on_the_page), "{lost} is not on the page");
+    }
+    // Only a picture gets into the folder, whatever a file's name says.
+    let is_note = |text: &String| text.contains("private note");
+    assert!(!all_in(&page).values().any(is_note));
+}
+
+#[test]
+fn a_stylesheet_that_loads_from_a_site_is_left_out_with_a_warning() {
+    let main = r"\documentclass{article}\usepackage{maleficium-interactive}
+        \maleficiumpage{style=page.css}\begin{document}Hello\end{document}";
+    let w = World::new(&[
+        ("main.tex", main),
+        ("maleficium-interactive.sty", PACKAGE),
+        ("page.css", ""),
+    ]);
+    let compiled = w.window.compile("main.tex");
+    assert_eq!(compiled["status"], "success", "{compiled}");
+    let page = w.folder.path().join("page");
+    for (rule, refusal) in [
+        (r#"p::before { content: "\201C" }"#, None),
+        (
+            r".w-1\/2:not(.h-\[min\(9px\)\]) { /* \rule and \url{x} */ width: 50% }",
+            None,
+        ),
+        ("p { background: url(//out.test/a) }", Some("is remote")),
+        (
+            r#"p { background: image-set("//out.test/a" 1x) }"#,
+            Some("image-set()"),
+        ),
+        (r"p { background: u\72l(//out.test/a) }", Some(r"`\72l(`")),
+        ("p { background: \\75\r\nrl(//out.test/a) }", Some("hides")),
+        (
+            r#"p { background: image\-set("//out.test/a" 1x) }"#,
+            Some(r"`\-set(`"),
+        ),
+    ] {
+        fs::write(w.project.join("page.css"), rule).unwrap();
+
+        let exported = export_page(&w, &page);
+
+        let warnings = exported["exported"]["warnings"].as_array().unwrap();
+        let mut told = warnings.iter().filter_map(|w| w["message"].as_str());
+        let told = told.find(|text| text.contains("page.css"));
+        let html = fs::read_to_string(page.join("index.html")).unwrap();
+        assert_eq!(html.contains(rule), refusal.is_none(), "{rule}: {told:?}");
+        assert_eq!(told.is_some(), refusal.is_some(), "{rule}: {told:?}");
+        let names_it = told
+            .unwrap_or_default()
+            .contains(refusal.unwrap_or_default());
+        assert!(names_it, "{rule}: {told:?}");
     }
 }
 

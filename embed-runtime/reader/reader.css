@@ -422,11 +422,18 @@
       padding: 0.6em;
       background: var(--m-paper);
       vertical-align: top;
+
+      /* A label in the author's colour, which may lie on a filled shape. */
+      & foreignObject [style*='--ltx-fg-color'] {
+        color: var(--ltx-fg-color);
+      }
     }
     /* A drawing alone in its block goes where the paper aligns it. */
     & figure > .ltx_inline-block,
     .ltx_flex_cell > .ltx_inline-block,
-    :is(.ltx_minipage, .ltx_para):has(> .ltx_inline-block > .ltx_centering) {
+    :is(.ltx_minipage, .ltx_para):has(
+      > .ltx_inline-block > :is(.ltx_centering, .ltx_align_center)
+    ) {
       text-align: center;
     }
     :is(.ltx_minipage, .ltx_para):has(> .ltx_inline-block > .ltx_align_right) {
@@ -638,6 +645,7 @@
       cursor: help;
     }
     .ltx_missing_figure {
+      display: inline-block;
       width: 100%;
       padding: var(--m-space-5) var(--m-space-3);
       background: var(--m-color-error-bg);
