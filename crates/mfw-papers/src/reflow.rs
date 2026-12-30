@@ -2,4 +2,5 @@
 
 pub(crate) mod article;
 pub(crate) mod convert;
+mod drawing;
 mod figures;
