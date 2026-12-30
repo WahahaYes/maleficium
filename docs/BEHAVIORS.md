@@ -172,7 +172,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `clean-removes-only-build-output`
 
-**Scenario:** Given a compiled paper, when its build output is cleaned, then the output is gone, the sources are untouched and the next compile works. It is refused while a compile runs.
+**Scenario:** Given a compiled paper, when its build output is cleaned, then the output is gone, the sources and the output of the paper beside it are untouched, and the next compile works. It is refused while a compile runs.
 
 **Cost:** lost work
 

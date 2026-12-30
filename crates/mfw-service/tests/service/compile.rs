@@ -83,7 +83,8 @@ fn running(w: &World) -> Json {
     let started = w
         .window
         .call("compileStart", json!({ "mainRel": "main.tex" }));
-    let runs = json!({ "job": { "id": started["job"], "progress": { "phase": "tex" } } });
+    let state = json!({ "type": "running", "doing": "Running TeX ..." });
+    let runs = json!({ "job": { "id": started["job"], "state": state } });
     w.window.hears("job", runs);
     started
 }
@@ -196,8 +197,14 @@ fn what_a_paper_lacks_is_named() {
 #[test]
 fn clean_removes_the_output_and_no_source() {
     let main = r"\documentclass{article}\begin{document}\include{parts/one}\end{document}";
-    let w = World::new(&[("main.tex", main), ("parts/one.tex", "One.")]);
+    let beside = r"\documentclass{article}\begin{document}Beside.\end{document}";
+    let w = World::new(&[
+        ("main.tex", main),
+        ("parts/one.tex", "One."),
+        ("beside.tex", beside),
+    ]);
     let sources = w.on_disk();
+    w.window.compile("beside.tex");
     let of_main = json!({ "mainRel": "main.tex" });
     w.window.compile("main.tex");
 
@@ -207,6 +214,8 @@ fn clean_removes_the_output_and_no_source() {
     let why = w.window.refused("exportPdf", export);
     assert!(why.contains("no compiled pdf"), "{why}");
     assert_eq!(w.on_disk(), sources);
+    let export = json!({ "mainRel": "beside.tex", "dest": dest, "overwrite": false });
+    w.window.call("exportPdf", export);
     assert_eq!(w.window.compile("main.tex")["status"], "success");
 
     w.write("main.tex", ENDLESS);
