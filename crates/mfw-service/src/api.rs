@@ -959,7 +959,6 @@ pub fn typescript() -> String {
         ExportAnswer::<Exported>::decl(&cfg),
         OutputStamp::decl(&cfg),
         OutputInfo::decl(&cfg),
-        crate::compile::LastCompile::decl(&cfg),
         fs::FileEntry::decl(&cfg),
         FileStat::decl(&cfg),
         fs::Saved::decl(&cfg),

@@ -1228,35 +1228,6 @@ pub(crate) fn cancel(cx: &Service, job: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// How a compile ended.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LastCompile {
-    pub status: JobStatus,
-    /// Why it left no pdf; `None` on success.
-    pub failure: Option<CompileFailure>,
-    /// The failure (or cancel) in a sentence; empty on success.
-    pub message: String,
-}
-
-/// How the last compile of the main file of `o` to finish ended.
-fn last_compile(cx: &Service, o: &MainOutputs) -> Option<LastCompile> {
-    let reg = cx.jobs().reg();
-    let id = reg
-        .slots
-        .get(&SlotKey::Compile(o.main()))?
-        .finished
-        .last()?;
-    match reg.jobs.get(id)?.outcome()? {
-        JobOutcome::Compile(ended) => Some(LastCompile {
-            status: ended.status,
-            failure: ended.failure,
-            message: ended.message.clone(),
-        }),
-        JobOutcome::Export(_) => None,
-    }
-}
-
 /// What the last compile of one main file left.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1264,10 +1235,6 @@ pub struct OutputInfo {
     /// `None` when no compile has left a pdf.
     pub stamp: Option<OutputStamp>,
     pub diagnostics: Diagnostics,
-    /// How this session's last compile ended, from whichever project.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub last: Option<LastCompile>,
     /// The end of the engine log, when asked for and there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1285,11 +1252,9 @@ pub(crate) fn output_info(
     let p = &cx.project(root_id)?;
     let o = outputs::outputs_of(p, main_rel)?;
     let stamp = outputs::output_stamp(&o)?;
-    let last = last_compile(cx, &o);
     Ok(OutputInfo {
         stamp,
         diagnostics: diagnostics(cx, p, main_rel)?,
-        last,
         log: log_lines
             .filter(|_| outputs::log_file(&o.outdir, &o.main_file).is_file())
             .map(|n| outputs::log_tail(p, main_rel, n))

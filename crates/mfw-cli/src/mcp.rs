@@ -149,7 +149,7 @@ const GROUPS: &[Group] = &[
             action(
                 "output",
                 RequestKind::OutputInfo,
-                "reads the last compile without running one: its `diagnostics` (100 at most) and the pdf's `stamp`, which holds its `path`, and with `logTail` the end of the log. `last` is how it ended, and is absent when this session has not compiled the document.",
+                "reads the last compile without running one: its `diagnostics` (100 at most) and the pdf's `stamp`, which holds its `path`, and with `logTail` the end of the log.",
             ),
         ],
         annotations: Annotations {
