@@ -131,7 +131,7 @@ const GROUPS: &[Group] = &[
                 "start",
                 RequestKind::CompileStart,
                 concat!(
-                    "starts a compile of `mainRel`, or of the project's main file as it is now, the one the user's window shows. It returns the file as `mainRel`, the `job` id and `prechecks`, warnings that do not stop it. An empty list does not mean nothing is missing: packages are checked only once the TeX files are installed. ",
+                    "starts a compile of `mainRel`, or of the project's main file as it is now, the one the user's window shows. It returns the file as `mainRel`, the `job` id. ",
                     tex_install!(),
                     " While the document compiles, a new job waits its turn; `joined` is true when one of this project was already waiting, and `job` is that one. `unsaved` lists the files whose text in the user's editor is not saved, so the compile does not read it."
                 ),
@@ -139,7 +139,7 @@ const GROUPS: &[Group] = &[
             action(
                 "poll",
                 RequestKind::JobPoll,
-                "reports a compile or export job, with the `lines` it printed. Its `state` has the `type` `waiting`, `running` or `ended`. An ended one has the `outcome`, which holds `status`, `message` and, for a compile, `pdfPath` and `diagnostics` (100 at most, `truncated` counts the rest), or for an export `exported`, whose `path` is what it wrote. While the job installs the TeX files, `progress` has the `phase` `tex-files` and in `texFiles` the step and its bytes `done` and `total`.",
+                "reports a compile or export job, with the `lines` it printed. Its `state` has the `type` `waiting`, `running` or `ended`. An ended one has the `outcome`, which holds `status`, `message` and, for a compile, `pdfPath` and `diagnostics`, or for an export `exported`, whose `path` is what it wrote. The `diagnostics` are what the document asks for that is not there, such as a package or a font, and the compile's errors and warnings: 100 at most, `truncated` counts the rest. While the job installs the TeX files, `progress` has the `phase` `tex-files` and in `texFiles` the step and its bytes `done` and `total`.",
             ),
             action(
                 "cancel",

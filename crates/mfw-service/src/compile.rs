@@ -20,8 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use mfw_structure::{
-    CompileLine, CompilePhase, CompileStream, Diagnostic, Finding, LineSignal, MissingDependency,
-    Severity,
+    CompileLine, CompilePhase, CompileStream, Diagnostic, LineSignal, MissingDependency, Severity,
 };
 
 use crate::log::{self, CompileWhat, LogEntry, LogKind};
@@ -85,8 +84,9 @@ pub struct CompileOutcome {
     pub error_line: Option<String>,
     /// The dependency the run lacked, when that is why it failed.
     pub missing: Option<MissingDependency>,
-    /// The structure and widget diagnostics read after the compile: the first
-    /// 100, errors before warnings when there are more.
+    /// What the document asks for that is not there, then the errors and warnings
+    /// of the compile and its widgets: the first 100, errors before warnings when
+    /// there are more.
     pub diagnostics: Vec<Diagnostic>,
     /// How many diagnostics are left out.
     pub truncated: usize,
@@ -278,10 +278,6 @@ pub struct JobStarted {
     #[ts(as = "String")]
     pub main_rel: Utf8UnixPathBuf,
     pub joined: bool,
-    /// The prechecks' findings, which inform and never block. None does not
-    /// mean nothing is missing: packages are checked only once the TeX files
-    /// are installed, and a failed check reports nothing. An export has none.
-    pub prechecks: Vec<Finding>,
     /// The TeX files are not on this computer: the job installs them first.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -349,8 +345,6 @@ struct Job {
     /// The main file it compiles or exports (root-relative).
     main: Utf8UnixPathBuf,
     actor: Actor,
-    /// What the prechecks of the last start that asked for it found.
-    prechecks: Vec<Finding>,
     /// Fired by cancel: the running engine or convert child is killed, and
     /// no later run spawns.
     cancel: CancelToken,
@@ -387,7 +381,7 @@ impl Job {
         };
         (!own).then(|| {
             let kind = self.log_kind();
-            LogEntry::ended(self.actor, self.root, kind, &self.prechecks, outcome, secs)
+            LogEntry::ended(self.actor, self.root, kind, outcome, secs)
         })
     }
 }
@@ -858,8 +852,7 @@ impl Service {
 
 /// Start compiling `rel` of `root_id` on behalf of `actor`: joins the run
 /// `root_id` has queued on the file's slot, else queues one behind those of
-/// every project there, else starts one on a worker thread. Runs the prechecks
-/// first (a failed one reports nothing). Refused once Maleficium or its engine
+/// every project there, else starts one on a worker thread. Refused once Maleficium or its engine
 /// was replaced.
 pub(crate) fn start(
     cx: &Service,
@@ -877,7 +870,6 @@ pub(crate) fn start(
     }
     let main = mfw_project::fs::rel_to(p.root(), &abs)?;
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
-    let prechecks = structure::precompile_checks(p, &main, &cx.engine().tex).unwrap_or_default();
     let new = Job {
         id: cx.jobs().next_id(),
         slot: SlotKey::Compile(out.main()),
@@ -885,7 +877,6 @@ pub(crate) fn start(
         root: root_id,
         main: main.clone(),
         actor,
-        prechecks: prechecks.clone(),
         cancel: CancelToken::new(),
     };
     let (job, joined) = enqueue(cx, new)?;
@@ -893,7 +884,6 @@ pub(crate) fn start(
         job,
         main_rel: main,
         joined,
-        prechecks,
         tex_install: tex::to_install(&cx.engine().tex),
         unsaved: mfw_project::unsaved::files(p),
     })
@@ -920,7 +910,6 @@ pub(crate) fn start_export(
         root: root_id,
         main: main_rel.to_owned(),
         actor,
-        prechecks: Vec::new(),
         cancel: CancelToken::new(),
     };
     let (job, joined) = enqueue(cx, new)?;
@@ -928,15 +917,13 @@ pub(crate) fn start_export(
         job,
         main_rel: main_rel.to_owned(),
         joined,
-        prechecks: Vec::new(),
         tex_install: tex::to_install(&cx.engine().tex),
         unsaved: mfw_project::unsaved::files(p),
     })
 }
 
 /// Put `new` in its slot: join the job its root has queued there when that runs
-/// the same task of the same main (one of another is superseded), which then has
-/// the findings of `new`, else queue
+/// the same task of the same main (one of another is superseded), else queue
 /// `new` last behind the running one, else start it on a worker. Returns the job
 /// and whether it was joined. Fails, with the slot as it was, once the session
 /// shuts down or when no worker can start.
@@ -973,9 +960,6 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     }
     if let Some(job) = own {
         if job.task == new.task && job.main == new.main {
-            if let Some(tracked) = reg.jobs.get_mut(&job.id) {
-                Arc::make_mut(&mut tracked.job).prechecks = new.prechecks.clone();
-            }
             return Ok((job.id.clone(), true));
         }
         superseded = reg.stop(&job.id, "superseded", cx.bus());

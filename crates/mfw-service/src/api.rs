@@ -1028,7 +1028,7 @@ pub fn typescript() -> String {
          // change the Rust types, then run\n\
          //   cargo run -p mfw-service --example typescript\n\n\
          import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
-         import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
+         import type { CompilePhase, Diagnostic, MissingDependency, OutlineEntry } from './structure';\n",
     );
     for d in decls {
         out.push_str("\nexport ");

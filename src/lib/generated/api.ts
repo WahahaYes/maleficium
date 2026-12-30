@@ -3,7 +3,7 @@
 //   cargo run -p mfw-service --example typescript
 
 import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
-import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';
+import type { CompilePhase, Diagnostic, MissingDependency, OutlineEntry } from './structure';
 
 export type Rel = string;
 
@@ -234,12 +234,6 @@ job: string,
  */
 mainRel: string, joined: boolean, 
 /**
- * The prechecks' findings, which inform and never block. None does not
- * mean nothing is missing: packages are checked only once the TeX files
- * are installed, and a failed check reports nothing. An export has none.
- */
-prechecks: Array<Finding>, 
-/**
  * The TeX files are not on this computer: the job installs them first.
  */
 texInstall?: TexInstall, 
@@ -299,8 +293,9 @@ message: string,
  */
 missing: MissingDependency | null, 
 /**
- * The structure and widget diagnostics read after the compile: the first
- * 100, errors before warnings when there are more.
+ * What the document asks for that is not there, then the errors and warnings
+ * of the compile and its widgets: the first 100, errors before warnings when
+ * there are more.
  */
 diagnostics: Array<Diagnostic>, 
 /**
@@ -417,8 +412,7 @@ location: string, } | { "type": "projectOpened", path: string, } | { "type": "pr
 
 export type CompileWhat = { "type": "started" } | { "type": "finished", status: JobStatus, secs: number, 
 /**
- * What the checks before it found, then its errors and warnings: the
- * first 50.
+ * Its errors and warnings, as its outcome has them.
  */
 problems: Array<Diagnostic>, 
 /**

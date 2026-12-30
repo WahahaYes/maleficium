@@ -15,7 +15,7 @@ use mfw_project::RootId;
 use mfw_project::proc::CancelToken;
 use mfw_project::tex::{Install, TexStep};
 use mfw_project::watch::{WatchChange, WatchEvent};
-use mfw_structure::{CheckKind, Diagnostic, Finding, MissingDependency, Severity};
+use mfw_structure::{Diagnostic, MissingDependency, Severity};
 use serde::Serialize;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
@@ -29,7 +29,7 @@ use crate::{Actor, Service};
 const HELD: usize = 1000;
 /// How many entries a tail returns when it names no `max`.
 const DEFAULT_TAIL: usize = 100;
-/// How many problems, warnings or files an entry lists.
+/// How many warnings or files an entry lists.
 const LISTED: usize = 50;
 /// How many files a message names.
 const NAMED: usize = 3;
@@ -163,8 +163,7 @@ pub enum CompileWhat {
     Finished {
         status: JobStatus,
         secs: f64,
-        /// What the checks before it found, then its errors and warnings: the
-        /// first 50.
+        /// Its errors and warnings, as its outcome has them.
         problems: Vec<Diagnostic>,
         /// How many problems are left out.
         more: usize,
@@ -243,27 +242,6 @@ fn names<T: std::fmt::Display>(all: &[T]) -> String {
     match all.len().saturating_sub(NAMED) {
         0 => named,
         more => format!("{named} and {more} more"),
-    }
-}
-
-/// `f` as a problem of the compile it was found before.
-fn check(f: &Finding) -> Diagnostic {
-    let name = &f.name;
-    let mut message = match f.kind {
-        CheckKind::NotInBundle => format!("neither the project nor the TeX files have {name}"),
-        CheckKind::ExternalTool => format!("{name} is needed, which Maleficium does not have"),
-        CheckKind::ShellEscape => format!("{name} needs shell escape, which is always off"),
-        CheckKind::SystemFont => format!("the font {name} is not on this computer"),
-    };
-    if let Some(suggestion) = &f.suggestion {
-        message.push_str(&format!(": {suggestion}"));
-    }
-    Diagnostic {
-        path: Some(f.path.clone()),
-        line: f.line,
-        message,
-        severity: Severity::Warning,
-        external: false,
     }
 }
 
@@ -424,15 +402,8 @@ impl LogKind {
     fn cut(&mut self) {
         match self {
             LogKind::File { rels, .. } => rels.truncate(LISTED),
-            LogKind::Compile { what, .. } => match what {
-                CompileWhat::Finished { problems, more, .. } => {
-                    *more += problems.len().saturating_sub(LISTED);
-                    problems.truncate(LISTED);
-                }
-                CompileWhat::Started | CompileWhat::Refused => {}
-            },
             LogKind::Export { warnings, .. } => warnings.truncate(LISTED),
-            LogKind::Session { .. } => {}
+            LogKind::Session { .. } | LogKind::Compile { .. } => {}
         }
     }
 }
@@ -516,13 +487,11 @@ impl LogEntry {
         entry
     }
 
-    /// The job `kind` ended as `outcome` after `secs`. `prechecks` is what the
-    /// checks before it found: the problem that stopped it is told once.
+    /// The job `kind` ended as `outcome` after `secs`.
     pub(crate) fn ended(
         actor: Actor,
         root: RootId,
         mut kind: LogKind,
-        prechecks: &[Finding],
         outcome: &JobOutcome,
         secs: f64,
     ) -> Self {
@@ -530,13 +499,10 @@ impl LogEntry {
         let reason = match outcome {
             JobOutcome::Compile(o) => {
                 if let LogKind::Compile { what, .. } = &mut kind {
-                    let stopped =
-                        |f: &&Finding| o.missing.as_ref().is_some_and(|m| m.file == f.name);
-                    let checks = prechecks.iter().filter(|f| !stopped(f)).map(check);
                     *what = CompileWhat::Finished {
                         status: o.status,
                         secs,
-                        problems: checks.chain(o.diagnostics.iter().cloned()).collect(),
+                        problems: o.diagnostics.clone(),
                         more: o.truncated,
                         missing: o.missing.clone(),
                     };

@@ -72,8 +72,8 @@ export function useCompile({ mainFile, syncOverlays, reportView }: UseCompileDep
       if (!saved) {
         // The engine reads from disk. A file that fails to save stays unsaved.
         for (const [path, { dirty }] of buffers) if (dirty) await saveOpen(path).catch(() => {});
-        // The session picks the main file by the view, and the checks before the
-        // compile read the index. Neither holds a compile up when it is slow.
+        // The session picks the main file by the view and the index. Neither
+        // holds a compile up when it is slow.
         const waited = new Promise((done) => setTimeout(done, SYNC_WAIT_MS));
         await Promise.race([Promise.allSettled([syncOverlays(), reportView()]), waited]);
       }
