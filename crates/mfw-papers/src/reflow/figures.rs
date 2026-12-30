@@ -1,7 +1,7 @@
 //! The picture files of a page. A path starts from the main file's folder, as
 //! in TeX, so it may lead out of the project. Nothing is fetched. A file's name
 //! on the page is a hash of what it holds, never the author's text, and its
-//! first bytes say what it is.
+//! first bytes say what it is. A PDF is shown as a picture of its first page.
 
 use base64::Engine;
 use mfw_project::guard;
