@@ -218,15 +218,17 @@ fn clean_removes_the_output_and_no_source() {
 
 #[test]
 fn only_the_apps_own_tex_files_are_removed() {
-    let mut w = World::new(&[("main.tex", PAPER)]);
+    let mut w = World::new(&[("main.tex", "")]);
+    for file in ["0123456789abcdef/article.cls", "notes/mine.txt"] {
+        crate::write(&w.folder.path().join("tex").join(file), "text");
+    }
+    // Never the TeX files of this machine: a service that is wrong deletes them.
+    w.engine.tex = w.folder.path().join("tex/0123456789abcdef");
+    w.engine.tex_pinned = false;
+    w.restart();
     let why = w.window.refused("texRemove", json!({}));
     assert!(why.contains("a TeX folder of your own"), "{why}");
 
-    let install = "tex/0123456789abcdef/article.cls";
-    for file in [install, "tex/notes/mine.txt"] {
-        crate::write(&w.folder.path().join(file), "text");
-    }
-    w.engine.tex = w.folder.path().join("tex/0123456789abcdef");
     w.engine.tex_pinned = true;
     w.restart();
     let mut expected = w.on_disk();
