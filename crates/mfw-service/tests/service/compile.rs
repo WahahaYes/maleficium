@@ -105,6 +105,19 @@ fn a_compile_asked_for_after_a_save_shows_the_saved_text() {
 }
 
 #[test]
+fn a_cancelled_compile_makes_way_for_the_next() {
+    let w = World::new(&[("main.tex", ENDLESS)]);
+    let started = running(&w);
+
+    w.agent.call("jobCancel", json!({ "job": started["job"] }));
+    let cancelled = w.window.outcome(&started);
+    assert_eq!(cancelled["status"], "cancelled", "{cancelled}");
+
+    w.write("main.tex", PAPER);
+    assert_eq!(w.window.compile("main.tex")["status"], "success");
+}
+
+#[test]
 fn an_agent_can_ask_again_for_a_job_that_outlasts_a_call() {
     let w = World::new(&[("main.tex", ENDLESS)]);
     let started = running(&w);
