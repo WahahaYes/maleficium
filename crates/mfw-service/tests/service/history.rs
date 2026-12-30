@@ -1,7 +1,5 @@
 //! Undoing a delete, the revisions of a file, and a replace across files.
 
-use std::fs;
-
 use serde_json::{Value as Json, json};
 
 use crate::{Client, World};
@@ -41,7 +39,7 @@ fn deleting_a_link_keeps_what_it_leads_to() {
 #[cfg(unix)]
 #[test]
 fn a_delete_that_fails_leaves_the_file_alone() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::{fs, os::unix::fs::PermissionsExt};
     let w = World::new(&[("parts/one.tex", "one"), ("parts/two.tex", "two")]);
     let parts = w.project.join("parts");
     let set = |path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
