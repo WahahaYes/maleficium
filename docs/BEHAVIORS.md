@@ -494,7 +494,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `agent-starts-the-app`
 
-**Scenario:** Given no open app, when an agent connects, then the app starts without a window, or the agent gets a session of its own that says why it cannot. When the app quits during a call, the call is answered with an error that says to retry, and the next call starts the app again.
+**Scenario:** Given no open app, when an agent makes its first call, then the app starts without a window, or the agent gets a session of its own that says why it cannot. When the app quits during a call, the call is answered with an error that says to retry, and the next call starts the app again.
 
 **Cost:** an annoyance
 

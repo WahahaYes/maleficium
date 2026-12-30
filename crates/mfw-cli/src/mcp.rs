@@ -488,7 +488,7 @@ fn tool(name: &'static str, description: String, input: JsonObject, hints: Annot
 }
 
 /// Every tool as a client lists it.
-fn tools() -> Vec<Tool> {
+pub(crate) fn tools() -> Vec<Tool> {
     let names: Vec<&str> = GROUPS.iter().map(|g| g.tool).collect();
     let fields = Map::from_iter([
         ("tool".to_owned(), json!({"type": "string", "enum": names})),
@@ -577,13 +577,20 @@ fn call(client: &Attached, group: Option<&Group>, args: JsonObject) -> Result<Va
 }
 
 /// The tools over one service, for one client.
-struct Server {
+pub(crate) struct Server {
     service: Service,
     /// Attached once the agent says its name.
     client: OnceLock<Attached>,
 }
 
 impl Server {
+    pub(crate) fn new(service: Service) -> Self {
+        Self {
+            service,
+            client: OnceLock::new(),
+        }
+    }
+
     /// The agent's client, attached under the name `who` gives it if it is not yet.
     fn client(&self, who: Option<Implementation>) -> &Attached {
         self.client.get_or_init(|| {
@@ -593,10 +600,15 @@ impl Server {
     }
 }
 
+/// What the server says of itself.
+pub(crate) fn info() -> ServerConfig {
+    ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        .with_server_info(Implementation::new("maleficium", env!("CARGO_PKG_VERSION")))
+}
+
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("maleficium", env!("CARGO_PKG_VERSION")))
+        info()
     }
 
     async fn initialize(
@@ -649,10 +661,7 @@ pub async fn serve<S>(stream: S, service: &Service, stop: &CancellationToken) ->
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
-    let server = Server {
-        service: service.clone(),
-        client: OnceLock::new(),
-    };
+    let server = Server::new(service.clone());
     // rmcp cancels the token it gets once the agent is gone.
     let stop = stop.child_token();
     server.serve_with_ct(stream, stop).await?.waiting().await?;

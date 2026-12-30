@@ -78,19 +78,19 @@ Agents read, list and write files with their own file tools.
 
 ### The app and its agents
 
-An agent works in the session of the app on the same data folder. When no app is open, its first message starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then gives no `reason`. The engine, the TeX files and the cache are the app's: `--engine`, `--dumps`, `--tex` and `--cache-dir` count only for an app that the agent starts, or in a private session.
+An agent works in the session of the app on the same data folder. When no app is open, its first call starts one without a window. The preview reloads whenever the agent compiles the document it shows, the Log panel lists what the agent does, and several agents can share the session. `session` `info` then gives no `reason`. The engine, the TeX files and the cache are the app's: `--engine`, `--dumps`, `--tex` and `--cache-dir` count only for an app that the agent starts, or in a private session.
 
 The app runs without a window while an agent is connected. Starting Maleficium opens the window in the same session, with the agents' running compiles and their log. Closing the window saves the open files, and your agents and their compiles go on.
 
-The app ends 10 seconds after the window is closed and the last agent has left. To end it at once, open the window and choose **File > Quit**. Each call still waiting for an answer then gets the error `-32000`, "Maleficium closed; retry", unless the app answered it while it ended. The agent's next message starts the app again: its `rootId`s still work, but the jobs, replace previews and session log are gone. To keep the app from starting again, disconnect the agent first.
+The app ends 10 seconds after the window is closed and the last agent has left. To end it at once, open the window and choose **File > Quit**. Each call still waiting for an answer then gets the error `-32000`, "Maleficium closed; retry", unless the app answered it while it ended. The agent's next call starts the app again: its `rootId`s still work, but the jobs, replace previews and session log are gone. To keep the app from starting again, disconnect the agent first.
 
-After an update, an app without a window ends in the same way once its running jobs are done, and the agent's next message starts the new version. Until then it takes no new compile. An app with a window offers you a restart instead.
+After an update, an app without a window ends in the same way once its running jobs are done, and the agent's next call starts the new version. Until then it takes no new compile. An app with a window offers you a restart instead.
 
 Where the app cannot be started, the agent has a private session in its own process. The `reason` in `info` then says why:
 
 - There is no display, as on a server or in CI. On Linux, set `DISPLAY` and `WAYLAND_DISPLAY` empty to have none.
 - The system does not let the app outlive the agent's program.
-- The app does not start, or does not answer, within 10 seconds.
+- The app does not start, or does not answer, within 10 seconds. The reason names the app's log.
 
 An agent in a private session joins an app opened later only when its client reconnects.
 

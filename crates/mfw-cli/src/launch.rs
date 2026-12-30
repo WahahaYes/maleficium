@@ -5,11 +5,12 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::process::ChildStderr;
 use std::time::Duration;
 
 use mfw_project::Dirs;
 use mfw_project::endpoint::{self, Listener};
-use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
+use mfw_project::proc::{self, ChildSpec};
 use tokio::io::AsyncWriteExt;
 
 use crate::host::{HELLO, Hello, Host, NO, OK, SHOW, Show, is_token};
@@ -22,8 +23,6 @@ pub(crate) const RETRY: Duration = Duration::from_millis(50);
 /// How long an app that answers has to show its window. The first one of an
 /// install can take over ten seconds on Windows.
 const WINDOW: Duration = Duration::from_secs(60);
-/// How long the system's own launcher may take to start the app.
-const LAUNCHER: Duration = Duration::from_secs(10);
 
 /// Finds the app that is open on `dirs`, which shows its window for a launch
 /// with a `window`, or makes this process the host when there is none. An app
@@ -83,107 +82,74 @@ async fn find(dirs: &Dirs) -> io::Result<Found> {
     }
 }
 
-/// Starts the app with `args` and no window, so that it outlives this process
-/// and the program this process serves. An error says why it cannot: there is
-/// no display, or the system does not allow it. After an error about time, the
-/// app may still come. The app is started, not yet reachable, when this
-/// returns.
-///
-/// `exe` is absolute: the app's executable, or its AppImage.
-pub(crate) fn background(exe: &Path, args: &[OsString]) -> Result<(), String> {
-    if !display() {
+/// Starts the app without a window. What comes back ends when the app does, and
+/// says why.
+pub(crate) fn background(exe: &Path, args: &[OsString]) -> Result<ChildStderr, String> {
+    if is_service() {
         return Err("there is no display to open the app on".to_owned());
     }
-    let app = app(exe, args);
-    // systemd ends a service or a scope with all that is in its cgroup, which
-    // a new session does not leave.
-    if cfg!(target_os = "linux") && Path::new("/run/systemd/system").exists() {
-        return ask_system(&own_unit(&app, var));
-    }
-    if cfg!(target_os = "macos")
-        && let Some(bundle) = bundle(exe)
-    {
-        return ask_system(&opened(&app, bundle));
-    }
-    proc::spawn_detached(&app)
-}
-
-/// The app itself. It does not run in the launcher's folder, which may be a
-/// project that Windows would then not let anyone delete.
-fn app(exe: &Path, args: &[OsString]) -> ChildSpec {
+    // Not in the launcher's folder, which Windows would then let nobody delete.
     let mut app = ChildSpec::new(exe, exe.parent().unwrap_or(exe));
     app.args = [args, &["--background".into()]].concat();
-    app
+    proc::spawn_detached(&outside(app))
 }
 
-/// This process's variable `name`. A client may pass few of its own on, so the
-/// runtime folder is then the one the system made.
-fn var(name: &str) -> Option<OsString> {
-    let of_system = || (name == RUNTIME_DIR).then(runtime_dir).flatten();
-    let own = std::env::var_os(name).filter(|value| name != RUNTIME_DIR || !value.is_empty());
-    own.or_else(of_system)
-}
-
-const RUNTIME_DIR: &str = "XDG_RUNTIME_DIR";
-
-/// The folder systemd makes for a user who is logged in.
-fn runtime_dir() -> Option<OsString> {
-    #[cfg(unix)]
+/// Whether this process is in the session of Windows' services, SSH's among
+/// them, where nobody sees a window.
+fn is_service() -> bool {
+    #[cfg(windows)]
     {
-        use std::os::unix::fs::MetadataExt;
-        let user = std::fs::metadata("/proc/self").ok()?.uid();
-        let dir = format!("/run/user/{user}");
-        let is_own = std::fs::metadata(&dir).is_ok_and(|m| m.is_dir() && m.uid() == user);
-        is_own.then(|| dir.into())
+        use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+        let mut session = 0;
+        // SAFETY: writes the number and keeps no pointer.
+        let known = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) };
+        known != 0 && session == 0
     }
-    #[cfg(not(unix))]
-    None
+    #[cfg(not(windows))]
+    false
 }
 
-const WAYLAND: &str = "WAYLAND_DISPLAY";
-const DISPLAYS: [&str; 2] = [WAYLAND, "DISPLAY"];
-
-/// Whether this process is given a display. `None` when nothing says so, and
-/// the user manager knows; an empty variable says there is none.
-fn own_display(var: impl Fn(&str) -> Option<OsString>) -> Option<bool> {
-    let named = DISPLAYS.map(var);
-    let is_told = named.iter().any(Option::is_some);
-    is_told.then(|| named.iter().flatten().any(|name| !name.is_empty()))
+/// `app` as the system starts a program that belongs to no other: macOS opens
+/// its bundle. `open` passes on what it says itself, and not what the app says,
+/// which is in the app's log.
+#[cfg(not(target_os = "linux"))]
+fn outside(app: ChildSpec) -> ChildSpec {
+    let bundle = app.program.ancestors().nth(3);
+    let Some(bundle) = bundle.filter(|b| b.extension().is_some_and(|e| e == "app")) else {
+        return app;
+    };
+    let mut open = ChildSpec::new("/usr/bin/open", &app.cwd);
+    open.args = ["-W", "-n", "-g", "-a"].map(OsString::from).to_vec();
+    open.args.extend([bundle.into(), "--args".into()]);
+    open.args.extend(app.args);
+    open
 }
 
-/// What GTK opens a display with.
-const DESKTOP: [&str; 4] = ["DISPLAY", WAYLAND, "XAUTHORITY", "GDK_BACKEND"];
-
-/// What the app finds the desktop with, and how an AppImage starts where it
-/// cannot be mounted.
-const PASSED_ON: [&str; 6] = [
-    "DISPLAY",
-    WAYLAND,
-    "XAUTHORITY",
-    RUNTIME_DIR,
-    "GDK_BACKEND",
-    "APPIMAGE_EXTRACT_AND_RUN",
-];
-
-/// A program that reaches the user manager, which it finds in the runtime folder.
-fn manager_tool(program: &str, cwd: &Path, var: impl Fn(&str) -> Option<OsString>) -> ChildSpec {
-    let mut tool = ChildSpec::new(program, cwd);
-    let runtime_dir = var(RUNTIME_DIR).map(|dir| (RUNTIME_DIR.into(), dir));
-    tool.env.extend(runtime_dir);
-    tool
-}
-
-/// `app` in a systemd unit of its own. It has the user manager's environment,
-/// but for [`PASSED_ON`], which it has or lacks as this process does. When the
-/// manager is the one that knows the display, its own [`DESKTOP`] stays.
-fn own_unit(app: &ChildSpec, var: impl Fn(&str) -> Option<OsString>) -> ChildSpec {
-    let mut run = manager_tool("systemd-run", &app.cwd, &var);
+/// `app` in a unit of its own, since systemd ends a service or a scope with all
+/// that is in its cgroup. It has the display of the user manager, which the
+/// desktop told it at login, but for what this process names itself.
+#[cfg(target_os = "linux")]
+fn outside(app: ChildSpec) -> ChildSpec {
+    use std::os::unix::fs::MetadataExt;
+    const RUNTIME_DIR: &str = "XDG_RUNTIME_DIR";
+    // A client may pass few of its own variables on.
+    let of_system = || {
+        let user = std::fs::metadata("/proc/self").ok()?.uid();
+        Some(std::path::PathBuf::from(format!("/run/user/{user}")))
+    };
+    let runtime_dir = mfw_project::dirs::env_path(RUNTIME_DIR).or_else(of_system);
+    let Some(dir) = runtime_dir.filter(|dir| dir.join("systemd/private").exists()) else {
+        return app;
+    };
+    let mut run = ChildSpec::new("systemd-run", &app.cwd);
+    run.env = vec![(RUNTIME_DIR.into(), dir.into())];
     run.args = [
         "--user",
+        "--pipe",
+        "--quiet",
         "--collect",
         "--description=Maleficium",
-        // It fails when the app cannot be run.
-        "--service-type=exec",
+        "--expand-environment=no",
         // A browser that the app opened stays when the app ends.
         "--property=KillMode=process",
         // An engine that ran out of memory does not end the app.
@@ -191,138 +157,19 @@ fn own_unit(app: &ChildSpec, var: impl Fn(&str) -> Option<OsString>) -> ChildSpe
     ]
     .map(OsString::from)
     .to_vec();
-    run.args.push(join([
-        "--working-directory=".into(),
-        app.cwd.clone().into(),
-    ]));
-    let asks_manager = own_display(&var).is_none();
-    let set = |name: OsString, value: OsString| join(["--setenv=".into(), name, "=".into(), value]);
-    for name in PASSED_ON {
-        if asks_manager && DESKTOP.contains(&name) {
-            continue;
-        }
-        run.args.push(match var(name) {
-            Some(value) => set(name.into(), value),
-            // Unset, GTK takes it for `wayland-0`, before any X11 display.
-            None if name == WAYLAND => set(name.into(), "".into()),
-            None => join(["--property=UnsetEnvironment=".into(), name.into()]),
-        });
-    }
-    run.args.extend(["--".into(), app.program.clone().into()]);
-    // systemd reads `$NAME` in an argument as a variable, and `$$` as `$`.
+    let own = [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "GDK_BACKEND",
+        "APPIMAGE_EXTRACT_AND_RUN",
+    ];
+    let own = own.iter().filter(|name| std::env::var_os(name).is_some());
     run.args
-        .extend(app.args.iter().map(|arg| match arg.to_str() {
-            Some(arg) => arg.replace('$', "$$").into(),
-            None => arg.clone(),
-        }));
+        .extend(own.map(|name| format!("--setenv={name}").into()));
+    run.args.extend(["--".into(), app.program.into()]);
+    run.args.extend(app.args);
     run
-}
-
-/// The macOS bundle that `exe` is the program of.
-fn bundle(exe: &Path) -> Option<&Path> {
-    let bundle = exe.ancestors().nth(3)?;
-    bundle
-        .extension()
-        .is_some_and(|e| e == "app")
-        .then_some(bundle)
-}
-
-/// `app`, whose bundle is `bundle`, started by macOS: a new instance, behind
-/// the other windows.
-fn opened(app: &ChildSpec, bundle: &Path) -> ChildSpec {
-    let mut open = ChildSpec::new("/usr/bin/open", &app.cwd);
-    open.args = ["-n", "-g", "-a"].map(OsString::from).to_vec();
-    open.args.push(bundle.into());
-    open.args.push("--args".into());
-    open.args.extend_from_slice(&app.args);
-    open
-}
-
-fn join<const N: usize>(parts: [OsString; N]) -> OsString {
-    parts.into_iter().collect()
-}
-
-/// Runs the system's launcher, which ends once the app is started.
-fn ask_system(launcher: &ChildSpec) -> Result<(), String> {
-    let mut said = String::new();
-    let ended = proc::run(
-        launcher,
-        LAUNCHER,
-        &CancelToken::new(),
-        &mut |from, line| {
-            if from == Stream::Stderr {
-                said = format!("{said}: {line}");
-            }
-        },
-    );
-    let why = match ended {
-        Ended::Exited(status) if status.success() => return Ok(()),
-        Ended::Exited(status) => status.to_string(),
-        Ended::SpawnFailed(why) => why,
-        ended => format!("{ended:?}"),
-    };
-    let launcher = launcher.program.display();
-    Err(format!("{launcher} did not start the app: {why}{said}"))
-}
-
-/// Whether a display is named that the app could open a window on: this
-/// process's, or the one of the desktop the user is logged in to.
-#[cfg(not(any(windows, target_os = "macos")))]
-fn display() -> bool {
-    own_display(var).unwrap_or_else(manager_display)
-}
-
-/// Whether the user manager knows a display. The desktop tells it at login.
-#[cfg(not(any(windows, target_os = "macos")))]
-fn manager_display() -> bool {
-    let mut ask = manager_tool("systemctl", Path::new("/"), var);
-    ask.args = ["--user", "show-environment"].map(OsString::from).to_vec();
-    let mut found = false;
-    let ended = proc::run(&ask, LAUNCHER, &CancelToken::new(), &mut |from, line| {
-        let is_display =
-            |(name, value): (&str, &str)| DISPLAYS.contains(&name) && !value.is_empty();
-        found |= from == Stream::Stdout && line.split_once('=').is_some_and(is_display);
-    });
-    found && matches!(ended, Ended::Exited(status) if status.success())
-}
-
-/// Whether this process is on a desktop that the app could open a window on:
-/// not one of an SSH session, whoever is logged in at the screen.
-#[cfg(target_os = "macos")]
-fn display() -> bool {
-    #[link(name = "Security", kind = "framework")]
-    unsafe extern "C" {
-        fn SessionGetInfo(session: u32, id: *mut u32, attributes: *mut u32) -> i32;
-    }
-    const CALLER_SECURITY_SESSION: u32 = u32::MAX;
-    const SESSION_HAS_GRAPHIC_ACCESS: u32 = 0x10;
-    let (mut id, mut attributes) = (0, 0);
-    // SAFETY: writes the two numbers and keeps neither pointer.
-    let failed = unsafe { SessionGetInfo(CALLER_SECURITY_SESSION, &mut id, &mut attributes) };
-    failed == 0 && attributes & SESSION_HAS_GRAPHIC_ACCESS != 0
-}
-
-/// Whether this process is on a desktop that the app could open a window on:
-/// not one of a service or an SSH session.
-#[cfg(windows)]
-fn display() -> bool {
-    use windows_sys::Win32::System::StationsAndDesktops::{
-        GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::WSF_VISIBLE;
-    let mut flags = USEROBJECTFLAGS::default();
-    // SAFETY: the station's handle is not ours to close, and `flags` is passed
-    // with its size.
-    let known = unsafe {
-        GetUserObjectInformationW(
-            GetProcessWindowStation(),
-            UOI_FLAGS,
-            (&raw mut flags).cast(),
-            size_of::<USEROBJECTFLAGS>() as u32,
-            std::ptr::null_mut(),
-        )
-    };
-    known != 0 && flags.dwFlags & WSF_VISIBLE as u32 != 0
 }
 
 /// Who the host is.

@@ -53,7 +53,7 @@ pub fn run(
     };
     // GTK says why it cannot start, where the event loop would panic.
     #[cfg(target_os = "linux")]
-    gtk::init().context("cannot open the display")?;
+    gtk::init().context("there is no display to open the app on")?;
     let service = Service::new(config);
     let life = Life::new(WAIT);
     let builder = tauri::Builder::default()

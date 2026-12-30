@@ -19,7 +19,7 @@ pub mod host;
 pub mod launch;
 pub mod life;
 mod mcp;
-mod pipe;
+mod relay;
 
 use host::Host;
 
@@ -182,14 +182,15 @@ pub fn run(args: Vec<OsString>, app: App) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    dispatch(mode, &options, app).unwrap_or_else(|e| {
-        eprintln!("Error: {e:?}");
+    dispatch(mode, options, app).unwrap_or_else(|e| {
+        // A closed stderr is no reason to panic.
+        let _ = writeln!(io::stderr(), "Error: {e:?}");
         ExitCode::FAILURE
     })
 }
 
 /// [`run`] once the arguments are read, before its error report.
-fn dispatch(mode: Mode, options: &Options, app: App) -> anyhow::Result<ExitCode> {
+fn dispatch(mode: Mode, options: Options, app: App) -> anyhow::Result<ExitCode> {
     match mode {
         Mode::Window | Mode::Background => {
             let window = mode == Mode::Window;
@@ -212,8 +213,9 @@ fn dispatch(mode: Mode, options: &Options, app: App) -> anyhow::Result<ExitCode>
             let exe = proc::own_program().map_err(|e| format!("cannot find the app: {e}"));
             let args = options.args();
             let start = move || launch::background(exe.as_ref()?, &args);
-            let private = |why| Service::new(options.session(Some(why)));
-            pipe::serve_stdio(&options.dirs(), start, private)?;
+            let dirs = options.dirs();
+            let private = move |why| Service::new(options.session(Some(why)));
+            relay::serve_stdio(dirs, start, private)?;
         }
         Mode::Export(args) => {
             let private = "it is one export's".to_owned();
