@@ -6,7 +6,7 @@ use crate::log::{FileOp, Log, LogEntry, LogKind, SessionWhat};
 use crate::{Actor, ClientKind, Service};
 use mfw_project::fs::rel_to;
 use mfw_project::mainfile::{self, MainResolution};
-use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
+use mfw_project::outputs::MainOutputs;
 use mfw_project::proc::Identity;
 use mfw_project::tex::{self, TexInstall};
 use mfw_project::watch::{self, WatchEvent, Watching};
@@ -401,22 +401,15 @@ pub(crate) fn info(cx: &Service) -> SessionInfo {
 /// Tell the clients which pdf the main file of `out` has now, in every open
 /// project that holds it.
 pub(crate) fn output_changed(cx: &Service, out: &MainOutputs) {
-    let path = out.main();
-    let stamp = match output_stamp(out) {
-        Ok(stamp) => stamp,
-        Err(e) => {
-            let what = format!("The outputs of {} were not looked at: {e}", path.display());
-            return cx.problem(None, what);
-        }
-    };
+    let (path, pdf_path) = (out.main(), out.pdf_path());
     let open: Vec<_> = cx.projects().values().map(|o| o.project.clone()).collect();
     for p in open {
         if let Ok(main) = rel_to(p.root(), &path) {
-            let (root_id, stamp) = (p.id(), stamp.clone());
+            let (root_id, pdf_path) = (p.id(), pdf_path.clone());
             cx.bus().publish(&SessionEvent::OutputChanged {
                 root_id,
                 main,
-                stamp,
+                pdf_path,
             });
         }
     }
@@ -476,13 +469,14 @@ pub enum SessionEvent {
         root_id: RootId,
         changes: Vec<WatchEvent>,
     },
-    /// A compile of `main` ended, or its outputs were cleaned: the pdf it has
-    /// now, which a failed compile leaves as it was. `None` without one.
+    /// A compile of `main` ended, or its outputs were cleaned: the path of the
+    /// PDF it has now. Each compile that succeeds leaves another one, and a
+    /// failed one leaves it as it was. `None` without one.
     OutputChanged {
         root_id: RootId,
         #[ts(as = "String")]
         main: Utf8UnixPathBuf,
-        stamp: Option<OutputStamp>,
+        pdf_path: Option<String>,
     },
     /// A job asked for in `root_id` moved on, to where `job` says. `rev` counts
     /// these events ([`JobInfo`]).

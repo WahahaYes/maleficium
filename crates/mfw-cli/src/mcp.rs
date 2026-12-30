@@ -149,7 +149,7 @@ const GROUPS: &[Group] = &[
             action(
                 "output",
                 RequestKind::OutputInfo,
-                "reads the last compile without running one: its `diagnostics` (100 at most) and the pdf's `stamp`, which holds its `path`, and with `logTail` the end of the log. What the document lacks is read from its text as it is now, unsaved text included.",
+                "reads the last compile without running one: its `outcome`, as `poll` gives it, `pdfPath`, the PDF of the last compile that succeeded, and with `tail` the last lines that the engine printed. The path holds only until the next compile that succeeds, which removes the file.",
             ),
         ],
         annotations: Annotations {

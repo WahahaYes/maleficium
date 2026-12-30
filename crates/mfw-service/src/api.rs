@@ -14,7 +14,6 @@ use mfw_project::export::{Exported, Refusal};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
 use mfw_project::mainfile::{MainResolution, MainSource};
-use mfw_project::outputs::OutputStamp;
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
@@ -33,7 +32,7 @@ use serde::{Deserialize, Serialize};
 pub use serde_json::Value as Json;
 use ts_rs::TS;
 
-use crate::compile::{JobStarted, OutputInfo, PolledJob, outdated};
+use crate::compile::{JobStarted, OutputInfo, PolledJob};
 use crate::log::{FileOp, Level, LogEntry, LogKind, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
@@ -127,8 +126,9 @@ params! {
     OutputInfoParams {
         root_id: RootId,
         main_rel: Rel,
-        /// How many of the engine log's last lines to return.
-        log_tail: Option<usize>,
+        /// How many of the last lines that the engine printed to return, none
+        /// when absent.
+        tail: Option<usize>,
     },
     OutputPdfBytesParams { root_id: RootId, main_rel: Rel },
     OutputsCleanParams { root_id: RootId, main_rel: Rel },
@@ -437,7 +437,7 @@ operations! {
         JobPoll via job_poll(JobPollParams) -> PolledJob,
         JobCancel via job_cancel(JobCancelParams) -> (),
         OutputInfo via output_info(OutputInfoParams) -> OutputInfo,
-        OutputsClean via outputs_clean(OutputsCleanParams) -> usize,
+        OutputsClean via outputs_clean(OutputsCleanParams) -> (),
         SyncForward via sync_forward(SyncForwardParams) -> ForwardHit,
         SyncInverse via sync_inverse(SyncInverseParams) -> InverseHit,
         Outline via outline(OutlineParams) -> OutlineDoc,
@@ -590,26 +590,21 @@ fn job_cancel(cx: &Service, p: JobCancelParams) -> Result<(), String> {
 }
 
 fn output_info(cx: &Service, p: OutputInfoParams) -> Result<OutputInfo, String> {
-    crate::compile::output_info(cx, p.root_id, &p.main_rel, p.log_tail)
+    crate::compile::output_info(cx, p.root_id, &p.main_rel, p.tail.unwrap_or(0))
 }
 
 fn output_pdf_bytes(cx: &Service, p: OutputPdfBytesParams) -> Result<Vec<u8>, String> {
     outputs::output_pdf_bytes(&cx.project(p.root_id)?, &p.main_rel)
 }
 
-fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<usize, String> {
+fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<(), String> {
     crate::compile::clean(cx, p.root_id, &p.main_rel)
 }
 
 fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<ExportAnswer<Exported>, String> {
     let project = &cx.project(p.root_id)?;
     let main = structure::main_of(project, &p.main_rel)?;
-    let done = export::pdf(project, &main, &p.dest, p.overwrite);
-    ExportAnswer::of(done.map(|(mut exported, written)| {
-        exported.warning = outdated(cx, project, &main, written)
-            .then(|| format!("this PDF is older than the last compile of {main}"));
-        exported
-    }))
+    ExportAnswer::of(export::pdf(project, &main, &p.dest, p.overwrite))
 }
 
 fn export_zip(cx: &Service, p: ExportZipParams) -> Result<ExportAnswer<Exported>, String> {
@@ -866,7 +861,6 @@ pub fn typescript() -> String {
         SessionInfo::decl(&cfg),
         Exported::decl(&cfg),
         ExportAnswer::<Exported>::decl(&cfg),
-        OutputStamp::decl(&cfg),
         OutputInfo::decl(&cfg),
         fs::FileEntry::decl(&cfg),
         FileStat::decl(&cfg),
@@ -893,15 +887,14 @@ pub fn typescript() -> String {
         LabelsRefs::decl(&cfg),
         structure::BibFile::decl(&cfg),
         Citations::decl(&cfg),
-        structure::Diagnostics::decl(&cfg),
         JobStarted::decl(&cfg),
         tex::TexInstall::decl(&cfg),
         tex::TexFiles::decl(&cfg),
         tex::TexStep::decl(&cfg),
         TexRemoval::decl(&cfg),
-        crate::compile::JobStatus::decl(&cfg),
+        outputs::JobStatus::decl(&cfg),
         crate::compile::Progress::decl(&cfg),
-        crate::compile::CompileOutcome::decl(&cfg),
+        outputs::CompileOutcome::decl(&cfg),
         crate::compile::ExportOutcome::decl(&cfg),
         crate::compile::JobOutcome::decl(&cfg),
         PolledJob::decl(&cfg),

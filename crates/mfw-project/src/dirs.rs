@@ -96,13 +96,18 @@ pub(crate) fn lock_file(path: &Path) -> std::io::Result<File> {
 /// Writes one of the app's own files, whose lock is held, whole or not at all:
 /// a history blob cut short would be taken for the content its name says.
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("tmp");
-    let written = File::create(&tmp)
+    write_by(&path.with_extension("tmp"), path, bytes)
+}
+
+/// Writes `path` whole or not at all, by the file `tmp` beside it, which no
+/// other writer uses meanwhile.
+pub(crate) fn write_by(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let written = File::create(tmp)
         .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
-        .and_then(|()| std::fs::rename(&tmp, path));
+        .and_then(|()| std::fs::rename(tmp, path));
     written.map_err(|e| {
-        // necro-allow rust/swallowed-error: the caller gets the first error; the next write of this file replaces what is left
-        let _ = std::fs::remove_file(&tmp);
+        // necro-allow rust/swallowed-error: the caller gets the first error, and one left behind is replaced or removed later
+        let _ = std::fs::remove_file(tmp);
         e.to_string()
     })
 }

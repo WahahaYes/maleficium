@@ -24,9 +24,10 @@ use crate::reflow;
 use crate::widgets::Widget;
 use mfw_project::engine::EngineCfg;
 use mfw_project::export::{self, Refusal};
+use mfw_project::outputs::{self, MainOutputs, Run};
 use mfw_project::proc::{self, CancelToken};
 use mfw_project::tex::Install;
-use mfw_project::{Project, guard, outputs};
+use mfw_project::{Project, guard};
 use mfw_structure::SHELL_ESCAPE_PACKAGES;
 
 use serde::{Deserialize, Serialize};
@@ -77,8 +78,7 @@ impl Export {
 
     /// Exports `main_rel`'s last compile. `cancel` kills its conversion, or
     /// the install of the TeX files before it, which `on` is told of.
-    /// Returns when the compiled pdf it read was written too, where the
-    /// platform tells.
+    /// Warns when a later compile did not succeed, or came meanwhile.
     pub fn run(
         &self,
         p: &Project,
@@ -86,21 +86,38 @@ impl Export {
         main_rel: &Utf8UnixPath,
         cancel: &CancelToken,
         on: &mut dyn FnMut(Install<'_>),
-    ) -> Result<(BundleExported, Option<SystemTime>), String> {
-        match self {
-            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, None, cancel, on)
-                .map(|(exported, written, _)| (exported, written)),
-            Export::Page(whom) => {
-                let r = page(p, engine, main_rel, cancel, on)?;
-                if *whom == PageFor::Browser {
-                    let path = &r.0.path;
-                    proc::open_outside(path)
-                        .map_err(|e| format!("cannot open {path} in the browser: {e}"))?;
-                }
-                Ok(r)
-            }
+    ) -> Result<BundleExported, String> {
+        let o = outputs::outputs_of(p, main_rel)?;
+        let paper = Compiled {
+            main_rel,
+            run: o.good()?,
+            o,
+        };
+        let mut exported = match self {
+            Export::Bundle(dest) => export_with(p, engine, &paper, dest, None, cancel, on)?.0,
+            Export::Page(_) => page(p, engine, &paper, cancel, on)?,
+        };
+        if *self == Export::Page(PageFor::Browser) {
+            let path = &exported.path;
+            proc::open_outside(path)
+                .map_err(|e| format!("cannot open {path} in the browser: {e}"))?;
         }
+        if paper.o.outdated(&paper.run)? {
+            let message = format!(
+                "the compiled PDF behind this page is older than the last compile of {main_rel}: the text is from the source as it is now, and the rest may not match it"
+            );
+            let kind = BundleWarningKind::EarlierCompile;
+            exported.warnings.insert(0, BundleWarning { kind, message });
+        }
+        Ok(exported)
     }
+}
+
+/// The compile that an export is of.
+struct Compiled<'a> {
+    main_rel: &'a Utf8UnixPath,
+    o: MainOutputs,
+    run: Run,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -397,22 +414,6 @@ fn author_width(w: &Widget) -> Option<f64> {
 /// An app-owned scratch folder for one conversion, removed when the run ends
 /// either way.
 struct Scratch(PathBuf);
-
-impl Scratch {
-    /// A fresh, empty `<parent>/reader-export-<pid>-<n>`.
-    fn new(parent: &Path) -> Result<Scratch, String> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = parent.join(format!("reader-export-{}-{n}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)
-                .map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
-        }
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        Ok(Scratch(dir))
-    }
-}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -757,8 +758,9 @@ const KEPT: &str = "page.json";
 struct Kept {
     /// The app's version.
     app: String,
-    /// When the PDF was written, and when the page was begun ([`nanos`]).
-    pdf: Option<u64>,
+    /// The run of the engine that left the PDF.
+    run: String,
+    /// When the page was begun ([`nanos`]).
     begun: u64,
     /// The files the page names, but for the PDF and the LaTeX sources, and
     /// whether each was there.
@@ -777,14 +779,13 @@ fn written_at(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// The export in `dir`, when this version of the app made it of the PDF written
-/// at `pdf` and no file it names was written, added or removed since.
-fn kept(dir: &Path, pdf: Option<SystemTime>) -> Option<BundleExported> {
+/// The export in `dir`, when this version of the app made it of `run` and
+/// no file it names was written, added or removed since.
+fn kept(dir: &Path, run: &Run) -> Option<BundleExported> {
     let text = std::fs::read_to_string(dir.join(KEPT)).ok()?;
     let kept: Kept = serde_json::from_str(&text).ok()?;
     let page = dir.join(FOLDER).join(PAGE);
-    let of_this =
-        kept.app == env!("CARGO_PKG_VERSION") && pdf.is_some() && kept.pdf == pdf.and_then(nanos);
+    let of_this = kept.app == env!("CARGO_PKG_VERSION") && kept.run == run.name;
     let same = |(file, there): &(PathBuf, bool)| match written_at(file) {
         Some(at) => *there && nanos(at).is_some_and(|at| at < kept.begun),
         None => !there,
@@ -799,21 +800,19 @@ fn page_dir(p: &Project, main_rel: &Utf8UnixPath) -> Result<PathBuf, String> {
     Ok(of_project.join(main.as_str()))
 }
 
-/// The page of `main_rel`'s last compile: the one the app keeps when that
-/// compile's and its files are as they were, else a new one in its place. A
-/// failure leaves the page there is.
+/// The page of `paper`: the one the app keeps when it is of that compile and its
+/// files are as they were, else a new one in its place. A failure leaves the page
+/// there is.
 fn page(
     p: &Project,
     engine: &EngineCfg,
-    main_rel: &Utf8UnixPath,
+    paper: &Compiled<'_>,
     cancel: &CancelToken,
     on: &mut dyn FnMut(Install<'_>),
-) -> Result<(BundleExported, Option<SystemTime>), String> {
-    let dir = page_dir(p, main_rel)?;
-    let o = outputs::outputs_of(p, main_rel)?;
-    let written = written_at(&o.outdir.join(&o.pdf_name));
-    if let Some(there) = kept(&dir, written) {
-        return Ok((there, written));
+) -> Result<BundleExported, String> {
+    let dir = page_dir(p, paper.main_rel)?;
+    if let Some(there) = kept(&dir, &paper.run) {
+        return Ok(there);
     }
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("cannot create the page folder {}: {e}", dir.display()))?;
@@ -822,15 +821,14 @@ fn page(
         overwrite: true,
     };
     let begun = nanos(SystemTime::now()).ok_or("the computer's clock is before 1970")?;
-    let (mut exported, written, files) =
-        export_with(p, engine, main_rel, &dest, Some(begun), cancel, on)?;
+    let (mut exported, files) = export_with(p, engine, paper, &dest, Some(begun), cancel, on)?;
     exported.path = Path::new(&exported.path)
         .join(PAGE)
         .to_string_lossy()
         .into_owned();
     let kept = Kept {
         app: env!("CARGO_PKG_VERSION").to_owned(),
-        pdf: written.and_then(nanos),
+        run: paper.run.name.clone(),
         begun,
         files: files.into_iter().map(|f| (f.clone(), f.exists())).collect(),
         exported,
@@ -838,7 +836,7 @@ fn page(
     let record = serde_json::to_string(&kept).map_err(|e| e.to_string())?;
     let path = dir.join(KEPT);
     std::fs::write(&path, record).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    Ok((kept.exported, written))
+    Ok(kept.exported)
 }
 
 /// The file at `address`, percent-encoded, in the export at `folder`, with its
@@ -858,32 +856,27 @@ pub fn file_of(folder: &Path, address: &str) -> Option<(&'static str, Vec<u8>)> 
     Some((fold::mime_for(address), bytes))
 }
 
-/// Exports a paper bundle of `main_rel`'s last compile to `dest`, outside the
+/// Exports a paper bundle of `paper` to `dest`, outside the
 /// project. `cancel` kills the HTML conversion; the export then fails as
 /// cancelled. With a `version` its page follows the one that takes its place.
 /// Returns the files it read too, but for the PDF and the LaTeX sources.
 fn export_with(
     p: &Project,
     engine: &EngineCfg,
-    main_rel: &Utf8UnixPath,
+    paper: &Compiled<'_>,
     dest: &BundleDest,
     version: Option<u64>,
     cancel: &CancelToken,
     on: &mut dyn FnMut(Install<'_>),
-) -> Result<(BundleExported, Option<SystemTime>, Vec<PathBuf>), String> {
+) -> Result<(BundleExported, Vec<PathBuf>), String> {
     let out = check_destination(p.root(), dest)?;
+    let Compiled { main_rel, o, run } = paper;
 
-    // The compiled paper and its pdf; reading them fails when the main file
-    // was never compiled. Both are read under the outputs flock, so a compile
-    // of the same main cannot replace them mid-read.
-    let o = outputs::outputs_of(p, main_rel)?;
-    let (compiled, (pdf_bytes, pdf_written)) = {
-        let _lock = outputs::lock(&o, cancel, &mut || {})?
-            .ok_or_else(|| String::from("export cancelled"))?;
-        let compiled = crate::widgets::read(p, main_rel)?;
-        let pdf = outputs::read_pdf(&o, main_rel)?;
-        (compiled, pdf)
-    };
+    // Both at once: the next compile removes them.
+    let compiled = crate::widgets::read(run, main_rel)?;
+    let pdf = run.pdf();
+    let pdf_bytes =
+        std::fs::read(&pdf).map_err(|e| format!("cannot read {}: {e}", pdf.display()))?;
     let (mut widgets, theme) = (compiled.widgets.clone(), &compiled.theme);
     // The theme's values are checked again as the CSS is written.
     let theme_css = theme.css()?;
@@ -907,12 +900,6 @@ fn export_with(
         }
     }
 
-    let stem = o
-        .main_file
-        .strip_suffix(".tex")
-        .unwrap_or(&o.main_file)
-        .to_string();
-
     for w in &mut widgets {
         w.folder =
             plan_folder(&mut plan, &w.folder).map_err(|e| format!("widget {}: {e}", w.id))?;
@@ -921,7 +908,7 @@ fn export_with(
     // The article: the main file converted to HTML, then the reader pipeline
     // (figures, widget mounts, contents). Its problems are
     // reported; only a conversion that produced no HTML at all refuses.
-    let scratch = Scratch::new(&o.outdir)?;
+    let scratch = Scratch(o.scratch()?);
     let main_canon = mfw_project::fs::resolve_in(p, main_rel.as_str())?;
     let main_dir = main_canon
         .parent()
@@ -931,7 +918,7 @@ fn export_with(
     let converted = conversion.html.map_err(|e| {
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;
-    let front = front_matter(&converted, &stem, &mut plan.warnings);
+    let front = front_matter(&converted, &run.stem, &mut plan.warnings);
     let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
     let mount_units = mounts(&widgets);
@@ -1006,5 +993,5 @@ fn export_with(
         widgets: u32::try_from(widgets.len()).unwrap_or(u32::MAX),
         warnings: plan.warnings,
     };
-    Ok((exported, pdf_written, files))
+    Ok((exported, files))
 }

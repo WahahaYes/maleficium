@@ -185,14 +185,6 @@ pub(crate) fn path_text(path: &Path) -> Result<&str, String> {
         .ok_or_else(|| format!("{} is not a UTF-8 path", path.display()))
 }
 
-/// An OS path as text with `/` separators on every OS, for URLs.
-pub(crate) fn path_url(path: &Path) -> Result<String, String> {
-    Ok(path_text(path)?
-        .chars()
-        .map(|c| if std::path::is_separator(c) { '/' } else { c })
-        .collect())
-}
-
 /// The folder of the project-relative `main_rel` (empty at the root).
 pub fn main_dir(main_rel: &Utf8UnixPath) -> &Utf8UnixPath {
     main_rel.parent().unwrap_or(Utf8UnixPath::new(""))

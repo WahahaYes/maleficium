@@ -1,9 +1,7 @@
 //! Engine console → typed signals: where a run is, and which dependency a
 //! failed run lacked and why.
 //!
-//! Reads the engine's own `note:`/`warning:`/`error:` lines and never the
-//! TeX transcript it embeds between `=====` rules. Whether a file is in the
-//! bundle is the caller's lookup.
+//! Reads the engine's own `note:`, `warning:` and `error:` lines.
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -15,7 +13,7 @@ use crate::patterns;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum MissingReason {
-    /// The bundle does not carry it.
+    /// Neither the project nor the TeX files have it.
     NotInBundle,
     /// A font the document names is not installed on this machine.
     SystemFont,
@@ -84,33 +82,7 @@ pub struct LineSignal {
     pub detail: Option<String>,
 }
 
-/// Where a compile line came from: the engine's two streams, or the app's
-/// own status line about the run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CompileStream {
-    Stdout,
-    Stderr,
-    Status,
-}
-
-/// One line of a running compile, with what the line says when it says
-/// something typed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompileLine {
-    pub stream: CompileStream,
-    pub text: String,
-    pub signal: Option<LineSignal>,
-}
-
 const TOOL_NOT_FOUND: &str = "error: No such file or directory (os error 2)";
-const TRANSCRIPT_OPENS: &str = "its output follows:";
-
-/// Extensions of TeX support files the bundle carries; a missing file with
-/// any other extension is a project file, not a bundle gap.
-const SUPPORT_EXTS: &[&str] = &[
-    "sty", "cls", "clo", "def", "cfg", "fd", "ldf", "bst", "bbx", "cbx", "lbx", "dbx", "tfm", "vf",
-    "pfb", "otf", "ttf", "map", "enc",
-];
 
 pub fn line_signal(text: &str) -> Option<LineSignal> {
     let phase = |phase, detail: Option<&str>| {
@@ -143,108 +115,35 @@ pub fn line_signal(text: &str) -> Option<LineSignal> {
     None
 }
 
-/// The engine's own lines: everything but the TeX transcript it embeds
-/// between two `=====` rules after announcing it.
-fn console_lines<S: AsRef<str>>(lines: &[S]) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut state = 0u8; // 0 console, 1 announced, 2 inside transcript
-    for l in lines.iter().map(AsRef::as_ref) {
-        let rule = !l.is_empty() && l.bytes().all(|b| b == b'=');
-        match state {
-            1 if rule => state = 2,
-            2 if rule => state = 0,
-            2 => {}
-            _ => {
-                if l.ends_with(TRANSCRIPT_OPENS) {
-                    state = 1;
-                }
-                out.push(l);
-            }
-        }
-    }
-    out
-}
-
-fn first(lines: &[&str], re: &Regex) -> Option<String> {
-    lines
-        .iter()
-        .find_map(|l| re.captures(l).map(|m| m[1].to_string()))
-}
-
-/// The font file a font miss names: a TFM, a font file fontspec loaded by
-/// name, or the glyphs xdvipdfmx could not find. TeX wraps its lines at 79 columns, so a line is also read joined
-/// to the next.
-fn missing_font(lines: &[&str]) -> Option<String> {
-    let joined = lines.windows(2).map(|w| format!("{}{}", w[0], w[1]));
-    let with_ext = |name: String, ext: &str| {
-        if name.contains('.') {
-            name
-        } else {
-            format!("{name}.{ext}")
-        }
+/// Which dependency a run that failed lacked, from the lines it printed. `None`
+/// for an ordinary error in the document.
+pub fn missing_dependency(lines: &[String]) -> Option<MissingDependency> {
+    let first = |re: &Regex| {
+        let mut found = lines.iter().filter_map(|l| re.captures(l));
+        found.next().map(|m| m[1].to_owned())
     };
-    lines
-        .iter()
-        .map(|l| l.to_string())
-        .chain(joined)
-        .find_map(|l| {
-            if let Some(m) = patterns::TFM_MISSING.captures(&l) {
-                return Some(with_ext(m[1].to_string(), "tfm"));
-            }
-            if let Some(m) = patterns::OTF_MISSING.captures(&l) {
-                return Some(with_ext(m[1].to_string(), "otf"));
-            }
-            patterns::GLYPHS_MISSING
-                .captures(&l)
-                .map(|m| m[1].to_string())
+    // The last one that ran is the one that is not there.
+    let tool = || {
+        lines.iter().find(|l| l.trim() == TOOL_NOT_FOUND)?;
+        let mut ran = lines.iter().rev();
+        ran.find_map(|l| Some(patterns::EXTERNAL_TOOL.captures(l)?[1].to_owned()))
+    };
+    let lacks = |file: Option<String>, reason| file.map(|file| MissingDependency { file, reason });
+    lacks(first(&patterns::FONT_MISSING), MissingReason::SystemFont)
+        .or_else(|| {
+            let package = first(&patterns::SHELL_ESCAPE);
+            lacks(package, MissingReason::ShellEscapeRequired)
         })
+        .or_else(|| lacks(tool(), MissingReason::ExternalTool))
+        .or_else(|| lacks(first(&patterns::FILE_NOT_FOUND), MissingReason::NotInBundle))
+        .or_else(|| lacks(first(&patterns::GLYPHS_MISSING), MissingReason::NotInBundle))
 }
 
-fn support_file(name: &str) -> bool {
-    !name.contains('/')
-        && name
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| SUPPORT_EXTS.contains(&ext))
-}
-
-/// Which dependency a finished run lacked, from its console lines (both
-/// streams, any order) and whether it exited 0. `None` for a success or an
-/// ordinary document error. `in_bundle` says whether the bundle has a file.
-pub fn missing_dependency<S: AsRef<str>>(
-    lines: &[S],
-    success: bool,
-    in_bundle: &dyn Fn(&str) -> bool,
-) -> Option<MissingDependency> {
-    if success {
-        return None;
-    }
-    let lines = console_lines(lines);
-    let found = |file, reason| Some(MissingDependency { file, reason });
-    if let Some(font) = first(&lines, &patterns::FONT_MISSING) {
-        return found(font, MissingReason::SystemFont);
-    }
-    if let Some(pkg) = first(&lines, &patterns::SHELL_ESCAPE) {
-        return found(pkg, MissingReason::ShellEscapeRequired);
-    }
-    if lines.iter().any(|l| l.trim() == TOOL_NOT_FOUND)
-        && let Some(tool) = lines.iter().rev().find_map(|l| {
-            patterns::EXTERNAL_TOOL
-                .captures(l)
-                .map(|m| m[1].to_string())
-        })
-    {
-        return found(tool, MissingReason::ExternalTool);
-    }
-    first(&lines, &patterns::FILE_NOT_FOUND)
-        .or_else(|| missing_font(&lines))
-        .filter(|file| support_file(file) && !in_bundle(file))
-        .and_then(|file| found(file, MissingReason::NotInBundle))
-}
-
-/// The one sentence for a package or other support file the pinned bundle does not carry:
-/// the project folder is the only place it can come from.
+/// The one sentence for a file that LaTeX did not find.
 pub fn missing_package_text(file: &str) -> String {
-    format!(
-        "{file} is not in the TeX bundle: add it to your project folder next to your main file."
-    )
+    let mut text = format!("neither the project nor the TeX files have {file}");
+    if file.ends_with(".sty") || file.ends_with(".cls") {
+        text.push_str(": add it to the folder of your main file");
+    }
+    text
 }

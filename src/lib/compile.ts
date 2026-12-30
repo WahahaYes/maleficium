@@ -95,7 +95,7 @@ export async function exportPreview(main: ProjectFile): Promise<JobStarted> {
 /** Whether a previous compile left a pdf. Never throws. */
 export async function outputsFresh(main: ProjectFile): Promise<boolean> {
   try {
-    return (await request('outputInfo', { ...mainOf(main), logTail: null })).stamp !== null;
+    return (await request('outputInfo', { ...mainOf(main), tail: null })).pdfPath !== null;
   } catch {
     // Main file no longer resolvable: nothing to warm, the next Compile reports why.
     return false;

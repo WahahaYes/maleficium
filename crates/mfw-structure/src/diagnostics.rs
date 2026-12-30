@@ -2,8 +2,7 @@
 //!
 //! `root` and `base` (the directory the engine ran in) are only used to
 //! resolve paths: results carry root-relative paths, never absolute ones.
-//! Entries that resolve outside the root are flagged `external` and carry
-//! no path at all. Repeats (the engine reruns TeX and re-reports) collapse
+//! Entries that resolve outside the root carry no path at all. Repeats (the engine reruns TeX and re-reports) collapse
 //! to their first occurrence.
 //!
 //! `root` and `base` are native paths of whichever OS ran the engine, and
@@ -28,15 +27,13 @@ pub enum Severity {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Diagnostic {
-    /// Root-relative source path; `None` when `external`.
+    /// Root-relative source path; `None` for a source outside the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(as = "Option<String>", optional)]
     pub path: Option<Utf8UnixPathBuf>,
     pub line: u32,
     pub message: String,
     pub severity: Severity,
-    /// The source resolves outside the project root.
-    pub external: bool,
 }
 
 /// `file` (absolute, or relative to `base`) as a root-relative `/`-path, or
@@ -118,7 +115,6 @@ pub fn diagnostics(
                     continue;
                 };
                 all.push(Diagnostic {
-                    external: path.is_none(),
                     path,
                     line: nr,
                     message,

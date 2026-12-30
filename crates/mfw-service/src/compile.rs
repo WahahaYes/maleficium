@@ -12,26 +12,24 @@ use serde::Serialize;
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-use mfw_structure::{
-    CompileLine, CompilePhase, CompileStream, Diagnostic, LineSignal, MissingDependency, Severity,
-};
+use mfw_structure::{CompilePhase, Diagnostic, LineSignal, Severity};
 
 use crate::log::{self, CompileWhat, LogEntry, LogKind};
 use crate::session::{Bus, JobKind, SessionEvent};
-use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export, PageFor};
-use mfw_papers::widgets::{self, Paper};
-use mfw_project::engine::{self, Ending};
+use mfw_papers::bundle::{BundleExported, Export, PageFor};
+use mfw_papers::widgets;
+use mfw_project::engine;
 use mfw_project::export::Refusal;
-use mfw_project::outputs::{self, MainOutputs, OutputStamp};
+use mfw_project::outputs::{self, CompileOutcome, JobStatus, MainOutputs, Run};
 use mfw_project::proc::CancelToken;
-use mfw_project::structure::{self, Diagnostics};
+use mfw_project::structure;
 use mfw_project::tex::{self, Install, TexFiles, TexInstall};
 use mfw_project::{Project, RootId};
 
@@ -44,61 +42,6 @@ const MAX_DIAGNOSTICS: usize = 100;
 /// How many finished jobs a slot keeps of each project: another client's later
 /// runs leave the earlier ones to those who still poll them.
 const FINISHED_KEPT: usize = 8;
-
-/// How a compile job resolved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum JobStatus {
-    Success,
-    Failed,
-    TimedOut,
-    Cancelled,
-}
-
-/// How a finished compile ended.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct CompileOutcome {
-    pub status: JobStatus,
-    /// The failure (or cancel) in a sentence; empty on success.
-    pub message: String,
-    /// The error line of the engine's output, when that is what `message` holds.
-    /// For the log, which keeps no line that may quote the document.
-    #[serde(skip)]
-    pub error_line: Option<String>,
-    /// The dependency the run lacked, when that is why it failed.
-    pub missing: Option<MissingDependency>,
-    /// What the document asks for that is not there, and the errors and warnings
-    /// of the compile and its widgets: the first 100, errors before warnings.
-    pub diagnostics: Vec<Diagnostic>,
-    /// How many diagnostics are left out.
-    pub truncated: usize,
-    /// The pdf's absolute path, on success.
-    pub pdf_path: Option<String>,
-}
-
-impl CompileOutcome {
-    /// A compile that ended with no pdf, for the reason in `message`.
-    fn failed(message: String) -> Self {
-        Self::ended(JobStatus::Failed, message)
-    }
-
-    fn cancelled() -> Self {
-        Self::ended(JobStatus::Cancelled, String::from("compile cancelled"))
-    }
-
-    fn ended(status: JobStatus, message: String) -> Self {
-        Self {
-            status,
-            message,
-            error_line: None,
-            missing: None,
-            diagnostics: Vec::new(),
-            truncated: 0,
-            pdf_path: None,
-        }
-    }
-}
 
 /// How a finished export ended.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -277,14 +220,14 @@ enum SlotKey {
 /// What a job runs.
 #[derive(Clone, PartialEq)]
 enum Task {
-    Compile(MainOutputs),
+    Compile,
     Export(Export),
 }
 
 impl Task {
     fn kind(&self) -> JobKind {
         match self {
-            Task::Compile(_) => JobKind::Compile,
+            Task::Compile => JobKind::Compile,
             Task::Export(Export::Bundle(_)) => JobKind::Bundle,
             Task::Export(Export::Page(_)) => JobKind::Preview,
         }
@@ -295,8 +238,8 @@ impl Task {
     /// after the job's kind.
     fn ended(&self, status: JobStatus, why: &str) -> JobOutcome {
         match self {
-            Task::Compile(_) => {
-                JobOutcome::Compile(CompileOutcome::ended(status, format!("compile {why}")))
+            Task::Compile => {
+                JobOutcome::Compile(CompileOutcome::new(status, format!("compile {why}")))
             }
             Task::Export(_) => {
                 JobOutcome::Export(ExportOutcome::ended(status, format!("export {why}")))
@@ -311,6 +254,8 @@ impl Task {
 struct Job {
     id: String,
     slot: SlotKey,
+    /// Where the main file's compiles leave their outputs.
+    out: MainOutputs,
     task: Task,
     /// The session root it was asked for.
     root: RootId,
@@ -327,7 +272,7 @@ impl Job {
     fn log_kind(&self) -> LogKind {
         let (job, main) = (Some(self.id.clone()), Some(self.main.clone()));
         match &self.task {
-            Task::Compile(_) => {
+            Task::Compile => {
                 let what = CompileWhat::Started;
                 LogKind::Compile { job, main, what }
             }
@@ -407,9 +352,6 @@ struct Slot {
     running: Option<String>,
     queued: VecDeque<String>,
     finished: Vec<String>,
-    /// When the pdf that the last compile that ran left was written, and
-    /// whether that compile succeeded.
-    left: Option<(SystemTime, bool)>,
 }
 
 #[derive(Default)]
@@ -450,18 +392,18 @@ impl Registry {
     }
 
     /// `id` printed `line`.
-    fn print(&mut self, id: &str, line: &CompileLine, bus: &Bus) {
+    fn print(&mut self, id: &str, line: &str, bus: &Bus) {
         let Some(tracked) = self.jobs.get_mut(id) else {
             return;
         };
-        tracked.lines.push(line.text.clone());
+        tracked.lines.push(line.to_owned());
         bus.publish(&SessionEvent::JobLine {
             root_id: tracked.job.root,
             job: id.to_owned(),
-            text: line.text.clone(),
+            text: line.to_owned(),
         });
-        if let Some(signal) = &line.signal {
-            tracked.progress.note(signal);
+        if let Some(signal) = mfw_structure::line_signal(line) {
+            tracked.progress.note(&signal);
             self.tell(id, bus);
         }
     }
@@ -587,191 +529,118 @@ impl Jobs {
     }
 }
 
-/// A status line of the compile's own (not the engine's).
-fn status(text: String) -> CompileLine {
-    CompileLine {
-        stream: CompileStream::Status,
-        text,
-        signal: None,
-    }
-}
-
-/// A cancelled compile: it keeps none of its lines.
-fn cancelled_compile() -> engine::Compiled {
-    engine::Compiled {
-        status: Ending::Cancelled,
-        lines: Vec::new(),
-        missing: None,
-    }
-}
-
-/// The outcome of the engine's run, before diagnostics: the pdf on success,
-/// otherwise why there is none.
-fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) -> CompileOutcome {
-    let c = match compiled {
-        Ok(c) => c,
-        Err(message) => return CompileOutcome::failed(message),
+/// Runs the engine for `job` and keeps what it left. The engine has the TeX
+/// files.
+fn compile(cx: &Service, p: &Project, job: &Job, on_line: &mut dyn FnMut(&str)) -> CompileOutcome {
+    let run = job.out.next();
+    let mut lines = Vec::new();
+    let print = &mut |line: &str| {
+        lines.push(line.to_owned());
+        on_line(line);
     };
-    let mut error_line = None;
-    let (status, message) = match c.status {
-        Ending::Success => (JobStatus::Success, String::new()),
-        Ending::Failed => match &c.missing {
-            Some(missing) => (JobStatus::Failed, missing.text()),
-            None => {
-                error_line = Some(c.error_line().to_owned());
-                (JobStatus::Failed, c.failure_text())
-            }
-        },
-        Ending::TimedOut => (
-            JobStatus::TimedOut,
-            format!(
-                "compile timed out after {}s (engine produced no exit — killed)",
-                engine::TIMEOUT.as_secs()
-            ),
-        ),
-        Ending::Cancelled => return CompileOutcome::cancelled(),
-    };
-    CompileOutcome {
-        status,
-        message,
-        error_line,
-        missing: c.missing.clone(),
-        diagnostics: Vec::new(),
-        truncated: 0,
-        pdf_path: (c.status == Ending::Success).then(|| {
-            out.outdir
-                .join(&out.pdf_name)
-                .to_string_lossy()
-                .into_owned()
-        }),
-    }
-}
-
-/// The engine's run, which writes into the emptied folder of `staged`.
-fn run_engine(
-    cx: &Service,
-    staged: &MainOutputs,
-    cancel: &CancelToken,
-    on_line: &mut dyn FnMut(&CompileLine),
-) -> Result<engine::Compiled, String> {
-    outputs::unstage(staged)?;
-    engine::compile(staged, cx.dirs(), cx.engine(), cancel, on_line)
-}
-
-/// Makes what a run left in `staged` the outputs in `out`, or keeps those there
-/// when it did not end well (`whole`). A paper's sidecar that does not read ends
-/// with the run either way.
-fn keep(staged: &MainOutputs, out: &MainOutputs, whole: bool) -> Result<(), String> {
-    // A good run that wrote no sidecar: the document does not load the
-    // package, so the paper has no widgets.
-    let bare = whole && !widgets::sidecar_file(staged).is_file();
-    outputs::place(staged, out, whole)?;
-    if bare || (!whole && widgets::recorded(out).is_err()) {
-        outputs::clear(&widgets::sidecar_file(out))?;
-    }
-    Ok(())
-}
-
-/// The one compile sequence: the engine, its log and outputs kept, and
-/// diagnostics after every compile.
-fn sequence(
-    cx: &Service,
-    p: &Project,
-    main_rel: &Utf8UnixPath,
-    out: &MainOutputs,
-    cancel: &CancelToken,
-    on_line: &mut dyn FnMut(&CompileLine),
-) -> CompileOutcome {
-    let staged = out.staged();
-    let mut compiled = run_engine(cx, &staged, cancel, on_line);
-    if cancel.is_cancelled() {
-        compiled = Ok(cancelled_compile());
-    }
-    if let Ok(c) = &compiled
-        && let Err(e) = outputs::write_engine_log(out, &c.texts())
-    {
-        cx.problem(Some(p.id()), e);
-    }
-    let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone));
-    let whole = outcome.status == JobStatus::Success;
-    match keep(&staged, out, whole) {
-        Err(e) if whole => outcome = CompileOutcome::failed(e),
-        Err(e) => cx.problem(
-            Some(p.id()),
-            format!("The run of {main_rel} was not cleared: {e}"),
-        ),
-        Ok(()) => {}
-    }
-    match diagnostics(cx, p, main_rel) {
-        Ok(d) => (outcome.diagnostics, outcome.truncated) = (d.diagnostics, d.truncated),
-        Err(e) => on_line(&status(format!("diagnostics: {e}"))),
+    let mut outcome = attempt(cx, p, job, &run, print).unwrap_or_else(|why| {
+        let cancelled = job.cancel.is_cancelled();
+        cancelled
+            .then(cancelled_compile)
+            .unwrap_or_else(|| CompileOutcome::new(JobStatus::Failed, why))
+    });
+    if let Err(why) = job.out.keep(&run, &outcome, lines) {
+        if outcome.status == JobStatus::Success {
+            outcome = CompileOutcome::new(JobStatus::Failed, why);
+        } else {
+            cx.problem(
+                Some(p.id()),
+                format!(
+                    "How the compile of {} ended is not recorded: {why}",
+                    job.main
+                ),
+            );
+        }
     }
     outcome
 }
 
-/// What the last compile reported ([`structure::diagnostics`]) and, once it
-/// has left a PDF, what there is to say about the compiled paper's widgets:
-/// the first [`MAX_DIAGNOSTICS`], errors before warnings, and the rest counted in
-/// `truncated`. A paper that does not read ([`widgets::read`]) is one error, on
-/// the main file's first line.
-pub(crate) fn diagnostics(
-    cx: &Service,
-    p: &Project,
-    main_rel: &Utf8UnixPath,
-) -> Result<Diagnostics, String> {
-    let mut d = structure::diagnostics(p, main_rel, &cx.engine().tex)?;
-    let o = outputs::outputs_of(p, main_rel)?;
-    if d.compiled && o.outdir.join(&o.pdf_name).is_file() {
-        match widgets::read(p, main_rel) {
-            Ok(paper) => {
-                let placed = of_widgets(p, &paper, &o, &d.main);
-                d.diagnostics.extend(placed);
-            }
-            Err(message) => d.diagnostics.push(Diagnostic {
-                path: Some(d.main.clone()),
-                line: 1,
-                message,
-                severity: Severity::Error,
-                external: false,
-            }),
-        }
-    }
-    d.truncated = d.diagnostics.len().saturating_sub(MAX_DIAGNOSTICS);
-    d.diagnostics.sort_by_key(|d| d.severity != Severity::Error);
-    d.diagnostics.truncate(MAX_DIAGNOSTICS);
-    Ok(d)
+fn cancelled_compile() -> CompileOutcome {
+    CompileOutcome::new(JobStatus::Cancelled, String::from("compile cancelled"))
 }
 
-/// The compiled paper's widget diagnostics as diagnostics of their widgets'
-/// source: the line where the widget's macro ends, in the file the widget
-/// list records. One without a position goes on the main file's first line.
-fn of_widgets(
+/// The engine's run into the folder of `run`, and the problems it found.
+fn attempt(
+    cx: &Service,
     p: &Project,
-    paper: &Paper,
-    o: &MainOutputs,
-    main: &Utf8UnixPathBuf,
-) -> Vec<Diagnostic> {
-    let at = |id: &str| {
+    job: &Job,
+    run: &Run,
+    print: &mut dyn FnMut(&str),
+) -> Result<CompileOutcome, String> {
+    job.out.begin(run)?;
+    let ran = engine::compile(&job.out, run, cx.dirs(), cx.engine(), &job.cancel, print)?;
+    if ran.status == JobStatus::Cancelled {
+        return Ok(cancelled_compile());
+    }
+    let mut outcome = CompileOutcome::new(ran.status, String::new());
+    if ran.status == JobStatus::Failed {
+        outcome.missing = mfw_structure::missing_dependency(&ran.lines);
+    }
+    let missing = outcome.missing.as_ref().map(|m| m.file.as_str());
+    let tex = &cx.engine().tex;
+    let mut found = structure::diagnostics(p, &job.main, run, &ran.lines, tex, missing)?;
+    if ran.status == JobStatus::Success {
+        found.extend(of_widgets(p, &job.main, run));
+        outcome.pdf_path = Some(run.pdf().to_string_lossy().into_owned());
+    } else {
+        outcome.message = why(&ran, &outcome, &found);
+    }
+    found.sort_by_key(|d| d.severity != Severity::Error);
+    outcome.truncated = found.len().saturating_sub(MAX_DIAGNOSTICS);
+    found.truncate(MAX_DIAGNOSTICS);
+    outcome.diagnostics = found;
+    Ok(outcome)
+}
+
+/// Why there is no new PDF, in a sentence that quotes only TeX's errors.
+fn why(ran: &engine::Ran, outcome: &CompileOutcome, found: &[Diagnostic]) -> String {
+    if ran.status == JobStatus::TimedOut {
+        return format!("compile timed out after {} s", engine::TIMEOUT.as_secs());
+    }
+    if let Some(missing) = &outcome.missing {
+        return missing.text();
+    }
+    match found.iter().find(|d| d.severity == Severity::Error) {
+        Some(d) => match &d.path {
+            Some(path) => format!("{} ({path}:{})", d.message, d.line),
+            None => d.message.clone(),
+        },
+        None => ran.error().to_owned(),
+    }
+}
+
+/// What there is to say of the widgets that a good run recorded, each at the line
+/// its macro ends on. A record that does not read is one error.
+fn of_widgets(p: &Project, main: &Utf8UnixPath, run: &Run) -> Vec<Diagnostic> {
+    let on = |path: Utf8UnixPathBuf, line, message, severity| Diagnostic {
+        path: Some(path),
+        line,
+        message,
+        severity,
+    };
+    let paper = match widgets::read(run, main) {
+        Ok(paper) => paper,
+        Err(why) => return vec![on(main.to_owned(), 1, why, Severity::Error)],
+    };
+    let place = |id: &str| {
         let at = paper.widgets.iter().find(|w| w.id == id)?.at.as_ref()?;
         let path = match &at.file {
-            None => main.clone(),
-            Some(f) => mfw_project::fs::rel_to(p.root(), &o.dir.join(f.as_str())).ok()?,
+            None => main.to_owned(),
+            Some(file) => mfw_project::fs::main_dir(main).join(file).normalize(),
         };
         Some((path, at.line))
     };
-    mfw_papers::diagnostics::of(p, paper)
-        .into_iter()
-        .map(|w| {
-            let (path, line) = at(&w.widget).unwrap_or_else(|| (main.clone(), 1));
-            Diagnostic {
-                path: Some(path),
-                line,
-                message: w.message,
-                severity: w.severity,
-                external: false,
-            }
-        })
-        .collect()
+    let said = mfw_papers::diagnostics::of(p, &paper).into_iter();
+    said.map(|w| {
+        let (path, line) = place(&w.widget).unwrap_or_else(|| (main.to_owned(), 1));
+        on(path, line, w.message, w.severity)
+    })
+    .collect()
 }
 
 impl Service {
@@ -830,11 +699,12 @@ pub(crate) fn start(
         return Err(format!("not a file: {rel}"));
     }
     let main = mfw_project::fs::rel_to(p.root(), &abs)?;
-    let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
+    let out = outputs::outputs_of(p, &main)?;
     let new = Job {
         id: cx.jobs().next_id(),
         slot: SlotKey::Compile(out.main()),
-        task: Task::Compile(out),
+        task: Task::Compile,
+        out,
         root: root_id,
         main: main.clone(),
         actor,
@@ -867,6 +737,7 @@ pub(crate) fn start_export(
     let new = Job {
         id: cx.jobs().next_id(),
         slot: SlotKey::Export(root_id, export.dest(p, main_rel)?),
+        out: outputs::outputs_of(p, &structure::main_of(p, main_rel)?)?,
         task: Task::Export(export),
         root: root_id,
         main: main_rel.to_owned(),
@@ -962,7 +833,7 @@ fn run_task(
     cx: &Service,
     job: &Job,
     began: &mut Instant,
-    on_line: &mut dyn FnMut(&CompileLine),
+    on_line: &mut dyn FnMut(&str),
 ) -> JobOutcome {
     let Job {
         cancel,
@@ -986,34 +857,25 @@ fn run_task(
         cx.jobs().reg().install(&job.id, at, cx.bus());
     };
     match task {
-        Task::Compile(out) => JobOutcome::Compile(match p {
+        Task::Compile => JobOutcome::Compile(match p {
             Ok(p) => match tex::ensure(cx.engine(), cancel, on_install) {
                 Ok(_in_use) => {
-                    let outcome = locked(cx, &p, main, out, cancel, on_line);
+                    let outcome = compile(cx, &p, job, on_line);
+                    crate::session::output_changed(cx, &job.out);
                     if outcome.status == JobStatus::Success {
-                        make_pages(cx, out, job.actor);
+                        make_pages(cx, &job.out, job.actor);
                     }
                     outcome
                 }
-                Err(_) if cancel.is_cancelled() => CompileOutcome::cancelled(),
-                Err(e) => CompileOutcome::failed(e),
+                Err(_) if cancel.is_cancelled() => cancelled_compile(),
+                Err(e) => CompileOutcome::new(JobStatus::Failed, e),
             },
-            Err(e) => CompileOutcome::failed(e),
+            Err(e) => CompileOutcome::new(JobStatus::Failed, e),
         }),
         Task::Export(export) => {
             let r = p.and_then(|p| {
                 let main = &structure::main_of(&p, main)?;
-                let (mut b, written) = export.run(&p, cx.engine(), main, cancel, on_install)?;
-                if outdated(cx, &p, main, written) {
-                    let kind = BundleWarningKind::EarlierCompile;
-                    let text = match export {
-                        Export::Bundle(_) => "the text is from the source as it is now, and the rest may not match it",
-                        Export::Page(_) => "the page may not match the source as it is now",
-                    };
-                    let message = format!("the compiled PDF behind this page is older than the last compile of {main}: {text}");
-                    b.warnings.insert(0, BundleWarning { kind, message });
-                }
-                Ok(b)
+                export.run(&p, cx.engine(), main, cancel, on_install)
             });
             JobOutcome::Export(ExportOutcome::of(r, cancel.is_cancelled()))
         }
@@ -1043,7 +905,7 @@ fn make_pages(cx: &Service, out: &MainOutputs, actor: Actor) {
 fn work(cx: &Service, first: Arc<Job>) {
     let mut next = Some(first);
     while let Some(job) = next {
-        let mut on_line = |l: &CompileLine| cx.jobs().reg().print(&job.id, l, cx.bus());
+        let mut on_line = |l: &str| cx.jobs().reg().print(&job.id, l, cx.bus());
         if job.task.kind() == JobKind::Compile {
             cx.log()
                 .add(LogEntry::new(job.actor, Some(job.root), job.log_kind()));
@@ -1068,63 +930,24 @@ fn work(cx: &Service, first: Arc<Job>) {
     }
 }
 
-/// The compile sequence under the outputs flock of the main file. Waiting
-/// for it is cancellable.
-fn locked(
-    cx: &Service,
-    p: &Project,
-    main: &Utf8UnixPath,
-    out: &MainOutputs,
-    cancel: &CancelToken,
-    on_line: &mut dyn FnMut(&CompileLine),
-) -> CompileOutcome {
-    let wait = &mut || {
-        on_line(&status(format!(
-            "waiting for another compile of {main} to finish"
-        )));
-    };
-    // The lock goes with `_lock` when this returns.
-    let _lock = match outputs::lock(out, cancel, wait) {
-        Ok(Some(f)) => f,
-        Ok(None) => return CompileOutcome::cancelled(),
-        Err(e) => return CompileOutcome::failed(e),
-    };
-    let outcome = sequence(cx, p, main, out, cancel, on_line);
-    let pdf = out.outdir.join(&out.pdf_name);
-    if let Ok(written) = std::fs::metadata(&pdf).and_then(|m| m.modified()) {
-        let left = (written, outcome.status == JobStatus::Success);
-        let key = SlotKey::Compile(out.main());
-        cx.jobs().reg().slots.entry(key).or_default().left = Some(left);
+/// Remove the outputs of `main_rel` and tell the clients. Refused while a job of
+/// it is open.
+pub(crate) fn clean(cx: &Service, root_id: RootId, main_rel: &Utf8UnixPath) -> Result<(), String> {
+    let out = outputs::outputs_of(&cx.project(root_id)?, main_rel)?;
+    let reg = cx.jobs().reg();
+    if reg
+        .jobs
+        .values()
+        .any(|t| t.job.out == out && t.outcome().is_none())
+    {
+        return Err(format!(
+            "a compile or an export of {main_rel} is running: clean again when it has ended"
+        ));
     }
-    crate::session::output_changed(cx, out);
-    outcome
-}
-
-/// Remove the outputs of `main_rel`, which go with those of every main file in
-/// its folder, and tell the clients of each one whose pdf a compile here left.
-/// How many files went. Refused while one of them compiles.
-pub(crate) fn clean(
-    cx: &Service,
-    root_id: RootId,
-    main_rel: &Utf8UnixPath,
-) -> Result<usize, String> {
-    let p = &cx.project(root_id)?;
-    let main = structure::main_of(p, main_rel)?;
-    let out = outputs::outputs_of(p, &main)?;
-    // Held until the clients are told: no compile leaves a pdf in between.
-    let _locks = outputs::lock_beside(&out)?;
-    let removed = outputs::clean_outputs(&out)?;
-    let mut mains = BTreeSet::from([out.main()]);
-    let beside = |(key, slot): (&SlotKey, &Slot)| match key {
-        SlotKey::Compile(m) if m.parent() == Some(&out.dir) => slot.left.map(|_| m.clone()),
-        _ => None,
-    };
-    mains.extend(cx.jobs().reg().slots.iter().filter_map(beside));
-    for main in mains {
-        let out = outputs::main_outputs(cx.dirs().cache(), &main)?;
-        crate::session::output_changed(cx, &out);
-    }
-    Ok(removed)
+    out.clean()?;
+    drop(reg);
+    crate::session::output_changed(cx, &out);
+    Ok(())
 }
 
 /// A job and its lines, waiting up to `wait_ms` (at most [`MAX_POLL_WAIT_MS`])
@@ -1153,23 +976,6 @@ pub(crate) fn poll(
     }
 }
 
-/// Whether the pdf an export read, last written at `written`, is older than
-/// this session's last compile of `main` (canonical) that ran, from whichever
-/// project: that compile left a newer one, or left this one and did not succeed.
-pub(crate) fn outdated(
-    cx: &Service,
-    p: &Project,
-    main: &Utf8UnixPath,
-    written: Option<SystemTime>,
-) -> bool {
-    let key = SlotKey::Compile(p.root().join(main.as_str()));
-    let left = cx.jobs().reg().slots.get(&key).and_then(|s| s.left);
-    left.zip(written)
-        .is_some_and(|((left, succeeded), written)| {
-            written < left || (written == left && !succeeded)
-        })
-}
-
 /// Cancel a job, for every caller polling it: the worker kills the
 /// running engine or converter and spawns nothing after. A settled job has
 /// "nothing to cancel".
@@ -1193,32 +999,27 @@ pub(crate) fn cancel(cx: &Service, job: &str) -> Result<(), String> {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputInfo {
-    /// `None` when no compile has left a pdf.
-    pub stamp: Option<OutputStamp>,
-    pub diagnostics: Diagnostics,
-    /// The end of the engine log, when asked for and there is one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub log: Option<String>,
+    /// The PDF of the last compile that succeeded; null without one. The next
+    /// that succeeds removes the file.
+    pub pdf_path: Option<String>,
+    /// How the last compile ended; null before one.
+    pub outcome: Option<CompileOutcome>,
+    /// The last lines the engine printed, as many as were asked for.
+    pub lines: Vec<String>,
 }
 
-/// The outputs of `main_rel`, with the last `log_lines` lines of its engine
-/// log. Before any compile there is nothing but `diagnostics` that say so.
 pub(crate) fn output_info(
     cx: &Service,
     root_id: RootId,
     main_rel: &Utf8UnixPath,
-    log_lines: Option<usize>,
+    tail: usize,
 ) -> Result<OutputInfo, String> {
-    let p = &cx.project(root_id)?;
-    let o = outputs::outputs_of(p, main_rel)?;
-    let stamp = outputs::output_stamp(&o)?;
+    let out = outputs::outputs_of(&cx.project(root_id)?, main_rel)?;
+    let mut last = out.last()?;
+    let before = last.lines.len().saturating_sub(tail);
     Ok(OutputInfo {
-        stamp,
-        diagnostics: diagnostics(cx, p, main_rel)?,
-        log: log_lines
-            .filter(|_| outputs::log_file(&o.outdir, &o.main_file).is_file())
-            .map(|n| outputs::log_tail(p, main_rel, n))
-            .transpose()?,
+        pdf_path: out.pdf_path(),
+        outcome: last.outcome,
+        lines: last.lines.split_off(before),
     })
 }

@@ -106,9 +106,7 @@ pub(crate) fn export_cli<'a>(
         for line in &log[log.len().saturating_sub(FAILURE_LINES)..] {
             eprintln!("{line}");
         }
-        if let JobOutcome::Compile(o) = &compiled
-            && (log.is_empty() || o.error_line.is_none())
-        {
+        if let JobOutcome::Compile(o) = &compiled {
             eprintln!("{}", o.message);
         }
         return Ok(ExitCode::FAILURE);

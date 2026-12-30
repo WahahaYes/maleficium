@@ -12,7 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::{Project, fs, live, outputs, tex};
+use crate::outputs::Run;
+use crate::{Project, fs, live, tex};
 use mfw_structure::graph::GraphEdge;
 use mfw_structure::graph::{Document, join_rel};
 use mfw_structure::{self as ms, ProjectIndex, Source};
@@ -121,21 +122,6 @@ pub struct Citations {
     pub bib_files: Vec<BibFile>,
     pub cites: Vec<KeyUse>,
     pub truncated: usize,
-}
-
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct Diagnostics {
-    #[ts(as = "String")]
-    pub main: Utf8UnixPathBuf,
-    pub diagnostics: Vec<ms::Diagnostic>,
-    pub truncated: usize,
-    /// The dependency the last compile lacked, and why.
-    pub missing: Option<ms::MissingDependency>,
-    /// False when no compile has run yet for this main file: `diagnostics`
-    /// is empty, `truncated` is 0 and `missing` is None. Run `start` then
-    /// `poll` before reading diagnostics.
-    pub compiled: bool,
 }
 
 /// The canonical root-relative path of an existing main file.
@@ -383,32 +369,21 @@ fn checks(
     })
 }
 
-/// What the last compile reported: what the document asks for that is not there,
-/// then the engine's console and TeX's transcript, and what it lacked beside the
-/// files in `tex`. Before any compile there is no engine log yet, so this returns
-/// `compiled: false` with empty diagnostics instead of failing with a filesystem
-/// error. Returns every one: `truncated` is 0.
+/// What there is to say of `run`, which compiled `main_rel` and printed `lines`:
+/// what the document asks for that is not there, but for what is `missing`, then
+/// the errors and warnings of the engine and of TeX's transcript.
 pub fn diagnostics(
     p: &Project,
     main_rel: &Utf8UnixPath,
+    run: &Run,
+    lines: &[String],
     tex: &Path,
-) -> Result<Diagnostics, String> {
-    let o = outputs::outputs_of(p, main_rel)?;
-    let main = fs::rel_to(&p.root, &o.dir.join(&o.main_file))?;
-    if !outputs::log_file(&o.outdir, &o.main_file).is_file() {
-        return Ok(Diagnostics {
-            main,
-            diagnostics: Vec::new(),
-            truncated: 0,
-            missing: None,
-            compiled: false,
-        });
-    }
-    let log = outputs::engine_log(p, main_rel)?;
-    let transcript = outputs::tex_log(p, main_rel)?;
-    let (root, dir) = (p.root.to_string_lossy(), o.dir.to_string_lossy());
+    missing: Option<&str>,
+) -> Result<Vec<ms::Diagnostic>, String> {
+    let dir = p.root.join(fs::main_dir(main_rel).as_str());
+    let (root, dir) = (p.root.to_string_lossy(), dir.to_string_lossy());
     let is_file = |rel: &Utf8UnixPath| p.root.join(rel.as_str()).is_file();
-    let mut reported = ms::diagnostics(&log, &root, &dir, &is_file);
+    let mut reported = ms::diagnostics(&lines.join("\n"), &root, &dir, &is_file);
     // The engine prints a file as the document spells it.
     let mut own = HashMap::new();
     for rel in reported.iter_mut().filter_map(|d| d.path.as_mut()) {
@@ -417,17 +392,13 @@ pub fn diagnostics(
             .or_insert_with_key(|rel| fs::own_rel(p, rel));
         rel.clone_from(name);
     }
-    let missing = missing_of(&log, tex);
-    let mut diagnostics = checks(p, &main, tex, missing.as_ref().map(|m| m.file.as_str()));
+    let mut diagnostics = checks(p, main_rel, tex, missing);
     diagnostics.extend(reported);
+    // A run that failed early leaves no transcript.
+    let transcript = std::fs::read(run.file("log")).unwrap_or_default();
+    let transcript = String::from_utf8_lossy(&transcript);
     diagnostics.extend(tex_log_warnings(p, main_rel, &transcript)?);
-    Ok(Diagnostics {
-        main,
-        diagnostics,
-        truncated: 0,
-        missing,
-        compiled: true,
-    })
+    Ok(diagnostics)
 }
 
 /// The warnings only TeX's transcript carries (undefined references and
@@ -477,15 +448,7 @@ fn tex_log_warnings(
             line,
             message: w.message.clone(),
             severity: ms::Severity::Warning,
-            external: false,
         }));
     }
     Ok(out)
-}
-
-/// What the compile that wrote `log` lacked.
-fn missing_of(log: &str, tex: &Path) -> Option<ms::MissingDependency> {
-    let lines: Vec<&str> = log.lines().collect();
-    let failed = lines.iter().any(|l| l.starts_with("error:"));
-    ms::missing_dependency(&lines, !failed, &|f| !tex::lacks(tex, f))
 }

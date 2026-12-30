@@ -8,7 +8,6 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -163,19 +162,16 @@ fn write(out: &Path, overwrite: bool, bytes: &[u8]) -> Result<(), Refusal> {
 }
 
 /// Copy main_rel's compiled pdf to `dest`, over what is there only when
-/// `overwrite`. Returns when the pdf copied was written too, where the platform
-/// tells.
+/// `overwrite`.
 pub fn pdf(
     p: &Project,
     main_rel: &Utf8UnixPath,
     dest: &str,
     overwrite: bool,
-) -> Result<(Exported, Option<SystemTime>), Refusal> {
+) -> Result<Exported, Refusal> {
     let o = outputs::outputs_of(p, main_rel)?;
-    let pdf = o.outdir.join(&o.pdf_name);
-    if !pdf.is_file() {
-        return Err(outputs::no_pdf(main_rel).into());
-    }
+    let run = o.good()?;
+    let pdf = run.pdf();
     let out = destination(&p.root, dest, Some(".pdf"))?;
     if guard::within(&pdf, &out)? {
         return Err(format!(
@@ -185,15 +181,15 @@ pub fn pdf(
         .into());
     }
     check_overwrite(&out, overwrite)?;
-    let (bytes, written) = outputs::read_pdf(&o, main_rel)?;
+    let bytes = std::fs::read(&pdf).map_err(|e| format!("cannot read {}: {e}", pdf.display()))?;
     write(&out, overwrite, &bytes)?;
-    let exported = Exported {
+    let old = o.outdated(&run)?;
+    Ok(Exported {
         path: out.to_string_lossy().to_string(),
         bytes: bytes.len() as u64,
         files: Vec::new(),
-        warning: None,
-    };
-    Ok((exported, written))
+        warning: old.then(|| format!("this PDF is older than the last compile of {main_rel}")),
+    })
 }
 
 /// Every file under `root` but hidden names and their folders.

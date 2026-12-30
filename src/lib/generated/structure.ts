@@ -14,13 +14,9 @@ export type Severity = "error" | "warning";
 
 export type Diagnostic = { 
 /**
- * Root-relative source path; `None` when `external`.
+ * Root-relative source path; `None` for a source outside the project.
  */
-path?: string, line: number, message: string, severity: Severity, 
-/**
- * The source resolves outside the project root.
- */
-external: boolean, };
+path?: string, line: number, message: string, severity: Severity, };
 
 export type MissingReason = "not-in-bundle" | "system-font" | "external-tool" | "shell-escape-required";
 

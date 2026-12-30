@@ -7,7 +7,7 @@ pub mod compile;
 pub mod log;
 pub mod session;
 
-pub use compile::{CompileOutcome, JobStatus};
+pub use mfw_project::outputs::{CompileOutcome, JobStatus};
 
 /// What a [`Service`] is built from.
 #[derive(Debug, Clone)]

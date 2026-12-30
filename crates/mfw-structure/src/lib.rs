@@ -26,8 +26,8 @@ mod text;
 pub use checks::{CheckEnv, SHELL_ESCAPE_PACKAGES, checks};
 pub use diagnostics::{Diagnostic, Severity, TexWarningKind, diagnostics, tex_warnings};
 pub use engine::{
-    CompileLine, CompilePhase, CompileStream, LineSignal, MissingDependency, MissingReason,
-    line_signal, missing_dependency, missing_package_text,
+    CompilePhase, LineSignal, MissingDependency, MissingReason, line_signal, missing_dependency,
+    missing_package_text,
 };
 pub use files::{TEXT_EXTENSIONS, is_text_path};
 pub use index::{Disk, FileView, ProjectIndex, ProjectMacro, Source};

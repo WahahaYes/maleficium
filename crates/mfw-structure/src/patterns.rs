@@ -98,16 +98,7 @@ patterns! {
     /// (4) the label.
     TEX_WARNING = r"LaTeX Warning: (?:(Reference|Citation) [`']([^']+)' on page \S+ undefined on input line (\d+)|Label `([^']+)' multiply defined)";
     /// LaTeX's missing file error: (1) the file.
-    FILE_NOT_FOUND = r"LaTeX Error: File `([^']+)' not found";
-    /// TeX's miss of a font's metrics: `Font \x=cmr17 not loadable: Metric
-    /// (TFM) file not found`, or XeTeX's `... file or installed font not found`,
-    /// with an optional `at 17.28pt`/`scaled 1200`. (1) the bare TFM name; a
-    /// quoted XeTeX font name (`"Foo Sans"`, `"[foo.otf]"`) does not match.
-    TFM_MISSING = r#"Font [^\s=]+=([^\s"\[\]=]+)(?: at [0-9.]+pt| scaled -?[0-9]+)? not loadable: Metric \(TFM\) file (?:or installed font )?not found"#;
-    /// XeTeX's miss of a font file fontspec names by file (the TU default's Latin
-    /// Modern): `Font TU/lmr/m/it/8=[lmroman8-italic]:mapping=tex-text; at 8.0pt
-    /// not loadable: ...`. (1) the bracketed name, the file (`.otf` when bare).
-    OTF_MISSING = r#"Font [^\s=]+=\[([^\s"\[\]]+)\](?::\S*)?(?: at [0-9.]+pt| scaled -?[0-9]+)? not loadable: Metric \(TFM\) file or installed font not found"#;
+    FILE_NOT_FOUND = r"^error: .*LaTeX Error: File `([^']+)' not found";
     /// xdvipdfmx's miss of the glyph file behind a font TeX already measured:
     /// `warning: >> Please check if kpathsea library can find this font: cmmi10.pfb`.
     /// TeX succeeded, so only the PDF stage names the file: (1) the file.

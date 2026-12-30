@@ -12,6 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use mfw_papers::bundle::Export;
 use mfw_project::Dirs;
 use mfw_project::RootId;
+use mfw_project::outputs::JobStatus;
 use mfw_project::proc::CancelToken;
 use mfw_project::tex::{Install, TexStep};
 use mfw_project::watch::{WatchChange, WatchEvent};
@@ -21,7 +22,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::api::{ExportAnswer, LogTailParams, Request, Response};
-use crate::compile::{CompileOutcome, JobOutcome, JobStatus};
+use crate::compile::JobOutcome;
 use crate::session::{Bus, SessionEvent};
 use crate::{Actor, Service};
 
@@ -507,7 +508,7 @@ impl LogEntry {
                         missing: o.missing.clone(),
                     };
                 }
-                why(o)
+                first_line(&o.message)
             }
             JobOutcome::Export(o) => {
                 if let Some(wrote) = &o.exported {
@@ -575,22 +576,6 @@ pub(crate) fn install(
 
 fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
-}
-
-/// Why a compile failed: when the engine gave an error, TeX's first one or else
-/// that line, and otherwise what the outcome's message says.
-fn why(o: &CompileOutcome) -> String {
-    let Some(error_line) = &o.error_line else {
-        return first_line(&o.message);
-    };
-    match (o.diagnostics.iter()).find(|d| d.severity == Severity::Error) {
-        Some(d) => {
-            let message = first_line(&d.message);
-            let at = d.path.as_ref().map(|p| format!(" ({p}:{})", d.line));
-            format!("{message}{}", at.unwrap_or_default())
-        }
-        None => error_line.clone(),
-    }
 }
 
 /// What `req` does, when it changes something: the kind of its entry, as far

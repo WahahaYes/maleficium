@@ -1,13 +1,13 @@
 // session.ts — what this window has heard of the session's projects, folded
 // from its events by a pure reducer. The store over it is `useSession`.
 
-import type { JobInfo, MainResolution, OutputStamp, SessionEvent } from './generated/api';
+import type { JobInfo, MainResolution, SessionEvent } from './generated/api';
 
 export interface SessionProject {
   /** The main file, the newest that an event or an answer told; null before one. */
   main: MainResolution | null;
   /** The pdf of each main file, as its last compile or clean left it; null without one. */
-  outputs: ReadonlyMap<string, OutputStamp | null>;
+  outputs: ReadonlyMap<string, string | null>;
   /** Files changed on disk that the window has not looked at. */
   changed: ReadonlySet<string>;
   /** Changes were missed: any file may have changed since the window last looked. */
@@ -97,7 +97,7 @@ export function reduceSession(s: SessionState, e: SessionEvent | OwnEvent): Sess
     case 'compiledByHand':
       return becomes({ byHand: e.file === project.main?.rel ? null : e.file });
     case 'outputChanged':
-      return becomes({ outputs: new Map(project.outputs).set(e.main, e.stamp) });
+      return becomes({ outputs: new Map(project.outputs).set(e.main, e.pdfPath) });
     case 'filesChanged': {
       const changed = new Set(project.changed);
       for (const c of e.changes) changed.add(c.rel);

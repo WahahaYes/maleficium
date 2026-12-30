@@ -119,7 +119,7 @@ const Row = memo(function Row({
         </Button>
       ) : null}
       {finish.problems.map((p, i) => {
-        const rel = entry.rootId === root && !p.external ? p.path : undefined;
+        const rel = entry.rootId === root ? p.path : undefined;
         const said = `${p.path ? `${p.path}:${p.line}: ` : ''}${p.message}`;
         return rel !== undefined && root !== null ? (
           <ButtonBase

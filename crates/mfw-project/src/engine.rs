@@ -1,15 +1,12 @@
-//! The Tectonic engine: what it runs with, and the one way a compile runs it
-//! and streams its output.
+//! The Tectonic engine: what it runs with, and the one way a compile runs it.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mfw_structure::{self as ms, CompileLine, CompileStream, MissingDependency};
-
 use crate::Dirs;
 use crate::dirs::env_path;
-use crate::outputs::MainOutputs;
-use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
+use crate::outputs::{JobStatus, MainOutputs, Run};
+use crate::proc::{self, CancelToken, ChildSpec, Ended};
 use crate::tex;
 
 /// The engine binary, the format dumps and the folder of TeX files it is
@@ -81,19 +78,42 @@ fn dev_dumps() -> Option<PathBuf> {
 /// How long one engine run of a compile may take before it is killed.
 pub const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Where the engine keeps the LaTeX format it builds from the TeX files.
-fn cache_dir(dirs: &Dirs) -> PathBuf {
-    dirs.cache().join("maleficium-tectonic")
+/// How the engine's run ended, and the lines it printed.
+pub struct Ran {
+    pub status: JobStatus,
+    pub lines: Vec<String>,
 }
 
-/// The engine's run for one main file.
-fn spec(out: &MainOutputs, cache: &Path, exe: &Path, engine: &EngineCfg) -> ChildSpec {
-    let mut spec = ChildSpec::new(exe, &out.dir);
+impl Ran {
+    /// The first line that is an error. The others may quote the document.
+    pub fn error(&self) -> &str {
+        let is_error = |l: &&String| {
+            let starts = ["error: ", "! ", "the engine "];
+            starts.iter().any(|e| l.starts_with(e))
+        };
+        let first = self.lines.iter().find(is_error);
+        first.map_or("the engine named no error", |l| l)
+    }
+}
+
+/// Compiles the main file of `out` into `run` from the TeX files in the engine's
+/// folder, which are there ([`tex::ensure`]).
+pub fn compile(
+    out: &MainOutputs,
+    run: &Run,
+    dirs: &Dirs,
+    engine: &EngineCfg,
+    cancel: &CancelToken,
+    on_line: &mut dyn FnMut(&str),
+) -> Result<Ran, String> {
+    let cache = dirs.cache().join("maleficium-tectonic");
+    std::fs::create_dir_all(&cache).map_err(|e| format!("engine cache unreachable: {e}"))?;
+    let mut spec = ChildSpec::new(engine.require_exe()?, &out.dir);
     spec.args = vec![
         "compile".into(),
         (&out.main_file).into(),
         "--outdir".into(),
-        (&out.outdir).into(),
+        (&run.folder).into(),
         "--synctex".into(),
         "--keep-logs".into(),
         "--tex".into(),
@@ -101,154 +121,22 @@ fn spec(out: &MainOutputs, cache: &Path, exe: &Path, engine: &EngineCfg) -> Chil
     ];
     spec.env = vec![("TECTONIC_CACHE_DIR".into(), cache.into())];
     spec.precheck = engine.precheck.clone();
-    spec
-}
-
-/// How the engine's run ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ending {
-    Success,
-    Failed,
-    TimedOut,
-    Cancelled,
-}
-
-/// How a compile ended, its lines, and the dependency it lacked.
-pub struct Compiled {
-    pub status: Ending,
-    pub lines: Vec<CompileLine>,
-    pub missing: Option<MissingDependency>,
-}
-
-impl Compiled {
-    pub fn texts(&self) -> Vec<String> {
-        self.lines.iter().map(|l| l.text.clone()).collect()
-    }
-
-    fn stderr(&self) -> impl Iterator<Item = &str> {
-        let of_stderr = |l: &&CompileLine| l.stream == CompileStream::Stderr;
-        self.lines.iter().filter(of_stderr).map(|l| l.text.as_str())
-    }
-
-    /// The first line of the engine's stderr that is an error. The others may
-    /// quote the document.
-    pub fn error_line(&self) -> &str {
-        self.stderr()
-            .find(|l| is_error(l))
-            .unwrap_or("the engine named no error")
-    }
-
-    /// What a failed engine said: 500 bytes of its stderr, from the first error
-    /// if it names one, or, with nothing there, that it named no error.
-    pub fn failure_text(&self) -> String {
-        let lines: Vec<_> = self.stderr().collect();
-        let from = lines.iter().position(|l| is_error(l)).unwrap_or(0);
-        let mut text = lines[from..].join("\n");
-        if text.is_empty() {
-            return self.error_line().to_owned();
-        }
-        let mut end = 500.min(text.len());
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        text
-    }
-}
-
-/// Whether a line of the engine's stderr is an error.
-fn is_error(line: &str) -> bool {
-    ["error: ", "! ", "the engine "]
-        .iter()
-        .any(|e| line.starts_with(e))
-}
-
-/// Compiles from the TeX files in the engine's folder, which are there
-/// ([`tex::ensure`]).
-pub fn compile(
-    out: &MainOutputs,
-    dirs: &Dirs,
-    engine: &EngineCfg,
-    cancel: &CancelToken,
-    on_line: &mut dyn FnMut(&CompileLine),
-) -> Result<Compiled, String> {
-    let exe = engine.require_exe()?;
-    let cache = cache_dir(dirs);
-    std::fs::create_dir_all(&cache).map_err(|e| format!("engine cache unreachable: {}", e))?;
-    std::fs::create_dir_all(&out.outdir).map_err(|e| format!("outdir unreachable: {}", e))?;
-    let (status, lines) = run(&spec(out, &cache, exe, engine), TIMEOUT, cancel, on_line)?;
-    let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
-    let missing = ms::missing_dependency(&texts, status != Ending::Failed, &|f| {
-        !tex::lacks(&engine.tex, f)
-    });
-    Ok(Compiled {
-        status,
-        lines,
-        missing,
-    })
-}
-
-/// Run the engine until it exits, `deadline` passes or `cancel` fires,
-/// handing each line to `on_line` as it arrives.
-fn run(
-    spec: &ChildSpec,
-    deadline: Duration,
-    cancel: &CancelToken,
-    on_line: &mut dyn FnMut(&CompileLine),
-) -> Result<(Ending, Vec<CompileLine>), String> {
     let mut lines = Vec::new();
-    let ended = proc::run(spec, deadline, cancel, &mut |stream, text| {
-        let line = CompileLine {
-            stream: match stream {
-                Stream::Stdout => CompileStream::Stdout,
-                Stream::Stderr => CompileStream::Stderr,
-            },
-            text: text.to_string(),
-            signal: ms::line_signal(text),
-        };
-        on_line(&line);
-        lines.push(line);
+    let ended = proc::run(&spec, TIMEOUT, cancel, &mut |_, line| {
+        on_line(line);
+        lines.push(line.to_owned());
     });
     let status = match ended {
-        Ended::Exited(s) if s.success() => Ending::Success,
-        Ended::Exited(s) => {
-            if lines.is_empty() {
-                let line = silent_exit_line(s.code());
-                on_line(&line);
-                lines.push(line);
-            }
-            Ending::Failed
+        Ended::Exited(s) if s.success() => JobStatus::Success,
+        // Such as an engine that Windows could not load.
+        Ended::Exited(s) if lines.is_empty() => {
+            return Err(format!("the engine printed nothing and ended with {s}"));
         }
-        Ended::TimedOut => Ending::TimedOut,
-        Ended::Cancelled => Ending::Cancelled,
+        Ended::Exited(_) => JobStatus::Failed,
+        Ended::TimedOut => JobStatus::TimedOut,
+        Ended::Cancelled => JobStatus::Cancelled,
         Ended::SpawnFailed(e) => return Err(e),
         Ended::Updated(_) => return Err(String::from(proc::UPDATED)),
     };
-    Ok((status, lines))
-}
-
-/// The account of an engine that failed without printing anything, such as
-/// one Windows could not load, for [`Compiled::failure_text`] to show.
-fn silent_exit_line(code: Option<i32>) -> CompileLine {
-    let text = match code {
-        // NTSTATUS codes read in hex; 0xC0000135 is STATUS_DLL_NOT_FOUND.
-        Some(c) if cfg!(windows) && c < 0 => {
-            let hint = if c as u32 == 0xC000_0135 {
-                ": a DLL it needs is missing"
-            } else {
-                ""
-            };
-            format!(
-                "the engine exited with {:#010X} and printed nothing{hint}",
-                c as u32
-            )
-        }
-        Some(c) => format!("the engine exited with code {c} and printed nothing"),
-        None => String::from("the engine was killed by a signal and printed nothing"),
-    };
-    CompileLine {
-        stream: CompileStream::Stderr,
-        text,
-        signal: None,
-    }
+    Ok(Ran { status, lines })
 }
