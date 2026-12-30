@@ -25,6 +25,7 @@ pub(crate) const RETRY: Duration = Duration::from_millis(50);
 /// shows its window for a launch with a `window`. One that is starting or ending
 /// does not answer, so both are tried again.
 pub(crate) fn host(dirs: &Dirs, window: bool) -> io::Result<Option<Host>> {
+    dirs.make_data().map_err(io::Error::other)?;
     let runtime = crate::runtime()?;
     let found = async {
         loop {

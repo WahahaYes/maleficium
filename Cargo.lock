@@ -2016,7 +2016,6 @@ dependencies = [
  "mfw-project",
  "mfw-service",
  "rmcp",
- "serde",
  "serde_json",
  "tokio",
  "windows-sys 0.101.0",

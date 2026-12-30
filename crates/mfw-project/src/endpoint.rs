@@ -19,10 +19,9 @@ use windows as sys;
 
 pub use sys::{Listener, connect};
 
-/// Makes this process the app of the data folder, which is made when it is
-/// missing, for as long as the file is open. None when another process is.
+/// Makes this process the app of the data folder for as long as the file is
+/// open. None when another process is.
 pub fn claim(dirs: &Dirs) -> io::Result<Option<File>> {
-    dirs.make_data().map_err(io::Error::other)?;
     let at = dirs.data().join("app.lock");
     let lock = File::options()
         .create(true)

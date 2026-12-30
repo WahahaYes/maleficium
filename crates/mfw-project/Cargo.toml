@@ -26,7 +26,7 @@ sha2 = "0.11.1"
 ts-rs = "12.0.1"
 # Project-relative paths: `/`-separated on every OS.
 typed-path = { version = "0.13.0", features = ["serde"] }
-tokio = { version = "1.53.1", features = ["io-util", "net", "time"], optional = true }
+tokio = { version = "1.53.1", features = ["net", "time"], optional = true }
 
 # Tree kill: the child's process group.
 [target.'cfg(unix)'.dependencies]
