@@ -164,9 +164,9 @@ fn each_problem_is_listed_once_with_its_file_and_line() {
 }
 
 #[test]
-fn problems_past_the_first_hundred_are_counted() {
-    let many = "\\ref{none}\n\n".repeat(120);
-    let main = format!("\\documentclass{{article}}\\begin{{document}}\n{many}\\wrong");
+fn past_a_hundred_problems_the_errors_are_listed_and_the_rest_counted() {
+    let too_wide = "\\hbox to 1pt{wide}\n\n".repeat(120);
+    let main = format!("\\documentclass{{article}}\\begin{{document}}\n{too_wide}\\wrong");
     let w = World::new(&[("main.tex", &main)]);
 
     let compiled = w.window.compile("main.tex");
