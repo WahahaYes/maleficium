@@ -21,8 +21,7 @@ type Which = [css: string, name?: string];
 export class App {
   /** The open project's folder. */
   readonly project: string;
-  /** The user's home. */
-  readonly home: string;
+  private readonly home: string;
   private readonly folder: string;
   private driver?: ChildProcess;
   private session = '';

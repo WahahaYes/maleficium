@@ -41,9 +41,11 @@ case "$(uname -s)" in
         "$appimage" --appimage-extract >/dev/null
         try appimage squashfs-root/AppRun ;;
     Darwin)
+        mkdir mounted
         hdiutil attach -quiet -nobrowse -readonly -mountpoint "$PWD/mounted" "$FROM"/*.dmg
         cp -R mounted/Maleficium.app .
-        hdiutil detach -quiet mounted
+        # Spotlight may hold it for a moment.
+        hdiutil detach -quiet mounted || hdiutil detach -force mounted
         try dmg Maleficium.app/Contents/MacOS/maleficium ;;
     MINGW* | MSYS*)
         # The installer reads its own form of arguments, not the shell's paths.

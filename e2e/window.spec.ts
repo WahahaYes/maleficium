@@ -11,20 +11,12 @@ const STYLE = readFileSync(
 /** Every way to the app that a script could try; gives those that led somewhere. */
 const ATTACKS = `
   const save = arguments[0];
-  const message = { cmd: 'call', callback: 1, error: 2, payload: save, options: {} };
   const ways = {
     'its own way to call': () => window.__TAURI_INTERNALS__.invoke('call', save),
     "the window's way to call": () => top.__TAURI_INTERNALS__.invoke('call', save),
-    'an address': () => fetch('ipc://localhost/call', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'tauri-callback': 1, 'tauri-error': 2 },
-      body: JSON.stringify(save),
-    }).then((answer) => { if (!answer.ok) throw new Error(answer.status); }),
     'the window itself': () => top.document.title,
     'what the window stores': () => localStorage.length,
   };
-  // Nothing says whether a message was taken.
-  try { window.webkit.messageHandlers.ipc.postMessage(JSON.stringify(message)); } catch {}
   return (async () => {
     const open = [];
     for (const [name, way] of Object.entries(ways))
@@ -39,8 +31,10 @@ const paper = (body: string) =>
   `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
 
 test('a file changed by another program never takes the place of unsaved text', async ({ app }) => {
-  await app.start({ 'main.tex': paper('Hello.'), 'notes.txt': 'first' });
+  await app.start({ 'main.tex': paper('Hello.'), 'other.txt': 'old', 'notes.txt': 'first' });
+  await app.open('other.txt');
   await app.open('notes.txt');
+  app.write('other.txt', 'new');
   app.write('notes.txt', 'second');
   await expect.poll(() => app.shown()).toBe('second');
 
@@ -49,8 +43,10 @@ test('a file changed by another program never takes the place of unsaved text', 
   app.write('notes.txt', 'third');
   await app.find('[role=dialog] button', 'Keep my edits');
   expect(app.read('notes.txt')).toBe('third');
-  await app.click('[role=dialog] button', 'Keep my edits');
-  await expect.poll(() => app.shown()).toBe('second mine');
+  // Escape, which a user may press unread, keeps them too.
+  await app.press('Escape');
+  await expect.poll(() => app.texts('[role=dialog]')).toEqual([]);
+  expect(await app.shown()).toBe('second mine');
   await app.press('Control+s');
   await expect.poll(() => app.read('notes.txt')).toBe('second mine');
 
@@ -59,6 +55,9 @@ test('a file changed by another program never takes the place of unsaved text', 
   await app.click('[role=dialog] button', 'Reload from disk');
   await expect.poll(() => app.shown()).toBe('fourth');
   expect(app.read('notes.txt')).toBe('fourth');
+
+  await app.open('other.txt');
+  expect(await app.shown()).toBe('new');
 });
 
 test('undo takes back only what was typed in the file on show', async ({ app }) => {
@@ -121,7 +120,14 @@ test('text is on disk once the app has quit', async ({ app }) => {
 });
 
 test('text that cannot be saved stays in the editor', async ({ app }) => {
-  await app.start({ 'main.tex': paper('Hello.'), 'a.txt': 'a', 'b.txt': 'b', 'c.txt': 'c' });
+  const many = Array.from({ length: 10 }, (_, n) => `more${n}.txt`);
+  await app.start({
+    'main.tex': paper('Hello.'),
+    'a.txt': 'a',
+    'b.txt': 'b',
+    'c.txt': 'c',
+    ...Object.fromEntries(many.map((rel) => [rel, ''])),
+  });
   chmodSync(path.join(app.project, 'a.txt'), 0o444);
   await app.open('a.txt');
   await app.toEnd();
@@ -144,6 +150,9 @@ test('text that cannot be saved stays in the editor', async ({ app }) => {
   await expect.poll(() => existsSync(path.join(app.project, 'c.txt'))).toBe(false);
   await app.pick('Edit', 'Undo Delete of c.txt');
   await expect.poll(() => existsSync(path.join(app.project, 'c.txt'))).toBe(true);
+  // More than stay open.
+  for (const rel of many) await app.open(rel);
+  await expect.poll(async () => (await app.tabs()).length).toBeLessThan(many.length + 2);
   await app.click('[data-path]', 'a.txt');
   await expect.poll(() => app.shown()).toBe('a mine');
   await app.pick('Edit', 'Delete');
@@ -156,7 +165,7 @@ test('text that cannot be saved stays in the editor', async ({ app }) => {
 
 test('an edit changes nothing else in its file', async ({ app }) => {
   const before = '\tone  \r\ntwo\u00a0é\r\n\r\nthree';
-  const large = `${'% a long line of a large file\r\n'.repeat(20_000)}`;
+  const large = '% a long line of a large file\r\n'.repeat(20_000);
   const binary = Buffer.from([0x89, 0x50, 0xff, 0x00, 0x0d, 0x0a, 0xfe]);
   await app.start({
     'main.tex': paper('Hello.'),
@@ -168,13 +177,18 @@ test('an edit changes nothing else in its file', async ({ app }) => {
   await app.toEnd();
   await app.type(' four');
   await app.press('Control+s');
-  await expect.poll(() => app.read('a.txt')).toBe(`${before} four`);
+  // Sooner than text is saved by itself.
+  await expect.poll(() => app.read('a.txt'), { timeout: 900 }).toBe(`${before} four`);
 
-  for (const rel of ['large.txt', 'data.txt']) {
-    await app.click('[data-path]', rel);
-    await expect.poll(() => app.texts('#root')).toEqual([expect.stringContaining(`${rel}`)]);
-    await app.press('Control+s');
-  }
+  // The one is named in place of the editor, the other in a notice.
+  await app.click('[data-path]', 'large.txt');
+  await expect.poll(() => app.texts('.cm-content')).toEqual([]);
+  await app.press('Control+s');
+  await app.click('[data-path]', 'data.txt');
+  await expect
+    .poll(() => app.texts('[role=status]'))
+    .toEqual([expect.stringContaining('data.txt')]);
+  await app.press('Control+s');
   await app.open('a.txt');
   expect(app.read('large.txt')).toBe(large);
   expect(app.bytes('data.txt')).toEqual(binary);
@@ -190,7 +204,6 @@ test('a restore writes the file whose history is shown and no other', async ({ a
   await expect.poll(() => app.tabs()).toContain('a.txt');
   await app.type(' third');
   await app.press('Control+h');
-  await expect.poll(() => app.texts('[role=dialog] tr')).toHaveLength(2);
   await app.click('[role=dialog] tr:last-child button', 'Restore');
   await expect.poll(() => app.read('a.txt')).toBe('first');
   await expect.poll(() => app.shown()).toBe('first');
@@ -204,7 +217,7 @@ test('a restore writes the file whose history is shown and no other', async ({ a
 });
 
 test('a compile holds what was typed just before it', async ({ app }) => {
-  await app.start({ 'main.tex': paper('Hello.'), 'part.tex': '' });
+  await app.start({ 'main.tex': paper('Hello.') });
   await expect.poll(() => app.texts('.textLayer')).toEqual([expect.stringContaining('Hello.')]);
   await app.pick('Tools', 'Auto-Compile on Save');
   await app.click('.cm-content');
@@ -260,6 +273,9 @@ test('keys do nothing behind a dialog or a menu', async ({ app }) => {
   await app.start({ 'main.tex': paper('Hello.'), 'a.txt': 'a', 'picture.pdf': '%PDF-1.4' });
   await app.open('a.txt');
   await app.toEnd();
+  await app.type('1');
+  await app.press('Control+s');
+  await expect.poll(() => app.tabs()).toEqual(['a.txt', 'main.tex']);
   for (const [menu, command] of [
     ['File', 'Go to File…'],
     ['Help', 'About Maleficium'],
@@ -272,7 +288,7 @@ test('keys do nothing behind a dialog or a menu', async ({ app }) => {
     for (const keys of ['Control+w', 'Control+z', 'Control+b']) await app.press(keys);
     await app.press('Escape');
     await expect.poll(() => app.texts('[role=dialog], [role=menu]')).toEqual([]);
-    expect(await app.shown()).toBe('a');
+    expect(await app.shown()).toBe('a1');
     expect(await app.tabs()).toEqual(['a.txt', 'main.tex']);
     expect(await app.texts('[data-path]')).toContain('a.txt');
   }

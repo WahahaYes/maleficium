@@ -32,7 +32,7 @@ Each entry names the tests that prove it, or [RELEASE-CHECKS.md](RELEASE-CHECKS.
 
 **Cost:** lost work
 
-**Proved by:** `e2e/window.spec.ts`
+**Proved by:** `e2e/window.spec.ts`, `docs/RELEASE-CHECKS.md`
 
 ### `failed-save-keeps-both-texts`
 
