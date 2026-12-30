@@ -398,7 +398,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `agents-share-the-open-project`
 
-**Scenario:** Given a project open in the window, when an agent edits it, compiles it or changes its main file, then the window shows the result and the log says an agent did it. The agent sees the author's unsaved text in searches.
+**Scenario:** Given a project open in the window, when an agent edits or compiles it, then the window shows the result and the log says an agent did it. The agent sees the author's unsaved text in searches.
 
 **Cost:** wrong output
 

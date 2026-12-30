@@ -117,8 +117,6 @@ token: string, files: Array<ReplaceFile>, replacements: number,
  */
 hunksTruncated: number, };
 
-export type BufferEdit = { rel: string, text: string, };
-
 export type ReplaceApplied = { 
 /**
  * History batch holding every file's prior content: undo restores it.
@@ -127,11 +125,7 @@ batch: string,
 /**
  * Files written on disk.
  */
-written: Array<string>, 
-/**
- * New text for files the caller keeps open, not written here.
- */
-edits: Array<BufferEdit>, replacements: number, };
+written: Array<string>, replacements: number, };
 
 export type RefKind = "label" | "citation" | "macro" | "input";
 

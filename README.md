@@ -16,7 +16,7 @@ A fully local LaTeX editor, built in Rust and Tauri. It has an MCP server so AI 
 
 ## Features
 
-- **One-key compile** (Ctrl+R), with a pre-check for missing packages, fonts, and tools.
+- **One-key compile** (Ctrl+R) that names every missing package, font, and tool at once.
 - **SyncTeX both ways:** double-click source to find it in the PDF, click the PDF to jump back.
 - **Navigation:** file tree, outline, go to definition, quick file finder (Ctrl+P).
 - **Project-wide search and replace**, previewed first and undone in one step.
@@ -91,7 +91,7 @@ Other installs and clients: [docs/MCP.md](docs/MCP.md).
 - macOS and Windows builds are unsigned previews, less tested than Linux.
 - No automatic updates. Check the releases page.
 - Until 1.0, settings and history may not carry over between versions.
-- The engine is Tectonic only. Documents that need `biber` or shell escape rely on tools outside the app; the pre-check flags them.
+- The engine is Tectonic only. Documents that need `biber` or shell escape rely on tools outside the app; a compile's list of problems names them.
 
 ## Documentation
 

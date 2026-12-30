@@ -2,7 +2,7 @@
 
 import { changesDisk } from './buffers';
 import { saveFailure, saveTex } from './files';
-import type { ProjectFile } from './projectFile';
+import { partsOf, type ProjectFile } from './projectFile';
 import { workspace } from './workspace';
 
 /** What was last asked for of each file, while it runs or waits. */
@@ -22,6 +22,16 @@ export function inTurn<T>(path: ProjectFile, work: () => Promise<T>): Promise<T>
   last.set(path, turn);
   return turn;
 }
+
+let told: (rootId: string) => void = () => {};
+
+/** Have `listener` told of each project in which the window wrote new text. */
+export function onWrote(listener: typeof told): void {
+  told = listener;
+}
+
+/** The window wrote new text to files of the project `rootId`. */
+export const wrote = (rootId: string) => told(rootId);
 
 /** The replaces, renames, deletes and restores that run. */
 const changes = new Set<Promise<unknown>>();
@@ -43,25 +53,23 @@ export async function changesEnded(): Promise<boolean> {
   return true;
 }
 
-/**
- * Save an open document: the text it holds when its turn comes. Returns whether
- * that differs from what was on disk.
- */
-export function saveOpen(path: ProjectFile): Promise<boolean> {
+/** Save an open document: the text it holds when its turn comes. */
+export function saveOpen(path: ProjectFile): Promise<void> {
   return inTurn(path, async () => {
     const buf = workspace.get().buffers.get(path);
     // Closed or renamed while this waited.
-    if (!buf) return false;
+    if (!buf) return;
     await saveTex(path, buf.value, buf.disk);
     workspace.markSaved(path, buf.value);
-    return changesDisk(buf, buf.value);
+    // One that wrote what was on disk has nothing to build.
+    if (changesDisk(buf, buf.value)) wrote(partsOf(path).rootId);
   });
 }
 
 /**
- * Run `work`, which removes the file `path`, in its turn and once no unsaved
- * text of the file is left: what was typed is saved first, also while this
- * waited. Rejects without running it when that cannot be saved.
+ * Run `work`, which removes or replaces the file `path`, in its turn and once no
+ * unsaved text of the file is left: what was typed is saved first, also while
+ * this waited. Rejects without running it when that cannot be saved.
  */
 export async function onceSaved<T>(path: ProjectFile, work: () => Promise<T>): Promise<T> {
   const unsaved = () => workspace.get().buffers.get(path)?.dirty;

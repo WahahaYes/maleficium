@@ -55,14 +55,6 @@ pub struct ReplacePreview {
     pub hunks_truncated: u32,
 }
 
-/// Text a caller applies itself (an open editor buffer).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-pub struct BufferEdit {
-    #[ts(as = "String")]
-    pub rel: Utf8UnixPathBuf,
-    pub text: String,
-}
-
 /// What applying a plan did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -72,8 +64,6 @@ pub struct ReplaceApplied {
     /// Files written on disk.
     #[ts(as = "Vec<String>")]
     pub written: Vec<Utf8UnixPathBuf>,
-    /// New text for files the caller keeps open, not written here.
-    pub edits: Vec<BufferEdit>,
     pub replacements: u32,
 }
 

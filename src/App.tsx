@@ -124,11 +124,10 @@ export default function App({
     cancel,
     autoCompile,
     setAutoCompile,
-    compileAfterSave,
     warmCompile,
     handleCompileFile,
   } = useCompile({ mainFile, syncOverlays, reportView });
-  const save = useSaveFile(compileAfterSave);
+  const save = useSaveFile();
   const compiling = running !== null;
   const texFiles = useTexFiles({
     canCompile: mainFile !== null,
@@ -161,6 +160,7 @@ export default function App({
   const [searchFocus, setSearchFocus] = useState(0);
   const nav = useNavigation({
     mainFile,
+    syncOverlays,
     select: handleSelect,
     viewportRef,
   });
@@ -184,7 +184,7 @@ export default function App({
     select: handleSelect,
     viewportRef,
   });
-  const outline = useOutline(tex, fileName);
+  const outline = useOutline(tex, fileName, syncOverlays);
 
   // ---- Command registry binding ----
   // Menus, icon buttons, and chords invoke these actions.

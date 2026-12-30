@@ -190,7 +190,7 @@ impl Client {
     fn outcome(&self, started: &Json) -> Json {
         let job = &started["job"];
         let polled = self.call("jobPoll", json!({ "job": job, "waitMs": 60_000 }));
-        let outcome = &polled["outcome"];
+        let outcome = &polled["state"]["outcome"];
         assert!(outcome.is_object(), "the job still runs: {polled}");
         outcome.clone()
     }

@@ -1,7 +1,6 @@
 //! Document structure of a project, addressed by root-relative paths and
 //! read from its index ([`crate::live`]): the file graph from a main file,
-//! labels and references, citations, pre-compile checks across it, and what
-//! its last compile reported.
+//! labels and references, citations, and what its last compile reported.
 //!
 //! Every result is root-relative. One read from the index carries `source`:
 //! "disk" for saved files, "buffer" when an unsaved editor buffer was read.
@@ -168,27 +167,18 @@ fn cap<T>(v: &mut Vec<T>) -> usize {
     over
 }
 
-fn outline_doc(rel: &Utf8UnixPath, text: &str, source: Source) -> OutlineDoc {
-    let o = ms::outline(text);
-    OutlineDoc {
-        source: source_word(source),
-        rel: rel.to_owned(),
-        entries: o.entries,
-        truncated: o.truncated,
-    }
-}
-
-/// Outline of `text`, a file's text as the caller holds it.
-pub fn outline_text(rel: &Utf8UnixPath, text: &str) -> OutlineDoc {
-    outline_doc(rel, text, Source::Buffer)
-}
-
 /// Outline of one file of the project, as indexed.
 pub fn outline_of(p: &Project, rel: &Utf8UnixPath) -> Result<OutlineDoc, String> {
     let rel = fs::rel_to(&p.root, &fs::resolve_in(p, rel.as_str())?)?;
     live::with(p, |l| {
         let (text, f) = live::indexed_text(l, &rel)?;
-        Ok(outline_doc(&rel, text, f.source))
+        let o = ms::outline(text);
+        Ok(OutlineDoc {
+            source: source_word(f.source),
+            entries: o.entries,
+            truncated: o.truncated,
+            rel: rel.clone(),
+        })
     })
 }
 
@@ -352,20 +342,20 @@ fn font_families() -> Option<HashSet<String>> {
     matches!(ended, Ended::Exited(s) if s.success()).then_some(families)
 }
 
-/// Dependency checks over the whole document before compiling: every
+/// Dependency checks over the whole document, but for what is `missing`: every
 /// package or class neither the project nor the bundle provides, biblatex
 /// needing biber, shell escape, and fontspec fonts this machine lacks. A
 /// package is checked once the TeX files are in `tex`, a font where fontconfig
 /// lists the fonts. A file with no unsaved text over it is read as it is on
 /// disk now: a watcher tells of a write only a moment later.
-pub fn precompile_checks(
+fn checks(
     p: &Project,
-    main_rel: &Utf8UnixPath,
+    main: &Utf8UnixPath,
     tex: &Path,
-) -> Result<Vec<ms::Finding>, String> {
-    let main = main_of(p, main_rel)?;
+    missing: Option<&str>,
+) -> Vec<ms::Diagnostic> {
     live::walk_again(p);
-    Ok(live::with(p, |l| {
+    live::with(p, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let files: Vec<(String, &ms::Symbols)> = doc_symbols(&doc, ix)
@@ -387,16 +377,17 @@ pub fn precompile_checks(
             font_installed: families
                 .is_some()
                 .then_some(&font_installed as &dyn Fn(&str) -> bool),
+            missing,
         };
-        ms::precompile_checks(&files, &env)
-    }))
+        ms::checks(&files, &env)
+    })
 }
 
-/// What the last compile reported: the engine's console and TeX's transcript,
-/// and what it lacked beside the files in `tex`. Before any compile there is no
-/// engine log yet, so this returns `compiled: false` with empty diagnostics
-/// instead of failing with a filesystem error. Returns every one: `truncated`
-/// is 0.
+/// What the last compile reported: what the document asks for that is not there,
+/// then the engine's console and TeX's transcript, and what it lacked beside the
+/// files in `tex`. Before any compile there is no engine log yet, so this returns
+/// `compiled: false` with empty diagnostics instead of failing with a filesystem
+/// error. Returns every one: `truncated` is 0.
 pub fn diagnostics(
     p: &Project,
     main_rel: &Utf8UnixPath,
@@ -417,21 +408,24 @@ pub fn diagnostics(
     let transcript = outputs::tex_log(p, main_rel)?;
     let (root, dir) = (p.root.to_string_lossy(), o.dir.to_string_lossy());
     let is_file = |rel: &Utf8UnixPath| p.root.join(rel.as_str()).is_file();
-    let mut diagnostics = ms::diagnostics(&log, &root, &dir, &is_file);
+    let mut reported = ms::diagnostics(&log, &root, &dir, &is_file);
     // The engine prints a file as the document spells it.
     let mut own = HashMap::new();
-    for rel in diagnostics.iter_mut().filter_map(|d| d.path.as_mut()) {
+    for rel in reported.iter_mut().filter_map(|d| d.path.as_mut()) {
         let name = own
             .entry(rel.clone())
             .or_insert_with_key(|rel| fs::own_rel(p, rel));
         rel.clone_from(name);
     }
+    let missing = missing_of(&log, tex);
+    let mut diagnostics = checks(p, &main, tex, missing.as_ref().map(|m| m.file.as_str()));
+    diagnostics.extend(reported);
     diagnostics.extend(tex_log_warnings(p, main_rel, &transcript)?);
     Ok(Diagnostics {
         main,
         diagnostics,
         truncated: 0,
-        missing: missing_of(&log, tex),
+        missing,
         compiled: true,
     })
 }

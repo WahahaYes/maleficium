@@ -15,13 +15,13 @@ use mfw_project::RootId;
 use mfw_project::proc::CancelToken;
 use mfw_project::tex::{Install, TexStep};
 use mfw_project::watch::{WatchChange, WatchEvent};
-use mfw_structure::{CheckKind, Diagnostic, Finding, MissingDependency, Severity};
+use mfw_structure::{Diagnostic, MissingDependency, Severity};
 use serde::Serialize;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::api::{ExportAnswer, LogTailParams, Request, Response};
-use crate::compile::{CompileFailure, CompileOutcome, JobOutcome, JobStatus};
+use crate::compile::{CompileOutcome, JobOutcome, JobStatus};
 use crate::session::{Bus, SessionEvent};
 use crate::{Actor, Service};
 
@@ -29,7 +29,7 @@ use crate::{Actor, Service};
 const HELD: usize = 1000;
 /// How many entries a tail returns when it names no `max`.
 const DEFAULT_TAIL: usize = 100;
-/// How many problems, warnings or files an entry lists.
+/// How many warnings or files an entry lists.
 const LISTED: usize = 50;
 /// How many files a message names.
 const NAMED: usize = 3;
@@ -163,8 +163,7 @@ pub enum CompileWhat {
     Finished {
         status: JobStatus,
         secs: f64,
-        /// What the checks before it found, then its errors and warnings: the
-        /// first 50.
+        /// Its errors and warnings, as its outcome has them.
         problems: Vec<Diagnostic>,
         /// How many problems are left out.
         more: usize,
@@ -243,27 +242,6 @@ fn names<T: std::fmt::Display>(all: &[T]) -> String {
     match all.len().saturating_sub(NAMED) {
         0 => named,
         more => format!("{named} and {more} more"),
-    }
-}
-
-/// `f` as a problem of the compile it was found before.
-fn check(f: &Finding) -> Diagnostic {
-    let name = &f.name;
-    let mut message = match f.kind {
-        CheckKind::NotInBundle => format!("neither the project nor the TeX files have {name}"),
-        CheckKind::ExternalTool => format!("{name} is needed, which Maleficium does not have"),
-        CheckKind::ShellEscape => format!("{name} needs shell escape, which is always off"),
-        CheckKind::SystemFont => format!("the font {name} is not on this computer"),
-    };
-    if let Some(suggestion) = &f.suggestion {
-        message.push_str(&format!(": {suggestion}"));
-    }
-    Diagnostic {
-        path: Some(f.path.clone()),
-        line: f.line,
-        message,
-        severity: Severity::Warning,
-        external: false,
     }
 }
 
@@ -424,15 +402,8 @@ impl LogKind {
     fn cut(&mut self) {
         match self {
             LogKind::File { rels, .. } => rels.truncate(LISTED),
-            LogKind::Compile { what, .. } => match what {
-                CompileWhat::Finished { problems, more, .. } => {
-                    *more += problems.len().saturating_sub(LISTED);
-                    problems.truncate(LISTED);
-                }
-                CompileWhat::Started | CompileWhat::Refused => {}
-            },
             LogKind::Export { warnings, .. } => warnings.truncate(LISTED),
-            LogKind::Session { .. } => {}
+            LogKind::Session { .. } | LogKind::Compile { .. } => {}
         }
     }
 }
@@ -516,13 +487,11 @@ impl LogEntry {
         entry
     }
 
-    /// The job `kind` ended as `outcome` after `secs`. `prechecks` is what the
-    /// checks before it found: the problem that stopped it is told once.
+    /// The job `kind` ended as `outcome` after `secs`.
     pub(crate) fn ended(
         actor: Actor,
         root: RootId,
         mut kind: LogKind,
-        prechecks: &[Finding],
         outcome: &JobOutcome,
         secs: f64,
     ) -> Self {
@@ -530,13 +499,10 @@ impl LogEntry {
         let reason = match outcome {
             JobOutcome::Compile(o) => {
                 if let LogKind::Compile { what, .. } = &mut kind {
-                    let stopped =
-                        |f: &&Finding| o.missing.as_ref().is_some_and(|m| m.file == f.name);
-                    let checks = prechecks.iter().filter(|f| !stopped(f)).map(check);
                     *what = CompileWhat::Finished {
                         status: o.status,
                         secs,
-                        problems: checks.chain(o.diagnostics.iter().cloned()).collect(),
+                        problems: o.diagnostics.clone(),
                         more: o.truncated,
                         missing: o.missing.clone(),
                     };
@@ -611,22 +577,19 @@ fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
 
-/// Why a compile failed: TeX's first error, else the engine's error line, else
-/// what the outcome's message says.
+/// Why a compile failed: when the engine gave an error, TeX's first one or else
+/// that line, and otherwise what the outcome's message says.
 fn why(o: &CompileOutcome) -> String {
-    let first = o
-        .diagnostics
-        .iter()
-        .find(|d| d.severity == Severity::Error)
-        .filter(|_| o.status == JobStatus::Failed)
-        .filter(|_| o.failure == Some(CompileFailure::EngineError));
-    match first {
+    let Some(error_line) = &o.error_line else {
+        return first_line(&o.message);
+    };
+    match (o.diagnostics.iter()).find(|d| d.severity == Severity::Error) {
         Some(d) => {
             let message = first_line(&d.message);
             let at = d.path.as_ref().map(|p| format!(" ({p}:{})", d.line));
             format!("{message}{}", at.unwrap_or_default())
         }
-        None => (o.error_line.clone()).unwrap_or_else(|| first_line(&o.message)),
+        None => error_line.clone(),
     }
 }
 
@@ -667,6 +630,10 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
         Request::FileUndoTrash(p) => {
             let rel = mfw_project::fs::trashed_rel(&p.token);
             LogKind::file(FileOp::Untrashed, rel.into_iter().collect())
+        }
+        Request::HistoryRestore(p) => {
+            let rev = p.rev.clone();
+            file(FileOp::Restored { rev }, &p.rel)
         }
         Request::OutputsClean(p) => file(FileOp::Cleaned, &p.main_rel),
         Request::TexRemove(_) => LogKind::Session {
@@ -744,17 +711,14 @@ pub(crate) fn answered(
                 batch: Some(r.batch.clone()),
                 count: r.replacements,
             };
-            let open = r.edits.iter().map(|e| &e.rel);
-            let rels = r.written.iter().chain(open).cloned().collect();
-            done(LogKind::file(op, rels))
+            done(LogKind::file(op, r.written.clone()))
         }
         Response::ReplaceUndo(r) => {
             let LogKind::File { op, .. } = kind else {
                 return None;
             };
-            let open = r.edits.iter().map(|e| &e.rel);
-            let back = r.restored.iter().map(|f| &f.rel);
-            let undone = done(LogKind::file(op, back.chain(open).cloned().collect()));
+            let back = r.restored.iter().map(|f| f.rel.clone());
+            let undone = done(LogKind::file(op, back.collect()));
             let left: Vec<_> = r.skipped.iter().map(|s| &s.rel).collect();
             if left.is_empty() {
                 undone

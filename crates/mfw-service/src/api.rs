@@ -15,7 +15,7 @@ use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
 use mfw_project::mainfile::{MainResolution, MainSource};
 use mfw_project::outputs::OutputStamp;
-use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
+use mfw_project::search::{DEFAULT_HITS, MAX_HITS};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::templates::{self, Created, TEMPLATES, Template};
@@ -32,9 +32,8 @@ use mfw_structure::search::{FileMatch, Query, Ranked, SearchResult};
 use serde::{Deserialize, Serialize};
 pub use serde_json::Value as Json;
 use ts_rs::TS;
-use typed_path::Utf8UnixPathBuf;
 
-use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
+use crate::compile::{JobStarted, OutputInfo, PolledJob, outdated};
 use crate::log::{FileOp, Level, LogEntry, LogKind, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
@@ -44,15 +43,6 @@ use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 pub struct Trashed {
     /// What `FileUndoTrash` takes to restore it.
     pub token: String,
-}
-
-/// What a file's editor holds that is not on disk.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UnsavedText {
-    pub text: String,
-    /// The text the caller last read from disk, as `FileSave` takes it.
-    pub base: String,
 }
 
 /// The project a params struct names: its first field, when that is `root_id`.
@@ -159,13 +149,7 @@ params! {
         /// Points from the page's top edge.
         y: f32,
     },
-    OutlineParams {
-        root_id: RootId,
-        rel: Rel,
-        /// The file's text as the caller holds it, read in place of the
-        /// indexed one.
-        text: Option<String>,
-    },
+    OutlineParams { root_id: RootId, rel: Rel },
     FileGraphParams { root_id: RootId, main_rel: Rel },
     LabelsRefsParams { root_id: RootId, main_rel: Rel },
     CitationsParams { root_id: RootId, main_rel: Rel },
@@ -176,9 +160,6 @@ params! {
         line: u32,
         /// The 0-based UTF-16 column.
         col: u32,
-        /// The file's text as the caller holds it, read in place of the
-        /// indexed one.
-        text: Option<String>,
         /// Inputs resolve from its folder, else from the root.
         main_rel: Option<Rel>,
     },
@@ -211,29 +192,14 @@ params! {
         root_id: RootId,
         /// What the preview returned.
         token: String,
-        /// Files open in the caller's buffers: their new text comes back
-        /// instead of being written.
-        #[serde(default)]
-        keep_open: Vec<Rel>,
     },
     ReplaceUndoParams {
         root_id: RootId,
         /// What the apply returned.
         batch: String,
-        /// Files open in the caller's buffers: their prior text comes
-        /// back instead of being written.
-        #[serde(default)]
-        keep_open: Vec<Rel>,
     },
     HistoryListParams { root_id: RootId, rel: Rel },
-    HistoryRestoreParams {
-        root_id: RootId,
-        rel: Rel,
-        rev: String,
-        /// The caller's unsaved text of `rel`, saved before the revision
-        /// replaces it. When that is refused, nothing is restored.
-        unsaved: Option<UnsavedText>,
-    },
+    HistoryRestoreParams { root_id: RootId, rel: Rel, rev: String },
     TemplateListParams {},
     TemplateCreateParams {
         /// A template's id.
@@ -277,7 +243,6 @@ params! {
         /// Open the page in the default browser once it is written.
         open: bool,
     },
-    ArticleBuildParams { root_id: RootId, main_rel: Rel },
     TexRemovableParams {},
     TexRemoveParams {},
     BufferSyncParams {
@@ -309,19 +274,15 @@ params! {
     },
 }
 
-/// What a handler that `operations!` lists with `actor`, `client` or
-/// `attached` takes of the caller: the actor it stands for, its id, or the client
-/// itself, to call another operation. Every operation that changes what a project
-/// holds takes one of the last two: the change is the client's.
+/// What a handler that `operations!` lists with `actor` or `client` takes of the
+/// caller: the actor it stands for, or its id. Every operation that changes what a
+/// project holds takes the id: the change is the client's.
 macro_rules! caller {
     (actor, $attached:expr) => {
         $attached.actor()
     };
     (client, $attached:expr) => {
         $attached.id()
-    };
-    (attached, $attached:expr) => {
-        $attached
     };
 }
 
@@ -333,16 +294,13 @@ macro_rules! operated {
             crate::session::operated($attached.service(), root);
         }
     };
-    ($attached:expr, $root:expr, attached) => {
-        operated!($attached, $root, client)
-    };
     ($attached:expr, $root:expr $(, actor)?) => {};
 }
 
 macro_rules! operations {
     (
         json { $($op:ident via $handler:ident($params:ty $(, $caller:ident)?) -> $result:ty),* $(,)? }
-        blob { $($blob:ident via $reader:ident($bparams:ty $(, $bcaller:ident)?)),* $(,)? }
+        blob { $($blob:ident via $reader:ident($bparams:ty)),* $(,)? }
     ) => {
         /// One operation call: which operation plus its params.
         #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -436,36 +394,19 @@ macro_rules! operations {
                     }
                 });
                 if let Some(plan) = plan {
-                    self.log(root, plan, done.as_ref().map(Some));
+                    self.log(root, plan, done.as_ref());
                 }
                 done
             }
 
-            /// Run one raw-bytes operation. `HistoryRestore` writes the file
-            /// before it answers with the file's bytes; the others only read.
+            /// Run one raw-bytes operation, which only reads.
             pub fn blob(&self, req: BlobRequest) -> Result<Vec<u8>, String> {
-                let root = req.root();
-                let plan = match &req {
-                    BlobRequest::HistoryRestore(p) => {
-                        let op = FileOp::Restored { rev: p.rev.clone() };
-                        Some(LogKind::file(op, vec![p.rel.clone().into()]))
-                    }
-                    _ => None,
-                };
-                let done = caught(|| {
-                    self.hold(root)?;
+                caught(|| {
+                    self.hold(req.root())?;
                     match req {
-                        $(BlobRequest::$blob(p) => {
-                            let done = $reader(self.service(), p $(, caller!($bcaller, self))?);
-                            operated!(self, root $(, $bcaller)?);
-                            done
-                        })*
+                        $(BlobRequest::$blob(p) => $reader(self.service(), p),)*
                     }
-                });
-                if let Some(plan) = plan {
-                    self.log(root, plan, done.as_ref().map(|_| None));
-                }
-                done
+                })
             }
         }
     };
@@ -493,7 +434,7 @@ operations! {
         TrashList via trash_list(TrashListParams) -> Vec<fs::TrashEntry>,
         FileUndoTrash via file_undo_trash(FileUndoTrashParams, client) -> String,
         CompileStart via compile_start(CompileStartParams, actor) -> JobStarted,
-        JobPoll via job_poll(JobPollParams) -> JobRecord,
+        JobPoll via job_poll(JobPollParams) -> PolledJob,
         JobCancel via job_cancel(JobCancelParams) -> (),
         OutputInfo via output_info(OutputInfoParams) -> OutputInfo,
         OutputsClean via outputs_clean(OutputsCleanParams) -> usize,
@@ -512,6 +453,7 @@ operations! {
         ReplaceApply via replace_apply(ReplaceApplyParams, client) -> ReplaceApplied,
         ReplaceUndo via replace_undo(ReplaceUndoParams, client) -> ReplaceUndone,
         HistoryList via history_list(HistoryListParams) -> FileRevisions,
+        HistoryRestore via history_restore(HistoryRestoreParams, client) -> String,
         TemplateList via template_list(TemplateListParams) -> Vec<Template>,
         TemplateCreate via template_create(TemplateCreateParams) -> Created,
         PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams, client) -> String,
@@ -519,7 +461,6 @@ operations! {
         ExportZip via export_zip(ExportZipParams) -> ExportAnswer<Exported>,
         ExportBundle via export_bundle(ExportBundleParams, actor) -> ExportAnswer<JobStarted>,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
-        ArticleBuild via article_build(ArticleBuildParams, actor) -> String,
         TexRemovable via tex_removable(TexRemovableParams) -> TexRemoval,
         TexRemove via tex_remove(TexRemoveParams) -> (),
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
@@ -530,7 +471,6 @@ operations! {
     blob {
         FileReadBytes via file_read_bytes(FileReadBytesParams),
         OutputPdfBytes via output_pdf_bytes(OutputPdfBytesParams),
-        HistoryRestore via history_restore(HistoryRestoreParams, attached),
     }
 }
 
@@ -582,12 +522,11 @@ impl Attached {
     }
 
     /// Log how the operation that planned `plan` ended.
-    fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<Option<&Response>, &String>) {
+    fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<&Response, &String>) {
         let actor = self.actor();
         let entry = match done {
             Err(e) if self.service().refuses_updated(e) => None,
-            Ok(Some(response)) => answered(actor, root, plan, response),
-            Ok(None) => Some(LogEntry::new(actor, root, plan)),
+            Ok(response) => answered(actor, root, plan, response),
             Err(e) => Some(LogEntry::failed(actor, root, plan, e.clone())),
         };
         if let Some(entry) = entry {
@@ -642,7 +581,7 @@ fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<Jo
 
 /// Blocks up to `wait_ms` for a running job: adapters call it off their
 /// event loop.
-fn job_poll(cx: &Service, p: JobPollParams) -> Result<JobRecord, String> {
+fn job_poll(cx: &Service, p: JobPollParams) -> Result<PolledJob, String> {
     crate::compile::poll(cx, &p.job, p.wait_ms.unwrap_or(0), p.tail.unwrap_or(50))
 }
 
@@ -730,10 +669,6 @@ fn export_preview(
     )?)
 }
 
-fn article_build(cx: &Service, p: ArticleBuildParams, actor: Actor) -> Result<String, String> {
-    crate::compile::article(cx, p.root_id, &p.main_rel, actor)
-}
-
 fn tex_removable(cx: &Service, _p: TexRemovableParams) -> Result<TexRemoval, String> {
     tex::removable(cx.engine())
 }
@@ -765,10 +700,7 @@ fn sync_inverse(cx: &Service, p: SyncInverseParams) -> Result<InverseHit, String
 }
 
 fn outline(cx: &Service, p: OutlineParams) -> Result<OutlineDoc, String> {
-    match &p.text {
-        Some(text) => Ok(structure::outline_text(&p.rel, text)),
-        None => structure::outline_of(&cx.project(p.root_id)?, &p.rel),
-    }
+    structure::outline_of(&cx.project(p.root_id)?, &p.rel)
 }
 
 fn file_graph(cx: &Service, p: FileGraphParams) -> Result<FileGraph, String> {
@@ -784,13 +716,8 @@ fn citations(cx: &Service, p: CitationsParams) -> Result<Citations, String> {
 }
 
 fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
-    let at = Position {
-        rel: p.rel.into(),
-        line: p.line,
-        col: p.col,
-        text: p.text,
-    };
-    search::definition(&cx.project(p.root_id)?, &at, p.main_rel.as_deref())
+    let project = &cx.project(p.root_id)?;
+    search::definition(project, &p.rel, (p.line, p.col), p.main_rel.as_deref())
 }
 
 fn macros(cx: &Service, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
@@ -832,10 +759,6 @@ fn replace_preview(cx: &Service, p: ReplacePreviewParams) -> Result<ReplacePrevi
     )
 }
 
-fn paths(rels: Vec<Rel>) -> Vec<Utf8UnixPathBuf> {
-    rels.into_iter().map(Into::into).collect()
-}
-
 fn replace_apply(
     cx: &Service,
     p: ReplaceApplyParams,
@@ -846,17 +769,12 @@ fn replace_apply(
         &cx.owns().by(client),
         cx.plans(),
         &p.token,
-        &paths(p.keep_open),
     )
 }
 
 fn replace_undo(cx: &Service, p: ReplaceUndoParams, client: u64) -> Result<ReplaceUndone, String> {
-    replace::undo(
-        &cx.project(p.root_id)?,
-        &cx.owns().by(client),
-        &p.batch,
-        &paths(p.keep_open),
-    )
+    let project = &cx.project(p.root_id)?;
+    history::restore_batch(project, &cx.owns().by(client), &p.batch)
 }
 
 fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, String> {
@@ -867,24 +785,9 @@ fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, Str
     })
 }
 
-/// The revision is read first: the save may push it out of history.
-fn history_restore(
-    cx: &Service,
-    p: HistoryRestoreParams,
-    by: &Attached,
-) -> Result<Vec<u8>, String> {
+fn history_restore(cx: &Service, p: HistoryRestoreParams, client: u64) -> Result<String, String> {
     let project = &cx.project(p.root_id)?;
-    let bytes = history::get(project, &p.rel, &p.rev)?;
-    if let Some(UnsavedText { text, base }) = p.unsaved {
-        by.call(Request::FileSave(FileSaveParams {
-            root_id: p.root_id,
-            rel: p.rel.clone(),
-            text,
-            base: Some(base),
-        }))?;
-    }
-    history::restore(project, &cx.owns().by(by.id()), &p.rel, &bytes)?;
-    Ok(bytes)
+    history::restore(project, &cx.owns().by(client), &p.rel, &p.rev)
 }
 
 fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
@@ -965,12 +868,10 @@ pub fn typescript() -> String {
         ExportAnswer::<Exported>::decl(&cfg),
         OutputStamp::decl(&cfg),
         OutputInfo::decl(&cfg),
-        crate::compile::LastCompile::decl(&cfg),
         fs::FileEntry::decl(&cfg),
         FileStat::decl(&cfg),
         fs::Saved::decl(&cfg),
         Trashed::decl(&cfg),
-        UnsavedText::decl(&cfg),
         fs::TrashEntry::decl(&cfg),
         FileRevisions::decl(&cfg),
         history::Revision::decl(&cfg),
@@ -1003,7 +904,7 @@ pub fn typescript() -> String {
         crate::compile::CompileOutcome::decl(&cfg),
         crate::compile::ExportOutcome::decl(&cfg),
         crate::compile::JobOutcome::decl(&cfg),
-        JobRecord::decl(&cfg),
+        PolledJob::decl(&cfg),
         SessionEvent::decl(&cfg),
         crate::session::JobKind::decl(&cfg),
         crate::compile::JobInfo::decl(&cfg),
@@ -1016,7 +917,6 @@ pub fn typescript() -> String {
         FileOp::decl(&cfg),
         crate::log::ExportWhat::decl(&cfg),
         Actor::decl(&cfg),
-        crate::compile::CompileFailure::decl(&cfg),
         bundle::BundleWarningKind::decl(&cfg),
         bundle::BundleWarning::decl(&cfg),
         bundle::BundleExported::decl(&cfg),
@@ -1033,8 +933,8 @@ pub fn typescript() -> String {
         "// Generated from crates/mfw-service. Do not edit:\n\
          // change the Rust types, then run\n\
          //   cargo run -p mfw-service --example typescript\n\n\
-         import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
-         import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
+         import type { FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
+         import type { CompilePhase, Diagnostic, MissingDependency, OutlineEntry } from './structure';\n",
     );
     for d in decls {
         out.push_str("\nexport ");

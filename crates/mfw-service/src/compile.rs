@@ -20,8 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use mfw_structure::{
-    CompileLine, CompilePhase, CompileStream, Diagnostic, Finding, LineSignal, MissingDependency,
-    Severity,
+    CompileLine, CompilePhase, CompileStream, Diagnostic, LineSignal, MissingDependency, Severity,
 };
 
 use crate::log::{self, CompileWhat, LogEntry, LogKind};
@@ -56,27 +55,11 @@ pub enum JobStatus {
     Cancelled,
 }
 
-/// Why a finished compile produced no output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum CompileFailure {
-    SpawnFailed,
-    EngineError,
-    /// The TeX files were not installed.
-    TexFiles,
-    /// The engine could not get a dependency; the outcome's `missing` says which.
-    MissingDependency,
-    /// The run was cancelled or superseded before it finished.
-    Cancelled,
-}
-
 /// How a finished compile ended.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CompileOutcome {
     pub status: JobStatus,
-    /// Why there is no pdf; `None` on success.
-    pub failure: Option<CompileFailure>,
     /// The failure (or cancel) in a sentence; empty on success.
     pub message: String,
     /// The error line of the engine's output, when that is what `message` holds.
@@ -85,8 +68,8 @@ pub struct CompileOutcome {
     pub error_line: Option<String>,
     /// The dependency the run lacked, when that is why it failed.
     pub missing: Option<MissingDependency>,
-    /// The structure and widget diagnostics read after the compile: the first
-    /// 100, errors before warnings when there are more.
+    /// What the document asks for that is not there, and the errors and warnings
+    /// of the compile and its widgets: the first 100, errors before warnings.
     pub diagnostics: Vec<Diagnostic>,
     /// How many diagnostics are left out.
     pub truncated: usize,
@@ -95,23 +78,18 @@ pub struct CompileOutcome {
 }
 
 impl CompileOutcome {
-    /// A compile that ended with no pdf for `failure`, worded as `message`.
-    fn failed(failure: CompileFailure, message: String) -> Self {
-        Self::ended(JobStatus::Failed, Some(failure), message)
+    /// A compile that ended with no pdf, for the reason in `message`.
+    fn failed(message: String) -> Self {
+        Self::ended(JobStatus::Failed, message)
     }
 
     fn cancelled() -> Self {
-        Self::ended(
-            JobStatus::Cancelled,
-            Some(CompileFailure::Cancelled),
-            String::from("compile cancelled"),
-        )
+        Self::ended(JobStatus::Cancelled, String::from("compile cancelled"))
     }
 
-    fn ended(status: JobStatus, failure: Option<CompileFailure>, message: String) -> Self {
+    fn ended(status: JobStatus, message: String) -> Self {
         Self {
             status,
-            failure,
             message,
             error_line: None,
             missing: None,
@@ -174,17 +152,6 @@ impl JobOutcome {
     }
 }
 
-/// What a poll returns: the job's lines and progress so far, and its
-/// outcome once it finished.
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct JobRecord {
-    /// Every line once finished; the last few while running.
-    pub lines: Vec<String>,
-    pub progress: Progress,
-    pub outcome: Option<JobOutcome>,
-}
-
 /// A job as every client sees it.
 ///
 /// A [`SessionEvent::Job`] carries the whole of it each time it moves on, to
@@ -235,6 +202,16 @@ pub enum JobState {
     },
 }
 
+/// What a poll returns: the job, and its lines so far.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PolledJob {
+    #[serde(flatten)]
+    pub job: JobInfo,
+    /// Every line once it ended; the last few before.
+    pub lines: Vec<String>,
+}
+
 /// How far a job got: the latest phase its lines signalled, or the install of
 /// the TeX files before it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
@@ -279,10 +256,6 @@ pub struct JobStarted {
     #[ts(as = "String")]
     pub main_rel: Utf8UnixPathBuf,
     pub joined: bool,
-    /// The prechecks' findings, which inform and never block. None does not
-    /// mean nothing is missing: packages are checked only once the TeX files
-    /// are installed, and a failed check reports nothing. An export has none.
-    pub prechecks: Vec<Finding>,
     /// The TeX files are not on this computer: the job installs them first.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -321,16 +294,10 @@ impl Task {
     /// `why` it ended (`cancelled`, `superseded`, `worker lost`) named
     /// after the job's kind.
     fn ended(&self, status: JobStatus, why: &str) -> JobOutcome {
-        let failure = match status {
-            JobStatus::Failed => CompileFailure::EngineError,
-            _ => CompileFailure::Cancelled,
-        };
         match self {
-            Task::Compile(_) => JobOutcome::Compile(CompileOutcome::ended(
-                status,
-                Some(failure),
-                format!("compile {why}"),
-            )),
+            Task::Compile(_) => {
+                JobOutcome::Compile(CompileOutcome::ended(status, format!("compile {why}")))
+            }
             Task::Export(_) => {
                 JobOutcome::Export(ExportOutcome::ended(status, format!("export {why}")))
             }
@@ -350,8 +317,6 @@ struct Job {
     /// The main file it compiles or exports (root-relative).
     main: Utf8UnixPathBuf,
     actor: Actor,
-    /// What the prechecks of the last start that asked for it found.
-    prechecks: Vec<Finding>,
     /// Fired by cancel: the running engine or convert child is killed, and
     /// no later run spawns.
     cancel: CancelToken,
@@ -388,7 +353,7 @@ impl Job {
         };
         (!own).then(|| {
             let kind = self.log_kind();
-            LogEntry::ended(self.actor, self.root, kind, &self.prechecks, outcome, secs)
+            LogEntry::ended(self.actor, self.root, kind, outcome, secs)
         })
     }
 }
@@ -409,17 +374,15 @@ impl Tracked {
         }
     }
 
-    /// Every line once finished; the last `tail` while running.
-    fn record(&self, tail: usize) -> JobRecord {
-        let outcome = self.outcome().cloned();
-        let start = match outcome {
+    /// Every line once it ended; the last `tail` before.
+    fn polled(&self, tail: usize) -> PolledJob {
+        let start = match self.outcome() {
             Some(_) => 0,
             None => self.lines.len().saturating_sub(tail.max(1)),
         };
-        JobRecord {
+        PolledJob {
+            job: self.info(),
             lines: self.lines[start..].to_vec(),
-            progress: self.progress.clone(),
-            outcome,
         }
     }
 
@@ -647,38 +610,29 @@ fn cancelled_compile() -> engine::Compiled {
 fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) -> CompileOutcome {
     let c = match compiled {
         Ok(c) => c,
-        Err(message) => return CompileOutcome::failed(CompileFailure::SpawnFailed, message),
+        Err(message) => return CompileOutcome::failed(message),
     };
     let mut error_line = None;
-    let (failure, message) = match c.status {
-        Ending::Success => (None, String::new()),
+    let (status, message) = match c.status {
+        Ending::Success => (JobStatus::Success, String::new()),
         Ending::Failed => match &c.missing {
-            Some(missing) => (Some(CompileFailure::MissingDependency), missing.text()),
+            Some(missing) => (JobStatus::Failed, missing.text()),
             None => {
                 error_line = Some(c.error_line().to_owned());
-                (Some(CompileFailure::EngineError), c.failure_text())
+                (JobStatus::Failed, c.failure_text())
             }
         },
         Ending::TimedOut => (
-            Some(CompileFailure::EngineError),
+            JobStatus::TimedOut,
             format!(
                 "compile timed out after {}s (engine produced no exit — killed)",
                 engine::TIMEOUT.as_secs()
             ),
         ),
-        Ending::Cancelled => (
-            Some(CompileFailure::Cancelled),
-            String::from("compile cancelled"),
-        ),
+        Ending::Cancelled => return CompileOutcome::cancelled(),
     };
     CompileOutcome {
-        status: match c.status {
-            Ending::Success => JobStatus::Success,
-            Ending::Failed => JobStatus::Failed,
-            Ending::TimedOut => JobStatus::TimedOut,
-            Ending::Cancelled => JobStatus::Cancelled,
-        },
-        failure,
+        status,
         message,
         error_line,
         missing: c.missing.clone(),
@@ -741,7 +695,7 @@ fn sequence(
     let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone));
     let whole = outcome.status == JobStatus::Success;
     match keep(&staged, out, whole) {
-        Err(e) if whole => outcome = CompileOutcome::failed(CompileFailure::EngineError, e),
+        Err(e) if whole => outcome = CompileOutcome::failed(e),
         Err(e) => cx.problem(
             Some(p.id()),
             format!("The run of {main_rel} was not cleared: {e}"),
@@ -757,9 +711,9 @@ fn sequence(
 
 /// What the last compile reported ([`structure::diagnostics`]) and, once it
 /// has left a PDF, what there is to say about the compiled paper's widgets:
-/// the first [`MAX_DIAGNOSTICS`], errors before warnings when there are more, and
-/// the rest counted in `truncated`. A paper that does not
-/// read ([`widgets::read`]) is one error, on the main file's first line.
+/// the first [`MAX_DIAGNOSTICS`], errors before warnings, and the rest counted in
+/// `truncated`. A paper that does not read ([`widgets::read`]) is one error, on
+/// the main file's first line.
 pub(crate) fn diagnostics(
     cx: &Service,
     p: &Project,
@@ -783,10 +737,8 @@ pub(crate) fn diagnostics(
         }
     }
     d.truncated = d.diagnostics.len().saturating_sub(MAX_DIAGNOSTICS);
-    if d.truncated > 0 {
-        d.diagnostics.sort_by_key(|d| d.severity != Severity::Error);
-        d.diagnostics.truncate(MAX_DIAGNOSTICS);
-    }
+    d.diagnostics.sort_by_key(|d| d.severity != Severity::Error);
+    d.diagnostics.truncate(MAX_DIAGNOSTICS);
     Ok(d)
 }
 
@@ -861,9 +813,8 @@ impl Service {
 
 /// Start compiling `rel` of `root_id` on behalf of `actor`: joins the run
 /// `root_id` has queued on the file's slot, else queues one behind those of
-/// every project there, else starts one on a worker thread. Runs the prechecks
-/// first (a failed one reports nothing). Refused once Maleficium or its engine
-/// was replaced.
+/// every project there, else starts one on a worker thread. Refused once
+/// Maleficium or its engine was replaced.
 pub(crate) fn start(
     cx: &Service,
     root_id: RootId,
@@ -880,7 +831,6 @@ pub(crate) fn start(
     }
     let main = mfw_project::fs::rel_to(p.root(), &abs)?;
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
-    let prechecks = structure::precompile_checks(p, &main, &cx.engine().tex).unwrap_or_default();
     let new = Job {
         id: cx.jobs().next_id(),
         slot: SlotKey::Compile(out.main()),
@@ -888,7 +838,6 @@ pub(crate) fn start(
         root: root_id,
         main: main.clone(),
         actor,
-        prechecks: prechecks.clone(),
         cancel: CancelToken::new(),
     };
     let (job, joined) = enqueue(cx, new)?;
@@ -896,7 +845,6 @@ pub(crate) fn start(
         job,
         main_rel: main,
         joined,
-        prechecks,
         tex_install: tex::to_install(&cx.engine().tex),
         unsaved: mfw_project::unsaved::files(p),
     })
@@ -923,7 +871,6 @@ pub(crate) fn start_export(
         root: root_id,
         main: main_rel.to_owned(),
         actor,
-        prechecks: Vec::new(),
         cancel: CancelToken::new(),
     };
     let (job, joined) = enqueue(cx, new)?;
@@ -931,15 +878,13 @@ pub(crate) fn start_export(
         job,
         main_rel: main_rel.to_owned(),
         joined,
-        prechecks: Vec::new(),
         tex_install: tex::to_install(&cx.engine().tex),
         unsaved: mfw_project::unsaved::files(p),
     })
 }
 
 /// Put `new` in its slot: join the job its root has queued there when that runs
-/// the same task of the same main (one of another is superseded), which then has
-/// the findings of `new`, else queue
+/// the same task of the same main (one of another is superseded), else queue
 /// `new` last behind the running one, else start it on a worker. Returns the job
 /// and whether it was joined. Fails, with the slot as it was, once the session
 /// shuts down or when no worker can start.
@@ -976,9 +921,6 @@ fn enqueue(cx: &Service, new: Job) -> Result<(String, bool), String> {
     }
     if let Some(job) = own {
         if job.task == new.task && job.main == new.main {
-            if let Some(tracked) = reg.jobs.get_mut(&job.id) {
-                Arc::make_mut(&mut tracked.job).prechecks = new.prechecks.clone();
-            }
             return Ok((job.id.clone(), true));
         }
         superseded = reg.stop(&job.id, "superseded", cx.bus());
@@ -1054,9 +996,9 @@ fn run_task(
                     outcome
                 }
                 Err(_) if cancel.is_cancelled() => CompileOutcome::cancelled(),
-                Err(e) => CompileOutcome::failed(CompileFailure::TexFiles, e),
+                Err(e) => CompileOutcome::failed(e),
             },
-            Err(e) => CompileOutcome::failed(CompileFailure::SpawnFailed, e),
+            Err(e) => CompileOutcome::failed(e),
         }),
         Task::Export(export) => {
             let r = p.and_then(|p| {
@@ -1145,7 +1087,7 @@ fn locked(
     let _lock = match outputs::lock(out, cancel, wait) {
         Ok(Some(f)) => f,
         Ok(None) => return CompileOutcome::cancelled(),
-        Err(e) => return CompileOutcome::failed(CompileFailure::SpawnFailed, e),
+        Err(e) => return CompileOutcome::failed(e),
     };
     let outcome = sequence(cx, p, main, out, cancel, on_line);
     let pdf = out.outdir.join(&out.pdf_name);
@@ -1185,7 +1127,7 @@ pub(crate) fn clean(
     Ok(removed)
 }
 
-/// A job's record, waiting up to `wait_ms` (at most [`MAX_POLL_WAIT_MS`])
+/// A job and its lines, waiting up to `wait_ms` (at most [`MAX_POLL_WAIT_MS`])
 /// for it to finish: every line once finished, the last `tail` while
 /// running.
 pub(crate) fn poll(
@@ -1193,7 +1135,7 @@ pub(crate) fn poll(
     job: &str,
     wait_ms: u64,
     tail: usize,
-) -> Result<JobRecord, String> {
+) -> Result<PolledJob, String> {
     let jobs = cx.jobs();
     let until = Instant::now() + Duration::from_millis(wait_ms.min(MAX_POLL_WAIT_MS));
     let mut reg = jobs.reg();
@@ -1201,7 +1143,7 @@ pub(crate) fn poll(
         let tracked = reg.jobs.get(job).ok_or_else(|| jobs.unknown(job))?;
         let left = until.saturating_duration_since(Instant::now());
         if tracked.outcome().is_some() || left.is_zero() {
-            return Ok(tracked.record(tail));
+            return Ok(tracked.polled(tail));
         }
         reg = jobs
             .settled
@@ -1228,27 +1170,6 @@ pub(crate) fn outdated(
         })
 }
 
-/// Where the page of `main_rel`'s last compile is, for the app's Article tab,
-/// once it is made.
-pub(crate) fn article(
-    cx: &Service,
-    root_id: RootId,
-    main_rel: &Utf8UnixPath,
-    actor: Actor,
-) -> Result<String, String> {
-    let page = Export::Page(PageFor::Reader);
-    let job = start_export(cx, root_id, main_rel, page, actor)?.job;
-    loop {
-        match poll(cx, &job, MAX_POLL_WAIT_MS, 0)?.outcome {
-            None => {}
-            Some(JobOutcome::Export(ended)) => {
-                return Ok(ended.exported.ok_or(ended.message)?.path);
-            }
-            Some(JobOutcome::Compile(_)) => return Err(format!("{job} made no page")),
-        }
-    }
-}
-
 /// Cancel a job, for every caller polling it: the worker kills the
 /// running engine or converter and spawns nothing after. A settled job has
 /// "nothing to cancel".
@@ -1268,35 +1189,6 @@ pub(crate) fn cancel(cx: &Service, job: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// How a compile ended.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LastCompile {
-    pub status: JobStatus,
-    /// Why it left no pdf; `None` on success.
-    pub failure: Option<CompileFailure>,
-    /// The failure (or cancel) in a sentence; empty on success.
-    pub message: String,
-}
-
-/// How the last compile of the main file of `o` to finish ended.
-fn last_compile(cx: &Service, o: &MainOutputs) -> Option<LastCompile> {
-    let reg = cx.jobs().reg();
-    let id = reg
-        .slots
-        .get(&SlotKey::Compile(o.main()))?
-        .finished
-        .last()?;
-    match reg.jobs.get(id)?.outcome()? {
-        JobOutcome::Compile(ended) => Some(LastCompile {
-            status: ended.status,
-            failure: ended.failure,
-            message: ended.message.clone(),
-        }),
-        JobOutcome::Export(_) => None,
-    }
-}
-
 /// What the last compile of one main file left.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1304,10 +1196,6 @@ pub struct OutputInfo {
     /// `None` when no compile has left a pdf.
     pub stamp: Option<OutputStamp>,
     pub diagnostics: Diagnostics,
-    /// How this session's last compile ended, from whichever project.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub last: Option<LastCompile>,
     /// The end of the engine log, when asked for and there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1325,11 +1213,9 @@ pub(crate) fn output_info(
     let p = &cx.project(root_id)?;
     let o = outputs::outputs_of(p, main_rel)?;
     let stamp = outputs::output_stamp(&o)?;
-    let last = last_compile(cx, &o);
     Ok(OutputInfo {
         stamp,
         diagnostics: diagnostics(cx, p, main_rel)?,
-        last,
         log: log_lines
             .filter(|_| outputs::log_file(&o.outdir, &o.main_file).is_file())
             .map(|n| outputs::log_tail(p, main_rel, n))

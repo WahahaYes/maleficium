@@ -331,7 +331,6 @@ pub(crate) fn declarations(cfg: &ts_rs::Config) -> Vec<String> {
         replace::ReplaceHunk::decl(cfg),
         replace::ReplaceFile::decl(cfg),
         replace::ReplacePreview::decl(cfg),
-        replace::BufferEdit::decl(cfg),
         replace::ReplaceApplied::decl(cfg),
         definition::RefKind::decl(cfg),
         definition::RefAt::decl(cfg),

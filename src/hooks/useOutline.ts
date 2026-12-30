@@ -5,7 +5,12 @@ import { request } from '../lib/service.tauri';
 
 // The active buffer's outline, debounced 500ms. Full-fidelity entries
 // (parse cap 1000). `sections` feeds the article sync.
-export function useOutline(tex: string, fileName: ProjectFile | null) {
+export function useOutline(
+  tex: string,
+  fileName: ProjectFile | null,
+  /** Gives the index the unsaved buffers as they are now. */
+  syncOverlays: () => Promise<void>,
+) {
   const [entries, setEntries] = useState<OutlineEntry[]>([]);
   useEffect(() => {
     // A reply for a superseded buffer is dropped: parses resolve async.
@@ -15,7 +20,8 @@ export function useOutline(tex: string, fileName: ProjectFile | null) {
         setEntries([]);
         return;
       }
-      request('outline', { ...partsOf(fileName), text: tex })
+      syncOverlays()
+        .then(() => request('outline', partsOf(fileName)))
         .then(({ entries }) => {
           if (!stale) setEntries(entries);
         })
@@ -27,7 +33,7 @@ export function useOutline(tex: string, fileName: ProjectFile | null) {
       stale = true;
       clearTimeout(t);
     };
-  }, [tex, fileName]);
+  }, [tex, fileName, syncOverlays]);
   const sections = useMemo(
     () =>
       entries.filter((o) => o.kind === 'section').map((o) => ({ line: o.line, title: o.title })),

@@ -15,7 +15,7 @@ import { useTheme } from '@mui/material/styles';
 import { useEffect, useRef, useState } from 'react';
 import { ARTICLE_SANDBOX } from '../lib/article';
 import { openArticle } from '../lib/article.tauri';
-import { mainOf, type ProjectFile } from '../lib/projectFile';
+import type { ProjectFile } from '../lib/projectFile';
 import { needsTexFiles } from '../lib/texFiles';
 
 interface ArticleViewProps {
@@ -31,7 +31,7 @@ type Page = { src?: string; error?: string };
 async function openPage(source: ProjectFile): Promise<Page> {
   try {
     const missing = await needsTexFiles();
-    return missing ? { error: missing } : { src: await openArticle(mainOf(source)) };
+    return missing ? { error: missing } : { src: await openArticle(source) };
   } catch (e) {
     return { error: String(e) };
   }
