@@ -289,7 +289,7 @@
       // Its text would be part of the paragraph's.
       card.remove();
       const at = placeNow();
-      window.location.replace((tab || (at && window.location.hash) || '#') + at);
+      window.location.replace((tab || '#') + at);
       window.location.reload();
     };
     returnToPlace();
@@ -324,16 +324,14 @@
     return '&m-place=' + [top, at.el.id, at.start].map(encodeURIComponent).join();
   }
   function returnToPlace() {
-    const at = /^(#.*)&m-place=([^,]+),([^,]+),(.*)$/.exec(window.location.hash);
+    const at = /^#&m-place=([^,]+),([^,]+),(.*)$/.exec(window.location.hash);
     if (!at) return;
-    const setAddress = (/** @type {string} */ address) =>
-      window.history.replaceState(null, '', address);
-    // The anchor is back when the place is let go: WebKit goes to it, or for a bare
-    // `#` to the top, once the page has loaded.
-    setAddress(window.location.href.split('#')[0]);
-    const [top, id, start] = at.slice(2).map(decodeURIComponent);
+    // No `#` stays: WebKit goes to the anchor, or for a bare `#` to the top, once
+    // the page has loaded.
+    window.history.replaceState(null, '', window.location.href.split('#')[0]);
+    const [top, id, start] = at.slice(1).map(decodeURIComponent);
     const el = lastPlace((_, s) => s === start)?.el || document.getElementById(id);
-    if (!el) return setAddress(at[1]);
+    if (!el) return;
     window.history.scrollRestoration = 'manual';
     const hold = () =>
       window.scrollBy({ top: el.getBoundingClientRect().top - Number(top), behavior: 'instant' });
@@ -342,17 +340,13 @@
     const sizes = new ResizeObserver(hold);
     sizes.observe(body);
     hold();
-    const held = new AbortController();
     const letGo = () => {
-      if (held.signal.aborted) return;
-      held.abort();
       sizes.disconnect();
       // Not before: WebKit reads it once the page has loaded.
       window.history.scrollRestoration = 'auto';
-      if (at[1] !== '#') setAddress(at[1]);
     };
     for (const move of ['wheel', 'touchstart', 'pointerdown', 'keydown'])
-      window.addEventListener(move, letGo, { passive: true, signal: held.signal });
+      window.addEventListener(move, letGo, { passive: true, once: true });
     setTimeout(letGo, 5000);
   }
 
