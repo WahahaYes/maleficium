@@ -2,7 +2,12 @@
 //! with the real engine. This file has the helpers and each module one area.
 //! `make test` runs it.
 
+mod compile;
+mod export;
 mod files;
+mod history;
+mod papers;
+mod search;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -19,6 +24,13 @@ use mfw_service::session::SessionEvent;
 use mfw_service::{Attached, ClientKind, Service, ServiceConfig};
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
+
+/// A paper that compiles.
+const PAPER: &str = r"\documentclass{article}\begin{document}Hello\end{document}";
+/// The LaTeX package of interactive papers.
+const PACKAGE: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty");
+/// The bytes of a small PNG.
+const PICTURE: &[u8] = include_bytes!("../../../../src-tauri/icons/32x32.png");
 
 /// How long a client waits for an event.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -42,11 +54,13 @@ struct World {
     window: Client,
     agent: Client,
     service: Service,
+    engine: EngineCfg,
     /// The project's folder.
     project: PathBuf,
     /// Holds the project, and whatever a test puts beside it.
     folder: TempDir,
-    _data: TempDir,
+    /// Holds the history, the deleted files and the settings.
+    data: TempDir,
 }
 
 impl World {
@@ -61,19 +75,26 @@ impl World {
         for (rel, text) in files {
             write(&project.join(rel), text);
         }
-        let service = Service::new(ServiceConfig {
-            dirs: Dirs::new(data.path(), &CACHE),
-            engine: EngineCfg::from_env(None),
-            private: Some("a test runs it".to_owned()),
-        });
+        let engine = EngineCfg::from_env(None);
+        let service = service(&data, &engine);
         Self {
             window: Client::new(&service, ClientKind::Window, &project),
             agent: Client::new(&service, ClientKind::Agent, &project),
             service,
+            engine,
             project,
             folder,
-            _data: data,
+            data,
         }
+    }
+
+    /// Ends the app and starts it again.
+    #[track_caller]
+    fn restart(&mut self) {
+        self.service.shutdown();
+        self.service = service(&self.data, &self.engine);
+        self.window = Client::new(&self.service, ClientKind::Window, &self.project);
+        self.agent = Client::new(&self.service, ClientKind::Agent, &self.project);
     }
 
     /// Writes a file of the project as another program does.
@@ -91,27 +112,10 @@ impl World {
         }
     }
 
-    /// All there is in the project and beside it: the text of each file, by its
-    /// path such as `project/main.tex`, and what else is a folder or a link.
+    /// All there is in the project and beside it, by paths such as
+    /// `project/main.tex`.
     fn on_disk(&self) -> BTreeMap<String, String> {
-        let mut found = BTreeMap::new();
-        let mut folders = vec![self.folder.path().to_owned()];
-        while let Some(folder) = folders.pop() {
-            for entry in fs::read_dir(folder).unwrap() {
-                let path = entry.unwrap().path();
-                let holds = if path.is_symlink() {
-                    format!("a link to {}", fs::read_link(&path).unwrap().display())
-                } else if path.is_dir() {
-                    folders.push(path.clone());
-                    "a folder".to_owned()
-                } else {
-                    String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned()
-                };
-                let name = path.strip_prefix(self.folder.path()).unwrap();
-                found.insert(name.to_str().unwrap().replace('\\', "/"), holds);
-            }
-        }
-        found
+        all_in(self.folder.path())
     }
 }
 
@@ -119,6 +123,15 @@ impl Drop for World {
     fn drop(&mut self) {
         self.service.shutdown();
     }
+}
+
+/// A service that keeps what it knows in the folder `data`.
+fn service(data: &TempDir, engine: &EngineCfg) -> Service {
+    Service::new(ServiceConfig {
+        dirs: Dirs::new(data.path(), &CACHE),
+        engine: engine.clone(),
+        private: Some("a test runs it".to_owned()),
+    })
 }
 
 /// A client with the project open.
@@ -185,6 +198,20 @@ impl Client {
         self.outcome(&self.call("compileStart", json!({ "mainRel": main })))
     }
 
+    /// Exports the page of `main` for the Article tab and returns the outcome.
+    #[track_caller]
+    fn preview(&self, main: &str) -> Json {
+        let preview = json!({ "mainRel": main, "open": false });
+        self.outcome(&self.call("exportPreview", preview))
+    }
+
+    /// Ends the test unless the job that a call `started` ends in success.
+    #[track_caller]
+    fn succeeded(&self, started: &Json) {
+        let outcome = self.outcome(started);
+        assert_eq!(outcome["status"], "success", "{outcome}");
+    }
+
     /// The outcome of the job that a call `started`, once it ended.
     #[track_caller]
     fn outcome(&self, started: &Json) -> Json {
@@ -193,6 +220,22 @@ impl Client {
         let outcome = &polled["state"]["outcome"];
         assert!(outcome.is_object(), "the job still runs: {polled}");
         outcome.clone()
+    }
+
+    /// The PDF of the last compile of `main` that succeeded.
+    #[track_caller]
+    fn pdf(&self, main: &str) -> Vec<u8> {
+        let mut request = json!({ "op": "outputPdfBytes", "params": { "mainRel": main } });
+        request["params"]["rootId"] = self.root_id.clone();
+        let request = serde_json::from_value(request).unwrap();
+        self.attached.blob(request).unwrap()
+    }
+
+    /// The page of the PDF that a `line` of the main file `main` is on.
+    #[track_caller]
+    fn page(&self, main: &str, line: u32) -> Json {
+        let place = json!({ "mainRel": main, "texRel": main, "line": line });
+        self.call("syncForward", place)["page"].clone()
     }
 
     /// Waits for an `event` that holds all of `wanted`, before or after others.
@@ -229,6 +272,53 @@ fn holds(found: &Json, wanted: &Json) -> bool {
         }
         _ => found == wanted,
     }
+}
+
+/// The problems of a compile, one to a line.
+fn problems(compiled: &Json) -> Vec<String> {
+    let listed = compiled["diagnostics"].as_array().unwrap().iter();
+    let text = |field: &Json| field.as_str().unwrap_or("none").to_owned();
+    let line = |d: &Json| {
+        let (severity, path) = (text(&d["severity"]), text(&d["path"]));
+        format!("{severity} {path}:{} {}", d["line"], text(&d["message"]))
+    };
+    listed.map(line).collect()
+}
+
+/// The text of each file under `root`, by its path from there, and what else is a
+/// folder or a link.
+fn all_in(root: &Path) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let holds = if path.is_symlink() {
+                format!("a link to {}", fs::read_link(&path).unwrap().display())
+            } else if path.is_dir() {
+                folders.push(path.clone());
+                "a folder".to_owned()
+            } else {
+                String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned()
+            };
+            let name = path.strip_prefix(root).unwrap();
+            found.insert(name.to_str().unwrap().replace('\\', "/"), holds);
+        }
+    }
+    found
+}
+
+/// Ends the test unless a compile lists the problems `wanted` once each and no
+/// other. Each is its severity and place, and what else its line names.
+#[track_caller]
+fn lists(compiled: &Json, wanted: &[(&str, &str)]) {
+    let problems = problems(compiled);
+    for (place, names) in wanted {
+        let is_it = |p: &&String| p.starts_with(&format!("{place} ")) && p.contains(names);
+        let times = problems.iter().filter(is_it).count();
+        assert_eq!(times, 1, "{place} {names} in {problems:#?}");
+    }
+    assert_eq!(problems.len(), wanted.len(), "{problems:#?}");
 }
 
 /// Writes a file, and the folders it lacks.

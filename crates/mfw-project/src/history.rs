@@ -339,7 +339,7 @@ impl Store {
 
     /// Makes sure history holds each file's `current`, as [`Store::keep`] does,
     /// in one write of the index.
-    fn keep_all(&self, files: &[(&str, &[u8])]) -> Result<(), String> {
+    pub(crate) fn keep_all(&self, files: &[(&str, &[u8])]) -> Result<(), String> {
         if files.is_empty() {
             return Ok(());
         }

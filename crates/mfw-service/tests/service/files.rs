@@ -4,9 +4,7 @@ use std::fs;
 
 use serde_json::{Value as Json, json};
 
-use crate::{World, holds};
-
-const PAPER: &str = r"\documentclass{article}\begin{document}Hello\end{document}";
+use crate::{PAPER, World, holds};
 
 #[test]
 fn a_save_over_a_file_that_changed_on_disk_is_refused() {
@@ -129,8 +127,7 @@ fn a_project_gets_no_files_but_the_authors() {
     w.window.call("fileSave", save);
     let compiled = w.window.compile("main.tex");
     assert_eq!(compiled["status"], "success", "{compiled}");
-    let preview = json!({ "mainRel": "main.tex", "open": false });
-    let previewed = w.window.outcome(&w.window.call("exportPreview", preview));
+    let previewed = w.window.preview("main.tex");
     assert_eq!(previewed["status"], "success", "{previewed}");
 
     expected.insert("project/parts/one.tex".to_owned(), edited.to_owned());
