@@ -9,15 +9,13 @@ export type Rel = string;
 
 export type RootId = string;
 
-export type Watch = { "state": "watching" } | { "state": "unavailable", reason: string, };
-
-export type ProjectInfo = { rootId: RootId, path: string, main: MainResolution, watch: Watch, };
+export type ProjectInfo = { rootId: RootId, path: string, main: MainResolution, };
 
 export type SessionProject = { 
 /**
  * Their ids.
  */
-clients: Array<number>, rootId: RootId, path: string, main: MainResolution, watch: Watch, };
+clients: Array<number>, rootId: RootId, path: string, main: MainResolution, };
 
 export type ClientKind = "window" | "agent" | "cli";
 
@@ -74,7 +72,7 @@ outcome: CompileOutcome | null,
  */
 lines: Array<string>, };
 
-export type FileEntry = { name: string, entryType: string, };
+export type FileEntry = { name: string, isDir: boolean, };
 
 export type FileStat = { size: number, 
 /**
@@ -82,7 +80,12 @@ export type FileStat = { size: number,
  */
 mtimeMs: number, isDir: boolean, };
 
-export type Saved = null;
+export type Saved = { 
+/**
+ * Why its text is not in history, as the end of a sentence about the
+ * file.
+ */
+lost: string | null, };
 
 export type Trashed = { 
 /**
@@ -390,9 +393,11 @@ path: string,
  */
 bytes: number, widgets: number, warnings: Array<BundleWarning>, };
 
-export type WatchChange = "create" | "modify" | "delete";
-
-export type WatchEvent = { rel: string, change: WatchChange, };
+export type WatchEvent = { rel: string, 
+/**
+ * Nothing is there now.
+ */
+deleted: boolean, };
 
 export type ProjectOpenParams = { 
 /**

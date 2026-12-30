@@ -1,14 +1,13 @@
 // useExternalChanges.ts — keep every open buffer honest about its file.
 //
-// Checked when the session says the file changed, when a save of it is refused,
-// or by polling its stat in a project the session cannot watch: a clean buffer
+// Checked when the session says the file changed or a save of it is refused: a clean buffer
 // takes the disk content quietly, a dirty one raises a conflict the user
 // resolves (reload, or keep their edits). Writes to a conflicted path are held
 // until then. That the showing file, a preview included, is gone is told.
 
 import { useCallback, useEffect, useState } from 'react';
 import { errorText } from '../lib/errorText';
-import { decideExternal, holdWrites, onSaveRefused, restamped } from '../lib/externalChange';
+import { decideExternal, holdWrites, onSaveRefused } from '../lib/externalChange';
 import { loadTex } from '../lib/files';
 import { partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { inTurn } from '../lib/saveOpen';
@@ -16,8 +15,6 @@ import { request } from '../lib/service.tauri';
 import { tell } from '../lib/tell';
 import { openPaths, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
-
-const STAT_POLL_MS = 2000;
 
 export function useExternalChanges() {
   const buffers = useWorkspace((s) => s.buffers);
@@ -57,23 +54,6 @@ export function useExternalChanges() {
   );
 
   useEffect(() => onSaveRefused((path) => void check([path])), [check]);
-
-  const unwatched = useWorkspace((s) => s.project?.watched === false);
-  useEffect(() => {
-    if (!unwatched) return;
-    const stamps = new Map<ProjectFile, string>();
-    let busy = false;
-    const timer = setInterval(() => {
-      if (busy) return;
-      busy = true;
-      void restamped(openPaths(workspace.get()), stamps)
-        .then(check)
-        .finally(() => {
-          busy = false;
-        });
-    }, STAT_POLL_MS);
-    return () => clearInterval(timer);
-  }, [unwatched, check]);
 
   // A conflict whose buffer closed or no longer differs has nothing to decide.
   const live = conflicts.filter((p) => buffers.get(p)?.dirty);

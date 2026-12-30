@@ -21,8 +21,6 @@ export interface Project {
   /** Its folder on disk. */
   root: string;
   rootId: string;
-  /** Whether the session says when its files change on disk. */
-  watched: boolean;
 }
 
 /** What the editor column shows for the active path. */

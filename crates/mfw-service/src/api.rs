@@ -854,7 +854,6 @@ pub fn typescript() -> String {
     let mut decls = vec![
         fs::Rel::decl(&cfg),
         RootId::decl(&cfg),
-        crate::session::Watch::decl(&cfg),
         ProjectInfo::decl(&cfg),
         crate::session::SessionProject::decl(&cfg),
         crate::ClientKind::decl(&cfg),
@@ -913,7 +912,6 @@ pub fn typescript() -> String {
         bundle::BundleWarningKind::decl(&cfg),
         bundle::BundleWarning::decl(&cfg),
         bundle::BundleExported::decl(&cfg),
-        mfw_project::watch::WatchChange::decl(&cfg),
         WatchEvent::decl(&cfg),
     ];
     decls.extend(params_decls(&cfg));

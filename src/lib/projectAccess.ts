@@ -1,4 +1,4 @@
-import type { MainResolution, Watch } from './generated/api';
+import type { MainResolution } from './generated/api';
 import { request } from './service.tauri';
 
 /**
@@ -15,7 +15,6 @@ type OpenResult = {
   path: string | null;
   rootId: string | null;
   main: MainResolution | null;
-  watch: Watch | null;
   error: string | null;
 };
 
@@ -24,14 +23,8 @@ export async function openProjectRoot(root: string): Promise<OpenResult> {
     const p = await request('projectOpen', { path: root });
     return { ok: true, ...p, error: null };
   } catch (e) {
-    return { ok: false, path: null, rootId: null, main: null, watch: null, error: String(e) };
+    return { ok: false, path: null, rootId: null, main: null, error: String(e) };
   }
-}
-
-/** Whether the session hears of changes to an open project's files now; null when it cannot say. */
-export async function projectWatch(rootId: string): Promise<Watch | null> {
-  const info = await request('sessionInfo', {}).catch(() => null);
-  return info?.projects.find((p) => p.rootId === rootId)?.watch ?? null;
 }
 
 /** Take back one open of a project, and this window's unsaved text in it. */

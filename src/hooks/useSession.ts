@@ -89,11 +89,6 @@ export function useNotices(): readonly LogEntry[] {
   return useSyncExternalStore(read, () => notices);
 }
 
-/** Whether the session's events reach this window, as far as it knows. */
-export function hearsSession() {
-  return listening;
-}
-
 /** The changed files of `rootId` were looked at. */
 export function changesSeen(rootId: string) {
   take({ event: 'changesSeen', rootId });

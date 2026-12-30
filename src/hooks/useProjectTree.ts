@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { pickDirectory } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
 import { listDir1Level, type TreeEntry } from '../lib/files';
-import { closeProjectRoot, openProjectRoot, projectWatch } from '../lib/projectAccess';
+import { closeProjectRoot, openProjectRoot } from '../lib/projectAccess';
 import {
   getRecentProjects,
   launchTarget,
@@ -18,11 +18,11 @@ import {
 } from '../lib/recentProjects';
 import { fileIn, type ProjectFile } from '../lib/projectFile';
 import { touched } from '../lib/externalChange';
-import type { TrashEntry, Watch } from '../lib/generated/api';
+import type { TrashEntry } from '../lib/generated/api';
 import { request } from '../lib/service.tauri';
 import { tell } from '../lib/tell';
 import { openPaths, workspace } from '../lib/workspace';
-import { changesSeen, hearsSession, useSession } from './useSession';
+import { changesSeen, useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
 interface UseProjectTreeDeps {
@@ -38,11 +38,6 @@ interface UseProjectTreeDeps {
   closeAll: () => Promise<string | null>;
   /** Give the index the unsaved text; `afresh` when it has none of this window's. */
   syncOverlays: (afresh?: boolean) => Promise<void>;
-}
-
-/** Whether this window hears of changes to the open project's files. */
-function isWatched(watch: Watch | null): boolean {
-  return watch?.state === 'watching' && hearsSession();
 }
 
 export function useProjectTree(deps: UseProjectTreeDeps) {
@@ -87,7 +82,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
 
   // What others changed on disk (the window's own writes are left out): the
   // tree refreshes and the open files it touches are checked again. When
-  // changes were missed, all of them do, and the watch may be over.
+  // changes were missed, all of them do.
   const changed = useSession((s) => (projectId ? s.get(projectId)?.changed : undefined));
   const missed = useSession((s) => (projectId ? s.get(projectId)?.missed : undefined));
   useEffect(() => {
@@ -97,15 +92,6 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     const open = openPaths(workspace.get());
     void reloadTree();
     void checkExternal(missed ? open : touched(open, paths));
-    if (missed) {
-      const { project } = workspace.get();
-      void projectWatch(projectId).then((watch) => {
-        // One opened again meanwhile has its own answer.
-        if (project?.rootId !== projectId || project !== workspace.get().project) return;
-        const watched = isWatched(watch);
-        if (watched !== project.watched) workspace.setProject({ ...project, watched });
-      });
-    }
   }, [projectId, changed, missed, reloadTree, checkExternal]);
 
   // Recents for File > Open Recent as state. Restored entries re-validate
@@ -146,7 +132,6 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     workspace.setProject({
       root: canon,
       rootId: grant.rootId,
-      watched: isWatched(grant.watch),
     });
     // The previous project closes once no unsaved text is on its way there:
     // one that landed later would open it again.

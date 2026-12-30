@@ -16,12 +16,12 @@ use crate::mainfile::MainFile;
 use crate::watch::OwnWrites;
 use crate::{Dirs, RootId, Unsaved, guard, roots};
 
-/// Entry kind for directory listings.
+/// A file or folder of a listing. A link counts as a file.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileEntry {
     pub name: String,
-    pub entry_type: String,
+    pub is_dir: bool,
 }
 
 /// Names never shown in listings (build artifacts + trash).
@@ -497,42 +497,18 @@ pub fn undo_trash(p: &Project, own: &OwnWrites, token: &str) -> Result<String, S
 
 /// List one directory level, sorted dirs-first. Hidden/build names skipped.
 pub fn list_dir(p: &Project, rel: &Utf8UnixPath) -> Result<Vec<FileEntry>, String> {
-    let dir = if rel.as_str().is_empty() || rel.as_str() == "." {
-        p.root.to_path_buf()
-    } else {
-        resolve_in(p, rel.as_str())?
-    };
-    if !dir.is_dir() {
-        return Err(format!("not a directory: {}", rel));
-    }
+    let dir = inside(&p.root, Path::new(rel.as_str()))?;
+    let failed = |e| format!("list failed: {e}");
     let mut out = Vec::new();
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("list failed: {}", e))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("list failed: {}", e))?;
-        let name = entry.file_name().to_string_lossy().to_string();
-        if is_hidden_name(&name) {
-            continue;
+    for entry in std::fs::read_dir(dir).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_hidden_name(&name) {
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            out.push(FileEntry { name, is_dir });
         }
-        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        out.push(FileEntry {
-            name,
-            entry_type: if is_dir {
-                "dir".to_string()
-            } else {
-                "file".to_string()
-            },
-        });
     }
-    out.sort_by(|a, b| {
-        let ad = i32::from(a.entry_type == "dir");
-        let bd = i32::from(b.entry_type == "dir");
-        bd.cmp(&ad).then_with(|| {
-            a.name
-                .to_lowercase()
-                .cmp(&b.name.to_lowercase())
-                .then_with(|| a.name.cmp(&b.name))
-        })
-    });
+    out.sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase(), e.name.clone()));
     Ok(out)
 }
 
@@ -562,19 +538,12 @@ pub fn read_bytes(p: &Project, rel: &Utf8UnixPath) -> Result<Vec<u8>, String> {
     std::fs::read(&abs).map_err(|e| format!("read failed: {}", e))
 }
 
-/// A file was saved. What it holds is for the log: a client gets null.
-#[derive(Debug, Clone, PartialEq, Eq, TS)]
-#[ts(as = "()")]
+/// A file was saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Saved {
     /// Why its text is not in history, as the end of a sentence about the
     /// file.
     pub lost: Option<String>,
-}
-
-impl Serialize for Saved {
-    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        to.serialize_unit()
-    }
 }
 
 /// Save a buffer in one call: keep the content it replaces in history, write,

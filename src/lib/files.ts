@@ -78,10 +78,10 @@ export function renamed(file: ProjectFile, newName: string): ProjectFile {
 /** One folder's entries as the service lists them. Throws when unreadable. */
 export async function listDir1Level(dir: ProjectFile): Promise<TreeEntry[]> {
   const entries = await request('fileList', partsOf(dir));
-  return entries.map(({ name, entryType }) => ({
+  return entries.map(({ name, isDir }) => ({
     name,
     path: inFolder(dir, name),
-    type: entryType === 'dir' ? 'dir' : 'file',
+    type: isDir ? 'dir' : 'file',
   }));
 }
 

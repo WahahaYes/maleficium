@@ -7,8 +7,7 @@
 
 import type { BufferState } from './buffers';
 import { folded } from './paths';
-import { partsOf, type ProjectFile } from './projectFile';
-import { request } from './service.tauri';
+import type { ProjectFile } from './projectFile';
 
 /**
  * - `none`: the disk still holds what the buffer last synced.
@@ -66,22 +65,4 @@ export function onSaveRefused(cb: (path: ProjectFile) => void): () => void {
 
 export function saveRefused(path: ProjectFile): void {
   look(path);
-}
-
-/** The files of `paths` whose stat differs from the one in `stamps`, which takes the new ones. */
-export async function restamped(
-  paths: readonly ProjectFile[],
-  stamps: Map<ProjectFile, string>,
-): Promise<ProjectFile[]> {
-  const changed: ProjectFile[] = [];
-  for (const path of paths) {
-    // A file that cannot be read now is looked at again on the next call.
-    const stat = await request('fileStat', partsOf(path)).catch(() => undefined);
-    if (stat === undefined) continue;
-    const stamp = stat ? `${stat.mtimeMs}:${stat.size}` : 'gone';
-    if (stamps.get(path) === stamp) continue;
-    stamps.set(path, stamp);
-    changed.push(path);
-  }
-  return changed;
 }

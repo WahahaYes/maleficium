@@ -159,25 +159,47 @@ fn the_window_hears_what_another_program_changes() {
         let names = files.as_array().unwrap().iter().map(|f| f["name"].clone());
         names.collect::<Vec<_>>()
     };
-    let hears = |rel: &str| {
+    let hears = |rel: &str, deleted: bool| {
+        let change = json!({ "rel": rel, "deleted": deleted });
         w.window
-            .hears("filesChanged", json!({ "changes": [{ "rel": rel }] }));
+            .hears("filesChanged", json!({ "changes": [change] }));
         let kind = json!({ "op": { "type": "changedOnDisk" }, "rels": [rel] });
         w.window
             .hears("log", json!({ "actor": "app", "kind": kind }));
     };
 
-    w.write("notes.tex", "");
-    hears("notes.tex");
+    w.write("notes.tex", "with text");
+    hears("notes.tex", false);
     assert_eq!(listed(), ["main.tex", "notes.tex"]);
 
     fs::rename(w.project.join("notes.tex"), w.project.join("ideas.tex")).unwrap();
-    hears("ideas.tex");
+    hears("ideas.tex", false);
     assert_eq!(listed(), ["ideas.tex", "main.tex"]);
 
     fs::remove_file(w.project.join("ideas.tex")).unwrap();
-    hears("ideas.tex");
+    hears("ideas.tex", true);
     assert_eq!(listed(), ["main.tex"]);
+}
+
+/// The project's folder is moved away, and later another is put in its place.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_project_folder_that_comes_back_is_followed() {
+    let w = World::new(&[("main.tex", PAPER)]);
+    let hears_of_change = || w.window.hears("filesChanged", json!({}));
+    let old = w.folder.path().join("old");
+    fs::rename(&w.project, &old).unwrap();
+    fs::write(old.join("notes.tex"), "").unwrap();
+    hears_of_change();
+
+    w.write("new.tex", "");
+    w.window.call("fileList", json!({ "rel": "" }));
+    hears_of_change();
+
+    w.write("later.tex", "");
+    let change = json!({ "rel": "later.tex", "deleted": false });
+    w.window
+        .hears("filesChanged", json!({ "changes": [change] }));
 }
 
 #[test]
