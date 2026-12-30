@@ -258,7 +258,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `pdf-shows-latest-compile`
 
-**Scenario:** Given a PDF that the author has scrolled, paged and zoomed, when a compile by the author or an agent succeeds, then the new PDF is shown sharp, at the same page and zoom, and the page number shown is the page in view.
+**Scenario:** Given a PDF that the author has scrolled, paged and zoomed, when a compile by the author or an agent succeeds, then the new PDF is shown sharp, at the same place and zoom, and the page number shown is the page in view.
 
 **Cost:** wrong output
 
