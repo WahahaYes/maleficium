@@ -300,13 +300,14 @@ fn post_process(
 
     // In-page links: a citation or reference to `page.html#x` becomes `#x`
     // when `x` is in the article; a fragment with no target is unlinked. A
-    // listing's download arrow holds the listing's text.
+    // listing's download arrow holds the listing's text. A sign of a formula can
+    // be a link too, and no link may run a script.
     let ids: HashSet<String> = article
         .descendants()
         .iter()
         .filter_map(|n| n.id_attr().map(|i| i.to_string()))
         .collect();
-    for a in doc.select("article.ltx_document a[href]").nodes() {
+    for a in doc.select("article.ltx_document [href]").nodes() {
         let href = a.attr("href").map(|h| h.to_string()).unwrap_or_default();
         let lower = href.to_ascii_lowercase();
         if ["http://", "https://", "mailto:"]
