@@ -37,7 +37,7 @@ pub(super) struct Reader<'a> {
     pub theme_css: &'a str,
     /// The author's checked reader stylesheet ([`crate::reader_style`]),
     /// written after the reader's own so it wins at equal specificity.
-    pub author_css: &'a str,
+    pub author_style: &'a str,
     /// Which page this is, for one that loads itself again once the
     /// `version.js` beside it names another.
     pub version: Option<u64>,
@@ -70,8 +70,9 @@ pub(super) fn render(r: &Reader) -> String {
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>",
         r.theme_css,
         CSS,
-        r.author_css,
-        "</style></head><body class=\"m-reader\"",
+        "</style>",
+        r.author_style,
+        "</head><body class=\"m-reader\"",
         width,
         &version,
         "><main><noscript><p>Scripts are off, so the interactive figures do not run.</p></noscript>",

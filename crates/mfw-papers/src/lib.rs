@@ -6,7 +6,6 @@
 pub mod bundle;
 pub mod diagnostics;
 pub mod package;
-mod reader_style;
 mod reflow;
 mod theme;
 pub mod widgets;

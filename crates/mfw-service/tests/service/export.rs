@@ -221,50 +221,47 @@ fn a_page_export_names_what_it_lost() {
 }
 
 #[test]
-fn a_stylesheet_that_loads_from_a_site_is_left_out_with_a_warning() {
-    let main = r"\documentclass{article}\usepackage{maleficium-interactive}
-        \maleficiumpage{style=page.css}\begin{document}Hello\end{document}";
+fn a_page_keeps_what_its_author_wrote_into_it() {
+    let main = r"\documentclass{article}\usepackage{hyperref,own,maleficium-interactive}
+        \maleficiumpage{style=look/page.css}
+        \begin{document}\own\href{tel:555}{Call}\href{notes.pdf}{Notes}\end{document}";
+    let binding = r#"RegisterNamespace("xhtml", "http://www.w3.org/1999/xhtml");
+        DefConstructor("\\own", `<ltx:rawhtml><xhtml:b onclick='greet()'>bold</xhtml:b>
+          <xhtml:video src='https://out.test/film'/><xhtml:script>greet()</xhtml:script></ltx:rawhtml>`);"#;
+    let style = r#"@import "https://out.test/font.css";
+        p { background: url(https://out.test/a) } h1 { background: url("dot.png") }
+        h2 { background: url(lost.png) } h3::after { content: "</style>" }"#;
     let w = World::new(&[
         ("main.tex", main),
         ("maleficium-interactive.sty", PACKAGE),
-        ("page.css", ""),
+        ("own.sty", r"\ProvidesPackage{own}\newcommand\own{}"),
+        ("own.sty.rhai", binding),
+        ("look/page.css", style),
     ]);
+    fs::write(w.project.join("look/dot.png"), PICTURE).unwrap();
     let compiled = w.window.compile("main.tex");
     assert_eq!(compiled["status"], "success", "{compiled}");
     let page = w.folder.path().join("page");
-    for (rule, refusal) in [
-        (r#"p::before { content: "\201C" }"#, None),
-        (
-            r".w-1\/2:not(.h-\[min\(9px\)\]) { /* \rule and \url{x} */ width: 50% }",
-            None,
-        ),
-        ("p { background: url(//out.test/a) }", Some("is remote")),
-        (
-            r#"p { background: image-set("//out.test/a" 1x) }"#,
-            Some("image-set()"),
-        ),
-        (r"p { background: u\72l(//out.test/a) }", Some(r"`\72l(`")),
-        ("p { background: \\75\r\nrl(//out.test/a) }", Some("hides")),
-        (
-            r#"p { background: image\-set("//out.test/a" 1x) }"#,
-            Some(r"`\-set(`"),
-        ),
+
+    let exported = export_page(&w, &page);
+
+    let html = fs::read_to_string(page.join("index.html")).unwrap();
+    for kept in [
+        r#"<b onclick="greet()">bold</b>"#,
+        r#"src="https://out.test/film""#,
+        "<script>greet()</script>",
+        r#"href="tel:555""#,
+        r#"<style>@import "https://out.test/font.css";"#,
+        "url(https://out.test/a)",
+        r#"h1 { background: url("data:image/png;base64,"#,
+        r#"content: "<\/style>""#,
     ] {
-        fs::write(w.project.join("page.css"), rule).unwrap();
-
-        let exported = export_page(&w, &page);
-
-        let warnings = exported["exported"]["warnings"].as_array().unwrap();
-        let mut told = warnings.iter().filter_map(|w| w["message"].as_str());
-        let told = told.find(|text| text.contains("page.css"));
-        let html = fs::read_to_string(page.join("index.html")).unwrap();
-        assert_eq!(html.contains(rule), refusal.is_none(), "{rule}: {told:?}");
-        assert_eq!(told.is_some(), refusal.is_some(), "{rule}: {told:?}");
-        let names_it = told
-            .unwrap_or_default()
-            .contains(refusal.unwrap_or_default());
-        assert!(names_it, "{rule}: {told:?}");
+        assert!(html.contains(kept), "{kept}: {html}");
     }
+    // The export has no such file.
+    assert!(!html.contains("notes.pdf"), "{html}");
+    let warnings = exported["exported"]["warnings"].to_string();
+    assert!(warnings.contains("lost.png"), "{warnings}");
 }
 
 #[test]

@@ -161,13 +161,43 @@ fn join(from_dir: &str, reference: &str) -> Option<String> {
 
 /// The path of a relative reference, as written, without its query and
 /// fragment; `None` for an anchor and an address with a scheme or a host.
-fn relative(reference: &str) -> Option<&str> {
+pub(crate) fn relative(reference: &str) -> Option<&str> {
     let path = reference.trim().split(['?', '#']).next()?;
     let scheme = path.split('/').next().is_some_and(|s| s.contains(':'));
     (!path.is_empty() && !path.starts_with("//") && !scheme).then_some(path)
 }
 
-impl Page<'_> {
+impl<'a> Page<'a> {
+    /// The page or stylesheet at `entry`, and its text.
+    fn open(entry: &'a str, read: Read<'a>) -> Result<(Self, String), String> {
+        let bytes = read(entry, MAX_BYTES + 1).ok_or_else(|| format!("there is no {entry}"))?;
+        let room = MAX_BYTES.checked_sub(bytes.len() as u64);
+        let text = String::from_utf8(bytes).map_err(|_| format!("{entry} is not UTF-8"))?;
+        // A browser drops a byte order mark that starts a file; behind the
+        // document's own first lines it would be text.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+        let mut page = Page {
+            read,
+            dir: parent(entry),
+            room,
+            folded: Folded::default(),
+        };
+        page.folded.named.insert(entry.to_string());
+        Ok((page, text))
+    }
+
+    /// The outcome, with the text that `entry` became.
+    fn close(mut self, entry: &str, text: String) -> Result<Folded, String> {
+        if self.room.is_none() {
+            return Err(format!(
+                "{entry} and the files it names are larger than {} MiB",
+                MAX_BYTES / (1024 * 1024)
+            ));
+        }
+        self.folded.html = text;
+        Ok(self.folded)
+    }
+
     /// The path and bytes of a relative reference made from a file in
     /// `from_dir`; `None` for any other, and for one whose file is not read,
     /// which is recorded.
@@ -384,22 +414,10 @@ pub(crate) const ENTRY: &str = "index.html";
 /// searched, the author's or a library's. Fails when the page and its files,
 /// each counted as often as it is named, are larger than [`MAX_BYTES`].
 pub(crate) fn inline(entry: &str, read: Read) -> Result<Folded, String> {
-    let page = read(entry, MAX_BYTES + 1).ok_or_else(|| format!("there is no {entry}"))?;
-    let room = MAX_BYTES.checked_sub(page.len() as u64);
-    let page = String::from_utf8(page).map_err(|_| format!("{entry} is not UTF-8"))?;
-    // A browser drops a byte order mark that starts a page; behind the
-    // document's own first lines it would be text.
-    let page = page.strip_prefix('\u{feff}').unwrap_or(&page);
-    let mut f = Page {
-        read,
-        dir: parent(entry),
-        room,
-        folded: Folded::default(),
-    };
-    f.folded.named.insert(entry.to_string());
+    let (mut f, page) = Page::open(entry, read)?;
     let mut html = String::with_capacity(page.len());
     let mut at = 0;
-    for c in patterns::RAW_TEXT.captures_iter(page) {
+    for c in patterns::RAW_TEXT.captures_iter(&page) {
         let whole = c.get_match();
         html.push_str(&f.markup(&page[at..whole.start()]));
         let folded = match (c.get(1), c.get(2)) {
@@ -418,12 +436,13 @@ pub(crate) fn inline(entry: &str, read: Read) -> Result<Folded, String> {
         at = whole.end();
     }
     html.push_str(&f.markup(&page[at..]));
-    if f.room.is_none() {
-        return Err(format!(
-            "{entry} and the files it names are larger than {} MiB",
-            MAX_BYTES / (1024 * 1024)
-        ));
-    }
-    f.folded.html = html;
-    Ok(f.folded)
+    f.close(entry, html)
+}
+
+/// The stylesheet at `entry` as a `<style>`, with the files it names inlined as
+/// in a page's. An address on another site stays.
+pub(crate) fn stylesheet(entry: &str, read: Read) -> Result<Folded, String> {
+    let (mut f, css) = Page::open(entry, read)?;
+    let style = f.style("", &css, f.dir);
+    f.close(entry, style)
 }
