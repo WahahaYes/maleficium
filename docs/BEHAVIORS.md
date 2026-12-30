@@ -6,7 +6,7 @@ What Maleficium promises to the people and agents who write with it. Each entry 
 - **wrong output**: a PDF, a page, an export or an answer differs from what the source says.
 - **an annoyance**: the author sees it and can go on.
 
-An entry that tests prove names their files. The costliest entries of each area come first. An entry holds for the window, agents and the command line alike, unless it names one of them.
+Each entry names the tests that prove it, or [RELEASE-CHECKS.md](RELEASE-CHECKS.md), whose checks are done by hand before a release. The costliest entries of each area come first. An entry holds for the window, agents and the command line alike, unless it names one of them.
 
 ## Text and files
 
@@ -24,11 +24,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `e2e/window.spec.ts`
+
 ### `text-is-saved-by-itself`
 
 **Scenario:** Given unsaved text, when the author stops typing for a moment, presses the save key, switches files, closes the tab, opens another project or closes the window, then the text is on disk. When it cannot be saved the file stays open and unsaved, and the window closes only if the author confirms closing without saving.
 
 **Cost:** lost work
+
+**Proved by:** `e2e/window.spec.ts`, `docs/RELEASE-CHECKS.md`
 
 ### `failed-save-keeps-both-texts`
 
@@ -36,7 +40,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
-**Proved by:** `crates/mfw-service/tests/service/files.rs`
+**Proved by:** `crates/mfw-service/tests/service/files.rs`, `e2e/window.spec.ts`
 
 ### `file-operations-keep-unsaved-text`
 
@@ -44,7 +48,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
-**Proved by:** `crates/mfw-service/tests/service/files.rs`
+**Proved by:** `crates/mfw-service/tests/service/files.rs`, `e2e/window.spec.ts`
 
 ### `names-are-never-overwritten`
 
@@ -67,6 +71,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given a text file, when the author edits and saves it, then only the edited text differs on disk, line endings included. A file that is not text, or is too large for the editor, is shown or named, and opening it never changes it.
 
 **Cost:** lost work
+
+**Proved by:** `e2e/window.spec.ts`
 
 ### `project-folder-stays-clean`
 
@@ -116,11 +122,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `e2e/window.spec.ts`
+
 ### `undo-stays-in-its-file`
 
 **Scenario:** Given edits in several open files, when the author presses undo in one, then only that file's own edits are undone, also after switching away and back.
 
 **Cost:** lost work
+
+**Proved by:** `e2e/window.spec.ts`
 
 ### `agent-delete-needs-confirmation`
 
@@ -162,11 +172,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** an annoyance
 
+**Proved by:** `docs/RELEASE-CHECKS.md`
+
 ### `math-preview-shows-formula`
 
 **Scenario:** Given the caret in a formula, when the author looks above it, then the formula is shown rendered with the project's own macros, and Escape hides it.
 
 **Cost:** an annoyance
+
+**Proved by:** `docs/RELEASE-CHECKS.md`
 
 ## Main file and compiling
 
@@ -192,7 +206,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
-**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`, `e2e/window.spec.ts`
 
 ### `one-main-file-for-everyone`
 
@@ -248,11 +262,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** an annoyance
 
+**Proved by:** `docs/RELEASE-CHECKS.md`
+
 ### `tex-files-download-once`
 
 **Scenario:** Given a computer without the TeX files, when a project with a main file is open, then the window offers to download them once. Only that yes, a compile the author asks for, or an agent's or the command line's compile or export starts the download. A stopped download goes on where it was, and later compiles work without a network.
 
 **Cost:** an annoyance
+
+**Proved by:** `docs/RELEASE-CHECKS.md`
 
 ## PDF
 
@@ -261,6 +279,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given a PDF that the author has scrolled, paged and zoomed, when a compile by the author or an agent succeeds, then the new PDF is shown sharp, at the same place and zoom, and the page number shown is the page that shows most of itself.
 
 **Cost:** wrong output
+
+**Proved by:** `e2e/window.spec.ts`
 
 ### `jump-between-source-and-pdf`
 
@@ -442,6 +462,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** an annoyance
 
+**Proved by:** `docs/RELEASE-CHECKS.md`
+
 ## Preview in the app and the browser
 
 ### `previewed-page-cannot-reach-the-app`
@@ -449,6 +471,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given the page in the Article tab, when the page or one of its widgets runs any script, then it cannot call the app, and it gets no file outside the page's own folder.
 
 **Cost:** lost work
+
+**Proved by:** `e2e/window.spec.ts`
 
 ### `preview-is-the-exported-page`
 
@@ -526,17 +550,23 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `e2e/window.spec.ts`
+
 ### `failure-stays-in-view`
 
 **Scenario:** Given something the author asked for, when it fails or ends with warnings, then a notice or the status bar says what happened until the author has dealt with it, and the log keeps it.
 
 **Cost:** wrong output
 
+**Proved by:** `e2e/window.spec.ts`
+
 ### `workspace-comes-back`
 
 **Scenario:** Given an open project and chosen panes, sizes, theme, text size and page dimming, when the app is started again, then the project and the choices are back, and every part of the window is readable in the theme. Without a last project the welcome project opens.
 
 **Cost:** an annoyance
+
+**Proved by:** `docs/RELEASE-CHECKS.md`
 
 ## Templates
 
@@ -556,11 +586,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `docs/RELEASE-CHECKS.md`
+
 ### `network-only-when-asked`
 
 **Scenario:** Given the app in use, when the author writes, compiles and exports, then the app contacts no server, except to download the TeX files once someone asks for them or for a first compile. A paper's own widgets may.
 
 **Cost:** lost work
+
+**Proved by:** `docs/RELEASE-CHECKS.md`
 
 ### `update-offers-restart`
 
@@ -568,7 +602,7 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
-**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`, `docs/RELEASE-CHECKS.md`
 
 ### `quit-leaves-nothing-running`
 
@@ -591,3 +625,5 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given a computer without TeX or developer tools, when the package for Linux, macOS or Windows is installed, then the app starts and compiles a template once the TeX files are downloaded. An app that cannot start says why.
 
 **Cost:** an annoyance
+
+**Proved by:** `docs/RELEASE-CHECKS.md`

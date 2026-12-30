@@ -5,6 +5,7 @@ const ONE_BROWSER = 'paper.spec.ts';
 
 export default defineConfig({
   testDir: '.',
+  testMatch: ['page.spec.ts', ONE_BROWSER],
   globalSetup: './pages.ts',
   outputDir: '../target/page-tests/results',
   fullyParallel: true,

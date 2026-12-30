@@ -81,7 +81,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **The preview and the Article tab follow the main file,** also after it is changed, renamed or deleted, and after a switch of project.
 - **An error in a file included without `.tex`, or whose name has a space or brackets, points at that file.**
 - **What is missing is said once:** a package, a font, a program such as `biber`, or a package that needs shell escape.
-- **The keyboard stays where it belongs.** Dialogs and menus could send what you typed, or Enter, into the file behind them. Select All in the right-click menu selects the whole file.
+- **The keyboard stays where it belongs.** Dialogs and menus could send what you typed, or Enter, into the file behind them, and shortcuts such as Ctrl+W still worked behind an open menu. Select All in the right-click menu selects the whole file.
 - **Folders in the file tree open with one click and follow their files.**
 - **The app takes less memory.** Every PDF you had opened stayed in memory until the app closed, and a long or zoomed PDF took several times what it needs.
 - **Preview in Browser follows your compiles.** Leave the page open: after each compile that succeeds it reloads by itself and keeps your place. The Article tab shows the same page.
