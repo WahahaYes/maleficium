@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::{Value as Json, json};
 
-use crate::{PACKAGE, PAPER, PICTURE, World, all_in};
+use crate::{ENDLESS, PACKAGE, PAPER, PICTURE, World, all_in, running};
 
 /// Exports the page of `main.tex` to `dest`, over an earlier one, and returns the
 /// outcome.
@@ -98,6 +98,44 @@ fn the_exported_pdf_is_the_last_good_one_and_says_when_it_is_old() {
     let exported = w.window.call("exportPdf", export);
     assert!(exported["warning"].is_string(), "{exported}");
     assert!(fs::read(&dest).unwrap() == pdf, "it is another PDF");
+}
+
+#[test]
+fn the_exported_pdf_is_old_after_a_failed_install_too() {
+    let mut w = World::new(&[("main.tex", PAPER)]);
+    w.window.compile("main.tex");
+    // Nothing can be installed without an engine.
+    w.engine.tex = w.folder.path().join("tex/none");
+    w.engine.exe = Some(w.folder.path().join("none"));
+    w.restart();
+    assert_eq!(w.window.compile("main.tex")["status"], "failed");
+
+    let dest = w.folder.path().join("paper.pdf");
+    let export = json!({ "mainRel": "main.tex", "dest": dest, "overwrite": false });
+    let exported = w.window.call("exportPdf", export);
+    assert!(exported["warning"].is_string(), "{exported}");
+}
+
+#[test]
+fn an_export_asked_for_after_a_compile_has_its_pdf() {
+    let w = World::new(&[("main.tex", PAPER)]);
+    w.window.compile("main.tex");
+    let page = w.folder.path().join("page");
+    let export = json!({ "mainRel": "main.tex", "dest": page, "overwrite": true });
+
+    w.write("main.tex", ENDLESS);
+    let endless = running(&w);
+    w.window.call("exportBundle", export.clone());
+    w.write("main.tex", &PAPER.replace("Hello", "Later"));
+    let main = json!({ "mainRel": "main.tex" });
+    let compiled = w.window.call("compileStart", main);
+    let exported = w.window.call("exportBundle", export);
+    w.window.call("jobCancel", json!({ "job": endless["job"] }));
+
+    w.window.succeeded(&compiled);
+    w.window.succeeded(&exported);
+    let pdf = fs::read(page.join("paper.pdf")).unwrap();
+    assert!(pdf == w.window.pdf("main.tex"), "it is an earlier PDF");
 }
 
 #[test]

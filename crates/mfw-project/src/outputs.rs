@@ -62,7 +62,7 @@ impl CompileOutcome {
 pub struct Last {
     /// The name of the folder of the last run that succeeded.
     good: Option<String>,
-    /// How the last run ended, and the lines it printed.
+    /// How the last run ended, and the last lines it printed.
     pub outcome: Option<CompileOutcome>,
     pub lines: Vec<String>,
 }

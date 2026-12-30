@@ -3,12 +3,12 @@
 
 use std::fs;
 
+use mfw_project::Dirs;
+use mfw_service::{ClientKind, Service, ServiceConfig};
 use serde_json::{Value as Json, json};
 
-use crate::{PAPER, World, lists, problems};
+use crate::{CACHE, Client, ENDLESS, PAPER, World, lists, problems, running};
 
-/// Compiles until it is cancelled.
-const ENDLESS: &str = r"\documentclass{article}\begin{document}\def\x{\x}\x\end{document}";
 /// Has the word on its third line on the first page, and [`MOVED`] on the second.
 const FIRST: &str = "\\documentclass{article}\\begin{document}\nOne.\nWord.\\end{document}";
 const MOVED: &str =
@@ -77,24 +77,15 @@ fn a_cancelled_compile_keeps_the_last_pdf_and_makes_way_for_the_next() {
     assert_eq!(w.window.compile("main.tex")["status"], "success");
 }
 
-/// Starts to compile `main.tex` and waits until the engine runs.
-#[track_caller]
-fn running(w: &World) -> Json {
-    let started = w
-        .window
-        .call("compileStart", json!({ "mainRel": "main.tex" }));
-    let state = json!({ "type": "running", "doing": "Running TeX ..." });
-    let runs = json!({ "job": { "id": started["job"], "state": state } });
-    w.window.hears("job", runs);
-    started
-}
-
 #[test]
 fn a_compile_asked_for_after_a_save_shows_the_saved_text() {
     let w = World::new(&[("main.tex", ENDLESS)]);
     let first = running(&w);
 
     w.write("main.tex", MOVED);
+    let taken_back = w.agent.call("compileStart", json!({}));
+    w.agent
+        .call("jobCancel", json!({ "job": taken_back["job"] }));
     let second = w.agent.call("compileStart", json!({}));
     w.agent.call("jobCancel", json!({ "job": first["job"] }));
 
@@ -221,6 +212,25 @@ fn clean_removes_the_output_and_no_source() {
     w.write("main.tex", ENDLESS);
     running(&w);
     w.window.refused("outputsClean", of_main);
+}
+
+#[test]
+fn clean_does_not_wait_for_the_page_that_the_app_makes() {
+    let w = World::new(&[("main.tex", PAPER)]);
+    // Unlike the service of a test, that of the app makes a page after each compile.
+    let app = Service::new(ServiceConfig {
+        dirs: Dirs::new(w.data.path(), &CACHE),
+        engine: w.engine.clone(),
+        private: None,
+    });
+    let window = Client::new(&app, ClientKind::Window, &w.project);
+    let main = json!({ "mainRel": "main.tex" });
+    assert_eq!(window.compile("main.tex")["status"], "success");
+
+    window.call("outputsClean", main.clone());
+    let left = window.call("outputInfo", main);
+    app.shutdown();
+    assert_eq!(left["pdfPath"], Json::Null, "{left}");
 }
 
 #[test]

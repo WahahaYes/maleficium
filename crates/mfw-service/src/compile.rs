@@ -8,6 +8,7 @@ use mfw_papers::bundle::Export;
 use mfw_papers::widgets;
 use mfw_project::export::Refusal;
 use mfw_project::outputs::{CompileOutcome, JobStatus, MainOutputs, Run, outputs_of};
+use mfw_project::tex::{self, Install};
 use mfw_project::{Project, RootId, engine, fs, structure};
 use mfw_structure::{Diagnostic, Severity};
 use serde::Serialize;
@@ -49,23 +50,20 @@ pub(crate) fn start_export(
     Ok(jobs::start(cx, &p, main, out, Task::Export(export), actor)?)
 }
 
-/// Runs the engine for `job` and keeps what it left. The engine has the TeX
-/// files.
-pub(crate) fn run(cx: &Service, p: &Project, job: &Job) -> CompileOutcome {
+/// Runs the engine for `job`, once it has the TeX files, and keeps what it left.
+pub(crate) fn run(
+    cx: &Service,
+    p: &Project,
+    job: &Job,
+    on_install: &mut dyn FnMut(Install<'_>),
+) -> CompileOutcome {
     let run = job.out.next();
-    let mut lines = Vec::new();
-    let print = &mut |line: &str| {
-        lines.push(line.to_owned());
-        jobs::print(cx, &job.id, line);
-    };
-    let mut outcome = attempt(cx, p, job, &run, print).unwrap_or_else(|why| {
-        let status = if job.cancel.is_cancelled() {
-            JobStatus::Cancelled
-        } else {
-            JobStatus::Failed
-        };
-        CompileOutcome::new(status, why)
+    let mut outcome = attempt(cx, p, job, &run, on_install).unwrap_or_else(|why| {
+        let (status, message) = job.stopped(why);
+        CompileOutcome::new(status, message)
     });
+    let polled = jobs::poll(cx, &job.id, 0, jobs::LINES_KEPT);
+    let lines = polled.map(|p| p.lines).unwrap_or_default();
     if let Err(why) = job.out.keep(&run, &outcome, lines) {
         if outcome.status == JobStatus::Success {
             outcome = CompileOutcome::new(JobStatus::Failed, why);
@@ -85,8 +83,10 @@ fn attempt(
     p: &Project,
     job: &Job,
     run: &Run,
-    print: &mut dyn FnMut(&str),
+    on_install: &mut dyn FnMut(Install<'_>),
 ) -> Result<CompileOutcome, String> {
+    let _in_use = tex::ensure(cx.engine(), &job.cancel, on_install)?;
+    let print = &mut |line: &str| jobs::print(cx, &job.id, line);
     job.out.begin(run)?;
     let ran = engine::compile(&job.out, run, cx.dirs(), cx.engine(), &job.cancel, print)?;
     if ran.status == JobStatus::Cancelled {
@@ -182,12 +182,12 @@ fn left(cx: &Service, out: &MainOutputs, new: bool) {
 }
 
 /// Remove the outputs of `rel` and tell the clients. Refused while a job of it
-/// is open.
+/// that someone asked for is open.
 pub(crate) fn clean(cx: &Service, root: RootId, rel: &Utf8UnixPath) -> Result<(), String> {
     let out = outputs_of(&cx.project(root)?, rel)?;
     let cleaned = cx.jobs().unless_open(&out, || out.clean());
     cleaned.ok_or_else(|| {
-        format!("a compile of {rel} runs, or its web page is being made: clean again after that")
+        format!("a compile or an export of {rel} is running: clean again when it has ended")
     })??;
     left(cx, &out, false);
     Ok(())

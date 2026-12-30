@@ -27,6 +27,8 @@ use tempfile::TempDir;
 
 /// A paper that compiles.
 const PAPER: &str = r"\documentclass{article}\begin{document}Hello\end{document}";
+/// Compiles until it is cancelled.
+const ENDLESS: &str = r"\documentclass{article}\begin{document}\def\x{\x}\x\end{document}";
 /// The LaTeX package of interactive papers.
 const PACKAGE: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty");
 /// The bytes of a small PNG.
@@ -258,6 +260,18 @@ impl Client {
             heard.push(serde_json::to_value(event).unwrap());
         }
     }
+}
+
+/// Starts to compile `main.tex` and waits until the engine runs.
+#[track_caller]
+fn running(w: &World) -> Json {
+    let started = w
+        .window
+        .call("compileStart", json!({ "mainRel": "main.tex" }));
+    let state = json!({ "type": "running", "doing": "Running TeX ..." });
+    let runs = json!({ "job": { "id": started["job"], "state": state } });
+    w.window.hears("job", runs);
+    started
 }
 
 /// Whether `found` has every field of `wanted`, and its lists every item.

@@ -139,7 +139,7 @@ const GROUPS: &[Group] = &[
             action(
                 "poll",
                 RequestKind::JobPoll,
-                "reports a compile or export job, with the last 50 `lines` it printed, or as many as `tail` asks for. Its `state` has the `type` `waiting`, `installing`, `running` or `ended`. An ended one has the `outcome`, which holds `status`, `message` and, for a compile, `pdfPath` and `diagnostics`, or for an export `exported`, whose `path` is what it wrote. The `diagnostics` are what the document asks for that is not there, such as a package or a font, and the compile's errors and warnings: 100 at most, `truncated` counts the rest. The PDF's path holds only until the next compile that succeeds, which removes the file. While the job installs the TeX files, its state is `installing`, with the `step` and its bytes `done` and `total`.",
+                "reports a compile or export job, with the last 50 `lines` it printed, or as many as `tail` asks for, 500 at most. Its `state` has the `type` `waiting`, `installing`, `running` or `ended`. An ended one has the `outcome`, which holds `status`, `message` and, for a compile, `pdfPath` and `diagnostics`, or for an export `exported`, whose `path` is what it wrote. The `diagnostics` are what the document asks for that is not there, such as a package or a font, and the compile's errors and warnings: 100 at most, `truncated` counts the rest. The PDF's path holds only until the next compile that succeeds, which removes the file. While the job installs the TeX files, its state is `installing`, with the `step` and its bytes `done` and `total`.",
             ),
             action(
                 "cancel",

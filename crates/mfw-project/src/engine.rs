@@ -1,5 +1,6 @@
 //! The Tectonic engine: what it runs with, and the one way a compile runs it.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -78,9 +79,10 @@ fn dev_dumps() -> Option<PathBuf> {
 /// How long one engine run of a compile may take before it is killed.
 pub const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// How the engine's run ended, and the lines it printed.
+/// How the engine's run ended.
 pub struct Ran {
     pub status: JobStatus,
+    /// The lines it printed, each warning once: a paper can repeat one without end.
     pub lines: Vec<String>,
 }
 
@@ -121,10 +123,12 @@ pub fn compile(
     ];
     spec.env = vec![("TECTONIC_CACHE_DIR".into(), cache.into())];
     spec.precheck = engine.precheck.clone();
-    let mut lines = Vec::new();
+    let (mut lines, mut warned) = (Vec::new(), HashSet::new());
     let ended = proc::run(&spec, TIMEOUT, cancel, &mut |_, line| {
         on_line(line);
-        lines.push(line.to_owned());
+        if !line.starts_with("warning: ") || warned.insert(line.to_owned()) {
+            lines.push(line.to_owned());
+        }
     });
     let status = match ended {
         Ended::Exited(s) if s.success() => JobStatus::Success,

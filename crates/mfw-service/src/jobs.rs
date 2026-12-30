@@ -12,6 +12,7 @@ use mfw_project::proc::CancelToken;
 use mfw_project::tex::{self, Install, TexFiles, TexInstall};
 use mfw_project::{Project, RootId, now_ms};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use ts_rs::TS;
@@ -21,6 +22,8 @@ use typed_path::Utf8UnixPathBuf;
 pub(crate) const MAX_POLL_WAIT_MS: u64 = 60_000;
 /// How many jobs that ended can still be polled.
 const ENDED_KEPT: usize = 100;
+/// How many of the last lines that a job printed are kept.
+pub(crate) const LINES_KEPT: usize = 500;
 
 /// How a finished export ended.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -162,7 +165,16 @@ impl Job {
         }
     }
 
-    fn ended(&self, status: JobStatus, message: String) -> JobOutcome {
+    /// How it ended, when `why` kept it from its work.
+    pub(crate) fn stopped(&self, why: String) -> (JobStatus, String) {
+        if self.cancel.is_cancelled() {
+            (JobStatus::Cancelled, "cancelled".to_owned())
+        } else {
+            (JobStatus::Failed, why)
+        }
+    }
+
+    fn ended(&self, (status, message): (JobStatus, String)) -> JobOutcome {
         match self.task {
             Task::Compile => JobOutcome::Compile(CompileOutcome::new(status, message)),
             Task::Export(_) => JobOutcome::Export(ExportOutcome {
@@ -178,7 +190,8 @@ impl Job {
 struct Tracked {
     job: Arc<Job>,
     state: JobState,
-    lines: Vec<String>,
+    /// The last [`LINES_KEPT`] it printed.
+    lines: VecDeque<String>,
 }
 
 impl Tracked {
@@ -227,12 +240,25 @@ impl Jobs {
         !self.all().iter().any(Tracked::is_open)
     }
 
-    /// What `f` answers, when no job of the main file of `out` waits or runs. None
-    /// starts meanwhile.
+    /// What `f` answers, when nobody asked for a job of the main file of `out` that
+    /// waits or runs. The page that the app itself makes of it is cancelled first.
+    /// None starts meanwhile.
     pub(crate) fn unless_open<T>(&self, out: &MainOutputs, f: impl FnOnce() -> T) -> Option<T> {
-        let all = self.all();
-        let is_open = all.iter().any(|t| t.is_open() && t.job.out == *out);
-        (!is_open).then(f)
+        let mut is_asked = false;
+        let own_runs = |all: &mut Vec<Tracked>| {
+            let of_main = |t: &&Tracked| t.is_open() && t.job.out == *out;
+            is_asked = all
+                .iter()
+                .filter(of_main)
+                .any(|t| t.job.actor != Actor::App);
+            if !is_asked {
+                self.stop(all, |t| t.job.out == *out);
+            }
+            !is_asked && all.iter().any(|t| of_main(&t))
+        };
+        let ended = self.moved.wait_while(self.all(), own_runs);
+        let _all = ended.unwrap_or_else(PoisonError::into_inner);
+        (!is_asked).then(f)
     }
 
     /// Cancel the jobs that `which` picks, and wake those that wait.
@@ -259,7 +285,10 @@ pub(crate) fn print(cx: &Service, id: &str, line: &str) {
     let Some(t) = all.iter_mut().find(|t| t.job.id == id) else {
         return;
     };
-    t.lines.push(line.to_owned());
+    if t.lines.len() == LINES_KEPT {
+        t.lines.pop_front();
+    }
+    t.lines.push_back(line.to_owned());
     if let Some(note) = line.strip_prefix("note: ")
         && (note.starts_with("Running") || note.starts_with("Rerunning"))
         && let JobState::Running { doing, .. } = &mut t.state
@@ -271,7 +300,8 @@ pub(crate) fn print(cx: &Service, id: &str, line: &str) {
 
 /// Start `task` on the main file of `out`, `main` in the project `p`, or join
 /// the same job when it still waits: it reads the files as they are when it runs.
-/// Nothing joins a running job, which may have read them already.
+/// Nothing joins a running job, which may have read them already, and no export one
+/// from before a later compile, whose PDF it is to have.
 pub(crate) fn start(
     cx: &Service,
     p: &Project,
@@ -284,9 +314,14 @@ pub(crate) fn start(
     let mut all = cx.jobs().all();
     let same = |t: &&Tracked| {
         t.state == JobState::Waiting
+            && !t.job.cancel.is_cancelled()
             && (&t.job.task, t.job.root, &t.job.main) == (&task, root, &main)
     };
-    let waiting = all.iter().find(same).map(|t| t.job.id.clone());
+    let is_later = |t: &&Tracked| {
+        task == Task::Compile || t.job.kind() != JobKind::Compile || t.job.out != out
+    };
+    let mut later = all.iter().rev().take_while(is_later);
+    let waiting = later.find(same).map(|t| t.job.id.clone());
     let joined = waiting.is_some();
     let id = match waiting {
         Some(id) => id,
@@ -308,7 +343,7 @@ pub(crate) fn start(
             let new = Tracked {
                 job,
                 state: JobState::Waiting,
-                lines: Vec::new(),
+                lines: VecDeque::new(),
             };
             new.tell(cx);
             all.push(new);
@@ -336,13 +371,8 @@ fn work(cx: &Service, job: &Job) {
     let turn = jobs.moved.wait_while(jobs.all(), waits);
     drop(turn.unwrap_or_else(PoisonError::into_inner));
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(cx, job)));
-    let outcome = match ran.unwrap_or_else(|_| Err("Maleficium failed here".to_owned())) {
-        Ok(outcome) => outcome,
-        Err(_) if job.cancel.is_cancelled() => {
-            job.ended(JobStatus::Cancelled, "cancelled".to_owned())
-        }
-        Err(why) => job.ended(JobStatus::Failed, why),
-    };
+    let ran = ran.unwrap_or_else(|_| Err("Maleficium failed here".to_owned()));
+    let outcome = ran.unwrap_or_else(|why| job.ended(job.stopped(why)));
     let ran_ms = match jobs.all().iter().find(|t| t.job.id == job.id) {
         Some(Tracked {
             state: JobState::Running { since_ms, .. },
@@ -361,7 +391,7 @@ fn work(cx: &Service, job: &Job) {
     jobs.moved.notify_all();
 }
 
-/// Runs `job`, after the install of the TeX files when they are not there.
+/// Runs `job`, which installs the TeX files when they are not there.
 fn run(cx: &Service, job: &Job) -> Result<JobOutcome, String> {
     if job.cancel.is_cancelled() {
         return Err("cancelled".to_owned());
@@ -383,8 +413,7 @@ fn run(cx: &Service, job: &Job) -> Result<JobOutcome, String> {
     match &job.task {
         Task::Compile => {
             log::compiling(cx, job);
-            let _in_use = tex::ensure(cx.engine(), &job.cancel, on_install)?;
-            Ok(JobOutcome::Compile(compile::run(cx, &p, job)))
+            Ok(JobOutcome::Compile(compile::run(cx, &p, job, on_install)))
         }
         Task::Export(export) => {
             let exported = export.run(&p, cx.engine(), &job.main, &job.cancel, on_install)?;
@@ -417,7 +446,9 @@ pub(crate) fn poll(cx: &Service, id: &str, wait_ms: u64, tail: usize) -> Result<
     let t = (all.iter().find(|t| t.job.id == id)).ok_or_else(|| unknown(id))?;
     Ok(PolledJob {
         job: t.info(),
-        lines: t.lines[t.lines.len().saturating_sub(tail)..].to_vec(),
+        lines: (t.lines.iter().skip(t.lines.len().saturating_sub(tail)))
+            .cloned()
+            .collect(),
     })
 }
 
