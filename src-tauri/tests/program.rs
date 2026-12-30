@@ -15,6 +15,8 @@ use serde_json::{Value as Json, json};
 
 /// How long a test waits for anything.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How long it waits before it looks again.
+const PAUSE: Duration = Duration::from_millis(50);
 
 const PAPER: &str = r"\documentclass{article}\title{A Paper}
     \begin{document}\maketitle Hello\end{document}";
@@ -187,7 +189,7 @@ fn an_app_that_is_killed_leaves_no_engine() {
     let poll = agent.ask_tool("paper", poll);
     // Its answer shows that the app has the poll before it.
     agent.call("session", json!({ "action": "info" })).unwrap();
-    kill(pid);
+    kill("-KILL", pid);
     until("the app ends", || app.try_wait().unwrap());
 
     let answer = agent.answer(poll);
@@ -345,11 +347,17 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         let end = Instant::now() + PATIENCE;
-        // One that is killed may have started another just before.
-        while let Some((id, _)) = self.running().pop()
-            && Instant::now() < end
-        {
-            kill(id);
+        // Again, since one may have started another just before it ended.
+        while Instant::now() < end {
+            let left = self.running();
+            if left.is_empty() {
+                break;
+            }
+            for (id, _) in left {
+                // A display that is asked to end removes its files.
+                kill("-TERM", id);
+            }
+            std::thread::sleep(PAUSE);
         }
     }
 }
@@ -469,14 +477,14 @@ fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
             return found;
         }
         assert!(Instant::now() < end, "waited too long until {what}");
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(PAUSE);
     }
 }
 
-/// Kills the process `id`, as a crash would end it.
-fn kill(id: u64) {
+/// Sends `signal` to the process `id`.
+fn kill(signal: &str, id: u64) {
     let id = id.to_string();
-    Command::new("kill").args(["-9", &id]).status().unwrap();
+    Command::new("kill").args([signal, &id]).status().unwrap();
 }
 
 /// What the variable `name` says, where `what` is. Without it the test ends:
