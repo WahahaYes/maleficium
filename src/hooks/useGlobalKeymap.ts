@@ -12,8 +12,8 @@ interface KeymapActions {
 // The window-level keymap. It subscribes once and calls the latest actions,
 // so a chord never runs against stale render state. A chord runs its command
 // through the command table, which declines while the command is disabled;
-// the key is never left to the webview. No chord runs from inside a modal
-// dialog; the dialog's own keys (Escape, Enter) still reach it.
+// the key is never left to the webview. No chord runs from inside a dialog
+// or menu; its own keys (Escape, Enter) still reach it.
 export function useGlobalKeymap(actions: KeymapActions) {
   const act = useLatest(actions);
   useEffect(() => {

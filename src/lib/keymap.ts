@@ -21,10 +21,10 @@ function inEditor(t: EventTarget | null): boolean {
   return !!el?.closest?.('.cm-editor');
 }
 
-/** Whether the key event comes from inside a modal dialog, which owns the keyboard while it is up. */
+/** Whether the key event comes from inside a dialog or menu, which owns the keyboard while it is up. */
 export function inModal(t: EventTarget | null): boolean {
   const el = t as { closest?: (selector: string) => unknown } | null;
-  return !!el?.closest?.('.MuiDialog-root');
+  return !!el?.closest?.('.MuiModal-root');
 }
 
 /**
