@@ -8,12 +8,9 @@ use crate::bundle::{BundleWarning, BundleWarningKind, fold};
 use crate::widgets::{Contents, Paper, Widget};
 use mfw_structure::patterns;
 
-use dom_query::{Document, Selection};
+use dom_query::{Document, NodeRef, Selection};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-
-/// The download link of the PDF beside the page.
-const PDF_LINK: &str = "<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"paper.pdf\" download=\"paper.pdf\">Download PDF</a></p>";
 
 pub struct Article {
     /// The `<article>` element.
@@ -31,10 +28,10 @@ pub struct Article {
 /// compiled to `paper`, whose widgets name their folders in the export.
 pub fn build(html: &str, main_dir: &Path, paper: &Paper) -> Result<Article, String> {
     let doc = Document::from(html);
-    let found = doc.select_single("article.ltx_document");
-    let Some(&article) = found.nodes().first() else {
+    let article = doc.select_single("article.ltx_document");
+    if !article.exists() {
         return Err("the converter wrote no article".to_string());
-    };
+    }
     let mut figures = Figures {
         main_dir,
         paths: &paper.graphics_paths,
@@ -42,78 +39,30 @@ pub fn build(html: &str, main_dir: &Path, paper: &Paper) -> Result<Article, Stri
         read: HashMap::new(),
     };
     let mut warnings = Vec::new();
-    show_figures(&found, &mut figures, &mut warnings);
-    place_widgets(&found, &paper.widgets, &mut figures, &mut warnings);
-
-    // The page colour is the reader theme's (`--m-paper`), not latexml's.
-    page_background(&article);
-    text_colour(&article);
-
+    show_figures(&article, &mut figures, &mut warnings);
+    place_widgets(&article, &paper.widgets, &mut figures, &mut warnings);
+    plain_math(&article);
     // The last first: one that joins its text takes those before it along.
-    for svg in found.select("svg").nodes().iter().rev() {
+    for svg in article.select("svg").nodes().iter().rev() {
         drawing::place(svg);
     }
-
-    // A proof's closing mark is amsthm's qed symbol (U+220E), which renders
-    // as a solid box in fonts without the glyph: draw the box in CSS
-    // instead, so the mark reads in every browser.
-    for proof in doc.select("article.ltx_document .ltx_proof").nodes() {
-        qed_box(proof);
-    }
-
+    draw_proof_ends(&article);
     let mut undefined = BTreeMap::new();
-    for command in found.select(".ltx_ERROR, .undefined").iter() {
+    for command in article.select(".ltx_ERROR, .undefined").iter() {
         let text = command.text();
         let name = patterns::MACRO_NAME
             .find(&text)
             .map_or(text.trim(), |m| m.as_str());
         *undefined.entry(name.to_string()).or_default() += 1;
     }
-
-    // The title block: the title, then the authors and the date.
-    let title_block = doc
-        .select(
-            "article.ltx_document > .ltx_title_document, \
-             article.ltx_document > .ltx_authors, \
-             article.ltx_document > .ltx_dates",
-        )
-        .last();
-    let entries = contents(&article, 0);
-    if entries.len() > 1 && paper.reader.contents != Contents::Off {
-        let mut nav = String::from(
-            "<nav class=\"m-contents\" aria-label=\"Contents\"><h2 class=\"m-contents-title\">Contents</h2>",
-        );
-        write_entries(&entries, &mut nav);
-        nav.push_str("</nav>");
-        for toc in doc.select("article.ltx_document nav.ltx_toc_toc").nodes() {
-            drop_toc(toc);
-        }
-        let abstract_ = doc.select("article.ltx_document > .ltx_abstract").first();
-        let first_section = doc.select("article.ltx_document > section").first();
-        if paper.reader.contents == Contents::Top && abstract_.exists() {
-            abstract_.before_html(nav);
-        } else if paper.reader.contents == Contents::Top && title_block.exists() {
-            title_block.after_html(nav);
-        } else if abstract_.exists() {
-            abstract_.after_html(nav);
-        } else if first_section.exists() {
-            first_section.before_html(nav);
-        } else {
-            article.append_html(nav);
-        }
-        // The stylesheet sets the list beside the text when there is room.
-        if paper.reader.contents == Contents::Left {
-            article.add_class("m-has-contents");
-        }
-    }
+    add_contents(&doc, &article, paper.reader.contents);
     keep_inert(&article);
-    // Right under the title block, so before the abstract and a top list.
     if paper.reader.pdf_link {
-        if title_block.exists() {
-            title_block.after_html(PDF_LINK);
-        } else {
-            article.prepend_html(PDF_LINK);
-        }
+        under_title(
+            &doc,
+            &article,
+            "<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"paper.pdf\" download=\"paper.pdf\">Download PDF</a></p>",
+        );
     }
     Ok(Article {
         html: article.html().to_string(),
@@ -247,6 +196,64 @@ fn mount_unit(w: &Widget, poster: Option<&str>) -> String {
     )
 }
 
+/// Takes the page's own colours off the math, where latexml repeats them on each
+/// sign: the background and the colour that most of the text has. Math on
+/// another background keeps its colour.
+fn plain_math(article: &Selection) {
+    for (name, attr) in [
+        ("--ltx-bg-color:", "mathbackground"),
+        ("--ltx-fg-color:", "mathcolor"),
+    ] {
+        let own = |style: &str| Some(style.split_once(name)?.1.split(';').next()?.to_string());
+        let mut letters: BTreeMap<Option<String>, usize> = BTreeMap::new();
+        let nodes = article.nodes()[0].descendants();
+        for text in nodes.iter().filter(|n| n.is_text()) {
+            let colour = text
+                .ancestors(None)
+                .iter()
+                .find_map(|a| own(&a.attr("style")?));
+            *letters.entry(colour).or_default() += text.text().trim().len();
+        }
+        let Some((Some(most), _)) = letters.into_iter().max_by_key(|(_, n)| *n) else {
+            continue;
+        };
+        for sign in nodes
+            .iter()
+            .filter(|n| n.attr(attr).as_deref() == Some(&most))
+        {
+            if attr == "mathbackground" || !sign.has_attr("mathbackground") {
+                sign.remove_attr(attr);
+            }
+        }
+    }
+}
+
+/// Draws the mark at a proof's end by CSS: a font without it shows a solid box. One
+/// that ends a formula stands after it, and one inside is a sign of the formula.
+fn draw_proof_ends(article: &Selection) {
+    const MARK: &str = "\u{220e}";
+    const DRAWN: &str = "<span class=\"m-qed\" role=\"img\" aria-label=\"End of proof\"></span>";
+    for text in article.nodes()[0].descendants() {
+        if !text.is_text() || !text.text().contains(MARK) {
+            continue;
+        }
+        let around = text.ancestors(None);
+        let Some(depth) = around.iter().position(|a| a.has_name("math")) else {
+            text.replace_with_html(fold::text(&text.text()).replace(MARK, DRAWN));
+            continue;
+        };
+        let ends = |a: &NodeRef| a.next_element_sibling().is_none();
+        let is_last = around[..depth].iter().all(ends)
+            && around[..depth].iter().skip(1).all(|a| a.has_name("mrow"));
+        if is_last && depth > 0 && text.text().trim() == MARK {
+            around[depth].after_html(DRAWN);
+            around[0].remove_from_parent();
+        } else {
+            text.set_text(text.text().replace(MARK, "\u{25a1}"));
+        }
+    }
+}
+
 /// The elements of a page that neither run nor load anything by themselves, but
 /// for the addresses that [`keep_inert`] checks: what latexml writes, and the rest
 /// of MathML and of SVG's shapes.
@@ -264,13 +271,14 @@ const ELEMENTS: &str = "\
 /// handlers, and addresses that lead to a website, a mail address, a place in the
 /// article or a figure of the export. A paper reaches past LaTeX, by a converter
 /// binding or a command of latexml, and the page may be part of a website.
-fn keep_inert(article: &dom_query::NodeRef) {
-    let ids: HashSet<String> = article
+fn keep_inert(article: &Selection) {
+    let root = article.nodes()[0];
+    let ids: HashSet<String> = root
         .descendants()
         .iter()
         .filter_map(|n| n.id_attr().map(|i| i.to_string()))
         .collect();
-    for n in std::iter::once(*article).chain(article.descendants()) {
+    for n in std::iter::once(root).chain(root.descendants()) {
         let name = n.node_name().unwrap_or_default();
         let is_known = |known: &str| known.eq_ignore_ascii_case(&name);
         if !n.is_text() && !ELEMENTS.split_whitespace().any(is_known) {
@@ -316,216 +324,66 @@ fn keep_inert(article: &dom_query::NodeRef) {
     }
 }
 
-/// Drop latexml's copies of the page colour from the math. `\pagecolor`
-/// is a font background to latexml: text carries it once, as
-/// `--ltx-bg-color` on the article root (which no reader rule uses), but
-/// the MathML writer resolves the inherited background and restates it as
-/// `mathbackground` on every token, which would paint the page's light
-/// colour behind each formula on a dark reader. The reader takes the page
-/// colour from the theme record instead, so a math background inherited from
-/// the root goes; one set by a box inside the article (`\colorbox`) stays.
-fn page_background(article: &dom_query::NodeRef) {
-    let Some(page) = article
-        .attr("style")
-        .as_deref()
-        .and_then(|s| ltx_colour(s, "--ltx-bg-color"))
-    else {
-        return;
-    };
-    for n in article.descendants() {
-        let Some(bg) = n.attr("mathbackground") else {
-            continue;
-        };
-        if !bg.eq_ignore_ascii_case(&page) {
-            continue;
-        }
-        let boxed = n
-            .ancestors(None)
-            .into_iter()
-            .take_while(|a| a.id != article.id)
-            .any(|a| {
-                a.attr("style")
-                    .as_deref()
-                    .and_then(|s| ltx_colour(s, "--ltx-bg-color"))
-                    .is_some()
-            });
-        if !boxed {
-            n.remove_attr("mathbackground");
-        }
-    }
-}
-
-/// Shows math in the colour of the paper's text as the page shows that text.
-/// The colour most of the text has (a `\color` that holds for the whole paper)
-/// is only a `--ltx-fg-color` there, which no reader rule uses, but on math it
-/// is a `mathcolor` too, which goes. Math in any other colour keeps it, and so
-/// does math on a background of its own.
-fn text_colour(article: &dom_query::NodeRef) {
-    let mut letters: BTreeMap<Option<String>, usize> = BTreeMap::new();
-    for text in article.descendants().iter().filter(|n| n.is_text()) {
-        let colour = text.ancestors(None).iter().find_map(|a| {
-            a.attr("style")
-                .and_then(|s| ltx_colour(&s, "--ltx-fg-color"))
-        });
-        *letters.entry(colour).or_default() += text.text().trim().len();
-    }
-    let Some((Some(most), _)) = letters.into_iter().max_by_key(|(_, n)| *n) else {
-        return;
-    };
-    for n in article.descendants() {
-        if !n.has_attr("mathbackground")
-            && n.attr("mathcolor")
-                .is_some_and(|c| c.eq_ignore_ascii_case(&most))
-        {
-            n.remove_attr("mathcolor");
-        }
-    }
-}
-
-/// The colour an inline style gives latexml's variable `name`.
-fn ltx_colour(style: &str, name: &str) -> Option<String> {
-    style.split(';').find_map(|d| {
-        let (k, v) = d.split_once(':')?;
-        (k.trim() == name).then(|| v.trim().to_string())
-    })
-}
-
-/// Replace a proof-final U+220E with a CSS-drawn end mark (`m-qed` in the
-/// reader stylesheet). Only a trailing mark is touched: a symbol quoted
-/// mid-proof stays text. Latexml leaves the mark bare, doubled (`\qed` plus
-/// its own), or wrapped in MathML (`\qedhere` in math is a lone `mo`);
-/// equation and item numbers after it are chrome, not content.
-fn qed_box(proof: &dom_query::NodeRef) {
-    let mut last: Option<dom_query::NodeRef> = None;
-    for n in proof.descendants() {
-        if n.is_text() && !n.text().trim().is_empty() && !in_chrome(&n) {
-            last = Some(n);
-        }
-    }
-    let Some(t) = last else {
-        return;
-    };
-    let text = t.text().to_string();
-    let trimmed = text.trim_end().to_string();
-    let head = trimmed.trim_end_matches(QED).to_string();
-    if head.len() == trimmed.len() {
+/// Adds the contents list, in place of the paper's own, when there is more than
+/// one section to list.
+fn add_contents(doc: &Document, article: &Selection, at: Contents) {
+    let sections = article.children().filter("section[id]");
+    if at == Contents::Off || sections.length() < 2 {
         return;
     }
-    if let Some(math) = math_ancestor(&t) {
-        // The mark is all a MathML wrapper holds: drop the wrapper and
-        // draw the mark after the formula, where it reads as the proof end.
-        let mut qed_node = t;
-        let mut at = t.parent();
-        while let Some(p) = at {
-            if !p.is_element() || p.has_name("math") || !is_qed_only(&p) {
-                break;
-            }
-            qed_node = p;
-            at = p.parent();
-        }
-        math.after_html(QED_MARK);
-        qed_node.remove_from_parent();
+    // With the slide it is on, when that has only a title beside it.
+    let slide = "section:not([id]):has(> .ltx_toc_toc):not(:has(> :not(.ltx_title, .ltx_toc_toc)))";
+    article.select(&format!("{slide}, .ltx_toc_toc")).remove();
+    let nav = format!(
+        "<nav class=\"m-contents\" aria-label=\"Contents\"><h2 class=\"m-contents-title\">Contents</h2>{}</nav>",
+        entries(&sections, true)
+    );
+    let summary = doc.select("article > .ltx_abstract").last();
+    if at == Contents::Top {
+        under_title(doc, article, &nav);
         return;
     }
-    t.after_html(QED_MARK);
-    if head.trim().is_empty() {
-        t.remove_from_parent();
+    // The stylesheet sets it beside the text when there is room.
+    article.nodes()[0].add_class("m-has-contents");
+    if summary.exists() {
+        summary.after_html(nav);
     } else {
-        t.set_text(head);
+        doc.select("article > section").first().before_html(nav);
     }
 }
 
-/// The proof-final mark latexml emits, drawn in CSS instead (`U+220E`
-/// renders as a solid box in fonts without the glyph).
-const QED: char = '\u{220e}';
-/// The CSS-drawn end mark replacing it.
-const QED_MARK: &str = "<span class=\"m-qed\" role=\"img\" aria-label=\"End of proof\"></span>";
-
-/// The `math` element a node sits inside, if any.
-fn math_ancestor<'a>(n: &dom_query::NodeRef<'a>) -> Option<dom_query::NodeRef<'a>> {
-    n.ancestors(None).into_iter().find(|a| a.has_name("math"))
-}
-
-/// Whether an element holds nothing but the mark (and whitespace).
-fn is_qed_only(n: &dom_query::NodeRef) -> bool {
-    let s = n.text();
-    !s.trim().is_empty() && s.trim().chars().all(|c| c == QED)
-}
-
-/// Whether a text node is typeset chrome (an equation or item number),
-/// which never counts as content after the mark.
-fn in_chrome(n: &dom_query::NodeRef) -> bool {
-    n.ancestors(None).into_iter().any(|a| {
-        a.attr("class")
-            .map(|c| c.to_string())
-            .is_some_and(|c| c.split_whitespace().any(|t| t == "ltx_tag"))
-    })
-}
-
-/// Removes the paper's own `\tableofcontents`, which the page's list takes the
-/// place of, with the slide it was on when only that slide's title is left (a
-/// slide is a section with no id).
-fn drop_toc(toc: &dom_query::NodeRef) {
-    let slide = toc
-        .parent()
-        .filter(|p| p.has_name("section") && p.id_attr().is_none());
-    toc.remove_from_parent();
-    if let Some(slide) = slide
-        && slide
-            .element_children()
-            .iter()
-            .all(|left| left.has_class("ltx_title"))
-    {
-        slide.remove_from_parent();
-    }
-}
-
-struct Entry {
-    id: String,
-    text: String,
-    children: Vec<Entry>,
-}
-
-/// The sections directly under `node` (latexml nests a subsection directly
-/// in its section) that have an id and a heading, two levels deep.
-fn contents(node: &dom_query::NodeRef, depth: usize) -> Vec<Entry> {
-    let mut out = Vec::new();
-    for child in node.element_children() {
-        if !child.has_name("section") {
-            continue;
-        }
-        let heading = child.element_children().into_iter().find(|c| {
-            ["h1", "h2", "h3", "h4", "h5", "h6"]
-                .iter()
-                .any(|h| c.has_name(h))
-        });
-        if let (Some(id), Some(h)) = (child.id_attr(), heading) {
-            out.push(Entry {
-                id: id.to_string(),
-                text: h.text().split_whitespace().collect::<Vec<_>>().join(" "),
-                children: if depth == 0 {
-                    contents(&child, depth + 1)
-                } else {
-                    Vec::new()
-                },
-            });
-        }
-    }
-    out
-}
-
-fn write_entries(entries: &[Entry], out: &mut String) {
-    out.push_str("<ol>");
-    for e in entries {
-        out.push_str(&format!(
-            "<li><a href=\"#{}\">{}</a>",
-            fold::attr(&e.id),
-            fold::text(&e.text)
+/// The titles of `sections` as a list, and of those right in them.
+fn entries(sections: &Selection, deeper: bool) -> String {
+    let mut list = String::new();
+    for section in sections.iter() {
+        let title = section.children().filter(".ltx_title").first().text();
+        let inner = section.children().filter("section[id]");
+        list.push_str(&format!(
+            "<li><a href=\"#{}\">{}</a>{}</li>",
+            fold::attr(&section.attr_or("id", "")),
+            fold::text(&title.split_whitespace().collect::<Vec<_>>().join(" ")),
+            if deeper {
+                entries(&inner, false)
+            } else {
+                String::new()
+            }
         ));
-        if !e.children.is_empty() {
-            write_entries(&e.children, out);
-        }
-        out.push_str("</li>");
     }
-    out.push_str("</ol>");
+    if list.is_empty() {
+        list
+    } else {
+        format!("<ol>{list}</ol>")
+    }
+}
+
+/// Puts `html` under the title, the authors and the date.
+fn under_title(doc: &Document, article: &Selection, html: &str) {
+    let title = doc
+        .select("article > .ltx_title_document, article > .ltx_authors, article > .ltx_dates")
+        .last();
+    if title.exists() {
+        title.after_html(html);
+    } else {
+        article.prepend_html(html);
+    }
 }
