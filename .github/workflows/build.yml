@@ -6,9 +6,9 @@
 #   engine   engine.yml: the engine and format dumps from the engine release,
 #            or built in this run; lint and app fetch them
 #            (scripts/fetch-engine.sh)
-#   app      sh scripts/package.sh --out out, then the tests; Linux also
-#            tests the built app and the exported page, and clippies the
-#            app's crate
+#   app      sh scripts/package.sh --out out, then the tests of the
+#            packages and the service; Linux also tests the built app, the
+#            exported page and the window, and clippies the app's crate
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
@@ -76,6 +76,7 @@ jobs:
               - 'pins.toml'
               - 'scripts/package.sh'
               - 'scripts/test.sh'
+              - 'scripts/test-package.sh'
               - 'scripts/tex-dir.sh'
               - 'scripts/build-engine.sh'
               - 'scripts/engine-key.sh'
@@ -258,6 +259,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           "$(sh scripts/engine-path.sh)" tex --url "$(sh scripts/pins.sh tex.url)" --sha256 "$(sh scripts/pins.sh tex.sha256)" --dir "$(sh scripts/tex-dir.sh)"
+      - name: Tests of the packages
+        if: ${{ !cancelled() }}
+        run: sh scripts/test-package.sh
       - name: Tests
         if: ${{ !cancelled() }}
         run: sh scripts/test.sh
@@ -268,6 +272,18 @@ jobs:
       - name: Tests of the page
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: sh scripts/test-page.sh
+      # The window of the packaged app.
+      - name: Tests of the window
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get install -y --no-install-recommends webkit2gtk-driver xvfb dbus
+          MFW_PROGRAM=$PWD/target/package-tests/deb/usr/bin/maleficium sh scripts/test-window.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ failure() && runner.os == 'Linux' }}
+        with:
+          name: window-pictures
+          path: target/window-tests/results
+          if-no-files-found: ignore
       # The app crate, left out of the default members that lint checks.
       - name: Clippy (app crate)
         if: ${{ !cancelled() && runner.os == 'Linux' }}

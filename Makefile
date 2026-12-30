@@ -24,6 +24,10 @@ test-page: ## Test the exported page in three browsers (npx playwright install f
 test-window: ## Test the app's window (needs webkitgtk-webdriver and xvfb; Linux)
 	sh scripts/test-window.sh
 
+.PHONY: test-package
+test-package: ## Test the packages in out/ (sh scripts/package.sh builds them)
+	sh scripts/test-package.sh
+
 .PHONY: crate-graph
 crate-graph: ## Check what each crate depends on
 	sh scripts/crate-graph.sh

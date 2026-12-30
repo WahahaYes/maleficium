@@ -36,7 +36,7 @@ make test-window  # the tests of the app's window, for a change to it (Linux)
 
 `make test-page` exports the papers of `e2e/papers/` with the built app and opens the pages in Chromium, Firefox and WebKit. Get those once with `npx playwright install`. Words after `sh scripts/test-page.sh` go to Playwright: `--project=webkit -g print` runs the tests with "print" in their name in one browser.
 
-`make test-window` builds the app and uses its window on a display of its own, as a user would. The tests type, click and look through WebDriver, from the package `webkitgtk-webdriver`. A test that fails leaves a picture of the window in `target/window-tests/results`. Words after `sh scripts/test-window.sh` go to Playwright too.
+`make test-window` builds the app and uses its window on a display of its own, as a user would. The tests type, click and look through WebDriver, from the package `webkitgtk-webdriver` (`webkit2gtk-driver` before Ubuntu 26.04). A test that fails leaves a picture of the window in `target/window-tests/results`. Words after `sh scripts/test-window.sh` go to Playwright too.
 
 A GUI change is not confirmed until someone has clicked through it in the real app on a desktop.
 
