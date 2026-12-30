@@ -176,11 +176,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+
 ### `tex-files-can-be-removed`
 
 **Scenario:** Given downloaded TeX files, when the author removes them after seeing their size, then the space is free and the next compile downloads them again. A folder of TeX files the user named is never removed, and removal is refused during a compile.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `compile-builds-the-saved-paper`
 
@@ -188,11 +192,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+
 ### `one-main-file-for-everyone`
 
 **Scenario:** Given a project, when the window and an agent ask for its main file, then both get the same one: the author's choice, also in later sessions, or else the one that a root comment or a document class points to. Compiling another file by hand does not change it.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `failed-compile-keeps-last-pdf`
 
@@ -200,11 +208,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+
 ### `queued-compile-reads-latest-text`
 
 **Scenario:** Given a compile that is running, when the text is saved and a compile is asked for again, then a compile that starts after the save follows, and the PDF ends with the latest text.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `problems-name-file-and-line`
 
@@ -212,17 +224,23 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+
 ### `missing-dependency-is-named`
 
 **Scenario:** Given a paper that needs a package, a font or a program that is not there, when it compiles, then the problem list names what is missing, and a paper that can compile without it still does.
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+
 ### `cancel-stops-the-compile`
 
 **Scenario:** Given a running compile, when it is cancelled or runs past its time limit, then the engine stops, the reason is shown, and the next compile can start.
 
 **Cost:** an annoyance
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `compile-on-save-can-be-off`
 
@@ -428,6 +446,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+
 ### `agent-starts-the-app`
 
 **Scenario:** Given no open app, when an agent connects, then the app starts without a window, or the agent gets a session of its own that says why it cannot. When the app quits during a call, the call is answered with an error that says to retry, and the next call starts the app again.
@@ -489,6 +509,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given an open app that was replaced by another version, when the author goes on, then text can still be saved, a notice offers a restart, and no compile runs with parts of two versions.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `quit-leaves-nothing-running`
 

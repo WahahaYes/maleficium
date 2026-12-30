@@ -2,6 +2,7 @@
 //! with the real engine. This file has the helpers and each module one area.
 //! `make test` runs it.
 
+mod compile;
 mod files;
 mod history;
 mod search;
@@ -44,6 +45,7 @@ struct World {
     window: Client,
     agent: Client,
     service: Service,
+    engine: EngineCfg,
     /// The project's folder.
     project: PathBuf,
     /// Holds the project, and whatever a test puts beside it.
@@ -64,11 +66,13 @@ impl World {
         for (rel, text) in files {
             write(&project.join(rel), text);
         }
-        let service = service(&data);
+        let engine = EngineCfg::from_env(None);
+        let service = service(&data, &engine);
         Self {
             window: Client::new(&service, ClientKind::Window, &project),
             agent: Client::new(&service, ClientKind::Agent, &project),
             service,
+            engine,
             project,
             folder,
             data,
@@ -79,7 +83,7 @@ impl World {
     #[track_caller]
     fn restart(&mut self) {
         self.service.shutdown();
-        self.service = service(&self.data);
+        self.service = service(&self.data, &self.engine);
         self.window = Client::new(&self.service, ClientKind::Window, &self.project);
         self.agent = Client::new(&self.service, ClientKind::Agent, &self.project);
     }
@@ -130,10 +134,10 @@ impl Drop for World {
 }
 
 /// A service that keeps what it knows in the folder `data`.
-fn service(data: &TempDir) -> Service {
+fn service(data: &TempDir, engine: &EngineCfg) -> Service {
     Service::new(ServiceConfig {
         dirs: Dirs::new(data.path(), &CACHE),
-        engine: EngineCfg::from_env(None),
+        engine: engine.clone(),
         private: Some("a test runs it".to_owned()),
     })
 }
@@ -202,6 +206,13 @@ impl Client {
         self.outcome(&self.call("compileStart", json!({ "mainRel": main })))
     }
 
+    /// Ends the test unless the job that a call `started` ends in success.
+    #[track_caller]
+    fn succeeded(&self, started: &Json) {
+        let outcome = self.outcome(started);
+        assert_eq!(outcome["status"], "success", "{outcome}");
+    }
+
     /// The outcome of the job that a call `started`, once it ended.
     #[track_caller]
     fn outcome(&self, started: &Json) -> Json {
@@ -210,6 +221,22 @@ impl Client {
         let outcome = &polled["state"]["outcome"];
         assert!(outcome.is_object(), "the job still runs: {polled}");
         outcome.clone()
+    }
+
+    /// The PDF of the last compile of `main` that succeeded.
+    #[track_caller]
+    fn pdf(&self, main: &str) -> Vec<u8> {
+        let mut request = json!({ "op": "outputPdfBytes", "params": { "mainRel": main } });
+        request["params"]["rootId"] = self.root_id.clone();
+        let request = serde_json::from_value(request).unwrap();
+        self.attached.blob(request).unwrap()
+    }
+
+    /// The page of the PDF that a `line` of the main file `main` is on.
+    #[track_caller]
+    fn page(&self, main: &str, line: u32) -> Json {
+        let place = json!({ "mainRel": main, "texRel": main, "line": line });
+        self.call("syncForward", place)["page"].clone()
     }
 
     /// Waits for an `event` that holds all of `wanted`, before or after others.
