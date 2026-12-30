@@ -27,6 +27,8 @@ The app itself uses the network only to download the TeX files, about 1.5 GB, fr
 
 A paper's widgets are code its author wrote, and they may contact other sites. This holds in the app's Article tab, in Preview in Browser and in exported paper bundles. A widget runs without asking, may load from any site and may send it what the widget holds. A site it contacts sees your IP address and browser. The app does not limit this or list the sites ([details](docs/INTERACTIVE-PAPERS.md#what-a-widget-may-load)). Open only papers you trust.
 
+The paper around the widgets runs no script and loads nothing from another site: scripts, and addresses that a browser loads by itself, are taken out of what the paper puts on the page. Links to websites stay.
+
 An export copies every file the paper and its widgets' pages name into the page, from outside the project and hidden files too, without a warning. Anyone you give the page to can read them.
 
 ## The MCP server

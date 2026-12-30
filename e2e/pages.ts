@@ -23,6 +23,7 @@ export default async function exportPages() {
     ['left.tex', 'left'],
     ['top.tex', 'top'],
     ['off.tex', 'off'],
+    ['reach.tex', 'reach'],
   ]) {
     const out = path.join(PAGES, name);
     execFileSync(needed('MFW_PROGRAM'), ['export', PROJECT, '--main', main, '--out', out], {

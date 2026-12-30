@@ -8,9 +8,8 @@
 //! 4. the markers become mount units ([`mount_unit`]), their posters
 //!    embedded like the figures, before anything that drops comments;
 //! 5. post-processing: the article element alone (no latexml page chrome),
-//!    a contents list after the abstract, in-page links (citations to the
-//!    bibliography, references to figures) made `#fragment` links and dead
-//!    ones unlinked.
+//!    a contents list after the abstract, and only what a paper may put on a
+//!    page ([`keep_inert`]).
 //!
 //! Headings keep the numbers latexml typeset (`ltx_tag`): unnumbered
 //! sections stay unnumbered. None of the problems found stops the article:
@@ -298,31 +297,6 @@ fn post_process(
         qed_box(proof);
     }
 
-    // In-page links: a citation or reference to `page.html#x` becomes `#x`
-    // when `x` is in the article; a fragment with no target is unlinked. A
-    // listing's download arrow holds the listing's text. A sign of a formula can
-    // be a link too, and no link may run a script.
-    let ids: HashSet<String> = article
-        .descendants()
-        .iter()
-        .filter_map(|n| n.id_attr().map(|i| i.to_string()))
-        .collect();
-    for a in doc.select("article.ltx_document [href]").nodes() {
-        let href = a.attr("href").map(|h| h.to_string()).unwrap_or_default();
-        let lower = href.to_ascii_lowercase();
-        if ["http://", "https://", "mailto:"]
-            .iter()
-            .any(|kept| lower.starts_with(kept))
-            || (a.has_attr("download") && lower.starts_with("data:text/plain;base64,"))
-        {
-            continue;
-        }
-        match href.split_once('#') {
-            Some((_, frag)) if ids.contains(frag) => a.set_attr("href", &format!("#{frag}")),
-            _ => a.remove_attr("href"),
-        }
-    }
-
     let undefined = group_undefined(
         doc.select("article.ltx_document .ltx_ERROR")
             .nodes()
@@ -367,15 +341,6 @@ fn post_process(
             article.add_class("m-has-contents");
         }
     }
-    // Right under the title block, so before the abstract and a top list.
-    if pdf_link {
-        if title_block.exists() {
-            title_block.after_html(PDF_LINK);
-        } else {
-            article.prepend_html(PDF_LINK);
-        }
-    }
-
     if !unplaced.is_empty() {
         let mut s = String::from("<section><h2 class=\"ltx_title\">Interactive figures</h2>");
         for unit in unplaced {
@@ -384,7 +349,85 @@ fn post_process(
         s.push_str("</section>");
         article.append_html(s);
     }
+    keep_inert(&article);
+    // Right under the title block, so before the abstract and a top list.
+    if pdf_link {
+        if title_block.exists() {
+            title_block.after_html(PDF_LINK);
+        } else {
+            article.prepend_html(PDF_LINK);
+        }
+    }
     (article.html().to_string(), undefined)
+}
+
+/// The elements of a page that neither run nor load anything by themselves, but
+/// for the addresses that [`keep_inert`] checks: what latexml writes, and the rest
+/// of MathML and of SVG's shapes.
+const ELEMENTS: &str = "\
+    article section header footer nav div span p br h1 h2 h3 h4 h5 h6 a abbr sub sup em strong \
+    cite code pre del blockquote ul ol li dl dt dd figure figcaption img \
+    table thead tbody tfoot tr td th \
+    math semantics annotation mrow mi mo mn mtext ms mspace mstyle merror mpadded mphantom \
+    mfenced menclose mfrac msqrt mroot msub msup msubsup munder mover munderover \
+    mmultiscripts mprescripts none mtable mtr mlabeledtr mtd \
+    svg g defs symbol use path rect circle ellipse line polyline polygon text tspan \
+    foreignObject clipPath mask pattern marker linearGradient radialGradient stop";
+
+/// Keeps what a paper may put on a page: elements that do nothing, without
+/// handlers, and addresses that lead to a website, a mail address, a place in the
+/// article or a figure of the export. A paper reaches past LaTeX, by a converter
+/// binding or a command of latexml, and the page may be part of a website.
+fn keep_inert(article: &dom_query::NodeRef) {
+    let ids: HashSet<String> = article
+        .descendants()
+        .iter()
+        .filter_map(|n| n.id_attr().map(|i| i.to_string()))
+        .collect();
+    for n in std::iter::once(*article).chain(article.descendants()) {
+        let name = n.node_name().unwrap_or_default();
+        let is_known = |known: &str| known.eq_ignore_ascii_case(&name);
+        if !n.is_text() && !ELEMENTS.split_whitespace().any(is_known) {
+            n.remove_from_parent();
+            continue;
+        }
+        for attr in n.attrs() {
+            let (key, value) = (&*attr.name.local, attr.value.to_ascii_lowercase());
+            let starts = |start: &&str| value.starts_with(*start);
+            let is_kept = match key.rsplit(':').next().unwrap_or_default() {
+                "href" if ["http://", "https://", "mailto:"].iter().any(starts) => {
+                    // No other element is a link, and `use` loads its address.
+                    is_known("a") || name.starts_with('m')
+                }
+                // The text of a listing.
+                "href" if starts(&"data:text/plain;base64,") => n.has_attr("download"),
+                "href" => match attr.value.split_once('#') {
+                    Some(("", id)) if ids.contains(id) => true,
+                    // A reference to `page.html#x`, which is this page.
+                    Some((_, id)) if ids.contains(id) => {
+                        n.remove_attr(key);
+                        n.set_attr(key, &format!("#{id}"));
+                        true
+                    }
+                    _ => false,
+                },
+                "src" => ["figures/", "data:image/"].iter().any(starts),
+                "background" | "ping" | "srcset" | "attributionsrc" => false,
+                "alt" | "alttext" | "aria-label" | "content" | "title" => true,
+                data if data.starts_with("data-") => true,
+                handler if handler.starts_with("on") => false,
+                // What may hold CSS, where a name may be written in escapes.
+                _ => {
+                    !value.contains('\\')
+                        && !value.contains("image-set(")
+                        && !value.replace("url(#", "").contains("url(")
+                }
+            };
+            if !is_kept {
+                n.remove_attr(key);
+            }
+        }
+    }
 }
 
 /// Drop latexml's copies of the page colour from the math. `\pagecolor`

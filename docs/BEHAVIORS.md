@@ -372,6 +372,14 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Proved by:** `e2e/page.spec.ts`
 
+### `paper-puts-no-script-on-the-page`
+
+**Scenario:** Given a paper that writes a script, a handler or an address of another site into its page, by a converter binding or a command of the converter, when the page is opened and clicked, then none of it runs, and the page loads nothing but its own files.
+
+**Cost:** lost work
+
+**Proved by:** `e2e/page.spec.ts`
+
 ### `page-carries-the-paper`
 
 **Scenario:** Given a paper with sections, math, figures, tables, citations, footnotes and cross-references, when it is exported, then the page holds all of them with the numbers of the PDF, and each link leads to its target.
