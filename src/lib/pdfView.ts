@@ -12,15 +12,16 @@ import { mainOf, partsOf, type ProjectFile } from './projectFile';
 import { blob } from './service.tauri';
 
 /**
- * The point of a page at the top left of the view, in PDF points from the
- * page's left and top, and the page whose size the fit zooms go by.
+ * The page at the top of the view, its point at the top left in PDF points from
+ * the page's left and top, or none for its top, and the page whose size the fit
+ * zooms go by.
  */
-type Place = { page: number; left: number; top: number; fitted: number };
+type Place = { page: number; at?: { left: number; top: number }; fitted: number };
 
 /** The same point as pdf.js tells it: `top` counts from the bottom of the page. */
 type Location = { pageNumber: number; left: number; top: number };
 
-const START: Place = { page: 1, left: 0, top: 0, fitted: 1 };
+const START: Place = { page: 1, fitted: 1 };
 /** Where each PDF was last read. */
 const places = new Map<ProjectFile, Place>();
 const placeOf = (file: ProjectFile): Place => places.get(file) ?? START;
@@ -66,7 +67,7 @@ export function zoomLabel({ currentScale, currentScaleValue }: PDFViewer): strin
 /** Show the top of a page, unless it is the page in view. A PDF not on show opens there. */
 export function showPage(file: ProjectFile, page: number) {
   const viewer = shown.get(file)?.viewer;
-  if (!viewer) places.set(file, { ...placeOf(file), page, left: 0, top: 0 });
+  if (!viewer) places.set(file, { ...placeOf(file), page, at: undefined });
   else if (viewer.currentPageNumber !== page) goToPage(viewer, page);
 }
 
@@ -75,6 +76,20 @@ export function goToPage(viewer: PDFViewer, page: number) {
   const { scrollLeft } = viewer.container;
   viewer.currentPageNumber = page;
   viewer.container.scrollLeft = scrollLeft;
+}
+
+/**
+ * Go one page on or back: from the page at the top of the view, where it starts
+ * there, since the page in view can be the one below it.
+ */
+export function stepPage(viewer: PDFViewer, by: 1 | -1) {
+  const { container, currentPageNumber } = viewer;
+  const starts = [...container.querySelectorAll<HTMLElement>('.page')].map(
+    (page) => page.offsetTop,
+  );
+  const top = starts.findIndex((start) => Math.abs(start - container.scrollTop) < 5) + 1;
+  const page = (top || currentPageNumber) + by;
+  if (page > 0 && page <= viewer.pagesCount) goToPage(viewer, page);
 }
 
 export function closePdf(file: ProjectFile) {
@@ -136,6 +151,8 @@ export function openPdf(
       removePageBorders: true,
     });
     const resized = new ResizeObserver(() => {
+      // No zoom fits a page in a view without a height.
+      if (!container.clientHeight) return;
       if (Number.isNaN(Number(viewer.currentScaleValue))) settle();
       viewer.update();
     });
@@ -149,13 +166,14 @@ export function openPdf(
     const heightOf = (page: number) => sizes[page - 1]?.height ?? 0;
     /** Take on the zoom, or a new size of the pane, and go to the place. */
     const settle = () => {
-      const { page, left, top, fitted } = placeOf(file);
+      const { page, at, fitted } = placeOf(file);
       viewer.currentPageNumber = Math.min(fitted, pdf.numPages);
       viewer.currentScaleValue = zoom();
       const pageNumber = Math.min(page, pdf.numPages);
+      const top = at && heightOf(pageNumber) - at.top;
       viewer.scrollPageIntoView({
         pageNumber,
-        destArray: [null, { name: 'XYZ' }, left, heightOf(pageNumber) - top, null],
+        destArray: at && [null, { name: 'XYZ' }, at.left, top, null],
         allowNegativeOffset: true,
       });
     };
@@ -169,7 +187,9 @@ export function openPdf(
         const { top, bottom } = page.getBoundingClientRect();
         return bottom > view.top + 1 && top < view.bottom - 1;
       });
-      if (inView.some((page) => drawn.get(pageNumberOf(page)) !== viewer.currentScale)) return;
+      const isDrawn = (page: Element) => drawn.get(pageNumberOf(page)) === viewer.currentScale;
+      // A damaged page is never drawn.
+      if (viewer.pageViewsReady && !inView.every(isDrawn)) return;
       eventBus.off('pagerendered', show);
       const focused = shown.get(file)?.viewer.containsElement(document.activeElement);
       closePdf(file);
@@ -179,7 +199,7 @@ export function openPdf(
       const moved = () => onView(viewer);
       eventBus.on('updateviewarea', ({ location }: { location: Location }) => {
         const { pageNumber: page, left, top } = location;
-        places.set(file, { ...placeOf(file), page, left, top: heightOf(page) - top });
+        places.set(file, { ...placeOf(file), page, at: { left, top: heightOf(page) - top } });
         moved();
       });
       // Neither comes with a move of the view when there is nothing to scroll.

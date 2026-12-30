@@ -17,7 +17,7 @@ import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import type { PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 import { chordOf } from '../lib/keymap';
-import { goToPage, zoomPdf, type Zoom } from '../lib/pdfView';
+import { goToPage, stepPage, zoomPdf, type Zoom } from '../lib/pdfView';
 import type { ProjectFile } from '../lib/projectFile';
 
 export default function PreviewToolbar({
@@ -55,13 +55,21 @@ export default function PreviewToolbar({
       sx={{ gap: 1, rowGap: 0.5, minHeight: 40, flexWrap: 'wrap', py: 0.5 }}
     >
       <ButtonGroup size="small">
-        <Button aria-label="Previous page" onClick={() => goTo(page - 1)} disabled={page <= 1}>
+        <Button
+          aria-label="Previous page"
+          onClick={() => viewer && stepPage(viewer, -1)}
+          disabled={page <= 1}
+        >
           <NavigateBeforeIcon fontSize="small" />
         </Button>
         <Button disabled aria-label={`Page ${page} of ${pages}`}>
           {page} / {pages}
         </Button>
-        <Button aria-label="Next page" onClick={() => goTo(page + 1)} disabled={page >= pages}>
+        <Button
+          aria-label="Next page"
+          onClick={() => viewer && stepPage(viewer, 1)}
+          disabled={page >= pages}
+        >
           <NavigateNextIcon fontSize="small" />
         </Button>
       </ButtonGroup>

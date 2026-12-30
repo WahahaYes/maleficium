@@ -32,7 +32,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **A compile has one list of problems** in the log: the packages, fonts and programs that are not there, its errors and its warnings. The number in the status bar opens it. The pre-compile panel is gone, with its menu row and its setting.
 - **Deleting a file no longer asks.** A notice offers Undo for ten seconds, and **Edit › Undo Delete** brings the file back later.
 - **The PDF stays where you read it.** After a compile, or a look at the Article tab, the view moved to the top of the page. Each PDF now comes back to its place until the app closes.
-- **A PDF has one zoom for all its pages.** **Fit Width** and **Fit Page** go by the page in view when you choose them, so a landscape page in a portrait paper can run past the edge. Two PDFs side by side each keep their own zoom, and the next one opens at the zoom you set last. The saved zoom is reset once.
+- **A PDF has one zoom for all its pages.** **Fit Width** and **Fit Page** go by the page in view when you choose them, so a landscape page in a portrait paper can run past the edge. Two PDFs side by side each keep their own zoom: the toolbar zooms its own PDF, the menu and its keys zoom both, and the next one opens at the zoom you set last. The saved zoom is reset once.
 - **The keyboard reaches the PDF.** Tab goes to it, and Page Up, Page Down and the arrow keys scroll it.
 - **File › New File… asks for the name** in place of making `untitled.tex`.
 - **File History follows a rename** made in the app, and so does the undo of Replace All.
