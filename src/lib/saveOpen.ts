@@ -59,9 +59,9 @@ export function saveOpen(path: ProjectFile): Promise<boolean> {
 }
 
 /**
- * Run `work`, which removes the file `path`, in its turn and once no unsaved
- * text of the file is left: what was typed is saved first, also while this
- * waited. Rejects without running it when that cannot be saved.
+ * Run `work`, which removes or replaces the file `path`, in its turn and once no
+ * unsaved text of the file is left: what was typed is saved first, also while
+ * this waited. Rejects without running it when that cannot be saved.
  */
 export async function onceSaved<T>(path: ProjectFile, work: () => Promise<T>): Promise<T> {
   const unsaved = () => workspace.get().buffers.get(path)?.dirty;

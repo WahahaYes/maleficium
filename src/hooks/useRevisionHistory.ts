@@ -11,10 +11,9 @@ import {
   truncationNotice,
   type FileHistory,
 } from '../lib/history.view';
-import { sendText } from '../lib/files';
 import { partsOf, type ProjectFile } from '../lib/projectFile';
-import { changeFiles, inTurn } from '../lib/saveOpen';
-import { blob, request } from '../lib/service.tauri';
+import { changeFiles, onceSaved } from '../lib/saveOpen';
+import { request } from '../lib/service.tauri';
 import { inOpenProject, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -49,30 +48,21 @@ export function useRevisionHistory() {
     setHistoryOpen(true);
   }, [fileName]);
 
-  // Restore writes a revision of `file` back to disk; the store keeps the
-  // replaced state, with what was typed last, as a revision of its own, so the
-  // list is the way back.
+  // Restore writes a revision of `file` back to disk, once what was typed last is
+  // saved, and with that a revision of its own.
   const restoreRevision = useCallback(
     async (file: ProjectFile, rev: string) => {
       // The dialog of the project before still takes a click while it fades.
       if (!inOpenProject(file)) return;
       setRestoringRev(rev);
       try {
-        const buffer = () => workspace.get().buffers.get(file);
         const restore = async () => {
-          const sent = buffer();
-          const unsaved = sent?.dirty ? { text: sent.value, base: sent.disk } : null;
-          const send = () => blob('historyRestore', { ...partsOf(file), rev, unsaved });
-          const bytes = await (unsaved ? sendText(file, send) : send());
-          const text = new TextDecoder().decode(bytes);
-          if (buffer()?.value === sent?.value) {
-            workspace.reload(file, text);
-          } else {
-            // Typed while the request ran: the next save keeps the revision in history.
-            workspace.acknowledgeDisk(file, text);
-          }
+          const text = await request('historyRestore', { ...partsOf(file), rev });
+          // Typed while the request ran: the next save keeps the revision in history.
+          if (workspace.get().buffers.get(file)?.dirty) workspace.acknowledgeDisk(file, text);
+          else workspace.reload(file, text);
         };
-        await changeFiles(() => inTurn(file, restore));
+        await changeFiles(() => onceSaved(file, restore));
         await openHistory();
       } catch {
         // The log says why.

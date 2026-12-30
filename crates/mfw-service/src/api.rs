@@ -46,15 +46,6 @@ pub struct Trashed {
     pub token: String,
 }
 
-/// What a file's editor holds that is not on disk.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UnsavedText {
-    pub text: String,
-    /// The text the caller last read from disk, as `FileSave` takes it.
-    pub base: String,
-}
-
 /// The project a params struct names: its first field, when that is `root_id`.
 macro_rules! root_of {
     ($p:ident, root_id $($rest:ident)*) => {
@@ -226,14 +217,7 @@ params! {
         keep_open: Vec<Rel>,
     },
     HistoryListParams { root_id: RootId, rel: Rel },
-    HistoryRestoreParams {
-        root_id: RootId,
-        rel: Rel,
-        rev: String,
-        /// The caller's unsaved text of `rel`, saved before the revision
-        /// replaces it. When that is refused, nothing is restored.
-        unsaved: Option<UnsavedText>,
-    },
+    HistoryRestoreParams { root_id: RootId, rel: Rel, rev: String },
     TemplateListParams {},
     TemplateCreateParams {
         /// A template's id.
@@ -308,19 +292,15 @@ params! {
     },
 }
 
-/// What a handler that `operations!` lists with `actor`, `client` or
-/// `attached` takes of the caller: the actor it stands for, its id, or the client
-/// itself, to call another operation. Every operation that changes what a project
-/// holds takes one of the last two: the change is the client's.
+/// What a handler that `operations!` lists with `actor` or `client` takes of the
+/// caller: the actor it stands for, or its id. Every operation that changes what a
+/// project holds takes the id: the change is the client's.
 macro_rules! caller {
     (actor, $attached:expr) => {
         $attached.actor()
     };
     (client, $attached:expr) => {
         $attached.id()
-    };
-    (attached, $attached:expr) => {
-        $attached
     };
 }
 
@@ -332,16 +312,13 @@ macro_rules! operated {
             crate::session::operated($attached.service(), root);
         }
     };
-    ($attached:expr, $root:expr, attached) => {
-        operated!($attached, $root, client)
-    };
     ($attached:expr, $root:expr $(, actor)?) => {};
 }
 
 macro_rules! operations {
     (
         json { $($op:ident via $handler:ident($params:ty $(, $caller:ident)?) -> $result:ty),* $(,)? }
-        blob { $($blob:ident via $reader:ident($bparams:ty $(, $bcaller:ident)?)),* $(,)? }
+        blob { $($blob:ident via $reader:ident($bparams:ty)),* $(,)? }
     ) => {
         /// One operation call: which operation plus its params.
         #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -435,36 +412,19 @@ macro_rules! operations {
                     }
                 });
                 if let Some(plan) = plan {
-                    self.log(root, plan, done.as_ref().map(Some));
+                    self.log(root, plan, done.as_ref());
                 }
                 done
             }
 
-            /// Run one raw-bytes operation. `HistoryRestore` writes the file
-            /// before it answers with the file's bytes; the others only read.
+            /// Run one raw-bytes operation, which only reads.
             pub fn blob(&self, req: BlobRequest) -> Result<Vec<u8>, String> {
-                let root = req.root();
-                let plan = match &req {
-                    BlobRequest::HistoryRestore(p) => {
-                        let op = FileOp::Restored { rev: p.rev.clone() };
-                        Some(LogKind::file(op, vec![p.rel.clone().into()]))
-                    }
-                    _ => None,
-                };
-                let done = caught(|| {
-                    self.hold(root)?;
+                caught(|| {
+                    self.hold(req.root())?;
                     match req {
-                        $(BlobRequest::$blob(p) => {
-                            let done = $reader(self.service(), p $(, caller!($bcaller, self))?);
-                            operated!(self, root $(, $bcaller)?);
-                            done
-                        })*
+                        $(BlobRequest::$blob(p) => $reader(self.service(), p),)*
                     }
-                });
-                if let Some(plan) = plan {
-                    self.log(root, plan, done.as_ref().map(|_| None));
-                }
-                done
+                })
             }
         }
     };
@@ -511,6 +471,7 @@ operations! {
         ReplaceApply via replace_apply(ReplaceApplyParams, client) -> ReplaceApplied,
         ReplaceUndo via replace_undo(ReplaceUndoParams, client) -> ReplaceUndone,
         HistoryList via history_list(HistoryListParams) -> FileRevisions,
+        HistoryRestore via history_restore(HistoryRestoreParams, client) -> String,
         TemplateList via template_list(TemplateListParams) -> Vec<Template>,
         TemplateCreate via template_create(TemplateCreateParams) -> Created,
         PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams, client) -> String,
@@ -528,7 +489,6 @@ operations! {
     blob {
         FileReadBytes via file_read_bytes(FileReadBytesParams),
         OutputPdfBytes via output_pdf_bytes(OutputPdfBytesParams),
-        HistoryRestore via history_restore(HistoryRestoreParams, attached),
     }
 }
 
@@ -580,12 +540,11 @@ impl Attached {
     }
 
     /// Log how the operation that planned `plan` ended.
-    fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<Option<&Response>, &String>) {
+    fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<&Response, &String>) {
         let actor = self.actor();
         let entry = match done {
             Err(e) if self.service().refuses_updated(e) => None,
-            Ok(Some(response)) => answered(actor, root, plan, response),
-            Ok(None) => Some(LogEntry::new(actor, root, plan)),
+            Ok(response) => answered(actor, root, plan, response),
             Err(e) => Some(LogEntry::failed(actor, root, plan, e.clone())),
         };
         if let Some(entry) = entry {
@@ -861,24 +820,9 @@ fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, Str
     })
 }
 
-/// The revision is read first: the save may push it out of history.
-fn history_restore(
-    cx: &Service,
-    p: HistoryRestoreParams,
-    by: &Attached,
-) -> Result<Vec<u8>, String> {
+fn history_restore(cx: &Service, p: HistoryRestoreParams, client: u64) -> Result<String, String> {
     let project = &cx.project(p.root_id)?;
-    let bytes = history::get(project, &p.rel, &p.rev)?;
-    if let Some(UnsavedText { text, base }) = p.unsaved {
-        by.call(Request::FileSave(FileSaveParams {
-            root_id: p.root_id,
-            rel: p.rel.clone(),
-            text,
-            base: Some(base),
-        }))?;
-    }
-    history::restore(project, &cx.owns().by(by.id()), &p.rel, &bytes)?;
-    Ok(bytes)
+    history::restore(project, &cx.owns().by(client), &p.rel, &p.rev)
 }
 
 fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
@@ -963,7 +907,6 @@ pub fn typescript() -> String {
         FileStat::decl(&cfg),
         fs::Saved::decl(&cfg),
         Trashed::decl(&cfg),
-        UnsavedText::decl(&cfg),
         fs::TrashEntry::decl(&cfg),
         FileRevisions::decl(&cfg),
         history::Revision::decl(&cfg),

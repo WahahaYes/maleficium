@@ -455,12 +455,6 @@ pub fn list(p: &Project, rel: &Utf8UnixPath) -> Vec<Revision> {
     Store::of(p).list(rel.as_str())
 }
 
-/// Exact bytes of one revision of the file `rel`.
-pub fn get(p: &Project, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String> {
-    let bytes = Store::of(p).get(rel.as_str(), rev);
-    bytes.ok_or_else(|| UNAVAILABLE.to_string())
-}
-
 /// What the file `rel` holds, for a restore to replace: refused when history
 /// could not keep it.
 fn replaceable(p: &Project, rel: &Utf8UnixPath) -> Result<Option<Vec<u8>>, String> {
@@ -473,21 +467,25 @@ fn replaceable(p: &Project, rel: &Utf8UnixPath) -> Result<Option<Vec<u8>>, Strin
     Ok(current)
 }
 
-/// Write `bytes`, those of a revision ([`get`]), back to the file `rel`,
-/// snapshotting what is on disk first so the restore is itself undoable:
-/// refused when history cannot keep that.
+/// Write the revision `rev` back to the file `rel`, and return its text. What is
+/// on disk goes into history first, so the restore is itself undoable: refused
+/// when history cannot keep that, or when the revision is not UTF-8.
 pub fn restore(
     p: &Project,
     own: &OwnWrites,
     rel: &Utf8UnixPath,
-    bytes: &[u8],
-) -> Result<(), String> {
+    rev: &str,
+) -> Result<String, String> {
     let store = Store::of(p);
+    let bytes = store.get(rel.as_str(), rev).ok_or(UNAVAILABLE)?;
+    let text = String::from_utf8(bytes).map_err(|_| "the revision is not UTF-8 text")?;
     let current = replaceable(p, rel)?;
     if let Some(current) = &current {
         store.keep(rel.as_str(), current).map_err(not_kept)?;
     }
-    crate::fs::write_over(p, own, rel.as_str(), current.as_deref(), bytes, true)
+    let (rel, current) = (rel.as_str(), current.as_deref());
+    crate::fs::write_over(p, own, rel, current, text.as_bytes(), true)?;
+    Ok(text)
 }
 
 /// Undo a replace batch: each file back on disk as it was, but the files in

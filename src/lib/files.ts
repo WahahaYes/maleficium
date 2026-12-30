@@ -90,27 +90,20 @@ export async function loadTex(file: ProjectFile): Promise<string> {
 }
 
 /**
- * Run `send`, a request that saves the text of the buffer `path`. Refused while
- * a conflict of the file is open. When the request is refused, the file is
- * looked at again, so its conflict reaches the user.
- */
-export async function sendText<T>(path: ProjectFile, send: () => Promise<T>): Promise<T> {
-  if (writesHeld(path)) throw new Error('changed on disk: reload or keep your edits first');
-  return send().catch((e: unknown) => {
-    saveRefused(path);
-    throw e;
-  });
-}
-
-/**
  * Save a buffer through the service: conflict check + write +
  * history revision in one call. `expected` is what the buffer last synced
  * from disk; refused when the disk holds something else the caller has not
- * seen.
+ * seen, and while a conflict of the file is open. When the service refuses it,
+ * the file is looked at again, so its conflict reaches the user.
  */
 export async function saveTex(path: ProjectFile, content: string, expected: string): Promise<void> {
-  const params = { ...partsOf(path), text: content, base: expected };
-  await sendText(path, () => request('fileSave', params));
+  if (writesHeld(path)) throw new Error('changed on disk: reload or keep your edits first');
+  try {
+    await request('fileSave', { ...partsOf(path), text: content, base: expected });
+  } catch (e) {
+    saveRefused(path);
+    throw e;
+  }
 }
 
 /** Why a file still has unsaved text, for the question whether to close. */

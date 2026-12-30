@@ -631,6 +631,10 @@ pub(crate) fn planned(req: &Request) -> Option<LogKind> {
             let rel = mfw_project::fs::trashed_rel(&p.token);
             LogKind::file(FileOp::Untrashed, rel.into_iter().collect())
         }
+        Request::HistoryRestore(p) => {
+            let rev = p.rev.clone();
+            file(FileOp::Restored { rev }, &p.rel)
+        }
         Request::OutputsClean(p) => file(FileOp::Cleaned, &p.main_rel),
         Request::TexRemove(_) => LogKind::Session {
             what: SessionWhat::TexRemoved,
