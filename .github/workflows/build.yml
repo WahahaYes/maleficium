@@ -7,7 +7,8 @@
 #            or built in this run; lint and app fetch them
 #            (scripts/fetch-engine.sh)
 #   app      sh scripts/package.sh --out out, then the tests; Linux also
-#            tests the built app and clippies its crate
+#            tests the built app and the exported page, and clippies the
+#            app's crate
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
@@ -49,8 +50,8 @@ jobs:
           filters: |
             src:
               - 'src/**'
-              # Papers the tests export.
-              - 'e2e/fixtures/playground/**'
+              # The tests of the page, and papers that tests export.
+              - 'e2e/**'
               - 'examples/widgets/**'
               - 'embed-runtime/**'
               - 'crates/**'
@@ -260,6 +261,13 @@ jobs:
       - name: Tests
         if: ${{ !cancelled() }}
         run: sh scripts/test.sh
+      # The page is the same on every system, and so are these browsers.
+      - name: Browsers
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: npx playwright install --with-deps --only-shell chromium firefox webkit
+      - name: Tests of the page
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: sh scripts/test-page.sh
       # The app crate, left out of the default members that lint checks.
       - name: Clippy (app crate)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
