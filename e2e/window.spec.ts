@@ -96,7 +96,8 @@ test('text is on disk once its file is left, closed or saved', async ({ app }) =
   await app.toEnd();
   await app.type('closed,');
   await app.press('Control+w');
-  await expect.poll(() => app.tabs()).not.toContain('a.txt');
+  // With unsaved text its tab has a mark after the name.
+  await expect.poll(async () => (await app.tabs()).join()).not.toContain('a.txt');
   expect(app.read('a.txt')).toBe('typed,left,closed,');
 
   await app.open('a.txt');

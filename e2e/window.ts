@@ -112,8 +112,11 @@ export class App {
 
   /** Clicks an element once it is there, with the mouse. */
   async click(...which: Which) {
-    const element = await this.find(...which);
-    await ask(`${this.session}/element/${element}/click`, {});
+    // Refused, without a click, while a menu that closes still covers it.
+    await expect(async () => {
+      const element = await this.find(...which);
+      await ask(`${this.session}/element/${element}/click`, {});
+    }).toPass();
   }
 
   /** Picks a command from a menu of the menu bar. */
