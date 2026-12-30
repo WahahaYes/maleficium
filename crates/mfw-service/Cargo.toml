@@ -16,3 +16,6 @@ typed-path = { version = "0.13.0", features = ["serde"] }
 mfw-papers = { path = "../mfw-papers" }
 mfw-project = { path = "../mfw-project" }
 mfw-structure = { path = "../mfw-structure" }
+
+[dev-dependencies]
+tempfile = "3"

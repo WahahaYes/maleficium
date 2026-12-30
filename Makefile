@@ -12,6 +12,10 @@ check: crate-graph ## Check the crate graph, run prek on all files, then the ful
 	prek run --all-files --show-diff-on-failure
 	npm run check
 
+.PHONY: test
+test: ## Run the tests with the real engine and TeX files (make fetch-engine first)
+	sh scripts/test.sh
+
 .PHONY: crate-graph
 crate-graph: ## Check what each crate depends on
 	sh scripts/crate-graph.sh
