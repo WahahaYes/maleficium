@@ -55,27 +55,11 @@ pub enum JobStatus {
     Cancelled,
 }
 
-/// Why a finished compile produced no output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum CompileFailure {
-    SpawnFailed,
-    EngineError,
-    /// The TeX files were not installed.
-    TexFiles,
-    /// The engine could not get a dependency; the outcome's `missing` says which.
-    MissingDependency,
-    /// The run was cancelled or superseded before it finished.
-    Cancelled,
-}
-
 /// How a finished compile ended.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CompileOutcome {
     pub status: JobStatus,
-    /// Why there is no pdf; `None` on success.
-    pub failure: Option<CompileFailure>,
     /// The failure (or cancel) in a sentence; empty on success.
     pub message: String,
     /// The error line of the engine's output, when that is what `message` holds.
@@ -95,23 +79,18 @@ pub struct CompileOutcome {
 }
 
 impl CompileOutcome {
-    /// A compile that ended with no pdf for `failure`, worded as `message`.
-    fn failed(failure: CompileFailure, message: String) -> Self {
-        Self::ended(JobStatus::Failed, Some(failure), message)
+    /// A compile that ended with no pdf, for the reason in `message`.
+    fn failed(message: String) -> Self {
+        Self::ended(JobStatus::Failed, message)
     }
 
     fn cancelled() -> Self {
-        Self::ended(
-            JobStatus::Cancelled,
-            Some(CompileFailure::Cancelled),
-            String::from("compile cancelled"),
-        )
+        Self::ended(JobStatus::Cancelled, String::from("compile cancelled"))
     }
 
-    fn ended(status: JobStatus, failure: Option<CompileFailure>, message: String) -> Self {
+    fn ended(status: JobStatus, message: String) -> Self {
         Self {
             status,
-            failure,
             message,
             error_line: None,
             missing: None,
@@ -316,16 +295,10 @@ impl Task {
     /// `why` it ended (`cancelled`, `superseded`, `worker lost`) named
     /// after the job's kind.
     fn ended(&self, status: JobStatus, why: &str) -> JobOutcome {
-        let failure = match status {
-            JobStatus::Failed => CompileFailure::EngineError,
-            _ => CompileFailure::Cancelled,
-        };
         match self {
-            Task::Compile(_) => JobOutcome::Compile(CompileOutcome::ended(
-                status,
-                Some(failure),
-                format!("compile {why}"),
-            )),
+            Task::Compile(_) => {
+                JobOutcome::Compile(CompileOutcome::ended(status, format!("compile {why}")))
+            }
             Task::Export(_) => {
                 JobOutcome::Export(ExportOutcome::ended(status, format!("export {why}")))
             }
@@ -638,38 +611,29 @@ fn cancelled_compile() -> engine::Compiled {
 fn outcome_of(out: &MainOutputs, compiled: Result<&engine::Compiled, String>) -> CompileOutcome {
     let c = match compiled {
         Ok(c) => c,
-        Err(message) => return CompileOutcome::failed(CompileFailure::SpawnFailed, message),
+        Err(message) => return CompileOutcome::failed(message),
     };
     let mut error_line = None;
-    let (failure, message) = match c.status {
-        Ending::Success => (None, String::new()),
+    let (status, message) = match c.status {
+        Ending::Success => (JobStatus::Success, String::new()),
         Ending::Failed => match &c.missing {
-            Some(missing) => (Some(CompileFailure::MissingDependency), missing.text()),
+            Some(missing) => (JobStatus::Failed, missing.text()),
             None => {
                 error_line = Some(c.error_line().to_owned());
-                (Some(CompileFailure::EngineError), c.failure_text())
+                (JobStatus::Failed, c.failure_text())
             }
         },
         Ending::TimedOut => (
-            Some(CompileFailure::EngineError),
+            JobStatus::TimedOut,
             format!(
                 "compile timed out after {}s (engine produced no exit — killed)",
                 engine::TIMEOUT.as_secs()
             ),
         ),
-        Ending::Cancelled => (
-            Some(CompileFailure::Cancelled),
-            String::from("compile cancelled"),
-        ),
+        Ending::Cancelled => return CompileOutcome::cancelled(),
     };
     CompileOutcome {
-        status: match c.status {
-            Ending::Success => JobStatus::Success,
-            Ending::Failed => JobStatus::Failed,
-            Ending::TimedOut => JobStatus::TimedOut,
-            Ending::Cancelled => JobStatus::Cancelled,
-        },
-        failure,
+        status,
         message,
         error_line,
         missing: c.missing.clone(),
@@ -732,7 +696,7 @@ fn sequence(
     let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone));
     let whole = outcome.status == JobStatus::Success;
     match keep(&staged, out, whole) {
-        Err(e) if whole => outcome = CompileOutcome::failed(CompileFailure::EngineError, e),
+        Err(e) if whole => outcome = CompileOutcome::failed(e),
         Err(e) => cx.problem(
             Some(p.id()),
             format!("The run of {main_rel} was not cleared: {e}"),
@@ -1035,9 +999,9 @@ fn run_task(
                     outcome
                 }
                 Err(_) if cancel.is_cancelled() => CompileOutcome::cancelled(),
-                Err(e) => CompileOutcome::failed(CompileFailure::TexFiles, e),
+                Err(e) => CompileOutcome::failed(e),
             },
-            Err(e) => CompileOutcome::failed(CompileFailure::SpawnFailed, e),
+            Err(e) => CompileOutcome::failed(e),
         }),
         Task::Export(export) => {
             let r = p.and_then(|p| {
@@ -1126,7 +1090,7 @@ fn locked(
     let _lock = match outputs::lock(out, cancel, wait) {
         Ok(Some(f)) => f,
         Ok(None) => return CompileOutcome::cancelled(),
-        Err(e) => return CompileOutcome::failed(CompileFailure::SpawnFailed, e),
+        Err(e) => return CompileOutcome::failed(e),
     };
     let outcome = sequence(cx, p, main, out, cancel, on_line);
     let pdf = out.outdir.join(&out.pdf_name);

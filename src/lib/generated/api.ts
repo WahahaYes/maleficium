@@ -267,10 +267,6 @@ texFiles?: TexFiles, };
 
 export type CompileOutcome = { status: JobStatus, 
 /**
- * Why there is no pdf; `None` on success.
- */
-failure: CompileFailure | null, 
-/**
  * The failure (or cancel) in a sentence; empty on success.
  */
 message: string, 
@@ -427,8 +423,6 @@ export type ExportWhat = { "type": "pdf", dest: string, } | { "type": "zip", des
 widgets?: number, bytes?: number, } | { "type": "preview" };
 
 export type Actor = "user" | "agent" | "app";
-
-export type CompileFailure = "spawn-failed" | "engine-error" | "tex-files" | "missing-dependency" | "cancelled";
 
 export type BundleWarningKind = "earlier-compile" | "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "reader-style" | "placeholder-poster" | "leftover-folder";
 

@@ -1009,7 +1009,6 @@ pub fn typescript() -> String {
         FileOp::decl(&cfg),
         crate::log::ExportWhat::decl(&cfg),
         Actor::decl(&cfg),
-        crate::compile::CompileFailure::decl(&cfg),
         bundle::BundleWarningKind::decl(&cfg),
         bundle::BundleWarning::decl(&cfg),
         bundle::BundleExported::decl(&cfg),

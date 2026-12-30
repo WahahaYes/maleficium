@@ -21,7 +21,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::api::{ExportAnswer, LogTailParams, Request, Response};
-use crate::compile::{CompileFailure, CompileOutcome, JobOutcome, JobStatus};
+use crate::compile::{CompileOutcome, JobOutcome, JobStatus};
 use crate::session::{Bus, SessionEvent};
 use crate::{Actor, Service};
 
@@ -577,22 +577,19 @@ fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
 
-/// Why a compile failed: TeX's first error, else the engine's error line, else
-/// what the outcome's message says.
+/// Why a compile failed: when the engine gave an error, TeX's first one or else
+/// that line, and otherwise what the outcome's message says.
 fn why(o: &CompileOutcome) -> String {
-    let first = o
-        .diagnostics
-        .iter()
-        .find(|d| d.severity == Severity::Error)
-        .filter(|_| o.status == JobStatus::Failed)
-        .filter(|_| o.failure == Some(CompileFailure::EngineError));
-    match first {
+    let Some(error_line) = &o.error_line else {
+        return first_line(&o.message);
+    };
+    match (o.diagnostics.iter()).find(|d| d.severity == Severity::Error) {
         Some(d) => {
             let message = first_line(&d.message);
             let at = d.path.as_ref().map(|p| format!(" ({p}:{})", d.line));
             format!("{message}{}", at.unwrap_or_default())
         }
-        None => (o.error_line.clone()).unwrap_or_else(|| first_line(&o.message)),
+        None => error_line.clone(),
     }
 }
 
