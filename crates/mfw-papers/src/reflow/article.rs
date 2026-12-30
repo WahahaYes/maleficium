@@ -39,6 +39,8 @@ pub fn build(html: &str, main_dir: &Path, paper: &Paper) -> Result<Article, Stri
         read: HashMap::new(),
     };
     let mut warnings = Vec::new();
+    // `reader.js` loads the folder that it names. Only a widget of the record has one.
+    article.select("[data-widget]").remove_attr("data-widget");
     show_figures(&article, &mut figures, &mut warnings);
     place_widgets(&article, &paper.widgets, &mut figures, &mut warnings);
     plain_math(&article);
@@ -56,7 +58,7 @@ pub fn build(html: &str, main_dir: &Path, paper: &Paper) -> Result<Article, Stri
         *undefined.entry(name.to_string()).or_default() += 1;
     }
     add_contents(&doc, &article, paper.reader.contents);
-    keep_inert(&article);
+    keep_inert(&article, &figures.files);
     if paper.reader.pdf_link {
         under_title(
             &doc,
@@ -82,7 +84,6 @@ fn show_figures(article: &Selection, figures: &mut Figures, warnings: &mut Vec<B
             Ok(src) => {
                 img.set_attr("src", &src);
                 img.remove_attr("data-graphic");
-                img.remove_class("ltx_missing ltx_missing_image");
             }
             Err(why) => {
                 let name = file.rsplit(['/', '\\']).next().unwrap_or_default();
@@ -271,7 +272,7 @@ const ELEMENTS: &str = "\
 /// handlers, and addresses that lead to a website, a mail address, a place in the
 /// article or a figure of the export. A paper reaches past LaTeX, by a converter
 /// binding or a command of latexml, and the page may be part of a website.
-fn keep_inert(article: &Selection) {
+fn keep_inert(article: &Selection, figures: &BTreeMap<String, Vec<u8>>) {
     let root = article.nodes()[0];
     let ids: HashSet<String> = root
         .descendants()
@@ -305,7 +306,7 @@ fn keep_inert(article: &Selection) {
                     }
                     _ => false,
                 },
-                "src" => ["figures/", "data:image/"].iter().any(starts),
+                "src" => figures.contains_key(&*attr.value) || starts(&"data:image/"),
                 "background" | "ping" | "srcset" | "attributionsrc" => false,
                 "alt" | "alttext" | "aria-label" | "content" | "title" => true,
                 data if data.starts_with("data-") => true,

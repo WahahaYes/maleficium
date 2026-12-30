@@ -45,6 +45,8 @@ test('a paper puts no script on its page and loads nothing from a site', async (
     ran.push(dialog.message());
     await dialog.dismiss();
   });
+  const asked: string[] = [];
+  page.on('request', (request) => asked.push(request.url()));
   await page.goto(`${site}/reach/`);
   await expect(page.getByRole('heading', { name: 'A binding' })).toBeVisible();
   const parts = await page.locator('article svg, article svg a').all();
@@ -53,6 +55,9 @@ test('a paper puts no script on its page and loads nothing from a site', async (
     await part.click({ force: true });
   }
   expect(ran).toEqual([]);
+  expect(
+    asked.filter((url) => !url.startsWith(`${site}/reach/`) && !url.startsWith('data:')),
+  ).toEqual([]);
   expect(page.url()).toBe(`${site}/reach/`);
 });
 

@@ -10,6 +10,9 @@ DefConstructor("\\reachhtml", `<ltx:rawhtml>
   <xhtml:table background='http://outside.test/table'><xhtml:tr><xhtml:td>x</xhtml:td></xhtml:tr></xhtml:table>
   <xhtml:p style='background: url(http://outside.test/url)'>x</xhtml:p>
   <xhtml:p style='background: u\72l(http://outside.test/escape)'>x</xhtml:p>
+  <xhtml:img src='figures/../../../logout'/>
+  <xhtml:img src='figures/%2e%2e/%2e%2e/logout'/>
+  <xhtml:figure data-widget='x' data-folder='//outside.test/frame'><xhtml:div class='frame'>x</xhtml:div></xhtml:figure>
   <xhtml:p onclick='alert(1)'>A word to click.</xhtml:p>
 </ltx:rawhtml>`);
 DefConstructor("\\reachsvg", `<svg:svg width='90' height='30'>
