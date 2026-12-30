@@ -30,7 +30,7 @@ npm run build   # the production frontend build
 make test       # the tests, with the real engine and TeX files
 ```
 
-[BEHAVIORS.md](BEHAVIORS.md) lists what Maleficium promises and names the test files that prove each entry. A new case goes into the test of its behavior. `sh scripts/test.sh <name>` runs only the tests with that in their name. The tests download nothing: they need the engine of `make fetch-engine` and the TeX files, which the first compile in the app installs.
+[BEHAVIORS.md](BEHAVIORS.md) lists what Maleficium promises and names the test files that prove each entry. A new case goes into the test of its behavior. `sh scripts/test.sh <name>` runs only the tests with that in their name. The tests download nothing: they need the engine of `make fetch-engine` and the TeX files, which the first compile in the app installs. On Linux they also start the built app, on a display of their own: that needs `xvfb-run`, from the package `xvfb`.
 
 A GUI change is not confirmed until someone has clicked through it in the real app on a desktop.
 

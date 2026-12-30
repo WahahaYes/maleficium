@@ -7,7 +7,7 @@
 #            or built in this run; lint and app fetch them
 #            (scripts/fetch-engine.sh)
 #   app      sh scripts/package.sh --out out, then the tests; Linux also
-#            clippies the app crate
+#            tests the built app and clippies its crate
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
@@ -49,6 +49,9 @@ jobs:
           filters: |
             src:
               - 'src/**'
+              # Papers the tests export.
+              - 'e2e/fixtures/playground/**'
+              - 'examples/widgets/**'
               - 'embed-runtime/**'
               - 'crates/**'
               - 'src-tauri/**'
