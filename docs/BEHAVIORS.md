@@ -278,6 +278,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** an annoyance
 
+**Proved by:** `src-tauri/tests/program.rs`
+
 ## Interactive papers
 
 ### `widget-in-pdf-shows-poster`
@@ -410,6 +412,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `src-tauri/tests/program.rs`
+
 ### `agent-waits-for-long-work`
 
 **Scenario:** Given a compile or export that an agent started, when the agent asks for it again, then it gets the state, the problems and the result, also when the work outlasts one call.
@@ -422,6 +426,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** an annoyance
 
+**Proved by:** `src-tauri/tests/program.rs`
+
 ## Command line
 
 ### `command-export-reports-by-exit-code`
@@ -429,6 +435,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given a build server without a display, when it exports a project's page from the command line, then the exit code tells success, a failed export, a wrong command and denied warnings apart, and the error output gives the reason and one line for each warning.
 
 **Cost:** wrong output
+
+**Proved by:** `src-tauri/tests/program.rs`
 
 ## Window, notices and settings
 
@@ -484,11 +492,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** an annoyance
 
+**Proved by:** `src-tauri/tests/program.rs`
+
 ### `closing-the-window-keeps-agents-working`
 
 **Scenario:** Given connected agents, when the author closes the window, then the agents' work goes on, and a new launch shows the window of the same app. The app ends by itself soon after its last user leaves, and a quit from the menu ends everything at once.
 
 **Cost:** an annoyance
+
+**Proved by:** `src-tauri/tests/program.rs`
 
 ### `installs-with-nothing-else`
 

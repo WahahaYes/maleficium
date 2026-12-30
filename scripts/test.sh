@@ -10,5 +10,11 @@ cd -- "$(dirname -- "$0")/.."
 MFW_ENGINE=$(sh scripts/engine-path.sh)
 MFW_TEX=$(sh scripts/tex-dir.sh)
 export MFW_ENGINE MFW_TEX
+tests="-p mfw-service --test service"
+# The built app is tested on Linux only.
+if [ "$(uname -s)" = Linux ]; then
+    tests="$tests -p maleficium --test program"
+fi
 # Each engine takes about 230 MB.
-exec cargo test -p mfw-service --test service -- --test-threads=4 "$@"
+# shellcheck disable=SC2086 # one word for each option
+exec cargo test $tests -- --test-threads=4 "$@"
