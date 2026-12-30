@@ -494,9 +494,7 @@ fn article_warnings(
         };
         out.push(BundleWarning {
             kind: BundleWarningKind::Conversion,
-            message: format!(
-                "{name} is not defined ({where_}); the package is not in the TeX bundle: add it to your project folder next to your main file."
-            ),
+            message: format!("{name} is not defined ({where_})."),
         });
     }
     // Files the log says the bundle lacks: shell-escape packages report as

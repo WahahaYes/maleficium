@@ -100,11 +100,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/history.rs`
+
 ### `saves-are-kept-as-revisions`
 
 **Scenario:** Given a text file up to 2 MB, when it is saved or replaced by the author or an agent, then its history holds the text from before and after. Only the oldest revisions are dropped once the file or the project reaches its limit.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/history.rs`
 
 ### `restore-writes-only-the-listed-file`
 
@@ -134,17 +138,23 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/history.rs`
+
 ### `search-finds-every-match`
 
 **Scenario:** Given a project with unsaved text, when someone searches it with letter case, whole words or a regular expression, then every match in the text files up to 2 MB, as they are now, is listed with its file and line, or counted when there are too many to list. Opening one selects it in the editor.
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/search.rs`
+
 ### `structure-matches-source`
 
 **Scenario:** Given a paper split over several files, when someone asks for its outline, labels, citations or included files, or goes to the definition of a label, citation, macro or included file, then the answer names what the current text holds, with the right file and line, or says there is none.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/search.rs`
 
 ### `editor-finds-what-is-typed`
 
@@ -166,11 +176,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+
 ### `tex-files-can-be-removed`
 
 **Scenario:** Given downloaded TeX files, when the author removes them after seeing their size, then the space is free and the next compile downloads them again. A folder of TeX files the user named is never removed, and removal is refused during a compile.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `compile-builds-the-saved-paper`
 
@@ -178,11 +192,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+
 ### `one-main-file-for-everyone`
 
 **Scenario:** Given a project, when the window and an agent ask for its main file, then both get the same one: the author's choice, also in later sessions, or else the one that a root comment or a document class points to. Compiling another file by hand does not change it.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `failed-compile-keeps-last-pdf`
 
@@ -190,17 +208,23 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`, `crates/mfw-service/tests/service/export.rs`
+
 ### `queued-compile-reads-latest-text`
 
 **Scenario:** Given a compile that is running, when the text is saved and a compile is asked for again, then a compile that starts after the save follows, and the PDF ends with the latest text.
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+
 ### `problems-name-file-and-line`
 
-**Scenario:** Given a paper with an error, an undefined reference, an undefined citation or a duplicate label, when it compiles, then each problem is listed once with its file and line, included files too, or counted beyond the first hundred, and choosing one goes there.
+**Scenario:** Given a paper with an error, an undefined reference, an undefined citation or a duplicate label, when it compiles, then each problem is listed once with its file and line, included files too, errors first, or counted beyond the first hundred, and choosing one goes there.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `missing-dependency-is-named`
 
@@ -208,11 +232,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
+
 ### `cancel-stops-the-compile`
 
 **Scenario:** Given a running compile, when it is cancelled or runs past its time limit, then the engine stops, the reason is shown, and the next compile can start.
 
 **Cost:** an annoyance
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `compile-on-save-can-be-off`
 
@@ -240,6 +268,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** an annoyance
 
+**Proved by:** `crates/mfw-service/tests/service/search.rs`
+
 ## Exporting
 
 ### `export-asks-before-replacing`
@@ -248,11 +278,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
+
 ### `failed-export-keeps-the-earlier-one`
 
 **Scenario:** Given an earlier export at the destination, when a new export fails or is cancelled, then the earlier one is still whole.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
 
 ### `pdf-export-is-the-compiled-pdf`
 
@@ -260,17 +294,23 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
+
 ### `zip-holds-current-sources`
 
 **Scenario:** Given a project with unsaved text, when the author exports it as a zip, then the zip holds the project's own source files that the file tree shows with that text, links left out, and no build output.
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
+
 ### `page-export-reports-what-it-lost`
 
 **Scenario:** Given a paper with a picture, a command or a widget file that the page cannot carry, when the page is exported, then the export lists a warning that names it, and the page shows a placeholder or the raw LaTeX in place of a picture or command.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
 
 ### `page-export-repeats-exactly`
 
@@ -288,11 +328,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/papers.rs`
+
 ### `wrong-option-stops-compile`
 
-**Scenario:** Given an unknown option or value for a widget or for the page, when the paper compiles, then the compile stops at that line and names the valid ones or the rule.
+**Scenario:** Given an unknown option or value for a widget or for the page, when the paper compiles, then the compile stops at that line and names the valid ones or the rule. A wrong size stops it at that line with TeX's own error.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/papers.rs`
 
 ### `page-options-shape-the-page`
 
@@ -306,11 +350,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/papers.rs`
+
 ### `missing-package-can-be-added`
 
 **Scenario:** Given a paper that lacks the interactive package, when the author chooses to add it, then it is placed beside the main file and the paper compiles again. A copy already there is never replaced, and one too old for the app stops the export with a message.
 
 **Cost:** an annoyance
+
+**Proved by:** `crates/mfw-service/tests/service/papers.rs`
 
 ## The exported page
 
@@ -382,6 +430,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
+
 ### `preview-follows-compiles`
 
 **Scenario:** Given the page open in the Article tab or the browser, when a compile succeeds, then the page shows the new text and any changed widget, and keeps the reader's place. A failed compile leaves the page as it was.
@@ -419,6 +469,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given a compile or export that an agent started, when the agent asks for it again, then it gets the state, the problems and the result, also when the work outlasts one call.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `agent-starts-the-app`
 
@@ -466,6 +518,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/papers.rs`
+
 ## Install, start, update and quit
 
 ### `uninstall-keeps-the-authors-files`
@@ -485,6 +539,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given an open app that was replaced by another version, when the author goes on, then text can still be saved, a notice offers a restart, and no compile runs with parts of two versions.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/compile.rs`
 
 ### `quit-leaves-nothing-running`
 

@@ -145,6 +145,10 @@ pub fn apply(
         .map(|f| (f.file.rel.to_string(), f.before.clone().into_bytes()))
         .collect();
     let batch = history::record_batch(p, &prior)?;
+    // Before the first write, so that a history that fails replaces nothing.
+    let after = held.files.iter();
+    let after = after.map(|f| (f.file.rel.as_str(), f.after.as_bytes()));
+    history::Store::of(p).keep_all(&after.collect::<Vec<_>>())?;
     let mut written = Vec::new();
     for (i, f) in held.files.iter().enumerate() {
         let (rel, before) = (f.file.rel.as_str(), f.before.as_bytes());
