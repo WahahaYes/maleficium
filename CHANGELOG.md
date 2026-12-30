@@ -83,7 +83,7 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 - **The app takes less memory.** Every PDF you had opened stayed in memory until the app closed.
 - **Preview in Browser follows your compiles.** Leave the page open: after each compile that succeeds it reloads by itself and keeps your place. The Article tab shows the same page.
 - **The pages of the starter templates are fixed.** They showed raw commands, stray widths, words run together and two contents lists. Citations follow the paper's own style.
-- **The exported page is closer to the paper.** It shows `\rule`, keeps side-by-side widgets clear of the text, shows no alt text as a caption, gives a short abstract the full width, leaves space after the date, and draws a template's math in dark mode. The arrow on a listing downloads it.
+- **The exported page is closer to the paper.** It shows `\rule`, keeps side-by-side widgets clear of the text, shows no alt text as a caption, gives a short abstract the full width, leaves space after the date, and draws a template's math in dark mode. The two sides of an `align` meet at the sign, a numbered equation is centred with its number at the edge, and code and algorithms have no blank lines between their lines. A `\paragraph` title runs into its text, a chapter's title is larger than a section's, and a `\thanks` is in the list of notes. The arrow on a listing downloads it.
 - **Text in non-Latin scripts is no longer cut inside a character,** which broke the Article tab and the export.
 - **Windows:** jumping between the source and the PDF works on a network share, and when the main file's name has an accent. The installer removes the old `maleficium-mcp.exe`.
 - **Linux:** the AppImage can open links and run `biber`.

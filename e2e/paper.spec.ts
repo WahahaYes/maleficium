@@ -25,6 +25,7 @@ test('the page holds the paper with the numbers of its PDF', async ({ page, site
     'North 12',
     '2.1 Shade',
     'A Tools',
+    'Everything else was borrowed1 and given back',
     '[1] A. Gardener. On Growing. 1911.',
   ]) {
     expect.soft(inPdf, 'the PDF').toContain(text);
@@ -119,7 +120,7 @@ test('a website finds its anchors, and its own parts keep their look', async ({ 
     route.fulfill({
       contentType: 'text/html',
       body: html
-        .replace('</title>', '</title><style>body > main { width: 500px; padding: 7px; }</style>')
+        .replace('</title>', '</title><style>main { width: 500px; padding: 7px; }</style>')
         .replace('<main>', `${parts}<main><a href="/">Back</a>`),
     }),
   );

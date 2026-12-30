@@ -1,713 +1,376 @@
 // @ts-check
-/** @typedef {'light' | 'dark'} ColorMode */
-/** A mounted widget's frame. `over`: the page framed over it.
- *  @typedef {{id: string, alt: string, fig: Element, el: HTMLIFrameElement, win: Window,
- *    over?: HTMLIFrameElement | null, height?: number, sizing?: boolean, applied?: number}} Frame */
+// The page works without this script. It adds the colour mode, the live
+// widgets, the page's own reload in the app, and helps for reading.
+/** A mounted widget: its figure, box, frame and window. `over`: the page framed over it.
+ *  @typedef {{fig: Element, box: HTMLElement, el: HTMLIFrameElement, win: Window, name: string,
+ *    height: number, over?: HTMLIFrameElement}} Widget */
 (function () {
   'use strict';
-  var body = document.body;
-  // What a widget's frame may do: never act as the page's site
-  // (allow-same-origin).
-  var SANDBOX =
-    'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals';
-  var dark = window.matchMedia('(prefers-color-scheme: dark)');
-  // The colour mode is the reader's choice, kept in this browser: system
-  // (prefers-color-scheme), light or dark. A host page with a control of
-  // its own sets `data-m-mode` on <html> before the reader starts: the
-  // page's toggle steps aside and nothing is stored (see below).
-  var MODES = ['system', 'light', 'dark'];
-  var MODE_KEY = 'mfw-reader-mode';
-  var HOST_MODE = 'data-m-mode';
-  var root = document.documentElement;
-  // The app's Article tab is such a host. It names the mode in the fragment of
-  // the page's address, and again when it changes. The fragment is taken out at
-  // once: Back must not find an old mode there.
-  var tabMode = '';
-  function readTabMode() {
-    var named = /^#m-mode=(light|dark)/.exec(window.location.hash);
+  const root = document.documentElement;
+  const body = document.body;
+  /** @param {string} css @param {ParentNode} [from] @returns {HTMLElement[]} */
+  const all = (css, from = document) => Array.from(from.querySelectorAll(css));
+  /** @template {keyof HTMLElementTagNameMap} K
+   *  @param {K} tag @param {Partial<HTMLElementTagNameMap[K]>} props */
+  const make = (tag, props) => Object.assign(document.createElement(tag), props);
+
+  // ---- The colour mode: the host's `data-m-mode` on <html>, else the reader's own choice.
+  const MODES = { system: 'Auto', light: 'Light', dark: 'Dark' };
+  const MODE_KEY = 'mfw-reader-mode';
+  const dark = window.matchMedia('(prefers-color-scheme: dark)');
+  // The app's Article tab is such a host. It names the mode in the page's
+  // address, and it is taken out at once: Back must not find an old one there.
+  let tab = '';
+  function readTab() {
+    const named = /^#m-mode=(light|dark)/.exec(window.location.hash);
     if (!named) return;
-    tabMode = named[0];
-    window.history.replaceState(null, '', '#' + window.location.hash.slice(tabMode.length));
-    root.setAttribute(HOST_MODE, named[1]);
+    tab = named[0];
+    window.history.replaceState(null, '', '#' + window.location.hash.slice(tab.length));
+    root.setAttribute('data-m-mode', named[1]);
   }
-  readTabMode();
-  window.addEventListener('hashchange', readTabMode);
-  var hostMode = root.getAttribute(HOST_MODE) || '';
-  var hosted = MODES.indexOf(hostMode) >= 0;
-  var choice = 'system';
-  if (hosted) {
-    choice = hostMode;
-  } else {
-    try {
-      var saved = window.localStorage.getItem(MODE_KEY) || '';
-      if (MODES.indexOf(saved) >= 0) choice = saved;
-    } catch (_) {
-      // No storage (a sandboxed frame, a file:// page in some browsers).
-    }
+  readTab();
+  window.addEventListener('hashchange', readTab);
+  const hostMode = () => root.getAttribute('data-m-mode') || '';
+  const hosted = hostMode() in MODES;
+  let choice = hostMode();
+  try {
+    if (!hosted) choice = window.localStorage.getItem(MODE_KEY) || '';
+  } catch {
+    // No storage in a sandboxed frame, nor on a page from disk in some browsers.
   }
-  /** @returns {ColorMode} */
-  function mode() {
-    if (choice === 'light' || choice === 'dark') return choice;
-    return dark.matches ? 'dark' : 'light';
-  }
+  if (!(choice in MODES)) choice = 'system';
+  const mode = () => (choice === 'system' ? (dark.matches ? 'dark' : 'light') : choice);
   function paint() {
     body.setAttribute('data-theme', mode());
+    widgets.forEach(sendTheme);
   }
+  dark.addEventListener('change', paint);
+  /** @type {Widget[]} */
+  const widgets = [];
   paint();
-  // The app's own page of a paper names which one it is, and a later compile
-  // puts another in its place: it then loads itself again. The app's Article
-  // tab frames it beside the PDF, so the page drops its PDF link there.
-  var version = body.getAttribute('data-version');
-  var PLACES = 'main .ltx_para[id], main figure[id]';
-  if (version) follow(version);
-  if (tabMode) {
-    var pdf = document.querySelector('.m-pdf-link');
-    if (pdf) pdf.remove();
+  if (hosted) {
+    new MutationObserver(() => {
+      if (!(hostMode() in MODES)) return;
+      choice = hostMode();
+      paint();
+    }).observe(root, { attributeFilter: ['data-m-mode'] });
+  } else {
+    const button = make('button', { type: 'button', className: 'm-mode' });
+    const label = () => {
+      button.textContent = MODES[/** @type {keyof MODES} */ (choice)];
+      button.title = button.ariaLabel = `Colour mode: ${button.textContent} (click to change)`;
+    };
+    label();
+    button.addEventListener('click', () => {
+      const names = Object.keys(MODES);
+      choice = names[(names.indexOf(choice) + 1) % names.length];
+      try {
+        window.localStorage.setItem(MODE_KEY, choice);
+      } catch {
+        // The choice holds for this visit.
+      }
+      label();
+      paint();
+    });
+    body.append(button);
   }
-  /** @param {string} own */
-  function follow(own) {
-    // `version.js` calls this. A page without an origin, in the tab or opened
-    // from disk, may run a script beside it, but not fetch a file.
-    /** @type {{mfwPage?: (there: string) => void}} */ (window).mfwPage = function (there) {
-      if (there === own) return;
-      var at = placeNow();
-      window.location.replace((tabMode || (at && window.location.hash) || '#') + at);
+
+  // ---- Widgets. A figure shows its poster until it nears the screen of a
+  // visible page; then its widget gets a frame, once.
+  // A widget may never act as the page's site: no allow-same-origin.
+  const SANDBOX =
+    'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals';
+  const near = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries)
+        if (e.isIntersecting) {
+          near.unobserve(e.target);
+          mount(e.target);
+        }
+    },
+    { rootMargin: '50% 0px' },
+  );
+  all('figure[data-widget]').forEach((fig) => near.observe(fig));
+  /** @param {Element} fig */
+  function mount(fig) {
+    const box = /** @type {HTMLElement} */ (fig.querySelector('.frame'));
+    const poster = fig.querySelector('.poster');
+    const folder = (fig.getAttribute('data-folder') || '').split('/').map(encodeURIComponent);
+    const options = fig.getAttribute('data-options');
+    const name =
+      poster?.getAttribute('alt') ||
+      poster?.getAttribute('aria-label') ||
+      fig.getAttribute('data-widget') ||
+      '';
+    const el = make('iframe', {
+      title: name,
+      allowFullscreen: true,
+      referrerPolicy: 'no-referrer',
+    });
+    el.setAttribute('sandbox', SANDBOX + ' allow-pointer-lock');
+    el.src = folder.join('/') + '/index.html' + (options ? '#' + options : '');
+    // Under the poster, until the widget is there to see.
+    box.prepend(el);
+    const win = /** @type {Window} */ (el.contentWindow);
+    /** @type {Widget} */
+    const w = { fig, box, el, win, name, height: 0 };
+    widgets.push(w);
+    // A widget that leaves its page takes the page framed over it along.
+    el.addEventListener('load', () => el.addEventListener('load', () => closeOver(w)), {
+      once: true,
+    });
+  }
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    const w = widgets.find((w) => w.win === e.source);
+    if (!w || e.origin !== 'null' || d?.mfw !== 1) return;
+    if (d.type === 'theme') sendTheme(w);
+    else if (d.type === 'size') resize(w, d.height);
+    else if (d.type === 'embed-open') openOver(w, d);
+    else if (d.type === 'embed-move' && w.over && isRect(d.rect)) place(w.over, d.rect);
+    else if (d.type === 'embed-close') closeOver(w);
+  });
+  /** @param {Widget} w @param {object} message */
+  const tell = (w, message) => w.win.postMessage({ mfw: 1, ...message }, '*');
+  /** @param {Widget} w */
+  function sendTheme(w) {
+    const style = getComputedStyle(body);
+    const tokens = Object.fromEntries(
+      __TOKENS__.map((name) => [name, style.getPropertyValue(name).trim()]),
+    );
+    tell(w, { type: 'theme', mode: mode(), tokens });
+  }
+  // The box follows the height the widget reports, between 120 px and the larger
+  // of 960 px and two windows: a widget as high as its own frame would grow for
+  // ever. The first report puts the figure live. 0, a page of only fixed
+  // content, keeps the poster's shape.
+  /** @param {Widget} w @param {unknown} height */
+  function resize(w, height) {
+    // The height of a widget that fills the screen says nothing of its figure.
+    if (!Number.isFinite(height) || document.fullscreenElement === w.el) return;
+    w.height = Number(height);
+    w.fig.classList.add('live');
+    fit(w);
+  }
+  /** @param {Widget} w */
+  function fit(w) {
+    if (w.height <= 0) return;
+    const most = Math.max(960, window.innerHeight * 2);
+    const border = w.box.offsetHeight - w.box.clientHeight;
+    w.box.style.height = Math.min(Math.max(w.height, 120), most) + border + 'px';
+    w.box.classList.add('sized');
+  }
+  window.addEventListener('resize', () => widgets.forEach(fit));
+
+  // Some pages, video players among them, do not run without an origin, which a
+  // widget cannot give them. So the reader frames one over the widget when asked,
+  // at a rect in the widget's own pixels.
+  /** @param {unknown} r @returns {r is number[]} */
+  const isRect = (r) =>
+    Array.isArray(r) && r.length === 4 && r.every(Number.isFinite) && r[2] > 0 && r[3] > 0;
+  /** @param {HTMLElement} el @param {number[]} r */
+  const place = (el, [left, top, width, height]) =>
+    Object.assign(el.style, {
+      left: left + 'px',
+      top: top + 'px',
+      width: width + 'px',
+      height: height + 'px',
+    });
+  /** @param {Widget} w @param {{url?: unknown, rect?: unknown}} d */
+  function openOver(w, { url, rect }) {
+    const whole = typeof url === 'string' && /^https:\/\/./i.test(url);
+    if (!whole || !isRect(rect)) {
+      const why = whole
+        ? 'the rect is not [x, y, width, height] with a size above 0'
+        : 'the address is not a whole https:// address';
+      const id = w.fig.getAttribute('data-widget');
+      console.warn(`Maleficium: widget ${id}: embed-open refused: ${why}`);
+      return tell(w, { type: 'embed', state: 'refused' });
+    }
+    w.over?.remove();
+    const el = make('iframe', {
+      className: 'm-over',
+      title: w.name,
+      allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
+      allowFullscreen: true,
+      referrerPolicy: 'strict-origin-when-cross-origin',
+    });
+    el.setAttribute('sandbox', SANDBOX + ' allow-same-origin allow-presentation');
+    el.src = url;
+    place(el, rect);
+    // The keyboard goes with a click in the widget, never from elsewhere.
+    const clicked = document.activeElement === w.el;
+    w.box.append(el);
+    w.over = el;
+    if (clicked) el.focus({ preventScroll: true });
+    tell(w, { type: 'embed', state: 'open' });
+  }
+  /** @param {Widget} w */
+  function closeOver(w) {
+    if (!w.over) return;
+    w.over.remove();
+    w.over = undefined;
+    tell(w, { type: 'embed', state: 'closed' });
+  }
+
+  // ---- Helps for reading.
+  // Links out of the paper open in a new tab, so the reader keeps its place.
+  for (const a of all('a[href^="http" i], a[href^="mailto:" i]'))
+    Object.assign(a, { target: '_blank', rel: 'noopener noreferrer' });
+  for (const e of all('.ltx_ERROR')) e.title ||= 'This did not convert (undefined or unsupported)';
+  const article = document.querySelector('article') || body;
+  /** A copy without ids and without what `drop` matches.
+   *  @param {Element} el @param {string} drop */
+  function copyOf(el, drop) {
+    const copy = /** @type {Element} */ (el.cloneNode(true));
+    all(drop, copy).forEach((x) => x.remove());
+    all('[id]', copy).forEach((x) => x.removeAttribute('id'));
+    return copy.childNodes;
+  }
+
+  // Footnotes move to a list after the text; each mark links to its entry.
+  const list = make('ol', {});
+  all('.ltx_role_footnote, .ltx_role_thanks', article).forEach((note, i) => {
+    const content = note.querySelector('.ltx_note_content');
+    if (!content) return;
+    const id = 'm-note-' + (i + 1);
+    const text = note.querySelector('.ltx_note_mark')?.textContent || String(i + 1);
+    note.id ||= 'm-note-ref-' + (i + 1);
+    const back = make('a', {
+      href: '#' + note.id,
+      textContent: '↩',
+      ariaLabel: 'Back to the text',
+    });
+    const li = make('li', { id });
+    li.style.listStyleType = `"${text}. "`;
+    li.append(...copyOf(content, '.ltx_note_mark, .ltx_tag_note, .ltx_note_type'), back);
+    list.append(li);
+    const to = { href: '#' + id, textContent: text, ariaLabel: 'Footnote ' + text };
+    note.replaceChildren(make('a', { className: 'm-note-ref', ...to }));
+  });
+  if (list.firstChild) {
+    const notes = make('section', { id: 'm-notes', className: 'm-notes' });
+    const title = { className: 'ltx_title ltx_title_section', textContent: 'Notes' };
+    notes.append(make('h2', title), list);
+    const bib = article.querySelector('.ltx_bibliography');
+    if (bib) bib.before(notes);
+    else article.append(notes);
+    // The text of a second mark, of a note in the margin.
+    all('.ltx_note_outer', article).forEach((x) => x.remove());
+  }
+
+  // A citation shows its entry in a card while the pointer or the focus is on it.
+  // The card is in the citation, so the pointer may go into it.
+  const card = make('span', { id: 'm-cite-card', className: 'm-cite-card', role: 'tooltip' });
+  /** @param {Event} e */
+  function cite(e) {
+    const a = e.target instanceof Element ? e.target.closest('cite a[href^="#"]') : null;
+    const entry =
+      a && document.getElementById(decodeURIComponent(a.getAttribute('href') || '').slice(1));
+    if (!a || !entry?.matches('.ltx_bibitem') || a.nextSibling === card) return;
+    card.previousElementSibling?.removeAttribute('aria-describedby');
+    card.replaceChildren(...copyOf(entry, '.ltx_bib_cited'));
+    a.after(card);
+    a.setAttribute('aria-describedby', card.id);
+  }
+  article.addEventListener('pointerover', cite);
+  article.addEventListener('focusin', cite);
+  document.addEventListener('keydown', (e) => e.key === 'Escape' && card.remove());
+
+  // ---- The app's own page of a paper loads itself again after a compile. This is
+  // here because the place is found by text, which the notes change.
+  // A page without an origin may not fetch a file but may run a script beside
+  // it: `version.js` names the page that is there now.
+  const version = body.getAttribute('data-version');
+  if (tab) document.querySelector('.m-pdf-link')?.remove();
+  if (version) {
+    /** @type {{mfwPage?: (there: string) => void}} */ (window).mfwPage = (there) => {
+      if (there === version) return;
+      // Its text would be part of the paragraph's.
+      card.remove();
+      const at = placeNow();
+      window.location.replace((tab || '#') + at);
       window.location.reload();
     };
     returnToPlace();
-    setInterval(function () {
+    setInterval(() => {
       if (document.hidden) return;
-      var ask = document.createElement('script');
-      ask.src = 'version.js?' + Date.now();
-      ask.onload = ask.onerror = function () {
-        ask.remove();
-      };
-      document.head.appendChild(ask);
+      const ask = make('script', { src: 'version.js?' + Date.now() });
+      ask.onload = ask.onerror = () => ask.remove();
+      document.head.append(ask);
     }, 1000);
   }
-  // Where the reader is goes over a reload in the fragment: Chromium drops
-  // `history.state` when a sandboxed frame reloads, and WebKit the window's name
-  // when a page from disk does. It is the last paragraph or figure that begins
-  // above the window's top, and how far above: a pixel count is wrong once the
-  // text or a widget above it has another height. Ids hold numbers, which shift
-  // when a section goes in above, so it is found by how it begins, and one that
-  // begins like another is passed over.
-  /** @param {Element} el */
-  function beginning(el) {
-    var text = (el.textContent || '').replace(/[\d\s]+/g, ' ');
-    // By character: a half of one cannot go in an address.
-    return Array.from(text).slice(0, 60).join('');
+  // The reader's place goes over a reload in the address: the last paragraph or
+  // figure that begins above the window's top, and how far above. It is found by
+  // how it begins, as ids shift when a section goes in above; one that begins
+  // like another is passed over.
+  /** @param {(el: HTMLElement, start: string) => boolean} fits */
+  function lastPlace(fits) {
+    const els = all('main .ltx_para[id], main figure[id]');
+    const starts = els.map((el) =>
+      Array.from((el.textContent || '').replace(/[\d\s]+/g, ' '))
+        .slice(0, 60)
+        .join(''),
+    );
+    const i = els.findLastIndex(
+      (el, i) => starts.indexOf(starts[i]) === starts.lastIndexOf(starts[i]) && fits(el, starts[i]),
+    );
+    return i < 0 ? null : { el: els[i], start: starts[i] };
   }
   function placeNow() {
-    var all = Array.from(document.querySelectorAll(PLACES));
-    var starts = all.map(beginning);
-    var at = '';
-    all.forEach(function (el, i) {
-      var box = el.getBoundingClientRect();
-      if (!box.height || box.top > 0) return;
-      if (starts.indexOf(starts[i]) !== starts.lastIndexOf(starts[i])) return;
-      at = '&m-place=' + [box.top, el.id, starts[i]].map(encodeURIComponent).join();
-    });
-    return at;
+    const at = lastPlace((el) => el.offsetHeight > 0 && el.getBoundingClientRect().top <= 0);
+    if (!at) return '';
+    const top = at.el.getBoundingClientRect().top;
+    return '&m-place=' + [top, at.el.id, at.start].map(encodeURIComponent).join();
   }
-  // The widgets take their heights after the load: the place is held until
-  // they had time to, or the reader moves.
   function returnToPlace() {
-    var at = /^(#.*)&m-place=([^,]+),([^,]+),(.*)$/.exec(window.location.hash);
+    const at = /^#&m-place=([^,]+),([^,]+),(.*)$/.exec(window.location.hash);
     if (!at) return;
-    window.history.replaceState(null, '', at[1]);
-    var top = Number(at[2]);
-    var text = decodeURIComponent(at[4]);
-    var found =
-      Array.from(document.querySelectorAll(PLACES)).find(function (el) {
-        return beginning(el) === text;
-      }) || document.getElementById(decodeURIComponent(at[3]));
-    if (!found) return;
-    var el = found;
+    // No `#` stays: WebKit goes to the anchor, or for a bare `#` to the top, once
+    // the page has loaded.
+    window.history.replaceState(null, '', window.location.href.split('#')[0]);
+    const [top, id, start] = at.slice(1).map(decodeURIComponent);
+    const el = lastPlace((_, s) => s === start)?.el || document.getElementById(id);
+    if (!el) return;
     window.history.scrollRestoration = 'manual';
-    function hold() {
-      window.scrollBy({ top: el.getBoundingClientRect().top - top, behavior: 'instant' });
-    }
-    var sizes = new ResizeObserver(hold);
+    const hold = () =>
+      window.scrollBy({ top: el.getBoundingClientRect().top - Number(top), behavior: 'instant' });
+    // The widgets take their heights after the load: hold on until they had
+    // time to, or the reader moves.
+    const sizes = new ResizeObserver(hold);
     sizes.observe(body);
     hold();
-    var moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
-    function letGo() {
+    const letGo = () => {
       sizes.disconnect();
       // Not before: WebKit reads it once the page has loaded.
       window.history.scrollRestoration = 'auto';
-      moves.forEach(function (move) {
-        window.removeEventListener(move, letGo);
-      });
-    }
-    moves.forEach(function (move) {
-      window.addEventListener(move, letGo, { passive: true });
-    });
+    };
+    for (const move of ['wheel', 'touchstart', 'pointerdown', 'keydown'])
+      window.addEventListener(move, letGo, { passive: true, once: true });
     setTimeout(letGo, 5000);
   }
-  /** @type {Frame[]} */
-  var frames = [];
-  window.addEventListener('message', function (e) {
-    var d = e.data;
-    if (e.origin !== 'null' || !d || d.mfw !== 1) return;
-    for (var i = 0; i < frames.length; i++) {
-      if (frames[i].win !== e.source) continue;
-      heard(frames[i], d);
-      return;
-    }
-  });
-  // What a widget says: its frame script asks for the theme and reports
-  // the height; the author's own script asks for an embedded page.
-  /** @param {Frame} rec @param {{type?: unknown, height?: unknown, url?: unknown, rect?: unknown}} d */
-  function heard(rec, d) {
-    if (d.type === 'theme') sendTheme(rec);
-    else if (d.type === 'size') size(rec, d.height);
-    else if (d.type === 'embed-open') openEmbed(rec, d);
-    else if (d.type === 'embed-move') moveOver(rec, d.rect);
-    else if (d.type === 'embed-close') closeOver(rec);
-  }
-  // The tokens a widget gets, as the page itself computes them.
-  var TOKENS = __TOKENS__;
-  /** @param {Frame} rec */
-  function sendTheme(rec) {
-    var style = getComputedStyle(body);
-    /** @type {Record<string, string>} */
-    var tokens = {};
-    TOKENS.forEach(function (name) {
-      tokens[name] = style.getPropertyValue(name).trim();
-    });
-    rec.win.postMessage({ mfw: 1, type: 'theme', mode: mode(), tokens: tokens }, '*');
-  }
-  /** @param {unknown} s @returns {URL | null} */
-  function addressOf(s) {
-    try {
-      return typeof s === 'string' ? new URL(s) : null;
-    } catch (_) {
-      return null;
-    }
-  }
-  // Pages a widget has the reader frame over it. A widget's frame has no
-  // origin, and some pages, video players among them, do not run without
-  // one. The widget asks with `embed-open {url, rect}`, giving the rect in its
-  // own pixels; `embed-move` places the page again and `embed-close` removes
-  // it. One page per widget, at any https: address. It is answered
-  // `embed {state}`: `open`, `closed` or `refused`, with the reason in the
-  // console.
-  /** @param {Frame} rec @param {string} state */
-  function tell(rec, state) {
-    rec.win.postMessage({ mfw: 1, type: 'embed', state: state }, '*');
-  }
-  /** @param {unknown} r @returns {number[] | null} */
-  function rectOf(r) {
-    if (!Array.isArray(r) || r.length !== 4) return null;
-    for (var i = 0; i < 4; i++) if (typeof r[i] !== 'number' || !isFinite(r[i])) return null;
-    return r[2] > 0 && r[3] > 0 ? r : null;
-  }
-  /** @param {HTMLElement} f @param {number[]} r */
-  function place(f, r) {
-    f.style.left = r[0] + 'px';
-    f.style.top = r[1] + 'px';
-    f.style.width = r[2] + 'px';
-    f.style.height = r[3] + 'px';
-  }
-  /** @param {Frame} rec @param {{url?: unknown, rect?: unknown}} d */
-  function openEmbed(rec, d) {
-    var url = addressOf(d.url);
-    var r = rectOf(d.rect);
-    /** @param {string} why */
-    function refuse(why) {
-      console.warn('Maleficium: widget ' + rec.id + ': embed-open refused: ' + why);
-      tell(rec, 'refused');
-    }
-    if (!url || url.protocol !== 'https:')
-      return refuse('the address is not a whole https:// address');
-    if (!r) return refuse('the rect is not [x, y, width, height] with a size above 0');
-    openOver(rec, url.href, r);
-  }
-  /** @param {Frame} rec @param {string} url @param {number[]} r */
-  function openOver(rec, url, r) {
-    closeOver(rec, true);
-    var f = document.createElement('iframe');
-    f.className = 'm-over';
-    f.setAttribute('title', rec.alt || 'Video');
-    f.setAttribute('sandbox', SANDBOX + ' allow-same-origin allow-presentation');
-    f.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
-    f.setAttribute('allowfullscreen', '');
-    f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-    f.src = url;
-    place(f, r);
-    // The keyboard goes with a click in the widget, never from elsewhere.
-    var clicked = rec.fig.contains(document.activeElement);
-    var frame = rec.fig.querySelector('.frame');
-    if (frame) frame.appendChild(f);
-    rec.over = f;
-    if (clicked) f.focus({ preventScroll: true });
-    tell(rec, 'open');
-  }
-  /** @param {Frame} rec @param {unknown} rect */
-  function moveOver(rec, rect) {
-    var r = rectOf(rect);
-    if (rec.over && r) place(rec.over, r);
-  }
-  /** @param {Frame} rec @param {boolean} [quiet] */
-  function closeOver(rec, quiet) {
-    if (!rec.over) return;
-    rec.over.remove();
-    rec.over = null;
-    if (!quiet) tell(rec, 'closed');
-  }
-  // The widget owns its height: it reports its content's (`size`, which
-  // every exported widget document sends), and the frame follows, held
-  // between SIZE_MIN and the larger of SIZE_CAP and twice the window's
-  // height. The cap only stops a runaway (a widget sized from its own
-  // frame's height grows until it): a phone-length widget is taller than
-  // the window and the page scrolls past it, never a scroll box inside the
-  // page. Changes under 2 px are dropped and at most one is applied per
-  // animation frame.
-  var SIZE_MIN = 120,
-    SIZE_CAP = 960;
-  // The first report comes once the widget's page has loaded with its theme
-  // on, and puts the figure live: until then the poster covers the frame, so a
-  // screenshot never catches a mounted but blank widget. A height of 0, a page
-  // of only fixed content, keeps the poster's shape.
-  /** @param {Frame} rec @param {unknown} h */
-  function size(rec, h) {
-    if (typeof h !== 'number' || !isFinite(h) || h < 0) return;
-    // The height of a widget that fills the screen says nothing of its figure.
-    if (document.fullscreenElement === rec.el) return;
-    rec.height = h;
-    if (!rec.fig.classList.contains('live')) {
-      rec.fig.classList.add('live');
-      rec.fig.setAttribute('data-state', 'ready');
-      applySize(rec);
-      return;
-    }
-    if (rec.sizing) return;
-    rec.sizing = true;
-    requestAnimationFrame(function () {
-      rec.sizing = false;
-      applySize(rec);
-    });
-  }
-  /** @param {Frame} rec */
-  function applySize(rec) {
-    var frame = rec.fig.querySelector('.frame');
-    if (!rec.height || !rec.fig.classList.contains('live') || !(frame instanceof HTMLElement))
-      return;
-    var cap = Math.max(SIZE_CAP, window.innerHeight * 2);
-    var h = Math.min(Math.max(Math.ceil(rec.height), SIZE_MIN), cap);
-    // The frame is border-box: its borders sit outside the widget's height.
-    var edge = frame.offsetHeight - frame.clientHeight;
-    var want = h + edge;
-    if (rec.applied && Math.abs(rec.applied - want) < 2) return;
-    rec.applied = want;
-    frame.style.height = want + 'px';
-    frame.classList.add('sized');
-  }
-  window.addEventListener('resize', function () {
-    frames.forEach(applySize);
-  });
-  function applyMode() {
-    paint();
-    frames.forEach(sendTheme);
-  }
-  dark.addEventListener('change', function () {
-    if (choice === 'system') applyMode();
-  });
-  // The page's own toggle: Auto -> Light -> Dark.
-  /** @type {Record<string, string>} */
-  var NAMES = { system: 'Auto', light: 'Light', dark: 'Dark' };
-  var toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = 'm-mode';
-  function label() {
-    toggle.textContent = NAMES[choice];
-    toggle.title = 'Colour mode: ' + NAMES[choice] + ' (click to change)';
-    toggle.setAttribute('aria-label', toggle.title);
-  }
-  label();
-  toggle.addEventListener('click', function () {
-    choice = MODES[(MODES.indexOf(choice) + 1) % MODES.length];
-    try {
-      window.localStorage.setItem(MODE_KEY, choice);
-    } catch (_) {
-      // Not kept; the choice holds for this visit.
-    }
-    label();
-    applyMode();
-  });
-  toggle.hidden = hosted;
-  body.appendChild(toggle);
-  // The host page's own control: follow its attribute as it changes.
-  if (hosted)
-    new MutationObserver(function () {
-      var m = root.getAttribute(HOST_MODE) || '';
-      if (MODES.indexOf(m) < 0 || m === choice) return;
-      choice = m;
-      applyMode();
-    }).observe(root, { attributes: true, attributeFilter: [HOST_MODE] });
-  // Widgets mount lazily: each figure shows its poster until it comes near
-  // the screen (half a screen ahead) while the page is visible, and only
-  // then gets its frame. Once mounted a widget stays
-  // mounted.
-  /** @typedef {{fig: Element, near: boolean}} Waiting */
-  /** @type {Waiting[]} */
-  var waiting = [];
-  /** @param {Waiting} item */
-  function start(item) {
-    var i = waiting.indexOf(item);
-    if (i < 0) return;
-    waiting.splice(i, 1);
-    if (io) io.unobserve(item.fig);
-    mount(item.fig);
-  }
-  function flush() {
-    if (document.visibilityState === 'hidden') return;
-    waiting
-      .filter(function (item) {
-        return item.near || !io;
-      })
-      .forEach(start);
-  }
-  var io =
-    typeof IntersectionObserver === 'function'
-      ? new IntersectionObserver(
-          function (entries) {
-            entries.forEach(function (e) {
-              for (var i = 0; i < waiting.length; i++) {
-                if (waiting[i].fig === e.target) waiting[i].near = e.isIntersecting;
-              }
-            });
-            flush();
-          },
-          { rootMargin: '50% 0px' },
-        )
-      : null;
-  document.addEventListener('visibilitychange', flush);
-  Array.prototype.forEach.call(document.querySelectorAll('figure[data-widget]'), function (fig) {
-    fig.setAttribute('data-state', 'deferred');
-    waiting.push({ fig: fig, near: false });
-    if (io) io.observe(fig);
-  });
-  flush();
-  // The figure names its widget: the id, the folder and the options, which are
-  // the fragment of the page's address. Its poster holds the alt text.
-  /** @param {Element} fig */
-  function mount(fig) {
-    var id = fig.getAttribute('data-widget') || '';
-    var folder = fig.getAttribute('data-folder') || '';
-    var options = fig.getAttribute('data-options');
-    var poster = fig.querySelector('.poster');
-    var alt = (poster && (poster.getAttribute('alt') || poster.getAttribute('aria-label'))) || '';
-    var page = folder.split('/').map(encodeURIComponent).join('/') + '/index.html';
-    var frame = fig.querySelector('.frame');
-    if (!frame) return;
-    fig.removeAttribute('data-state');
-    var f = document.createElement('iframe');
-    // The whole screen and the pointer are the browser's to give, on a click
-    // or a key and until Escape.
-    f.setAttribute('sandbox', SANDBOX + ' allow-pointer-lock');
-    f.setAttribute('allowfullscreen', '');
-    f.setAttribute('title', alt || id);
-    f.setAttribute('referrerpolicy', 'no-referrer');
-    f.src = page + (options ? '#' + options : '');
-    frame.appendChild(f);
-    if (!f.contentWindow) return;
-    /** @type {Frame} */
-    var rec = { id: id, alt: alt, fig: fig, el: f, win: f.contentWindow };
-    frames.push(rec);
-    // A widget that leaves its page takes the page framed over it along.
-    var loads = 0;
-    f.addEventListener('load', function () {
-      if (loads++) closeOver(rec);
-    });
-  }
-})();
 
-// The article's own niceties. Everything here is optional: with scripts off
-// the article still reads, so nothing below is needed to read it.
-(function () {
-  'use strict';
-  // acmart's Creative Commons licence converts to a bare "© cc" line and a
-  // note holding only the type ("by", "by-sa", ...): show it as the licence
-  // it names (acmart's default version, 4.0).
-  (function () {
-    var note = document.querySelector('.ltx_note.ltx_role_cc-license .ltx_note_content');
-    var dates = document.querySelector('.ltx_dates');
-    if (!note || !dates || !/^\s*©\s*cc\s*$/i.test(dates.textContent)) return;
-    var type = ((note.lastChild && note.lastChild.textContent) || '').trim().toLowerCase();
-    if (!/^by(-nc)?(-sa|-nd)?$/.test(type)) return;
-    var a = document.createElement('a');
-    a.className = 'm-license';
-    a.setAttribute('href', 'https://creativecommons.org/licenses/' + type + '/4.0/');
-    a.textContent = 'CC ' + type.toUpperCase() + ' 4.0';
-    dates.textContent = '';
-    dates.appendChild(a);
-  })();
-  // Links out of the paper open in a new tab, so the reader keeps its place.
-  Array.prototype.forEach.call(document.querySelectorAll('a[href]'), function (a) {
-    if (/^(https?|mailto):/i.test(a.getAttribute('href') || '')) {
-      a.setAttribute('target', '_blank');
-      a.setAttribute('rel', 'noopener noreferrer');
-    }
+  // The contents mark the section in view: the last heading above a line a
+  // quarter down the screen.
+  const entries = all('.m-contents a', article).flatMap((a) => {
+    const to = document.getElementById(decodeURIComponent(a.getAttribute('href') || '').slice(1));
+    return to ? [{ a, to: to.querySelector('h2, h3, h4, h5, h6') || to }] : [];
   });
-  var main = document.querySelector('main');
-  var found = document.querySelector('article') || main;
-  if (!main || !found) return;
-  var article = found;
-  /** @template {keyof HTMLElementTagNameMap} K
-   *  @param {K} tag @param {string | null} [cls] @param {string | null} [text] */
-  function el(tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text) e.textContent = text;
-    return e;
-  }
-
-  Array.prototype.forEach.call(article.querySelectorAll('.ltx_ERROR'), function (e) {
-    if (!e.title) e.title = 'This did not convert (undefined or unsupported)';
-  });
-
-  // Footnotes move to a list after the text; the mark links to its entry.
-  var notes = article.querySelectorAll('.ltx_note.ltx_role_footnote');
-  if (notes.length) {
-    var sec = el('section', 'm-notes');
-    sec.id = 'm-notes';
-    sec.appendChild(el('h2', 'ltx_title ltx_title_section', 'Notes'));
-    var list = el('ol');
-    Array.prototype.forEach.call(notes, function (note, i) {
-      var content = note.querySelector('.ltx_note_content');
-      if (!content) return;
-      var n = i + 1;
-      if (!note.id) note.id = 'm-note-ref-' + n;
-      var li = el('li');
-      li.id = 'm-note-' + n;
-      var copy = /** @type {Element} */ (content.cloneNode(true));
-      Array.prototype.forEach.call(
-        copy.querySelectorAll('.ltx_note_mark, .ltx_tag_note, [id]'),
-        function (x) {
-          if (x.id) x.removeAttribute('id');
-          else if (x.parentNode) x.parentNode.removeChild(x);
-        },
-      );
-      while (copy.firstChild) li.appendChild(copy.firstChild);
-      var back = el('a', null, '↩');
-      back.href = '#' + note.id;
-      back.setAttribute('aria-label', 'Back to the text');
-      li.appendChild(back);
-      list.appendChild(li);
-      var mark = note.querySelector('.ltx_note_mark');
-      if (mark) {
-        var a = el('a', 'm-note-ref', mark.textContent);
-        a.href = '#m-note-' + n;
-        a.setAttribute('aria-label', 'Footnote ' + n);
-        if (mark.parentNode) mark.parentNode.replaceChild(a, mark);
-      }
-    });
-    sec.appendChild(list);
-    var bib = article.querySelector('.ltx_bibliography');
-    if (bib && bib.parentNode) bib.parentNode.insertBefore(sec, bib);
-    else article.appendChild(sec);
-    document.body.classList.add('m-notes-on');
-  }
-
-  // Citations preview their entry: hovering or focusing a citation link
-  // shows its bibliography entry in a card beside it. The link still jumps
-  // to the entry (a click, or a tap on touch), so the card is only a
-  // shortcut.
-  var card = el('div', 'm-cite-card');
-  card.id = 'm-cite-card';
-  card.setAttribute('role', 'tooltip');
-  card.hidden = true;
-  document.body.appendChild(card);
-  /** @type {Element | null} */
-  var cardFor = null;
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  var hideTimer;
-  /** @param {Element} a */
-  function entryOf(a) {
-    var id;
-    try {
-      id = decodeURIComponent((a.getAttribute('href') || '').slice(1));
-    } catch (_) {
-      return null;
-    }
-    var li = id && document.getElementById(id);
-    return li && li.classList.contains('ltx_bibitem') ? li : null;
-  }
-  /** @param {EventTarget | null} t */
-  function citeLink(t) {
-    var a = t instanceof Element ? t.closest('cite a[href^="#"]') : null;
-    return a && article.contains(a) && entryOf(a) ? a : null;
-  }
-  function placeCard() {
-    if (!cardFor) return;
-    var r = cardFor.getBoundingClientRect();
-    var vw = document.documentElement.clientWidth;
-    var vh = window.innerHeight;
-    var gap = 6;
-    var w = card.offsetWidth;
-    var h = card.offsetHeight;
-    var left = Math.max(8, Math.min(r.left, vw - w - 8));
-    var top = r.bottom + gap;
-    if (top + h > vh - 8 && r.top - gap - h >= 8) top = r.top - gap - h;
-    card.style.left = left + 'px';
-    card.style.top = top + 'px';
-  }
-  /** @param {Element} a */
-  function showCard(a) {
-    clearTimeout(hideTimer);
-    var entry = entryOf(a);
-    if (cardFor === a || !entry) return;
-    var copy = /** @type {Element} */ (entry.cloneNode(true));
-    // The card is a preview, not a second entry: no ids to shadow the
-    // real one, and no back-links to where the entry is cited.
-    Array.prototype.forEach.call(copy.querySelectorAll('.ltx_bib_cited'), function (x) {
-      x.parentNode.removeChild(x);
-    });
-    Array.prototype.forEach.call(copy.querySelectorAll('[id]'), function (x) {
-      x.removeAttribute('id');
-    });
-    card.textContent = '';
-    while (copy.firstChild) card.appendChild(copy.firstChild);
-    if (cardFor) cardFor.removeAttribute('aria-describedby');
-    cardFor = a;
-    a.setAttribute('aria-describedby', card.id);
-    card.hidden = false;
-    placeCard();
-  }
-  function hideCard() {
-    clearTimeout(hideTimer);
-    if (!cardFor) return;
-    cardFor.removeAttribute('aria-describedby');
-    cardFor = null;
-    card.hidden = true;
-  }
-  function hideSoon() {
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(hideCard, 200);
-  }
-  article.addEventListener('mouseover', function (ev) {
-    var a = citeLink(ev.target);
-    if (a) showCard(a);
-  });
-  article.addEventListener('mouseout', function (ev) {
-    if (!cardFor || citeLink(ev.target) !== cardFor) return;
-    if (ev.relatedTarget instanceof Node && cardFor.contains(ev.relatedTarget)) return;
-    hideSoon();
-  });
-  card.addEventListener('mouseenter', function () {
-    clearTimeout(hideTimer);
-  });
-  card.addEventListener('mouseleave', hideSoon);
-  article.addEventListener('focusin', function (ev) {
-    var a = citeLink(ev.target);
-    if (a) showCard(a);
-  });
-  article.addEventListener('focusout', function (ev) {
-    if (ev.target === cardFor) hideCard();
-  });
-  document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Escape') hideCard();
-  });
-  window.addEventListener('scroll', placeCard, { passive: true });
-  window.addEventListener('resize', hideCard);
-
-  // Following an in-page link flashes where it landed, so a citation, a
-  // footnote mark or a figure reference shows what it pointed at.
-  /** @type {Element | null} */
-  var flashed = null;
-  /** @param {HTMLElement} to */
-  function flash(to) {
-    if (flashed) flashed.classList.remove('m-flash');
-    flashed = to;
-    // :target already marks the first visit; the class covers a repeat click.
-    to.classList.remove('m-flash');
-    void to.offsetWidth;
-    to.classList.add('m-flash');
-    setTimeout(function () {
-      to.classList.remove('m-flash');
-    }, 1800);
-  }
-  article.addEventListener('click', function (ev) {
-    var a = ev.target instanceof Element ? ev.target.closest('a[href^="#"]') : null;
-    if (!a) return;
-    hideCard();
-    var id;
-    try {
-      id = decodeURIComponent((a.getAttribute('href') || '').slice(1));
-    } catch (_) {
-      return;
-    }
-    var to = id ? document.getElementById(id) : null;
-    if (!to) return;
-    flash(to);
-  });
-
-  // Contents: the list is in the page already (the article carries its own
-  // `nav.m-contents`, and reader.css sets it beside the text). Here it gains a
-  // marker on the section in view.
-  var nav = article.querySelector('nav.m-contents');
-  if (!nav) return;
-  var menu = nav;
-  /** @type {Record<string, Element>} */
-  var links = {};
-  /** @type {{id: string, h: Element}[]} */
-  var items = [];
-  Array.prototype.forEach.call(menu.querySelectorAll('a[href^="#"]'), function (a) {
-    var id = (a.getAttribute('href') || '').slice(1);
-    var target = id && document.getElementById(id);
-    if (!target) return;
-    var h = target.querySelector('h2, h3, h4, h5, h6') || target;
-    links[id] = a;
-    items.push({ id: id, h: h });
-  });
-  if (!items.length) return;
-  // Beside the text is room in the main element (a host may make it narrower
-  // than the window): reader.css's container query makes the article a grid,
-  // and the script follows what the stylesheet chose.
-  function beside() {
-    return window.getComputedStyle(article).display === 'grid';
-  }
-
-  // Scroll-spy: the last heading above a line a quarter down the screen;
-  // none before the first one gets there.
-  /** @type {string | null} */
-  var current = null;
-  var queued = false;
+  /** @type {HTMLElement | undefined} */
+  let current;
   function spy() {
-    queued = false;
-    var line = window.innerHeight * 0.25;
-    var hit = null;
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].h.getBoundingClientRect().top <= line) hit = items[i];
-      else break;
-    }
-    var id = hit ? hit.id : null;
-    if (current === id) return;
-    if (current && links[current]) {
-      links[current].classList.remove('m-active');
-      links[current].removeAttribute('aria-current');
-    }
-    current = id;
-    if (!current) return;
-    var a = links[current];
-    a.classList.add('m-active');
-    a.setAttribute('aria-current', 'location');
-    if (beside() && menu.scrollHeight > menu.clientHeight && a instanceof HTMLElement) {
-      menu.scrollTop = Math.max(0, a.offsetTop - menu.clientHeight / 2);
-    }
+    const line = window.innerHeight / 4;
+    const a = entries.findLast(({ to }) => to.getBoundingClientRect().top <= line)?.a;
+    if (a === current) return;
+    current?.removeAttribute('aria-current');
+    current = a;
+    a?.setAttribute('aria-current', 'location');
+    const nav = a?.closest('nav');
+    if (a && nav) nav.scrollTop = a.offsetTop - nav.clientHeight / 2;
   }
-  window.addEventListener(
-    'scroll',
-    function () {
-      if (!queued) {
-        queued = true;
-        requestAnimationFrame(spy);
-      }
-    },
-    { passive: true },
-  );
+  // On a frame of its own: a layout in the handler stops WebKit from keeping the
+  // text in view where it is when a widget above it grows.
+  window.addEventListener('scroll', () => requestAnimationFrame(spy), { passive: true });
   window.addEventListener('resize', spy);
   spy();
 })();

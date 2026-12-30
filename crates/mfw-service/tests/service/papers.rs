@@ -14,7 +14,7 @@ const PAGE: &str = "<!doctype html><title>A widget</title>";
 #[track_caller]
 fn paper(body: &str) -> World {
     let main = format!(
-        "\\documentclass{{article}}\\usepackage{{maleficium-interactive}}\n\
+        "\\documentclass{{article}}\\usepackage{{subcaption,maleficium-interactive}}\n\
          \\begin{{document}}\n{body}\n\\end{{document}}"
     );
     World::new(&[
@@ -77,7 +77,9 @@ fn a_wrong_option_stops_the_compile_and_names_the_right_ones() {
 
 #[test]
 fn a_widget_without_alt_and_a_file_its_page_does_not_name_are_warned_of() {
-    let w = paper(r"\interactive[poster=poster.png]{widget/}");
+    // The caption package gives a label without a caption a message for a number.
+    let w =
+        paper(r"\begin{figure}\interactive[poster=poster.png]{widget/}\label{none}\end{figure}");
     fs::write(w.project.join("poster.png"), PICTURE).unwrap();
     w.write("widget/scores.csv", "1,2");
 

@@ -321,10 +321,16 @@
   \renewcommand{\label}[1]{\mfw@orig@label{#1}%
     \ifmfw@infloat\gdef\mfw@floatlabel{#1}\mfw@flush{#1}\fi}%
 }
+% The number a \label anchors. The caption package has none in a float without a
+% \caption, but a message that cannot be written.
+\newcommand{\mfw@number}[1]{%
+  \ifx\@currentlabel\caption@undefinedlabel\def#1{}%
+  \else\protected@edef#1{\@currentlabel}\fi
+}
 \newcommand{\mfw@flush}[1]{%
   \ifx\mfw@pending\empty\else
     \def\mfw@lab{#1}\mfw@safe{\mfw@lab}{mfw@s@llab}%
-    \protected@edef\mfw@lateno{\@currentlabel}\mfw@safe{\mfw@lateno}{mfw@s@lfig}%
+    \mfw@number\mfw@lateno\mfw@safe{\mfw@lateno}{mfw@s@lfig}%
     \@for\mfw@p:=\mfw@pending\do{\ifx\mfw@p\empty\else
       \immediate\write\mfw@sidecar{float|\mfw@p|\mfw@s@llab|\mfw@s@lfig}\fi}%
     \gdef\mfw@pending{}%
@@ -343,8 +349,7 @@
 % A new panel clears the last one's label, but the float is still open:
 % unlike entering a float this never touches \ifmfw@infloat, so the outer
 % \caption\label still records. Without it a widget before its panel's
-% \caption\label reads its neighbour's label and figure number (whose value
-% may also hold caption internals no expansion survives), instead of empty.
+% \caption\label reads its neighbour's label and figure number, not empty.
 \newcommand{\mfw@clearsub}{\gdef\mfw@floatlabel{}\gdef\mfw@pending{}}
 \AtBeginEnvironment{subfigure}{\mfw@clearsub}
 \AtEndEnvironment{subfigure}{\mfw@clearsub}
@@ -352,7 +357,7 @@
 % counter still holds whatever came before and is left out.
 \newcommand{\mfw@snap@fig}{%
   \ifx\mfw@floatlabel\empty\def\mfw@figno{}%
-  \else\protected@edef\mfw@figno{\@currentlabel}\fi
+  \else\mfw@number\mfw@figno\fi
 }
 
 % Resolve the widget id: pinned, slugified, or w-<n>. Duplicates fail naming
