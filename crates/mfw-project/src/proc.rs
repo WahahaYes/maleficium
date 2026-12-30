@@ -7,7 +7,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
@@ -324,14 +324,14 @@ pub fn open_outside(target: &str) -> Result<(), String> {
 ///
 /// A service manager that ends a whole cgroup still ends it, and so does the
 /// end of a container.
-pub fn spawn_detached(spec: &ChildSpec) -> Result<(), String> {
+pub fn spawn_detached(spec: &ChildSpec) -> Result<ChildStderr, String> {
     let mut cmd = command(spec);
-    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
     detach(cmd).map_err(|e| format!("cannot start {} on its own: {e}", spec.program.display()))
 }
 
 #[cfg(unix)]
-fn detach(mut cmd: Command) -> std::io::Result<()> {
+fn detach(mut cmd: Command) -> std::io::Result<ChildStderr> {
     use std::os::unix::process::CommandExt;
     // SAFETY: setsid is async-signal-safe, and the closure allocates nothing.
     unsafe {
@@ -340,8 +340,10 @@ fn detach(mut cmd: Command) -> std::io::Result<()> {
             _ => Ok(()),
         });
     }
-    reap(cmd.spawn()?);
-    Ok(())
+    let mut child = cmd.spawn()?;
+    let said = child.stderr.take().ok_or(std::io::ErrorKind::Other)?;
+    reap(child);
+    Ok(said)
 }
 
 /// Reaps `child` when it ends before this process does.
@@ -352,7 +354,7 @@ fn reap(mut child: Child) {
 }
 
 #[cfg(windows)]
-fn detach(mut cmd: Command) -> std::io::Result<()> {
+fn detach(mut cmd: Command) -> std::io::Result<ChildStderr> {
     use std::io::{Error, ErrorKind};
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
@@ -388,7 +390,7 @@ fn detach(mut cmd: Command) -> std::io::Result<()> {
     let asked = unsafe { IsProcessInJob(child.as_raw_handle(), std::ptr::null_mut(), &mut held) };
     let why = match (asked, held) {
         (0, _) => Error::last_os_error(),
-        (_, 0) => return Ok(()),
+        (_, 0) => return child.stderr.take().ok_or(ErrorKind::Other.into()),
         _ => refused(Error::other("it is in a job around this one")),
     };
     // Fails only if it already ended, which leaves nothing to do.
