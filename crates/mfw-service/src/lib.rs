@@ -169,6 +169,10 @@ impl Service {
         let has_window = self.clients().values().any(is_window);
         !has_window && self.jobs().is_idle() && self.stale().is_some()
     }
+    /// Whether a window or an agent is attached.
+    pub fn is_used(&self) -> bool {
+        !self.clients().is_empty()
+    }
     pub fn dirs(&self) -> &Dirs {
         &self.0.config.dirs
     }

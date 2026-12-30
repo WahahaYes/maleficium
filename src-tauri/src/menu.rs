@@ -29,7 +29,7 @@ pub fn with_quit<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         .on_menu_event(|app, event| {
             if event.id() == QUIT {
                 // It fails only once the app ends.
-                let _ = closing::quit(app.clone());
+                let _ = closing::quit(app.clone(), false);
             }
         })
 }
