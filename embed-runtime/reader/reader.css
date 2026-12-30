@@ -517,14 +517,16 @@
       border-collapse: collapse;
       table-layout: fixed;
     }
-    /* A long tag goes on to the left, in one line. */
+    /* A long tag goes on past its cell, in one line. */
     .ltx_eqn_eqno {
       width: 3.5em;
       overflow: visible;
     }
     .ltx_tag_equation {
-      float: right;
       white-space: nowrap;
+    }
+    .ltx_align_right > .ltx_tag_equation {
+      float: right;
     }
     :is(.ltx_eqn_center_padleft, .ltx_eqn_center_padright) {
       width: 0;
