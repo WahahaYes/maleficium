@@ -27,6 +27,7 @@ import {
   type ZoomMode,
 } from '../lib/zoom';
 import PreviewToolbar from './PreviewToolbar';
+import { chordOf } from '../lib/keymap';
 import { clampPage } from '../lib/previewNav';
 import { usePdfDocument } from '../hooks/usePdfDocument';
 import type { PdfDoc, TextLayerCtor } from '../lib/pdfjs';
@@ -269,7 +270,7 @@ export default function Preview({
       <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Typography variant="body1" color="text.secondary" align="center">
           {canCompile
-            ? 'No PDF yet. Compile with Ctrl+R.'
+            ? `No PDF yet. Compile with ${chordOf('tools.compile')}.`
             : 'No main file yet. Open a .tex file and choose File → Set as Main File.'}
         </Typography>
       </Box>

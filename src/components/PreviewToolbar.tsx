@@ -17,6 +17,7 @@ import ZoomInIcon from '@mui/icons-material/ZoomIn';
 import ZoomOutIcon from '@mui/icons-material/ZoomOut';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
+import { chordOf } from '../lib/keymap';
 import type { ZoomAction } from '../lib/zoom';
 
 export default function PreviewToolbar({
@@ -96,7 +97,11 @@ export default function PreviewToolbar({
         <SyncIcon fontSize="small" />
       </IconButton>
       <ButtonGroup size="small" sx={{ ml: 'auto' }}>
-        <Button aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => onZoom('out')}>
+        <Button
+          aria-label="Zoom out"
+          title={`Zoom out (${chordOf('view.zoom-out')})`}
+          onClick={() => onZoom('out')}
+        >
           <ZoomOutIcon fontSize="small" />
         </Button>
         <Button
@@ -107,7 +112,11 @@ export default function PreviewToolbar({
         >
           {zoomLabel}
         </Button>
-        <Button aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => onZoom('in')}>
+        <Button
+          aria-label="Zoom in"
+          title={`Zoom in (${chordOf('view.zoom-in')})`}
+          onClick={() => onZoom('in')}
+        >
           <ZoomInIcon fontSize="small" />
         </Button>
       </ButtonGroup>

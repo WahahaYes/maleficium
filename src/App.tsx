@@ -11,6 +11,7 @@ import SideColumn from './components/SideColumn';
 import WorkArea from './components/WorkArea';
 import { fileIn, mainOf, relOf } from './lib/projectFile';
 import { mainFileTip } from './lib/mainFileTip';
+import { chordOf } from './lib/keymap';
 import { paletteCommands } from './lib/palette';
 import type { AppearancePrefs } from './lib/appearance';
 import StatusBar from './components/StatusBar';
@@ -206,18 +207,12 @@ export default function App({
     dialogs,
   };
   const menuSections = buildMenus(menuCtx, () => actionGroups);
-  // The empty editor's hint names the Go to File chord as the menu shows it.
   // With no project there is no tree to open from: the side column says
   // what to do instead.
-  const goToFile = menuSections
-    .flatMap((section) => section.commands)
-    .find((c) => c.id === 'file.quick-open')?.accelerator;
   const noDocumentHint =
     root == null
       ? null
-      : goToFile
-        ? `Open a file from the file tree, or press ${goToFile} to go to one.`
-        : 'Open a file from the file tree.';
+      : `Open a file from the file tree, or press ${chordOf('file.quick-open')} to go to one.`;
   /** Run a command from the table against this render's state (menus, chords, buttons). */
   const runMenuCommand = (id: string) => runCommand(id, menuCtx, actionGroups);
   useGlobalKeymap({ menuAction: runMenuCommand, select: (path) => void openFile(path) });
