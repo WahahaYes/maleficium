@@ -15,7 +15,7 @@ use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
 use mfw_project::mainfile::{MainResolution, MainSource};
 use mfw_project::outputs::OutputStamp;
-use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
+use mfw_project::search::{DEFAULT_HITS, MAX_HITS};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::templates::{self, Created, TEMPLATES, Template};
@@ -150,13 +150,7 @@ params! {
         /// Points from the page's top edge.
         y: f32,
     },
-    OutlineParams {
-        root_id: RootId,
-        rel: Rel,
-        /// The file's text as the caller holds it, read in place of the
-        /// indexed one.
-        text: Option<String>,
-    },
+    OutlineParams { root_id: RootId, rel: Rel },
     FileGraphParams { root_id: RootId, main_rel: Rel },
     LabelsRefsParams { root_id: RootId, main_rel: Rel },
     CitationsParams { root_id: RootId, main_rel: Rel },
@@ -167,9 +161,6 @@ params! {
         line: u32,
         /// The 0-based UTF-16 column.
         col: u32,
-        /// The file's text as the caller holds it, read in place of the
-        /// indexed one.
-        text: Option<String>,
         /// Inputs resolve from its folder, else from the root.
         main_rel: Option<Rel>,
     },
@@ -718,10 +709,7 @@ fn sync_inverse(cx: &Service, p: SyncInverseParams) -> Result<InverseHit, String
 }
 
 fn outline(cx: &Service, p: OutlineParams) -> Result<OutlineDoc, String> {
-    match &p.text {
-        Some(text) => Ok(structure::outline_text(&p.rel, text)),
-        None => structure::outline_of(&cx.project(p.root_id)?, &p.rel),
-    }
+    structure::outline_of(&cx.project(p.root_id)?, &p.rel)
 }
 
 fn file_graph(cx: &Service, p: FileGraphParams) -> Result<FileGraph, String> {
@@ -737,13 +725,8 @@ fn citations(cx: &Service, p: CitationsParams) -> Result<Citations, String> {
 }
 
 fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
-    let at = Position {
-        rel: p.rel.into(),
-        line: p.line,
-        col: p.col,
-        text: p.text,
-    };
-    search::definition(&cx.project(p.root_id)?, &at, p.main_rel.as_deref())
+    let project = &cx.project(p.root_id)?;
+    search::definition(project, &p.rel, (p.line, p.col), p.main_rel.as_deref())
 }
 
 fn macros(cx: &Service, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {

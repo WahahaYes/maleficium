@@ -27,7 +27,7 @@ import FindBar from './FindBar';
 
 function placeAt(doc: Text, pos: number): EditorPlace {
   const line = doc.lineAt(pos);
-  return { line: line.number, col: pos - line.from, text: doc.toString() };
+  return { line: line.number, col: pos - line.from };
 }
 
 /** The text of `doc` with the line ends of `before`, as its first line has them. */

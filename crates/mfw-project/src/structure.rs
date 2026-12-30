@@ -167,27 +167,18 @@ fn cap<T>(v: &mut Vec<T>) -> usize {
     over
 }
 
-fn outline_doc(rel: &Utf8UnixPath, text: &str, source: Source) -> OutlineDoc {
-    let o = ms::outline(text);
-    OutlineDoc {
-        source: source_word(source),
-        rel: rel.to_owned(),
-        entries: o.entries,
-        truncated: o.truncated,
-    }
-}
-
-/// Outline of `text`, a file's text as the caller holds it.
-pub fn outline_text(rel: &Utf8UnixPath, text: &str) -> OutlineDoc {
-    outline_doc(rel, text, Source::Buffer)
-}
-
 /// Outline of one file of the project, as indexed.
 pub fn outline_of(p: &Project, rel: &Utf8UnixPath) -> Result<OutlineDoc, String> {
     let rel = fs::rel_to(&p.root, &fs::resolve_in(p, rel.as_str())?)?;
     live::with(p, |l| {
         let (text, f) = live::indexed_text(l, &rel)?;
-        Ok(outline_doc(&rel, text, f.source))
+        let o = ms::outline(text);
+        Ok(OutlineDoc {
+            source: source_word(f.source),
+            entries: o.entries,
+            truncated: o.truncated,
+            rel: rel.clone(),
+        })
     })
 }
 

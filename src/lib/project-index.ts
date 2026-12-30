@@ -3,8 +3,8 @@
 
 import type { DefinitionAtParams } from './generated/api';
 
-/** A place in the editor: a 1-based line and a UTF-16 column of `text`, the buffer's text. */
-export type EditorPlace = Pick<DefinitionAtParams, 'line' | 'col'> & { text: string };
+/** A place in the editor: a 1-based line and a UTF-16 column. */
+export type EditorPlace = Pick<DefinitionAtParams, 'line' | 'col'>;
 
 /**
  * The overlay changes that bring the index in line with the buffers: text

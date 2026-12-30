@@ -529,12 +529,7 @@ x: number,
  */
 y: number, };
 
-export type OutlineParams = { rootId: RootId, rel: Rel, 
-/**
- * The file's text as the caller holds it, read in place of the
- * indexed one.
- */
-text: string | null, };
+export type OutlineParams = { rootId: RootId, rel: Rel, };
 
 export type FileGraphParams = { rootId: RootId, mainRel: Rel, };
 
@@ -551,11 +546,6 @@ line: number,
  * The 0-based UTF-16 column.
  */
 col: number, 
-/**
- * The file's text as the caller holds it, read in place of the
- * indexed one.
- */
-text: string | null, 
 /**
  * Inputs resolve from its folder, else from the root.
  */

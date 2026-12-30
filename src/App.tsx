@@ -161,6 +161,7 @@ export default function App({
   const [searchFocus, setSearchFocus] = useState(0);
   const nav = useNavigation({
     mainFile,
+    syncOverlays,
     select: handleSelect,
     viewportRef,
   });
@@ -184,7 +185,7 @@ export default function App({
     select: handleSelect,
     viewportRef,
   });
-  const outline = useOutline(tex, fileName);
+  const outline = useOutline(tex, fileName, syncOverlays);
 
   // ---- Command registry binding ----
   // Menus, icon buttons, and chords invoke these actions.

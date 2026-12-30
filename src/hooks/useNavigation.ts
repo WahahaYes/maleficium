@@ -31,11 +31,14 @@ interface EditorReveal {
 // search hits, and a compile's problems. Files switch through `select`.
 export function useNavigation({
   mainFile,
+  syncOverlays,
   select,
   viewportRef,
 }: {
   /** The main file (resolves \input chains for lookups). */
   mainFile: ProjectFile | null;
+  /** Gives the index the unsaved buffers as they are now. */
+  syncOverlays: () => Promise<void>;
   /** Switch the editor to a file. */
   select: (path: ProjectFile) => Promise<void>;
   viewportRef: RefObject<EditorViewportHandle | null>;
@@ -55,10 +58,11 @@ export function useNavigation({
     async (place: EditorPlace) => {
       const active = workspace.get().active?.path;
       if (!active) return null;
+      await syncOverlays();
       const mainRel = mainFile && relOf(mainFile);
       return request('definitionAt', { ...partsOf(active), ...place, mainRel });
     },
-    [mainFile],
+    [mainFile, syncOverlays],
   );
   const goToDefinitionAt = useCallback(
     async (place: EditorPlace) => {
