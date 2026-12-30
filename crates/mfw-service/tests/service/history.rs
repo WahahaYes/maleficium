@@ -56,7 +56,7 @@ fn every_text_that_was_saved_or_replaced_is_kept() {
         revisions.iter().map(text).collect()
     };
     assert_eq!(kept("saved.tex"), ["three", "two", "one"]);
-    assert!(kept("replaced.tex").contains(&json!("old")));
+    assert_eq!(kept("replaced.tex"), ["new", "old"]);
 }
 
 #[test]
