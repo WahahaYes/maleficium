@@ -7,7 +7,7 @@ import type { ProjectFile } from './projectFile';
 import type { ZoomAction } from './zoom';
 
 /** Modal dialogs the menus open; one shows at a time. */
-export type AppDialog = 'shortcuts' | 'settings' | 'about' | 'goToLine' | 'rename';
+export type AppDialog = 'shortcuts' | 'settings' | 'about' | 'goToLine' | 'name';
 
 /** The editor bridge the Selection commands drive (EditorViewportHandle). */
 interface Viewport {
@@ -31,22 +31,18 @@ export interface ActionGroups {
     toggleOutline: Run;
   };
   appearance: { setTheme: (m: 'dark' | 'light') => void };
-  /** useProjectTree plus project-wide search. */
+  /** useProject plus project-wide search. */
   project: {
     open: Run;
     openRoot: (root: string) => unknown;
     openWelcome: Run;
-    setRecentProjects: (r: string[]) => void;
+    clearRecents: Run;
     findInProject: Run;
     undoReplace: Run;
   };
-  /** Buffers, save, file ops (useFileOps), main file, history. */
+  /** The main file and history. */
   files: {
-    handleCreate: (dir: ProjectFile, name: string) => unknown;
-    handleDelete: (path: ProjectFile) => unknown;
-    handleClean: Run;
-    handleUndo: Run;
-    closeBuffer: (path: ProjectFile) => unknown;
+    clean: Run;
     save: Run;
     setMain: (path: ProjectFile) => unknown;
     openHistory: Run;
@@ -78,6 +74,7 @@ export interface ActionGroups {
   /** Dialogs: one modal, the palette (by prefix), templates. */
   dialogs: {
     show: (d: AppDialog) => void;
+    name: (does: 'create' | 'rename', at: ProjectFile) => void;
     palette: (prefix: '' | '>') => void;
     template: (open: boolean) => void;
   };

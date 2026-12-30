@@ -36,12 +36,8 @@ export function useTexFiles({
       tell(`The TeX files cannot be removed: ${errorText(e)}`);
       return;
     }
-    const removes = await confirm({
-      title: 'Remove TeX Files',
-      message: `This deletes Maleficium's TeX files, ${amount(removable.bytes)} in ${removable.folder}. The next compile has to download them again.`,
-      okLabel: 'Remove',
-    });
-    if (!removes) return;
+    const message = `This deletes Maleficium's TeX files, ${amount(removable.bytes)} in ${removable.folder}. The next compile has to download them again.`;
+    if (!(await confirm('Remove TeX Files', message, 'Remove'))) return;
     // The log says how it went. One that failed may have taken the folder away.
     await request('texRemove', {}).catch(() => {});
     setAsked(await texInstall());

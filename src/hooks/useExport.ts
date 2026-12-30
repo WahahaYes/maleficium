@@ -34,11 +34,7 @@ async function pickFile(
   type: string,
   ext: string,
 ): Promise<Dest | null> {
-  const picked = await pickSaveFile({
-    title,
-    defaultPath: `${stem}.${ext}`,
-    filters: [{ name: type, extensions: [ext] }],
-  });
+  const picked = await pickSaveFile(title, `${stem}.${ext}`, { name: type, extensions: [ext] });
   if (!picked) return null;
   const dest = withExtension(picked, ext);
   return { dest, asked: dest === picked };
@@ -46,7 +42,7 @@ async function pickFile(
 
 /** Pick the folder that `name` goes in, or null. */
 async function pickFolder(title: string, name: string): Promise<Dest | null> {
-  const parent = await pickDirectory({ title });
+  const parent = await pickDirectory(title);
   return parent ? { dest: joinPath(parent, name), asked: false } : null;
 }
 
@@ -62,11 +58,8 @@ async function writeTo<T extends object>(
   for (let overwrite = asked; ; overwrite = true) {
     const answer = await write(overwrite);
     if (!('taken' in answer)) return answer;
-    const replace = await confirm({
-      title: 'Replace Export',
-      message: `${answer.taken} already exists. Replacing it deletes what it holds now.`,
-      okLabel: 'Replace',
-    });
+    const message = `${answer.taken} already exists. Replacing it deletes what it holds now.`;
+    const replace = await confirm('Replace Export', message, 'Replace');
     if (!replace) throw new Error('kept');
   }
 }

@@ -119,14 +119,15 @@ pub fn apply(
         history::check_keepable(f.file.rel.as_str(), f.after.len())
             .map_err(|e| format!("nothing replaced, the new text of {e}"))?;
     }
-    let abs = held.files.iter();
-    let abs = abs.map(|f| fs::resolve_in(p, f.file.rel.as_str()));
-    let abs = abs.collect::<Result<Vec<_>, _>>()?;
-    // Each write refuses this again. Here nothing is written yet.
-    unsaved::spare(p, own.client, &abs).map_err(|e| format!("nothing replaced, {e}"))?;
+    // Each write refuses this again. Here nothing is written yet. First, as the file
+    // under an unsaved text may be gone.
+    let named = held.files.iter().map(|f| p.root.join(f.file.rel.as_str()));
+    unsaved::spare(p, own.client, &named.collect::<Vec<_>>())
+        .map_err(|e| format!("nothing replaced, {e}"))?;
     // The index can lag behind the disk, and holds an unsaved buffer's text.
     let mut stale = Vec::new();
-    for (f, abs) in held.files.iter().zip(&abs) {
+    for f in &held.files {
+        let abs = fs::resolve_in(p, f.file.rel.as_str())?;
         let mut disk = Vec::new();
         std::fs::OpenOptions::new()
             .read(true)
@@ -152,7 +153,7 @@ pub fn apply(
     let mut written = Vec::new();
     for (i, f) in held.files.iter().enumerate() {
         let (rel, before) = (f.file.rel.as_str(), f.before.as_bytes());
-        let done = fs::write_over(p, own, rel, Some(before), f.after.as_bytes(), true);
+        let done = fs::write_over(p, own, rel, Some(before), f.after.as_bytes());
         if let Err(e) = done {
             return Err(format!("{e}{}", put_back(p, own, &held.files[..i])));
         }
@@ -172,7 +173,7 @@ fn put_back(p: &Project, own: &OwnWrites, written: &[Planned]) -> String {
         .iter()
         .filter(|f| {
             let (before, after) = (f.before.as_bytes(), f.after.as_bytes());
-            fs::write_over(p, own, f.file.rel.as_str(), Some(after), before, true).is_err()
+            fs::write_over(p, own, f.file.rel.as_str(), Some(after), before).is_err()
         })
         .map(|f| f.file.rel.as_str())
         .collect();

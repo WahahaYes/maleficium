@@ -15,7 +15,7 @@ use mfw_project::RootId;
 use mfw_project::outputs::JobStatus;
 use mfw_project::proc::CancelToken;
 use mfw_project::tex::{Install, TexStep};
-use mfw_project::watch::{WatchChange, WatchEvent};
+use mfw_project::watch::WatchEvent;
 use mfw_structure::{Diagnostic, MissingDependency, Severity};
 use serde::Serialize;
 use ts_rs::TS;
@@ -474,10 +474,7 @@ impl LogEntry {
     pub(crate) fn changed_on_disk(root: RootId, changes: Vec<WatchEvent>) -> Self {
         let named: Vec<String> = changes
             .iter()
-            .map(|c| match c.change {
-                WatchChange::Delete => format!("{} (deleted)", c.rel),
-                WatchChange::Create | WatchChange::Modify => c.rel.to_string(),
-            })
+            .map(|c| format!("{}{}", c.rel, if c.deleted { " (deleted)" } else { "" }))
             .collect();
         let rels = changes.into_iter().map(|c| c.rel).collect();
         let kind = LogKind::file(FileOp::ChangedOnDisk, rels);

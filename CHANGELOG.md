@@ -27,10 +27,12 @@ Most of Maleficium was rewritten. A widget is now an ordinary web page in your p
 
 **The window**
 
-- **The app follows changes on disk as they happen.**
+- **The app follows changes on disk as they happen,** or within a few seconds where the system cannot watch a folder.
 - **What went wrong stays on the screen.** A failed save or an export with warnings shows as a notice above the log until you close it, and is in the log. What worked is in the log only. The dialog after an export is gone: **Show** in the notice opens the export's warnings in the log.
 - **A compile has one list of problems** in the log: the packages, fonts and programs that are not there, its errors and its warnings. The number in the status bar opens it. The pre-compile panel is gone, with its menu row and its setting.
-- **Deleting a file offers Undo** for ten seconds.
+- **Deleting a file no longer asks.** A notice offers Undo for ten seconds, and **Edit › Undo Delete** brings the file back later.
+- **File › New File… asks for the name** in place of making `untitled.tex`.
+- **File History follows a rename** made in the app, and so does the undo of Replace All.
 - **Replace All saves the open files first** and writes the new text to disk. So does its undo.
 - **Auto-Compile on Save follows every change you make in the window,** also Replace All and its undo, a restored version, and text that is saved as you switch or close files. What an agent or another program writes does not start it.
 - **A command that cannot run is greyed out,** such as Compile in a project without a main file.

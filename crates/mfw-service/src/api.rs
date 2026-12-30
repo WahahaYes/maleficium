@@ -11,7 +11,7 @@ use crate::{Actor, Attached, Service};
 
 use mfw_papers::bundle::{self, BundleDest, Export};
 use mfw_project::export::{Exported, Refusal};
-use mfw_project::fs::{FileStat, Rel};
+use mfw_project::fs::{FileText, Rel};
 use mfw_project::history::{FileRevisions, ReplaceUndone};
 use mfw_project::mainfile::{MainResolution, MainSource};
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS};
@@ -84,10 +84,14 @@ params! {
     ProjectCloseParams { root_id: RootId },
     SessionInfoParams {},
     MainSetParams { root_id: RootId, rel: Rel },
-    FileReadParams { root_id: RootId, rel: Rel },
+    FileReadParams {
+        root_id: RootId,
+        rel: Rel,
+        /// A file of more bytes than this answers without its text.
+        max: Option<u64>,
+    },
     FileReadBytesParams { root_id: RootId, rel: Rel },
     FileListParams { root_id: RootId, rel: Rel },
-    FileStatParams { root_id: RootId, rel: Rel },
     FileSaveParams {
         root_id: RootId,
         rel: Rel,
@@ -425,9 +429,8 @@ operations! {
         ProjectClose via project_close(ProjectCloseParams, client) -> (),
         SessionInfo via session_info(SessionInfoParams) -> SessionInfo,
         MainSet via main_set(MainSetParams) -> (),
-        FileRead via file_read(FileReadParams) -> String,
+        FileRead via file_read(FileReadParams) -> Option<FileText>,
         FileList via file_list(FileListParams) -> Vec<fs::FileEntry>,
-        FileStat via file_stat(FileStatParams) -> Option<FileStat>,
         FileSave via file_save(FileSaveParams, client) -> fs::Saved,
         FileRename via file_rename(FileRenameParams, client) -> (),
         FileTrash via file_trash(FileTrashParams, client) -> Trashed,
@@ -792,8 +795,8 @@ fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
     Ok(())
 }
 
-fn file_read(cx: &Service, p: FileReadParams) -> Result<String, String> {
-    fs::read_text(&cx.project(p.root_id)?, &p.rel)
+fn file_read(cx: &Service, p: FileReadParams) -> Result<Option<FileText>, String> {
+    fs::read_text(&cx.project(p.root_id)?, &p.rel, p.max)
 }
 
 fn file_read_bytes(cx: &Service, p: FileReadBytesParams) -> Result<Vec<u8>, String> {
@@ -817,15 +820,15 @@ fn file_list(cx: &Service, p: FileListParams) -> Result<Vec<fs::FileEntry>, Stri
 fn file_rename(cx: &Service, p: FileRenameParams, client: u64) -> Result<(), String> {
     let project = &cx.project(p.root_id)?;
     fs::rename_path(project, &cx.owns().by(client), &p.old_rel, &p.new_rel)?;
-    if let Err(e) = mainfile::follow_rename(project, &p.old_rel, &p.new_rel) {
-        let what = format!("The main file does not follow its rename: {e}");
-        cx.problem(Some(p.root_id), what);
+    let main = mainfile::follow_rename(project, &p.old_rel, &p.new_rel);
+    let history = history::follow_rename(project, &p.old_rel, &p.new_rel);
+    for (what, done) in [("main file", main), ("history", history)] {
+        if let Err(e) = done {
+            let what = format!("The {what} does not follow its rename: {e}");
+            cx.problem(Some(p.root_id), what);
+        }
     }
     Ok(())
-}
-
-fn file_stat(cx: &Service, p: FileStatParams) -> Result<Option<FileStat>, String> {
-    fs::stat_path(&cx.project(p.root_id)?, &p.rel)
 }
 
 fn file_trash(cx: &Service, p: FileTrashParams, client: u64) -> Result<Trashed, String> {
@@ -850,7 +853,6 @@ pub fn typescript() -> String {
     let mut decls = vec![
         fs::Rel::decl(&cfg),
         RootId::decl(&cfg),
-        crate::session::Watch::decl(&cfg),
         ProjectInfo::decl(&cfg),
         crate::session::SessionProject::decl(&cfg),
         crate::ClientKind::decl(&cfg),
@@ -860,7 +862,7 @@ pub fn typescript() -> String {
         ExportAnswer::<Exported>::decl(&cfg),
         OutputInfo::decl(&cfg),
         fs::FileEntry::decl(&cfg),
-        FileStat::decl(&cfg),
+        FileText::decl(&cfg),
         fs::Saved::decl(&cfg),
         Trashed::decl(&cfg),
         fs::TrashEntry::decl(&cfg),
@@ -909,7 +911,6 @@ pub fn typescript() -> String {
         bundle::BundleWarningKind::decl(&cfg),
         bundle::BundleWarning::decl(&cfg),
         bundle::BundleExported::decl(&cfg),
-        mfw_project::watch::WatchChange::decl(&cfg),
         WatchEvent::decl(&cfg),
     ];
     decls.extend(params_decls(&cfg));

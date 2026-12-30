@@ -5,44 +5,40 @@
 //! index entries (`live::touch`) and reports the changes: those whose path
 //! still holds what a client wrote ([`OwnWrites`]) as that client's, the rest
 //! as nobody's. [`Watching::flush`] processes its pending batch on demand and
-//! tells whether the thread still answers. Without a watcher the index does not
-//! go stale either: its reads stat-walk the root.
+//! tells whether the thread still answers. Where the system cannot watch, the
+//! files are looked at every few seconds. The index does not go stale then, nor
+//! without a watcher: its reads stat-walk the root.
 //!
 //! When the system says it dropped events, the index is read again and the
 //! change is reported with no paths: any file may have changed. The same
 //! report ends the thread once the folder it watches is no longer the one at
-//! the project's path.
+//! the project's path, or has no watch for a new folder.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
 use std::time::{Duration, Instant};
 use typed_path::Utf8UnixPathBuf;
 
-use notify::event::{ModifyKind, RenameMode};
-use notify::{Config, Event, EventKind, EventKindMask, RecommendedWatcher, Watcher};
+use notify::RecursiveMode::Recursive;
+use notify::event::ModifyKind;
+use notify::{
+    Config, ErrorKind, Event, EventKind, EventKindMask, PollWatcher, RecommendedWatcher, Watcher,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use crate::{Project, guard, live, unsaved};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "lowercase")]
-pub enum WatchChange {
-    Create,
-    Modify,
-    Delete,
-}
-
-/// One change: the root-relative path and what happened to it.
+/// One change: a file or folder, by its root-relative path.
 #[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
 pub struct WatchEvent {
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
-    pub change: WatchChange,
+    /// Nothing is there now.
+    pub deleted: bool,
 }
 
 /// What a path should hold after our write: a content hash, a directory, or
@@ -104,6 +100,8 @@ enum Msg {
     Stop,
 }
 
+/// How often the files are looked at where the system cannot watch them.
+const POLL_EVERY: Duration = Duration::from_secs(5);
 /// A batch collects for this long from its first raw event.
 const DEBOUNCE_MS: u64 = 250;
 
@@ -207,11 +205,6 @@ impl OwnWrites {
 impl Changing<'_> {
     fn mark(&mut self, abs: &Path, sig: Sig) {
         self.left.insert(key_of(abs), (sig, self.client));
-        self.mark_unknown(abs);
-    }
-
-    /// We changed `abs`, and what it holds now is not for us to say.
-    pub(crate) fn mark_unknown(&mut self, abs: &Path) {
         self.changed.paths.push(abs.to_string_lossy().into_owned());
     }
 
@@ -251,23 +244,39 @@ pub fn start(
         // necro-allow rust/swallowed-error: the thread left (stopped), so nobody wants the event
         let _ = tx.send(Msg::Event(e));
     };
-    // Build on this thread: a construction failure (fd exhaustion for
-    // inotify) reports to the caller instead of dying silently inside one.
     // A link may lead out of the project: only its own changes count.
     // Reading changes nothing, and the watcher itself reads.
     let config = Config::default()
         .with_follow_symlinks(false)
-        .with_event_kinds(EventKindMask::CORE);
+        .with_event_kinds(EventKindMask::CORE)
+        .with_poll_interval(POLL_EVERY);
     let folder_at = |root: &Path| same_file::Handle::from_path(root).ok();
     let folder = folder_at(root);
-    let mut watcher = RecommendedWatcher::new(tx, config).map_err(|e| failed(&e))?;
-    watcher
-        .watch(root, notify::RecursiveMode::Recursive)
-        .map_err(|e| failed(&e))?;
+    let by_system = RecommendedWatcher::new(tx.clone(), config.clone()).and_then(|mut watcher| {
+        watcher.watch(root, Recursive)?;
+        Ok(Box::new(watcher) as Box<dyn Watcher + Send>)
+    });
+    // Linux gives each user only so many watches, and one takes a watch for each folder.
+    let polls = by_system.is_err();
+    let watcher = by_system.or_else(|_| {
+        let at = root.to_path_buf();
+        let tx = move |e: Result<Event, notify::Error>| {
+            // Each look tells again of a folder in it that cannot be read.
+            if e.is_ok() || !at.is_dir() {
+                tx(e);
+            }
+        };
+        let mut watcher = PollWatcher::new(tx, config).map_err(|e| failed(&e))?;
+        watcher.watch(root, Recursive).map_err(|e| failed(&e))?;
+        Ok::<_, String>(Box::new(watcher) as Box<dyn Watcher + Send>)
+    })?;
     // The watcher keeps the index current from here on, for as long as the
     // thread has `alive`.
     let alive = Arc::new(());
-    live::watched_by(p, &alive);
+    // A poll comes seconds late, so meanwhile the index looks at the disk itself.
+    if !polls {
+        live::watched_by(p, &alive);
+    }
     let watching = Watching {
         inbox,
         alive: Arc::downgrade(&alive),
@@ -278,8 +287,11 @@ pub fn start(
         .spawn(move || {
             let p = &watched;
             let mut alive = Some(alive);
-            let batch = |events| {
-                if folder_at(&p.root) == folder {
+            // A folder came for which there is no watch left: the next watcher polls.
+            let is_full = |e: &notify::Error| matches!(e.kind, ErrorKind::MaxFilesWatch);
+            let batch = |events: Vec<Result<Event, _>>| {
+                let is_full = events.iter().filter_map(|e| e.as_ref().err()).any(is_full);
+                if folder_at(&p.root) == folder && !is_full {
                     process_batch(p, &own, &on_change, events);
                     return ControlFlow::Continue(());
                 }
@@ -321,7 +333,7 @@ impl Drop for Watching {
 fn run_loop(
     mut batch: impl FnMut(Vec<Result<Event, notify::Error>>) -> ControlFlow<()>,
     rx: mpsc::Receiver<Msg>,
-    _watcher: RecommendedWatcher,
+    _watcher: Box<dyn Watcher + Send>,
 ) {
     let mut pending = Vec::new();
     let mut since = Instant::now();
@@ -350,16 +362,6 @@ fn run_loop(
     }
 }
 
-fn change_of(kind: &EventKind) -> Option<WatchChange> {
-    match kind {
-        EventKind::Any | EventKind::Other => Some(WatchChange::Modify),
-        EventKind::Create(_) => Some(WatchChange::Create),
-        EventKind::Remove(_) => Some(WatchChange::Delete),
-        EventKind::Modify(_) => Some(WatchChange::Modify),
-        EventKind::Access(_) => None,
-    }
-}
-
 /// Apply one batch.
 fn process_batch(
     p: &Project,
@@ -374,88 +376,41 @@ fn process_batch(
         live::walk_again(p);
         on_change(None, Vec::new());
     }
-    // Collapse the burst to the latest change per path (order: first seen).
-    let mut order: Vec<String> = Vec::new();
-    let mut kinds: HashMap<String, WatchChange> = HashMap::new();
-    // Folders that changed only in what they hold, which has its own events, and
-    // files that changed only in their permissions or times. The index still
-    // looks at them, but they are not shown.
-    let mut quiet: Vec<String> = Vec::new();
-    let mut note = |rel: String, change: WatchChange| {
-        if !kinds.contains_key(&rel) {
-            order.push(rel.clone());
-        }
-        kinds.insert(rel, change);
-    };
+    // Whether each path is shown. The index looks at all of them, but a folder that
+    // changed only in what it holds, which has its own events, and a file that changed
+    // only in its permissions or times are not shown.
+    let mut changed: BTreeMap<String, bool> = BTreeMap::new();
     for ev in events.iter().flatten() {
-        // A rename names both sides: the source left, the target arrived.
-        // `touch` below is content-driven, so the kinds only tune the UI.
-        if matches!(
-            ev.kind,
-            EventKind::Modify(ModifyKind::Name(RenameMode::Both))
-        ) {
-            let mut rels = ev.paths.iter().filter_map(|p| live::rel_of(root, p));
-            match (rels.next(), rels.next()) {
-                (Some(from), Some(to)) => {
-                    note(from, WatchChange::Delete);
-                    note(to, WatchChange::Create);
-                }
-                (Some(only), None) => {
-                    note(only, WatchChange::Modify);
-                }
-                _ => {}
-            }
-            continue;
-        }
-        let Some(change) = change_of(&ev.kind) else {
-            continue;
+        let (is_quiet, in_place) = match ev.kind {
+            EventKind::Access(_) => continue,
+            EventKind::Modify(ModifyKind::Metadata(_)) => (true, true),
+            EventKind::Modify(ModifyKind::Name(_)) => (false, false),
+            EventKind::Modify(_) => (false, true),
+            _ => (false, false),
         };
-        let renames = matches!(ev.kind, EventKind::Modify(ModifyKind::Name(_)));
-        let modifies = matches!(ev.kind, EventKind::Modify(_)) && !renames;
-        let same_text = matches!(ev.kind, EventKind::Modify(ModifyKind::Metadata(_)));
         for rel in ev.paths.iter().filter_map(|p| live::rel_of(root, p)) {
-            let is_dir = |m: std::fs::Metadata| m.is_dir();
-            let folder = || root.join(&rel).symlink_metadata().is_ok_and(is_dir);
-            if same_text || modifies && folder() {
-                quiet.push(rel);
-                continue;
-            }
-            // A lone rename side still reads as what it is: a source that
-            // no longer resolves, or a target that just appeared.
-            let change = match (&ev.kind, &change) {
-                (EventKind::Modify(ModifyKind::Name(RenameMode::From)), _) => WatchChange::Delete,
-                (EventKind::Modify(ModifyKind::Name(RenameMode::To)), _) => WatchChange::Create,
-                _ => change,
-            };
-            note(rel, change);
+            let is_folder = || (root.join(&rel).symlink_metadata()).is_ok_and(|m| m.is_dir());
+            let is_shown = !is_quiet && !(in_place && is_folder());
+            *changed.entry(rel).or_default() |= is_shown;
         }
     }
-    if order.is_empty() && quiet.is_empty() {
+    if changed.is_empty() {
         return;
     }
-    // Every change, hidden ones included, is what the disk now holds.
-    let changed: BTreeSet<_> = order.iter().chain(&quiet).collect();
-    let abs: Vec<String> = changed
-        .into_iter()
-        .map(|rel| root.join(rel).to_string_lossy().into_owned())
-        .collect();
-    live::touch(p, &abs);
+    live::touch(p, &changed.keys().collect::<Vec<_>>());
     // Hidden paths (build outputs, version control) are never shown, so a
     // change there is nothing to react to.
-    order.retain(|rel| !rel.split('/').any(crate::fs::is_hidden_name));
+    let shown = changed
+        .into_iter()
+        .filter(|(rel, is_shown)| *is_shown && !rel.split('/').any(crate::fs::is_hidden_name));
     let mut by_writer: BTreeMap<Option<u64>, Vec<WatchEvent>> = BTreeMap::new();
-    for rel in order {
-        if let Some(change) = kinds.remove(&rel) {
-            let abs = root.join(&rel);
-            // The events of a file removed and made again can come in any order.
-            let change = match change {
-                WatchChange::Delete if abs.symlink_metadata().is_ok() => WatchChange::Modify,
-                other => other,
-            };
-            let changes = by_writer.entry(own.writer(&abs)).or_default();
-            let rel = Utf8UnixPathBuf::from(rel);
-            changes.push(WatchEvent { rel, change });
-        }
+    for (rel, _) in shown {
+        let abs = root.join(&rel);
+        let change = WatchEvent {
+            deleted: abs.symlink_metadata().is_err(),
+            rel: rel.into(),
+        };
+        by_writer.entry(own.writer(&abs)).or_default().push(change);
     }
     for (writer, changes) in by_writer {
         on_change(writer, changes);

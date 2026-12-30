@@ -43,7 +43,7 @@ fn an_agent_cannot_change_a_file_with_unsaved_text() {
     let deleted = w.window.call("fileTrash", delete);
     for (rel, text) in [
         ("parts/one.tex", "saved and typed"),
-        ("deleted.tex", "typed"),
+        ("deleted.tex", "saved nowhere"),
     ] {
         let typed = json!({ "rel": rel, "text": text });
         w.window.call("bufferSync", typed);
@@ -159,25 +159,47 @@ fn the_window_hears_what_another_program_changes() {
         let names = files.as_array().unwrap().iter().map(|f| f["name"].clone());
         names.collect::<Vec<_>>()
     };
-    let hears = |rel: &str| {
+    let hears = |rel: &str, deleted: bool| {
+        let change = json!({ "rel": rel, "deleted": deleted });
         w.window
-            .hears("filesChanged", json!({ "changes": [{ "rel": rel }] }));
+            .hears("filesChanged", json!({ "changes": [change] }));
         let kind = json!({ "op": { "type": "changedOnDisk" }, "rels": [rel] });
         w.window
             .hears("log", json!({ "actor": "app", "kind": kind }));
     };
 
-    w.write("notes.tex", "");
-    hears("notes.tex");
+    w.write("notes.tex", "with text");
+    hears("notes.tex", false);
     assert_eq!(listed(), ["main.tex", "notes.tex"]);
 
     fs::rename(w.project.join("notes.tex"), w.project.join("ideas.tex")).unwrap();
-    hears("ideas.tex");
+    hears("ideas.tex", false);
     assert_eq!(listed(), ["ideas.tex", "main.tex"]);
 
     fs::remove_file(w.project.join("ideas.tex")).unwrap();
-    hears("ideas.tex");
+    hears("ideas.tex", true);
     assert_eq!(listed(), ["main.tex"]);
+}
+
+/// The project's folder is moved away, and later another is put in its place.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_project_folder_that_comes_back_is_followed() {
+    let w = World::new(&[("main.tex", PAPER)]);
+    let hears_of_change = || w.window.hears("filesChanged", json!({}));
+    let old = w.folder.path().join("old");
+    fs::rename(&w.project, &old).unwrap();
+    fs::write(old.join("notes.tex"), "").unwrap();
+    hears_of_change();
+
+    w.write("new.tex", "");
+    w.window.call("fileList", json!({ "rel": "" }));
+    hears_of_change();
+
+    w.write("later.tex", "");
+    let change = json!({ "rel": "later.tex", "deleted": false });
+    w.window
+        .hears("filesChanged", json!({ "changes": [change] }));
 }
 
 #[test]
@@ -246,6 +268,37 @@ fn an_agent_stays_in_the_project() {
             w.agent.refused(op, params);
             assert_eq!(w.on_disk(), before, "after {op} of {path}");
         }
+    }
+}
+
+/// A deleted file goes back to its own place, and nothing else comes along.
+#[cfg(unix)]
+#[test]
+fn an_undone_delete_stays_in_the_project() {
+    use std::os::unix::fs::symlink;
+    let w = World::new(&[("parts/one.tex", "one"), ("../outside/secret.tex", PAPER)]);
+    symlink("../outside", w.project.join("link")).unwrap();
+    let delete = |rel: &str| {
+        let deleted = w
+            .agent
+            .call("fileTrash", json!({ "rel": rel, "confirm": rel }));
+        deleted["token"].as_str().unwrap().to_owned()
+    };
+    let (one, link) = (delete("parts/one.tex"), delete("link"));
+    fs::remove_dir(w.project.join("parts")).unwrap();
+    symlink("../outside", w.project.join("parts")).unwrap();
+    let before = w.on_disk();
+
+    let through_link = format!("{link}/secret.tex");
+    let outside = w.folder.path().join("outside/secret.tex");
+    for token in [
+        &*one,
+        &*through_link,
+        "1/../../outside/secret.tex",
+        outside.to_str().unwrap(),
+    ] {
+        w.agent.refused("fileUndoTrash", json!({ "token": token }));
+        assert_eq!(w.on_disk(), before, "after {token}");
     }
 }
 

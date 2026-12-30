@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use crate::dirs::{self, write_whole};
 use crate::fs::Project;
+use crate::mainfile::moved;
 use crate::watch::OwnWrites;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -352,6 +353,23 @@ impl Store {
         if new { self.commit(index) } else { Ok(()) }
     }
 
+    /// The revisions of a renamed file, or of each file in a renamed folder, go by
+    /// its new path, after those of a file that had that path before.
+    fn follow_rename(&self, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Result<(), String> {
+        let moved = |rel: &str| moved(Utf8UnixPath::new(rel), old, new);
+        let _lock = self.lock()?;
+        let mut index = self.read_index()?;
+        let renamed = index.files.extract_if(.., |rel, _| moved(rel).is_some());
+        for (rel, list) in renamed.collect::<Vec<_>>() {
+            let to = moved(&rel).map_or(rel, Utf8UnixPathBuf::into_string);
+            index.files.entry(to).or_default().extend(list);
+        }
+        for file in index.batches.values_mut().flat_map(|b| &mut b.files) {
+            file.rel = moved(file.rel.as_str()).unwrap_or_else(|| file.rel.clone());
+        }
+        self.write_index(&index)
+    }
+
     /// Snapshot the prior content of every file a replace will change, as one
     /// batch. Refuses the whole batch when any file cannot be snapshotted.
     fn record_batch(&self, files: &[(String, Vec<u8>)]) -> Result<String, String> {
@@ -448,6 +466,11 @@ pub struct FileRevisions {
     pub retention: RetentionInfo,
 }
 
+/// Have the history of what was `old` go by `new`, and an undo of a replace with it.
+pub fn follow_rename(p: &Project, old: &Utf8UnixPath, new: &Utf8UnixPath) -> Result<(), String> {
+    Store::of(p).follow_rename(old, new)
+}
+
 pub fn list(p: &Project, rel: &Utf8UnixPath) -> Vec<Revision> {
     Store::of(p).list(rel.as_str())
 }
@@ -481,7 +504,7 @@ pub fn restore(
         store.keep(rel.as_str(), current).map_err(not_kept)?;
     }
     let (rel, current) = (rel.as_str(), current.as_deref());
-    crate::fs::write_over(p, own, rel, current, text.as_bytes(), true)?;
+    crate::fs::write_over(p, own, rel, current, text.as_bytes())?;
     Ok(text)
 }
 
@@ -511,7 +534,7 @@ pub fn restore_batch(p: &Project, own: &OwnWrites, batch: &str) -> Result<Replac
     let replaced = replaced.filter_map(|(f, _, now)| Some((f.rel.as_str(), now.as_deref()?)));
     store.keep_all(&replaced.collect::<Vec<_>>())?;
     for (f, prior, current) in back {
-        match crate::fs::write_over(p, own, f.rel.as_str(), current.as_deref(), &prior, true) {
+        match crate::fs::write_over(p, own, f.rel.as_str(), current.as_deref(), &prior) {
             Err(reason) => done.skipped.push(ReplaceSkipped { rel: f.rel, reason }),
             Ok(()) => done.restored.push(f),
         }

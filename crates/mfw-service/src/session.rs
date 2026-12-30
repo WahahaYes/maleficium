@@ -26,18 +26,6 @@ pub struct ProjectInfo {
     pub root_id: RootId,
     pub path: String,
     pub main: MainResolution,
-    pub watch: Watch,
-}
-
-/// Whether the session hears of changes to a project's files.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(tag = "state", rename_all = "camelCase")]
-pub enum Watch {
-    Watching,
-    /// No [`SessionEvent::FilesChanged`] comes.
-    Unavailable {
-        reason: String,
-    },
 }
 
 /// A project of the session, and the clients that hold it open.
@@ -107,6 +95,11 @@ impl Open {
         }
     }
 
+    /// Whether its watcher lives.
+    fn is_watched(&self) -> bool {
+        matches!(&self.watching, Some(Ok(w)) if !w.ended())
+    }
+
     /// Drop every ref of `client`.
     fn let_go(&mut self, client: u64) {
         if self.refs.remove(&client).is_some() {
@@ -144,33 +137,20 @@ pub(crate) fn opened(cx: &Service, p: &Project) -> Project {
     open
 }
 
-/// Why a watcher ended.
-const ENDED: &str = "the project folder was moved or replaced, or its watcher failed";
-
-fn watch_of(watching: Option<&Result<Arc<Watching>, String>>) -> Watch {
-    let reason = match watching {
-        Some(Ok(w)) if !w.ended() => return Watch::Watching,
-        Some(Ok(_)) => ENDED,
-        Some(Err(reason)) => reason,
-        None => "no watcher has started yet",
-    };
-    let reason = reason.to_owned();
-    Watch::Unavailable { reason }
-}
-
 /// Whether the project's watcher still answers, once it has told of every change
 /// it heard of so far.
 pub(crate) fn is_watched(cx: &Service, root: RootId) -> bool {
     let watching = cx.projects().get(&root).and_then(|o| o.watching.clone());
-    watching.is_some_and(|w| w.is_ok_and(|w| w.flush()))
+    watching.is_some_and(|w| w.is_ok_and(|w| !w.ended() && w.flush()))
 }
 
-/// Start the project's watcher when it has none, or the one it has ended.
-fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
-    let one = mfw_project::lock(starting);
+/// Start the project's watcher when it has none, or the one it has ended. That
+/// there is none is logged once.
+fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) {
+    let _one = mfw_project::lock(starting);
     let root = p.id();
     if is_watched(cx, root) {
-        return Watch::Watching;
+        return;
     }
     // The watcher is the session's own: it must not keep the session alive.
     let session = Arc::downgrade(&cx.0);
@@ -179,30 +159,33 @@ fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
             files_changed(&Service(session), root, by, changes);
         }
     });
-    let started = Some(started.map(Arc::new));
-    let watch = watch_of(started.as_ref());
-    if let Some(open) = cx.projects().get_mut(&root) {
-        open.watching = started.clone();
+    let started = started.map(Arc::new);
+    let failed = started.as_ref().err().cloned();
+    let mut projects = cx.projects();
+    let before = (projects.get_mut(&root)).and_then(|open| open.watching.replace(started));
+    drop(projects);
+    if failed.is_none() && before.is_some() {
+        // What changed since the last one ended went unheard.
+        let changes = Vec::new();
+        let missed = SessionEvent::FilesChanged {
+            root_id: root,
+            changes,
+        };
+        cx.bus().publish(&missed);
     }
-    drop(one);
-    if let Some(Err(reason)) = started {
-        unwatched(cx, root, &reason);
+    if let Some(reason) = failed
+        && !matches!(before, Some(Err(_)))
+    {
+        let what = SessionWhat::WatchUnavailable { reason };
+        cx.log().add(LogEntry::session(Some(root), what).warn());
     }
-    watch
-}
-
-/// Log that the changes to the project's files go unheard.
-fn unwatched(cx: &Service, root: RootId, reason: &str) {
-    let reason = reason.to_owned();
-    let what = SessionWhat::WatchUnavailable { reason };
-    cx.log().add(LogEntry::session(Some(root), what).warn());
 }
 
 /// Tell the clients what the project's watcher saw change by the client `by`,
 /// or from outside, and log what came from outside.
 fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<WatchEvent>) {
-    let open = |o: &Open| (o.project.clone(), o.watching.clone());
-    let Some((p, watching)) = cx.projects().get(&root).map(open) else {
+    let open = |o: &Open| (o.project.clone(), o.starting.clone(), o.is_watched());
+    let Some((p, starting, is_watched)) = cx.projects().get(&root).map(open) else {
         return;
     };
     let changed = SessionEvent::FilesChanged {
@@ -214,8 +197,9 @@ fn files_changed(cx: &Service, root: RootId, by: Option<u64>, changes: Vec<Watch
     if by.is_some() {
         return;
     }
-    if watching.is_some_and(|w| w.is_ok_and(|w| w.ended())) {
-        return unwatched(cx, root, ENDED);
+    if !is_watched {
+        // Another folder may have taken the project's place.
+        watch(cx, &p, &starting);
     }
     let mut lost = unsaved::files(&p);
     lost.retain(|rel| changes.iter().any(|c| c.rel == *rel));
@@ -261,31 +245,31 @@ fn resolve_main(cx: &Service, p: &Project) -> MainResolution {
     })
 }
 
-fn project(cx: &Service, p: &Project, watch: Watch) -> ProjectInfo {
+fn project(cx: &Service, p: &Project) -> ProjectInfo {
     ProjectInfo {
         root_id: p.id(),
         path: p.root().to_string_lossy().into_owned(),
         main: main_file(cx, p),
-        watch,
     }
 }
 
 /// Take a ref of `client` to the project: one more when it `opens` it, else
-/// only its first. An open also starts a watcher again that ended or could not
-/// start.
-pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) -> Watch {
-    let (p, starting, watching) = with_open(cx, p, |open| {
+/// only its first. A watcher that ended or could not start is started again.
+pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) {
+    let (p, starting, is_watched) = with_open(cx, p, |open| {
         let refs = open.refs.entry(client).or_default();
         if opens || *refs == 0 {
             *refs += 1;
         }
-        let watching = open.watching.clone();
-        (open.project.clone(), open.starting.clone(), watching)
+        (
+            open.project.clone(),
+            open.starting.clone(),
+            open.is_watched(),
+        )
     });
-    if !opens && watching.is_some() {
-        return watch_of(watching.as_ref());
+    if !is_watched {
+        watch(cx, &p, &starting);
     }
-    watch(cx, &p, &starting)
 }
 
 /// Open the folder at `path` for `client`, which starts with no unsaved text
@@ -293,9 +277,9 @@ pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) -> Watch
 pub(crate) fn open_project(cx: &Service, path: &str, client: u64) -> Result<ProjectInfo, String> {
     let p = &cx.open(path)?;
     cx.unsaved().lift(client, Some(p.id()));
-    let watch = hold(cx, p, client, true);
+    hold(cx, p, client, true);
     sweep(cx, Instant::now());
-    Ok(project(cx, p, watch))
+    Ok(project(cx, p))
 }
 
 /// Drop one ref of `client` to `root`, and its unsaved texts there.
@@ -350,13 +334,13 @@ pub(crate) fn info(cx: &Service) -> SessionInfo {
         .values()
         .map(|o| {
             let clients = o.refs.keys().copied().collect();
-            (o.project.clone(), clients, watch_of(o.watching.as_ref()))
+            (o.project.clone(), clients)
         })
         .collect();
     let mut projects: Vec<_> = open
         .into_iter()
-        .map(|(p, clients, watch)| SessionProject {
-            project: project(cx, &p, watch),
+        .map(|(p, clients)| SessionProject {
+            project: project(cx, &p),
             clients,
         })
         .collect();

@@ -1,9 +1,11 @@
 // saveOpen.ts — saving open documents, one save of a file at a time.
 
 import { changesDisk } from './buffers';
-import { saveFailure, saveTex } from './files';
-import { partsOf, type ProjectFile } from './projectFile';
-import { workspace } from './workspace';
+import { errorText } from './errorText';
+import { partsOf, relOf, type ProjectFile } from './projectFile';
+import { request } from './service.tauri';
+import { tell } from './tell';
+import { openPaths, workspace } from './workspace';
 
 /** What was last asked for of each file, while it runs or waits. */
 const last = new Map<ProjectFile, Promise<unknown>>();
@@ -53,17 +55,59 @@ export async function changesEnded(): Promise<boolean> {
   return true;
 }
 
+/**
+ * Look at what the disk holds of the open files among `paths`. That the one
+ * showing is gone is told.
+ */
+export async function checkDisk(paths: readonly ProjectFile[]): Promise<void> {
+  const check = async (path: ProjectFile) => {
+    const { buffers, active } = workspace.get();
+    if (!openPaths(workspace.get()).includes(path)) return;
+    // Of a preview only whether it is there.
+    const max = buffers.has(path) ? null : 0;
+    const read = await request('fileRead', { ...partsOf(path), max }).catch(() => undefined);
+    if (read === null && active?.path === path) tell(`${relOf(path)} was deleted on disk`);
+    if (read?.text != null) workspace.sawDisk(path, read.text);
+  };
+  await Promise.all(paths.map((path) => inTurn(path, () => check(path))));
+}
+
+/** End the conflict of `path`: take the text on disk, or keep the user's for the next save. */
+export async function decide(path: ProjectFile, choice: 'reload' | 'keep'): Promise<void> {
+  await inTurn(path, async () => {
+    // A second click: the user may have typed since the first.
+    if (!workspace.get().buffers.get(path)?.conflict) return;
+    const read = await request('fileRead', { ...partsOf(path), max: null }).catch(() => null);
+    const buf = workspace.get().buffers.get(path);
+    if (read?.text == null) tell(`${relOf(path)} was not read again`);
+    if (choice === 'reload' && read?.text != null) workspace.reload(path, read.text);
+    else if (buf) workspace.acknowledgeDisk(path, read?.text ?? buf.disk);
+  });
+}
+
 /** Save an open document: the text it holds when its turn comes. */
 export function saveOpen(path: ProjectFile): Promise<void> {
   return inTurn(path, async () => {
     const buf = workspace.get().buffers.get(path);
     // Closed or renamed while this waited.
     if (!buf) return;
-    await saveTex(path, buf.value, buf.disk);
+    if (buf.conflict) throw new Error('changed on disk: reload or keep your edits first');
+    await request('fileSave', { ...partsOf(path), text: buf.value, base: buf.disk }).catch(
+      (e: unknown) => {
+        // Its conflict, if that is why, reaches the user.
+        void checkDisk([path]);
+        throw e;
+      },
+    );
     workspace.markSaved(path, buf.value);
     // One that wrote what was on disk has nothing to build.
     if (changesDisk(buf, buf.value)) wrote(partsOf(path).rootId);
   });
+}
+
+/** Why a file still has unsaved text, for the question whether to close. */
+export function saveFailure(path: ProjectFile, e: unknown): string {
+  return `save failed: ${relOf(path)} (${errorText(e, 120)})`;
 }
 
 /**

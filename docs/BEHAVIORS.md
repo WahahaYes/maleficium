@@ -78,11 +78,11 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 ### `rename-carries-open-file`
 
-**Scenario:** Given an open file, when it is renamed, then its tab and the choice of main file follow the new name. A rename that changes only letter case also works.
+**Scenario:** Given an open file, when it is renamed, then its tab, its history and the choice of main file follow the new name. A rename that changes only letter case also works.
 
 **Cost:** an annoyance
 
-**Proved by:** `crates/mfw-service/tests/service/files.rs`
+**Proved by:** `crates/mfw-service/tests/service/files.rs`, `crates/mfw-service/tests/service/history.rs`
 
 ### `tree-follows-disk`
 
