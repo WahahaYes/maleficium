@@ -46,7 +46,7 @@ pub fn typescript() -> [(&'static str, String); 2] {
     ]);
     structure.push_str("\n/** Extensions (lowercase, with the dot) of files that open as text. */\nexport const TEXT_EXTENSIONS: readonly string[] = [\n");
     for e in TEXT_EXTENSIONS {
-        structure.push_str(&format!("  '{}',\n", e));
+        structure.push_str(&format!("  '.{e}',\n"));
     }
     structure.push_str("];\n");
     [

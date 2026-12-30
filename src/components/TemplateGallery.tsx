@@ -12,7 +12,7 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { homeDirectory, pickDirectory } from '../lib/dialogs.tauri';
+import { homeDir, pickDirectory } from '../lib/dialogs.tauri';
 import { errorText } from '../lib/errorText';
 import type { Template } from '../lib/generated/api';
 import { joinPath } from '../lib/paths';
@@ -27,7 +27,7 @@ export default function TemplateGallery({
 }: {
   open: boolean;
   onClose: () => void;
-  openRoot: (root: string) => Promise<void>;
+  openRoot: (root: string) => Promise<unknown>;
 }) {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [picked, setPicked] = useState<Template | null>(null);
@@ -48,7 +48,7 @@ export default function TemplateGallery({
 
   useEffect(() => {
     if (open) {
-      homeDirectory().then(
+      homeDir().then(
         (h) => setLocation((l) => l || h),
         () => undefined,
       );
@@ -61,10 +61,7 @@ export default function TemplateGallery({
   const ready = picked && location && folder.trim();
 
   async function browse() {
-    const dir = await pickDirectory({
-      title: 'Create the project in…',
-      defaultPath: location || undefined,
-    });
+    const dir = await pickDirectory('Create the project in…', location || undefined);
     if (dir) setLocation(dir);
   }
 

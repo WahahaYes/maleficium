@@ -37,7 +37,7 @@ import { useDialogs } from './hooks/useDialogs';
 import { useNavigation } from './hooks/useNavigation';
 import { useOutline } from './hooks/useOutline';
 import { usePreviewDoc } from './hooks/usePreviewDoc';
-import { useProjectTree } from './hooks/useProjectTree';
+import { useProject } from './hooks/useProject';
 import { useRevisionHistory } from './hooks/useRevisionHistory';
 import { useBufferSync } from './hooks/useBufferSync';
 import { useSynctex } from './hooks/useSynctex';
@@ -110,7 +110,7 @@ export default function App({
   });
   const previewDoc = usePreviewDoc(view);
   const source = previewDoc?.source ?? null;
-  const projects = useProjectTree({ compileOpened, syncOverlays });
+  const projects = useProject({ compileOpened, syncOverlays });
   const addPackage = useAddInteractivePackage({ compile });
   const dialogs = useDialogs();
   // Project search replaces the tree + outline in the side column while open.
