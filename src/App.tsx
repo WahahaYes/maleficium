@@ -9,7 +9,7 @@ import EditorPane from './components/EditorPane';
 import PreviewPane from './components/PreviewPane';
 import SideColumn from './components/SideColumn';
 import WorkArea from './components/WorkArea';
-import { fileIn, mainOf, relOf } from './lib/projectFile';
+import { fileIn, mainOf, partsOf, relOf } from './lib/projectFile';
 import { mainFileTip } from './lib/mainFileTip';
 import { chordOf } from './lib/keymap';
 import { paletteCommands } from './lib/palette';
@@ -20,7 +20,7 @@ import { useAddInteractivePackage } from './hooks/useAddInteractivePackage';
 import { openFile, undoDelete } from './lib/files';
 import { activeBuffer, activeText, workspace, type WorkspaceState } from './lib/workspace';
 import { useWorkspace } from './hooks/useWorkspace';
-import { requestZoom } from './lib/preview-bus';
+import { zoomPdf } from './lib/pdfView';
 import { request } from './lib/service.tauri';
 import { useExport } from './hooks/useExport';
 import { buildMenus, runCommand, type MenuContext } from './lib/commands';
@@ -37,10 +37,10 @@ import AppDialogs from './components/AppDialogs';
 import { useDialogs } from './hooks/useDialogs';
 import { useNavigation } from './hooks/useNavigation';
 import { useOutline } from './hooks/useOutline';
-import { usePreviewDoc } from './hooks/usePreviewDoc';
 import { useProject } from './hooks/useProject';
 import { useRevisionHistory } from './hooks/useRevisionHistory';
 import { useBufferSync } from './hooks/useBufferSync';
+import { useSession } from './hooks/useSession';
 import { useSynctex } from './hooks/useSynctex';
 import { useTexFiles } from './hooks/useTexFiles';
 import { useViewReport } from './hooks/useViewReport';
@@ -109,8 +109,9 @@ export default function App({
     compiling: mainCompiling,
     compile,
   });
-  const previewDoc = usePreviewDoc(view);
-  const source = previewDoc?.source ?? null;
+  // The PDF of the document on view, as its last compile or clean left it.
+  const pdfPath = useSession((s) => view && s.get(partsOf(view).rootId)?.outputs.get(relOf(view)));
+  const source = pdfPath ? view : null;
   const projects = useProject({ compileOpened, syncOverlays });
   const addPackage = useAddInteractivePackage({ compile });
   const dialogs = useDialogs();
@@ -130,8 +131,6 @@ export default function App({
     currentLine,
     setCurrentLine,
     synctexFlash,
-    pageNumber,
-    setPageNumber,
     handleForwardSync,
     forwardSyncLine,
     handleInverseSync,
@@ -200,7 +199,7 @@ export default function App({
       autoCompile,
       setAutoCompile,
       forwardSync: handleForwardSync,
-      zoom: requestZoom,
+      zoom: zoomPdf,
     },
     texFiles,
     exporter,
@@ -301,12 +300,9 @@ export default function App({
         }
         preview={
           <PreviewPane
-            projectId={projectId}
             source={source}
             canCompile={mainFile !== null}
-            pdfPath={previewDoc?.pdfPath ?? null}
-            pageNumber={pageNumber}
-            onPage={setPageNumber}
+            pdfPath={pdfPath ?? null}
             onSync={handleForwardSync}
             onInverse={(page, x, y) => {
               void handleInverseSync(page, x, y);

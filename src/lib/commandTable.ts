@@ -386,7 +386,7 @@ const COMMANDS = [
         label: 'Fit Width',
         chord: { key: '0', mod: true },
         enabled: pdfOpen,
-        run: (g) => g.compile.zoom('fit-width'),
+        run: (g) => g.compile.zoom('page-width'),
       },
       {
         id: 'view.zoom-fit-page',
@@ -394,7 +394,7 @@ const COMMANDS = [
         group: 'preview',
         label: 'Fit Page',
         enabled: pdfOpen,
-        run: (g) => g.compile.zoom('fit-page'),
+        run: (g) => g.compile.zoom('page-fit'),
       },
     ],
   },
