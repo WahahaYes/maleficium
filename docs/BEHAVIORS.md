@@ -278,11 +278,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
+
 ### `failed-export-keeps-the-earlier-one`
 
 **Scenario:** Given an earlier export at the destination, when a new export fails or is cancelled, then the earlier one is still whole.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
 
 ### `pdf-export-is-the-compiled-pdf`
 
@@ -290,17 +294,23 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
+
 ### `zip-holds-current-sources`
 
 **Scenario:** Given a project with unsaved text, when the author exports it as a zip, then the zip holds the project's own source files that the file tree shows with that text, links left out, and no build output.
 
 **Cost:** wrong output
 
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
+
 ### `page-export-reports-what-it-lost`
 
 **Scenario:** Given a paper with a picture, a command or a widget file that the page cannot carry, when the page is exported, then the export lists a warning that names it, and the page shows a placeholder or the raw LaTeX in place of a picture or command.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
 
 ### `page-export-repeats-exactly`
 
@@ -417,6 +427,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given a compiled paper, when it is shown in the Article tab, opened in the browser from there and exported, then all three show the same text, figures and widgets.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/export.rs`
 
 ### `preview-follows-compiles`
 

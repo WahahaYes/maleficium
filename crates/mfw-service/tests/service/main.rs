@@ -3,6 +3,7 @@
 //! `make test` runs it.
 
 mod compile;
+mod export;
 mod files;
 mod history;
 mod papers;
@@ -23,6 +24,11 @@ use mfw_service::session::SessionEvent;
 use mfw_service::{Attached, ClientKind, Service, ServiceConfig};
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
+
+/// The LaTeX package of interactive papers.
+const PACKAGE: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty");
+/// The bytes of a small PNG.
+const PICTURE: &[u8] = include_bytes!("../../../../src-tauri/icons/32x32.png");
 
 /// How long a client waits for an event.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -104,27 +110,10 @@ impl World {
         }
     }
 
-    /// All there is in the project and beside it: the text of each file, by its
-    /// path such as `project/main.tex`, and what else is a folder or a link.
+    /// All there is in the project and beside it, by paths such as
+    /// `project/main.tex`.
     fn on_disk(&self) -> BTreeMap<String, String> {
-        let mut found = BTreeMap::new();
-        let mut folders = vec![self.folder.path().to_owned()];
-        while let Some(folder) = folders.pop() {
-            for entry in fs::read_dir(folder).unwrap() {
-                let path = entry.unwrap().path();
-                let holds = if path.is_symlink() {
-                    format!("a link to {}", fs::read_link(&path).unwrap().display())
-                } else if path.is_dir() {
-                    folders.push(path.clone());
-                    "a folder".to_owned()
-                } else {
-                    String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned()
-                };
-                let name = path.strip_prefix(self.folder.path()).unwrap();
-                found.insert(name.to_str().unwrap().replace('\\', "/"), holds);
-            }
-        }
-        found
+        all_in(self.folder.path())
     }
 }
 
@@ -292,6 +281,29 @@ fn problems(compiled: &Json) -> Vec<String> {
         format!("{severity} {path}:{} {}", d["line"], text(&d["message"]))
     };
     listed.map(line).collect()
+}
+
+/// The text of each file under `root`, by its path from there, and what else is a
+/// folder or a link.
+fn all_in(root: &Path) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let holds = if path.is_symlink() {
+                format!("a link to {}", fs::read_link(&path).unwrap().display())
+            } else if path.is_dir() {
+                folders.push(path.clone());
+                "a folder".to_owned()
+            } else {
+                String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned()
+            };
+            let name = path.strip_prefix(root).unwrap();
+            found.insert(name.to_str().unwrap().replace('\\', "/"), holds);
+        }
+    }
+    found
 }
 
 /// Writes a file, and the folders it lacks.

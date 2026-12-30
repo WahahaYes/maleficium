@@ -5,9 +5,8 @@ use std::fs;
 use mfw_service::ClientKind;
 use serde_json::json;
 
-use crate::{Client, World, problems};
+use crate::{Client, PACKAGE, PICTURE, World, problems};
 
-const PACKAGE: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty");
 const PAGE: &str = "<!doctype html><title>A widget</title>";
 
 /// A project with a widget and a paper that has `body`, on its third line and
@@ -38,8 +37,7 @@ After two widgets.
 
 After three widgets.",
     );
-    let poster = include_bytes!("../../../../src-tauri/icons/32x32.png");
-    fs::write(w.project.join("poster.png"), poster).unwrap();
+    fs::write(w.project.join("poster.png"), PICTURE).unwrap();
 
     let compiled = w.window.compile("main.tex");
 
