@@ -165,8 +165,9 @@ export class App {
     );
   }
 
-  /** Goes into the frame `css` of where it is, or out of all of them. */
+  /** Goes into the frame `css` of where it is, with `..` back out of one, with null out of all. */
   async frame(css: string | null) {
+    if (css === '..') return void (await ask(`${this.session}/frame/parent`, {}));
     const id = css && { [ELEMENT]: await this.find(css) };
     await ask(`${this.session}/frame`, { id });
   }
