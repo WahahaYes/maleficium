@@ -18,7 +18,6 @@ use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio_util::sync::CancellationToken;
 
 /// What a start's `texInstall` means.
 macro_rules! tex_install {
@@ -655,15 +654,11 @@ impl ServerHandler for Server {
     }
 }
 
-/// Serves `service` to the agent at the other end of `stream` until it hangs
-/// up. After `stop` its calls get 2 s to be answered.
-pub async fn serve<S>(stream: S, service: &Service, stop: &CancellationToken) -> anyhow::Result<()>
+/// Serves `service` to the agent at the other end of `stream` until it hangs up.
+pub async fn serve<S>(stream: S, service: Service) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
-    let server = Server::new(service.clone());
-    // rmcp cancels the token it gets once the agent is gone.
-    let stop = stop.child_token();
-    server.serve_with_ct(stream, stop).await?.waiting().await?;
+    Server::new(service).serve(stream).await?.waiting().await?;
     Ok(())
 }

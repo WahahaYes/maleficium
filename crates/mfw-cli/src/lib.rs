@@ -16,8 +16,7 @@ use mfw_service::{Service, ServiceConfig};
 mod dirs;
 mod export;
 pub mod host;
-pub mod launch;
-pub mod life;
+mod launch;
 mod mcp;
 mod relay;
 
@@ -194,7 +193,7 @@ fn dispatch(mode: Mode, options: Options, app: App) -> anyhow::Result<ExitCode> 
     match mode {
         Mode::Window | Mode::Background => {
             let window = mode == Mode::Window;
-            let host = launch::hand_off(&options.dirs(), window);
+            let host = launch::host(&options.dirs(), window);
             let Some(host) = host.transpose() else {
                 return Ok(ExitCode::SUCCESS);
             };

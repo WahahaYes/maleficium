@@ -1972,6 +1972,7 @@ dependencies = [
  "mfw-papers",
  "mfw-project",
  "mfw-service",
+ "rfd",
  "serde",
  "serde_json",
  "tauri",
@@ -2018,7 +2019,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "tokio-util",
  "windows-sys 0.101.0",
 ]
 

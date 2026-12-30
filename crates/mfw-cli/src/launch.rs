@@ -1,9 +1,8 @@
-//! A launch of the app: the app that is open on its data dir shows its window,
-//! or this process becomes the host. And the app started with no window, on its own.
+//! Becoming the app of a data folder, or reaching the one that is open. And
+//! starting the app so that it outlives the program that started it.
 
 use std::ffi::OsString;
-use std::fs::File;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::process::ChildStderr;
 use std::time::Duration;
@@ -11,74 +10,72 @@ use std::time::Duration;
 use mfw_project::Dirs;
 use mfw_project::endpoint::{self, Listener};
 use mfw_project::proc::{self, ChildSpec};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::{sleep, timeout};
 
-use crate::host::{HELLO, Hello, Host, NO, OK, SHOW, Show, is_token};
+use crate::host::{Host, OK, SHOW};
 
-/// How long a launch, or an agent, waits for an app that has the data folder to
-/// answer.
-pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
-/// How long it waits between two tries.
+/// How long an open app has to show its window. The first one of an install can
+/// take over ten seconds on Windows.
+const PATIENCE: Duration = Duration::from_secs(30);
+/// How long to wait between two tries.
 pub(crate) const RETRY: Duration = Duration::from_millis(50);
-/// How long an app that answers has to show its window. The first one of an
-/// install can take over ten seconds on Windows.
-const WINDOW: Duration = Duration::from_secs(60);
 
-/// Finds the app that is open on `dirs`, which shows its window for a launch
-/// with a `window`, or makes this process the host when there is none. An app
-/// that has the data folder without answering may be starting or ending, so both
-/// are tried again for as long as [`PATIENCE`]. One that answers is there, and
-/// gets [`WINDOW`] to show its window.
-pub(crate) fn hand_off(dirs: &Dirs, window: bool) -> io::Result<Option<Host>> {
+/// Makes this process the app on `dirs`. None when another one is, which then
+/// shows its window for a launch with a `window`. One that is starting or ending
+/// does not answer, so both are tried again.
+pub(crate) fn host(dirs: &Dirs, window: bool) -> io::Result<Option<Host>> {
     let runtime = crate::runtime()?;
-    let handed = async {
+    let found = async {
         loop {
-            let found = tokio::time::timeout(PATIENCE, find(dirs)).await;
-            let host = match found.unwrap_or_else(|_| {
-                let why = "Maleficium is already open on this data folder and does not answer";
-                Err(io::Error::new(io::ErrorKind::TimedOut, why))
-            })? {
-                Found::Free(claim, listener) => return Ok(Some((claim, listener))),
-                Found::Open(host) => host,
-            };
-            if !window {
-                return Ok(None);
+            if let Some(claim) = endpoint::claim(dirs)? {
+                return Ok(Some((claim, Listener::new(dirs)?)));
             }
-            let shown = tokio::time::timeout(WINDOW, show(dirs, &host)).await;
-            let shown = shown.unwrap_or_else(|_| {
-                let why =
-                    "Maleficium is already open on this data folder, and its window does not open";
-                Ok(Err(why.to_owned()))
-            });
-            if let Ok(shown) = shown {
-                return shown.map(|()| None).map_err(io::Error::other);
+            match ask(dirs, window).await {
+                Ok(said) if said == OK => return Ok(None),
+                Ok(why) if !why.is_empty() => return Err(io::Error::other(why)),
+                Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(e),
+                _ => sleep(RETRY).await,
             }
-            // It ends, or its window is about to close.
-            tokio::time::sleep(RETRY).await;
         }
     };
-    let handed: io::Result<_> = runtime.block_on(handed);
-    Ok(handed?.map(|(claim, listener)| Host::new(runtime, listener, claim)))
+    let found = runtime.block_on(async { timeout(PATIENCE, found).await });
+    let found = found.unwrap_or_else(|_| {
+        let why = "Maleficium is already open on this data folder and does not answer";
+        Err(io::Error::new(ErrorKind::TimedOut, why))
+    })?;
+    Ok(found.map(|(claim, listener)| Host {
+        runtime,
+        listener: Some(listener),
+        claim,
+    }))
 }
 
-/// Who has the data folder.
-enum Found {
-    /// The app that is open.
-    Open(Hello),
-    /// This process, now.
-    Free(File, Listener),
+/// Asks the open app for its `window`, or only whether it is there. Nothing
+/// comes back from one that ends.
+async fn ask(dirs: &Dirs, window: bool) -> io::Result<String> {
+    let mut app = endpoint::connect(dirs).await?;
+    if !window {
+        return Ok(OK.to_owned());
+    }
+    allow_focus();
+    // On Wayland an activation token, on X11 a startup id.
+    let token = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"].map(std::env::var);
+    let token = token.into_iter().find_map(Result::ok).unwrap_or_default();
+    app.write_all(format!("{SHOW}{token}\n").as_bytes()).await?;
+    let mut said = String::new();
+    app.read_to_string(&mut said).await?;
+    Ok(said.trim_end().to_owned())
 }
 
-/// Asks until an app answers or none has the data folder.
-async fn find(dirs: &Dirs) -> io::Result<Found> {
-    loop {
-        if let Ok(host) = hello(dirs).await {
-            return Ok(Found::Open(host));
-        }
-        if let Some(claim) = endpoint::claim(dirs)? {
-            return Ok(Found::Free(claim, Listener::new(dirs)?));
-        }
-        tokio::time::sleep(RETRY).await;
+/// Lets the open app take the focus. Windows gives that right to the program in
+/// front and to one it started, as this launch is.
+fn allow_focus() {
+    #[cfg(windows)]
+    // SAFETY: takes a number and no pointer.
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+        AllowSetForegroundWindow(ASFW_ANY);
     }
 }
 
@@ -170,54 +167,4 @@ fn outside(app: ChildSpec) -> ChildSpec {
     run.args.extend(["--".into(), app.program.into()]);
     run.args.extend(app.args);
     run
-}
-
-/// Who the host is.
-async fn hello(dirs: &Dirs) -> io::Result<Hello> {
-    Ok(serde_json::from_str(&ask(dirs, HELLO).await?)?)
-}
-
-/// Has `host` show its window, or say why it cannot open one.
-async fn show(dirs: &Dirs, host: &Hello) -> io::Result<Result<(), String>> {
-    allow_focus(host);
-    let show = Show {
-        token: token(|name| std::env::var(name).ok()),
-    };
-    let line = format!("{SHOW} {}", serde_json::to_string(&show)?);
-    let answer = ask(dirs, &line).await?;
-    if answer == OK {
-        return Ok(Ok(()));
-    }
-    let why = answer.strip_prefix(NO).and_then(|no| no.strip_prefix(' '));
-    let why = why.ok_or(io::ErrorKind::InvalidData)?;
-    Ok(Err(why.to_owned()))
-}
-
-/// What the desktop gave this launch to take the focus with: on Wayland an
-/// activation token, on X11 a startup id.
-fn token(var: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let given = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
-    let mut given = given.iter().filter_map(|name| var(name));
-    given.find(|token| is_token(token))
-}
-
-/// Lets the host take the focus. Windows gives that right to the program in
-/// front and to one it started, as this launch is. The window's taskbar button
-/// flashes when it is refused.
-#[cfg(windows)]
-fn allow_focus(host: &Hello) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
-    // SAFETY: takes a number and no pointer.
-    unsafe { AllowSetForegroundWindow(host.pid) };
-}
-
-#[cfg(not(windows))]
-fn allow_focus(_: &Hello) {}
-
-/// The host's reply to a control line, on a connection of its own.
-async fn ask(dirs: &Dirs, line: &str) -> io::Result<String> {
-    let mut stream: endpoint::Stream = Box::new(endpoint::connect(dirs).await?);
-    stream.write_all(format!("{line}\n").as_bytes()).await?;
-    stream.flush().await?;
-    Ok(endpoint::read_first_line(stream).await?.0)
 }

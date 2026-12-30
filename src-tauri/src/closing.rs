@@ -82,7 +82,12 @@ pub fn is_near() -> bool {
 
 /// What to do now that the window is closed.
 pub fn done() -> Next {
-    closing().take().map_or(Next::RunOn, |c| c.next)
+    let mut closing = closing();
+    let next = closing.as_ref().map_or(Next::RunOn, |c| c.next);
+    if next == Next::RunOn {
+        *closing = None;
+    }
+    next
 }
 
 /// The page says that it heard the request to close.
@@ -113,7 +118,6 @@ pub fn restart<R: Runtime>(app: AppHandle<R>) -> tauri::Result<()> {
 
 fn close<R: Runtime>(app: &AppHandle<R>, next: Next) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window(crate::window::MAIN) else {
-        crate::window::end(app);
         app.exit(0);
         return Ok(());
     };
