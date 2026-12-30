@@ -4,9 +4,7 @@ use std::fs;
 
 use serde_json::{Value as Json, json};
 
-use crate::{World, holds};
-
-const PAPER: &str = r"\documentclass{article}\begin{document}Hello\end{document}";
+use crate::{PAPER, World, holds};
 
 #[test]
 fn a_save_over_a_file_that_changed_on_disk_is_refused() {

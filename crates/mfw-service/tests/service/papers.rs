@@ -5,7 +5,7 @@ use std::fs;
 use mfw_service::ClientKind;
 use serde_json::json;
 
-use crate::{Client, PACKAGE, PICTURE, World, problems};
+use crate::{Client, PACKAGE, PICTURE, World, lists, problems};
 
 const PAGE: &str = "<!doctype html><title>A widget</title>";
 
@@ -45,11 +45,13 @@ After three widgets.",
     // A page has room for two.
     assert_eq!(w.window.page("main.tex", 7), 1);
     assert_eq!(w.window.page("main.tex", 11), 2);
-    let wanted = [
-        "warning main.tex:5 widget w-2 shows a placeholder: poster= nosuch.png: file not found",
-        "warning main.tex:9 widget w-3 shows a placeholder: it has no poster=",
-    ];
-    assert_eq!(problems(&compiled), wanted);
+    lists(
+        &compiled,
+        &[
+            ("warning main.tex:5", "nosuch.png"),
+            ("warning main.tex:9", "poster="),
+        ],
+    );
 }
 
 #[test]

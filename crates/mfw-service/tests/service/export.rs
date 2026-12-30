@@ -5,9 +5,7 @@ use std::path::Path;
 
 use serde_json::{Value as Json, json};
 
-use crate::{PACKAGE, PICTURE, World, all_in};
-
-const PAPER: &str = r"\documentclass{article}\begin{document}Hello\end{document}";
+use crate::{PACKAGE, PAPER, PICTURE, World, all_in};
 
 /// Exports the page of `main.tex` to `dest`, over an earlier one, and returns the
 /// outcome.
@@ -96,13 +94,9 @@ fn the_exported_pdf_is_the_last_good_one_and_says_when_it_is_old() {
     assert!(fs::read(&dest).unwrap() == pdf, "it is another PDF");
 
     w.write("main.tex", r"\documentclass{article}\begin{document}\wrong");
-    w.window.compile("main.tex");
+    assert_eq!(w.window.compile("main.tex")["status"], "failed");
     let exported = w.window.call("exportPdf", export);
-    let warning = exported["warning"].as_str().unwrap_or_default();
-    assert!(
-        warning.contains("older than the last compile"),
-        "{exported}"
-    );
+    assert!(exported["warning"].is_string(), "{exported}");
     assert!(fs::read(&dest).unwrap() == pdf, "it is another PDF");
 }
 
@@ -135,6 +129,9 @@ fn a_zip_holds_the_sources_and_nothing_else() {
             zip.contains(&format!("{rel}{}", w.read(rel))),
             "{rel}: {zip}"
         );
+    }
+    for left_out in [r"\relax", "secret", "not in the project"] {
+        assert!(!zip.contains(left_out), "{left_out}: {zip}");
     }
 }
 

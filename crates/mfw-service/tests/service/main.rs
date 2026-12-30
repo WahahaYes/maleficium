@@ -25,6 +25,8 @@ use mfw_service::{Attached, ClientKind, Service, ServiceConfig};
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 
+/// A paper that compiles.
+const PAPER: &str = r"\documentclass{article}\begin{document}Hello\end{document}";
 /// The LaTeX package of interactive papers.
 const PACKAGE: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty");
 /// The bytes of a small PNG.
@@ -304,6 +306,19 @@ fn all_in(root: &Path) -> BTreeMap<String, String> {
         }
     }
     found
+}
+
+/// Ends the test unless a compile lists the problems `wanted` once each and no
+/// other. Each is its severity and place, and what else its line names.
+#[track_caller]
+fn lists(compiled: &Json, wanted: &[(&str, &str)]) {
+    let problems = problems(compiled);
+    for (place, names) in wanted {
+        let is_it = |p: &&String| p.starts_with(&format!("{place} ")) && p.contains(names);
+        let times = problems.iter().filter(is_it).count();
+        assert_eq!(times, 1, "{place} {names} in {problems:#?}");
+    }
+    assert_eq!(problems.len(), wanted.len(), "{problems:#?}");
 }
 
 /// Writes a file, and the folders it lacks.
