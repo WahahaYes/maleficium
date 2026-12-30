@@ -13,7 +13,7 @@ import type { ProjectInfo } from '../lib/generated/api';
 import { fileIn } from '../lib/projectFile';
 import { request } from '../lib/service.tauri';
 import { tell } from '../lib/tell';
-import { workspace } from '../lib/workspace';
+import { inOpenProject, workspace } from '../lib/workspace';
 import { closeAll } from './useBufferManager';
 
 const MAX_RECENTS = 10;
@@ -61,27 +61,34 @@ export function useProject({
     granted.current = Math.max(granted.current, turn);
     const switched = switching.current.catch(() => {}).then(() => switchTo(opened, turn));
     switching.current = switched;
-    await switched;
+    // Out of the queue: a folder that never answers would hold up the next open.
+    if (await switched) await show(opened);
     return true;
   }
 
-  async function switchTo({ rootId, path: root, main }: ProjectInfo, turn: number) {
+  /** Whether the project took the place of the open one. */
+  async function switchTo({ rootId, path: root }: ProjectInfo, turn: number): Promise<boolean> {
     // A file that cannot be saved stays open, and with it its project.
     if (turn < granted.current || (await closeAll()) !== null) {
       // Opening dropped this window's unsaved text there, and it may be the same one.
       await close(rootId);
-      return syncOverlays(true);
+      await syncOverlays(true);
+      return false;
     }
     const previous = workspace.get().project;
     workspace.setProject({ root, rootId });
     // Once no unsaved text is on its way there: that would open it again.
     if (previous) void syncOverlays().then(() => close(previous.rootId));
     keepRecents([root, ...latest.current.filter((r) => r !== root)]);
+    return true;
+  }
+
+  async function show({ rootId, main }: ProjectInfo) {
     await refreshTree();
-    if (main.rel) {
-      await openFile(fileIn(rootId, main.rel));
-      void compileOpened();
-    }
+    if (!main.rel) return;
+    const file = fileIn(rootId, main.rel);
+    await openFile(file);
+    if (inOpenProject(file)) void compileOpened();
   }
 
   /** The welcome project, which is made in the app's data folder the first time. */
