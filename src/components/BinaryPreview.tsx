@@ -68,7 +68,7 @@ export default function BinaryPreview({ path }: { path: ProjectFile }) {
   const kind = previewKindFor(path);
   if (kind === 'image') return <ImagePreview path={path} />;
   // Source PDFs render through the same scroller as compiled output.
-  if (kind === 'pdf') return <Preview source={path} stamp={null} />;
+  if (kind === 'pdf') return <Preview source={path} pdfPath={null} />;
   // Fallback: unknown binary. Honest, never raw bytes in the editor.
   return (
     <Box sx={{ p: 2 }}>

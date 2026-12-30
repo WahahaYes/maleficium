@@ -97,12 +97,14 @@ async function openPdfFromBytes(data: Uint8Array): Promise<PDFDocumentProxy> {
   }
 }
 
-/** Open the pdf compiled from `source`, or without a `stamp` the pdf that is `source`. */
+/** Open the pdf compiled from `source`, or without a `pdfPath` the pdf that is `source`. */
 export async function openPdfSource(
   source: ProjectFile,
-  stamp: string | null,
+  pdfPath: string | null,
 ): Promise<PDFDocumentProxy> {
   return openPdfFromBytes(
-    stamp === null ? await loadPreviewBytes(source) : await blob('outputPdfBytes', mainOf(source)),
+    pdfPath === null
+      ? await loadPreviewBytes(source)
+      : await blob('outputPdfBytes', mainOf(source)),
   );
 }

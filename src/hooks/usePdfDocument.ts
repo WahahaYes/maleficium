@@ -1,6 +1,6 @@
 // Document lifecycle for the windowed PDF preview.
 //
-// Opens the pdf.js document ONCE per source+stamp (renders serve from the
+// Opens the pdf.js document ONCE per source+pdfPath (renders serve from the
 // cached handle), probes page aspects so shells reserve true heights, and
 // resets the shared render identity on every revision. Per-task liveness:
 // a superseding document cancels the probe via docKey match; the load's own
@@ -17,7 +17,7 @@ import { JUMP_LOCK_MS } from './useSyncLock';
 
 interface PdfDocumentParams {
   source: ProjectFile | null;
-  stamp: string | null;
+  pdfPath: string | null;
   scrollRef: RefObject<HTMLDivElement | null>;
   shellsRef: RefObject<Map<number, HTMLDivElement>>;
   docRef: RefObject<{ key: string; pdf: PdfDoc } | null>;
@@ -52,7 +52,7 @@ function release(pdf: PdfDoc | undefined) {
 
 export function usePdfDocument({
   source,
-  stamp,
+  pdfPath,
   scrollRef,
   shellsRef,
   docRef,
@@ -134,7 +134,7 @@ export function usePdfDocument({
     [bumpDims, compRef, dimsRef, scrollRef, shellsRef, visibleRef],
   );
 
-  // Document open (per source+stamp) + canonical reset to the pager page.
+  // Document open (per source+pdfPath) + canonical reset to the pager page.
   // Section-count state (numPages) commits together with the doc identity so
   // the shell list and the observer mount in the same pass.
   useEffect(() => {
@@ -150,7 +150,7 @@ export function usePdfDocument({
         } catch {
           /* no text layer here — canvas paint still commits */
         }
-        const key = `${source}#${stamp}`;
+        const key = `${source}#${pdfPath}`;
         let pdf: PdfDoc;
         if (docRef.current?.key === key) {
           setPhase('rendering...');
@@ -159,7 +159,7 @@ export function usePdfDocument({
           setPhase('reading...');
           await yieldUi();
           setPhase('loading...');
-          pdf = await openPdfSource(source, stamp);
+          pdf = await openPdfSource(source, pdfPath);
           if (cancelled) {
             release(pdf);
             return;
@@ -212,7 +212,7 @@ export function usePdfDocument({
     };
   }, [
     source,
-    stamp,
+    pdfPath,
     probeDims,
     armJumpTimeout,
     bumpDims,

@@ -10,7 +10,7 @@ export interface PreviewDoc {
   /** The main file it was compiled from. */
   source: ProjectFile;
   /** The path of the pdf, which each compile that succeeds changes. */
-  stamp: string;
+  pdfPath: string;
 }
 
 /** The pdf of `source`, by what the session said of its project's `outputs`. */
@@ -18,8 +18,8 @@ export function previewOf(
   outputs: SessionProject['outputs'] | undefined,
   source: ProjectFile | null,
 ): PreviewDoc | null {
-  const stamp = source && outputs?.get(mainOf(source).mainRel);
-  return stamp ? { source, stamp } : null;
+  const pdfPath = source && outputs?.get(mainOf(source).mainRel);
+  return pdfPath ? { source, pdfPath } : null;
 }
 
 type ZoomCb = (a: ZoomAction) => void;

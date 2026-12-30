@@ -374,7 +374,7 @@ export default function App({
             projectId={projectId}
             source={source}
             canCompile={mainFile !== null}
-            stamp={previewDoc?.stamp ?? null}
+            pdfPath={previewDoc?.pdfPath ?? null}
             pageNumber={pageNumber}
             onPage={setPageNumber}
             onSync={handleForwardSync}

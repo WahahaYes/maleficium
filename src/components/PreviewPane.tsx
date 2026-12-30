@@ -92,7 +92,7 @@ export default function PreviewPane({
       {tab === 'pdf' ? (
         <Preview key={projectId} {...pdf} />
       ) : (
-        <ArticleView source={pdf.source} stamp={pdf.stamp} />
+        <ArticleView source={pdf.source} pdfPath={pdf.pdfPath} />
       )}
     </Box>
   );
