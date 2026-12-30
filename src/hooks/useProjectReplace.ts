@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { Query } from '../lib/generated/index';
 import { fileIn, relOf, type ProjectFile } from '../lib/projectFile';
-import { changeFiles, wrote } from '../lib/saveOpen';
+import { changeFiles, checkDisk, wrote } from '../lib/saveOpen';
 import { request } from '../lib/service.tauri';
 import { saveAll } from './useBufferManager';
 import { useWorkspace } from './useWorkspace';
@@ -10,13 +10,10 @@ import { useWorkspace } from './useWorkspace';
 export function useProjectReplace({
   mainFile,
   syncOverlays,
-  checkExternal,
 }: {
   mainFile: ProjectFile | null;
   /** Gives the index the unsaved buffers as they are now. */
   syncOverlays: () => Promise<void>;
-  /** Has the open documents among `paths` take what the disk holds. */
-  checkExternal: (paths: readonly ProjectFile[]) => Promise<void>;
 }) {
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
   const runSearch = useCallback(
@@ -51,10 +48,10 @@ export function useProjectReplace({
       await syncOverlays();
       const done = await changeFiles(change);
       wrote(projectId);
-      await checkExternal(changed(done).map((rel) => fileIn(projectId, rel)));
+      await checkDisk(changed(done).map((rel) => fileIn(projectId, rel)));
       return done;
     },
-    [projectId, syncOverlays, checkExternal],
+    [projectId, syncOverlays],
   );
   const runApply = useCallback(
     async (token: string) => {

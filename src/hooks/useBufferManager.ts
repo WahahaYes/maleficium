@@ -5,9 +5,8 @@
 // the workspace store; closing one is its `drop`. Quitting saves them all and
 // closes none.
 
-import { saveFailure } from '../lib/files';
 import type { ProjectFile } from '../lib/projectFile';
-import { changesEnded, saveOpen } from '../lib/saveOpen';
+import { changesEnded, saveFailure, saveOpen } from '../lib/saveOpen';
 import { workspace } from '../lib/workspace';
 
 /** Save `path` when it has unsaved edits; how the save failed, or null. */
@@ -37,30 +36,26 @@ export async function saveAll(): Promise<string[]> {
   }
 }
 
-export function useBufferManager() {
-  /** Close a file, or return why it could not be saved (it stays open). */
-  async function handleCloseBuffer(path: ProjectFile): Promise<string | null> {
+/** Close a file, or return why it could not be saved (it stays open). */
+export async function closeBuffer(path: ProjectFile): Promise<string | null> {
+  await changesEnded();
+  // Again while text is typed, or a change begins, during the save.
+  do {
+    const failure = await persist(path);
+    if (failure !== null) return failure;
+  } while (workspace.get().buffers.get(path)?.dirty || (await changesEnded()));
+  workspace.drop(path);
+  return null;
+}
+
+/** Close every file, up to the first that could not be saved, and return why it could not. */
+export async function closeAll(): Promise<string | null> {
+  // Until none is left: one may open, or get another name, while another is saved.
+  for (;;) {
     await changesEnded();
-    // Again while text is typed, or a change begins, during the save.
-    do {
-      const failure = await persist(path);
-      if (failure !== null) return failure;
-    } while (workspace.get().buffers.get(path)?.dirty || (await changesEnded()));
-    workspace.drop(path);
-    return null;
+    const [next] = workspace.get().buffers.keys();
+    if (next === undefined) return null;
+    const failure = await closeBuffer(next);
+    if (failure !== null) return failure;
   }
-
-  /** Close every file, up to the first that could not be saved, and return why it could not. */
-  async function handleCloseAll(): Promise<string | null> {
-    // Until none is left: one may open, or get another name, while another is saved.
-    for (;;) {
-      await changesEnded();
-      const [next] = workspace.get().buffers.keys();
-      if (next === undefined) return null;
-      const failure = await handleCloseBuffer(next);
-      if (failure !== null) return failure;
-    }
-  }
-
-  return { handleCloseBuffer, handleCloseAll };
 }

@@ -6,8 +6,9 @@
 import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
-import { loadPreviewBytes, previewKindFor, extOf, imageMime } from '../lib/files';
-import { relOf, type ProjectFile } from '../lib/projectFile';
+import { extOf, kindOf } from '../lib/fileKind';
+import { partsOf, relOf, type ProjectFile } from '../lib/projectFile';
+import { blob } from '../lib/service.tauri';
 import { errorText } from '../lib/errorText';
 import Preview from './Preview';
 
@@ -19,10 +20,12 @@ function ImagePreview({ path }: { path: ProjectFile }) {
   useEffect(() => {
     let live = true;
     let obj: string | null = null;
-    loadPreviewBytes(path).then(
+    blob('fileReadBytes', partsOf(path)).then(
       (bytes) => {
         if (!live) return;
-        obj = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: imageMime(path) }));
+        const ext = extOf(path).slice(1);
+        const type = `image/${{ jpg: 'jpeg', svg: 'svg+xml' }[ext] ?? ext}`;
+        obj = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
         setUrl(obj);
       },
       (e: unknown) => {
@@ -65,7 +68,7 @@ function ImagePreview({ path }: { path: ProjectFile }) {
 }
 
 export default function BinaryPreview({ path }: { path: ProjectFile }) {
-  const kind = previewKindFor(path);
+  const kind = kindOf(path);
   if (kind === 'image') return <ImagePreview path={path} />;
   // Source PDFs render through the same scroller as compiled output.
   if (kind === 'pdf') return <Preview source={path} pdfPath={null} />;

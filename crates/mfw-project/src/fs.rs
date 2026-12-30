@@ -12,7 +12,7 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::history::{RevisionSkipReason, Store};
 use crate::live::Live;
-use crate::mainfile::MainFile;
+use crate::mainfile::{MainFile, is_missing};
 use crate::watch::OwnWrites;
 use crate::{Dirs, RootId, Unsaved, guard, roots};
 
@@ -512,10 +512,30 @@ pub fn list_dir(p: &Project, rel: &Utf8UnixPath) -> Result<Vec<FileEntry>, Strin
     Ok(out)
 }
 
-/// Read a project file as UTF-8 text.
-pub fn read_text(p: &Project, rel: &Utf8UnixPath) -> Result<String, String> {
+/// A project file as text.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct FileText {
+    /// None for a file larger than was asked for.
+    pub text: Option<String>,
+}
+
+/// Read a project file as UTF-8 text, of `max` bytes at most. None when no file
+/// is there.
+pub fn read_text(
+    p: &Project,
+    rel: &Utf8UnixPath,
+    max: Option<u64>,
+) -> Result<Option<FileText>, String> {
+    if is_missing(&p.root.join(rel.as_str())) {
+        return Ok(None);
+    }
     let abs = resolve_in(p, rel.as_str())?;
-    std::fs::read_to_string(&abs).map_err(|e| format!("read failed: {}", e))
+    let failed = |e| format!("read failed: {e}");
+    let size = std::fs::metadata(&abs).map_err(failed)?.len();
+    let fits = max.is_none_or(|max| size <= max);
+    let text = fits.then(|| std::fs::read_to_string(&abs)).transpose();
+    let text = text.map_err(failed)?;
+    Ok(Some(FileText { text }))
 }
 
 /// Resolve `candidate` for writing: what is there resolves strictly (symlinks
@@ -606,44 +626,4 @@ pub fn rename_path(
     own.mark_removed(&from);
     own.mark_settled(&to);
     Ok(())
-}
-
-/// Stat of a project file. One that is missing, unreadable or outside the
-/// project reads as absent (`None`).
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct FileStat {
-    pub size: u64,
-    /// When it was last written, in epoch milliseconds.
-    pub mtime_ms: u64,
-    pub is_dir: bool,
-}
-
-/// When a file was last written, in epoch milliseconds: 0 when the disk does
-/// not say.
-pub(crate) fn mtime_ms(meta: &std::fs::Metadata) -> u64 {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        // Saturates: u64 milliseconds last 584 million years.
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-/// What is at `rel`: none when nothing is, or when it lies outside the project.
-/// Fails when that cannot be told, as in a folder that cannot be read.
-pub fn stat_path(p: &Project, rel: &Utf8UnixPath) -> Result<Option<FileStat>, String> {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
-    let stat = guard::canonicalize(&p.root.join(rel.as_str())).and_then(|abs| {
-        let inside = abs.starts_with(&p.root);
-        inside.then(|| std::fs::metadata(&abs)).transpose()
-    });
-    match stat {
-        Ok(m) => Ok(m.map(|m| FileStat {
-            size: m.len(),
-            mtime_ms: mtime_ms(&m),
-            is_dir: m.is_dir(),
-        })),
-        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
-        Err(e) => Err(format!("stat failed: {rel}: {e}")),
-    }
 }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { LogEntry, SessionEvent } from '../lib/generated/api';
+import { filesChanged } from '../lib/files';
 import { addEntries, addNotice, isUpdate, LOG_HELD } from '../lib/logView';
 import { request, subscribe } from '../lib/service.tauri';
 import { reduceSession, type SessionState } from '../lib/session';
@@ -10,15 +11,9 @@ let log: readonly LogEntry[] = [];
 let notices: readonly LogEntry[] = [];
 const readers = new Set<() => void>();
 let asked = false;
-let listening = true;
 
 /** How long after a subscribe that failed the next one comes. */
 const RETRY_MS = 1000;
-
-function take(e: Parameters<typeof reduceSession>[1]) {
-  state = reduceSession(state, e);
-  readers.forEach((changed) => changed());
-}
 
 function takeLog(more: readonly LogEntry[]) {
   log = addEntries(log, more);
@@ -32,7 +27,11 @@ export function closeNotice(seq: number) {
 }
 
 function hear(e: SessionEvent) {
-  if (e.event !== 'log') return take(e);
+  if (e.event === 'filesChanged') return filesChanged(e.rootId, e.changes);
+  if (e.event !== 'log') {
+    state = reduceSession(state, e);
+    return readers.forEach((changed) => changed());
+  }
   notices = addNotice(notices, e);
   takeLog([e]);
 }
@@ -43,12 +42,8 @@ function listen() {
   const tail = { since: null, rootId: null, max: LOG_HELD };
   subscribe(hear).then(
     () => {
-      const rootId = workspace.get().project?.rootId;
-      if (!listening && rootId) {
-        // Any file of the open project may have changed unheard.
-        hear({ event: 'filesChanged', rootId, changes: [] });
-      }
-      listening = true;
+      // Any file of the open project may have changed unheard.
+      filesChanged(workspace.get().project?.rootId, []);
       request('logTail', tail).then(
         (entries) => {
           notices = entries.filter(isUpdate).reduce(addNotice, notices);
@@ -57,10 +52,7 @@ function listen() {
         () => {},
       );
     },
-    () => {
-      listening = false;
-      setTimeout(listen, RETRY_MS);
-    },
+    () => setTimeout(listen, RETRY_MS),
   );
 }
 
@@ -87,9 +79,4 @@ export function useSessionLog(): readonly LogEntry[] {
 /** The log entries on show as notices, oldest first. */
 export function useNotices(): readonly LogEntry[] {
   return useSyncExternalStore(read, () => notices);
-}
-
-/** The changed files of `rootId` were looked at. */
-export function changesSeen(rootId: string) {
-  take({ event: 'changesSeen', rootId });
 }

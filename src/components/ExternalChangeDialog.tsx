@@ -35,7 +35,12 @@ export default function ExternalChangeDialog({
           {more > 0 ? ` ${more} more file${more === 1 ? '' : 's'} waiting.` : ''}
         </DialogContentText>
       </DialogContent>
-      <DialogActions>
+      <DialogActions
+        // The second click of a double one would decide on the next file.
+        onClickCapture={(e) => {
+          if (e.detail > 1) e.stopPropagation();
+        }}
+      >
         <Button onClick={onKeep}>Keep my edits</Button>
         <Button variant="contained" onClick={onReload}>
           Reload from disk

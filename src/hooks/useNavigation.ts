@@ -3,6 +3,7 @@ import type { EditorViewportHandle } from '../components/EditorViewport';
 import { hoverText } from '../lib/definition.view';
 import type { Hit, ProjectMacro } from '../lib/generated/index';
 import type { EditorPlace } from '../lib/project-index';
+import { openFile } from '../lib/files';
 import { fileIn, partsOf, relOf, type ProjectFile } from '../lib/projectFile';
 import { request } from '../lib/service.tauri';
 import { tell } from '../lib/tell';
@@ -28,31 +29,25 @@ interface EditorReveal {
 
 // Taking the user to a place in the project: go to definition (F12 /
 // Ctrl+click) and its hover over the project index, the file finder,
-// search hits, and a compile's problems. Files switch through `select`.
+// search hits, and a compile's problems.
 export function useNavigation({
   mainFile,
   syncOverlays,
-  select,
   viewportRef,
 }: {
   /** The main file (resolves \input chains for lookups). */
   mainFile: ProjectFile | null;
   /** Gives the index the unsaved buffers as they are now. */
   syncOverlays: () => Promise<void>;
-  /** Switch the editor to a file. */
-  select: (path: ProjectFile) => Promise<void>;
   viewportRef: RefObject<EditorViewportHandle | null>;
 }) {
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
   const [reveal, setReveal] = useState<EditorReveal | null>(null);
   /** Open `path` (unless active) and select line:col+len there. */
-  const revealAt = useCallback(
-    async (path: ProjectFile, line: number, col = 0, len = 0) => {
-      if (path !== workspace.get().active?.path) await select(path);
-      setReveal({ path, line, col, len, key: Date.now() });
-    },
-    [select],
-  );
+  const revealAt = useCallback(async (path: ProjectFile, line: number, col = 0, len = 0) => {
+    if (path !== workspace.get().active?.path) await openFile(path);
+    setReveal({ path, line, col, len, key: Date.now() });
+  }, []);
 
   const lookupAt = useCallback(
     async (place: EditorPlace) => {
@@ -112,9 +107,9 @@ export function useNavigation({
   );
   const openFileRel = useCallback(
     (rel: string) => {
-      if (projectId) void select(fileIn(projectId, rel));
+      if (projectId) void openFile(fileIn(projectId, rel));
     },
-    [projectId, select],
+    [projectId],
   );
   const openHit = useCallback(
     (rel: string, hit: Hit) => {

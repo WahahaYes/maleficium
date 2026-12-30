@@ -1,112 +1,155 @@
-import { baseName, dirName, safeName } from './paths';
-import { fileIn, inFolder, partsOf, relOf, type ProjectFile } from './projectFile';
-import { TEXT_EXTENSIONS } from './generated/structure';
+// files.ts — the open project's files: the tree, which file shows, and what the
+// user does to them.
+//
+// What is open and listed is in the workspace store, read again after every
+// await. The service logs how each change ended, so a failure is not told here.
+// It tells the window of every change but its own, after which the tree is
+// listed again here.
+
 import { errorText } from './errorText';
-import { saveRefused, writesHeld } from './externalChange';
-import { blob, request } from './service.tauri';
+import { kindOf } from './fileKind';
+import type { WatchEvent } from './generated/api';
+import { safeName } from './paths';
+import { fileIn, inFolder, partsOf, relOf, type ProjectFile } from './projectFile';
+import { changeFiles, checkDisk, inTurn, onceSaved, saveOpen } from './saveOpen';
+import { request } from './service.tauri';
+import { tell } from './tell';
+import { inOpenProject, openPaths, workspace } from './workspace';
 
-export type TreeEntry = {
-  name: string;
-  path: ProjectFile;
-  type: 'dir' | 'file';
-};
+/** A file of more bytes than this is named and not shown. */
+const LARGE_FILE_BYTES = 500_000;
 
-/** The pictures a preview shows, by lowercased extension. */
-const IMAGE_MIME: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.bmp': 'image/bmp',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-};
-
-type PreviewKind = 'text' | 'image' | 'pdf' | 'binary';
-
-/** Extensions that open as editable text (everything else previews). */
-const TEXT_EXT = new Set(TEXT_EXTENSIONS);
-
-/** Lowercased extension including the dot, or '' when there is none. */
-export function extOf(path: string): string {
-  const name = baseName(path);
-  const dot = name.lastIndexOf('.');
-  return dot >= 0 ? name.slice(dot).toLowerCase() : '';
-}
-
-/** The MIME type of the picture at `path`. */
-export function imageMime(path: string): string {
-  return IMAGE_MIME[extOf(path)];
-}
-
-/** Classify a path for the editor-vs-preview decision (extension only, cheap). */
-export function previewKindFor(path: string): PreviewKind {
-  const ext = extOf(path);
-  if (ext in IMAGE_MIME) return 'image';
-  if (ext === '.pdf') return 'pdf';
-  if (!ext || TEXT_EXT.has(ext)) return 'text';
-  return 'binary';
-}
-
-/** True when the path should open in a preview surface, not the text editor. */
-export function isPreviewable(path: string): boolean {
-  return previewKindFor(path) !== 'text';
-}
-
-/** Read a picture or a PDF as bytes, for its preview. */
-export async function loadPreviewBytes(file: ProjectFile): Promise<Uint8Array> {
-  return await blob('fileReadBytes', partsOf(file));
-}
-
-/** Bytes above which the editor shows an honest placeholder instead of full text. */
-export const LARGE_FILE_BYTES = 500_000;
-
-/** Create an empty file in the folder `dir`, and return it. */
-export async function createFile(dir: ProjectFile, name: string): Promise<ProjectFile> {
-  const clean = safeName(name) || 'untitled.tex';
-  const file = inFolder(dir, clean);
-  await request('fileSave', { ...partsOf(file), text: '', base: null });
-  return file;
-}
-
-/** A file under another name in its folder. */
-export function renamed(file: ProjectFile, newName: string): ProjectFile {
-  const { rootId, rel } = partsOf(file);
-  return inFolder(fileIn(rootId, dirName(rel)), safeName(newName));
-}
-
-/** One folder's entries as the service lists them. Throws when unreadable. */
-export async function listDir1Level(dir: ProjectFile): Promise<TreeEntry[]> {
-  const entries = await request('fileList', partsOf(dir));
-  return entries.map(({ name, isDir }) => ({
-    name,
-    path: inFolder(dir, name),
-    type: isDir ? 'dir' : 'file',
-  }));
-}
-
-export async function loadTex(file: ProjectFile): Promise<string> {
-  return await request('fileRead', partsOf(file));
-}
+let listings = 0;
 
 /**
- * Save a buffer through the service: conflict check + write +
- * history revision in one call. `expected` is what the buffer last synced
- * from disk; refused when the disk holds something else the caller has not
- * seen, and while a conflict of the file is open. When the service refuses it,
- * the file is looked at again, so its conflict reaches the user.
+ * List the project's folder, the open ones in it and the deleted files again. One
+ * that cannot be read lists nothing, which is told of the project's own and of
+ * `asked`.
  */
-export async function saveTex(path: ProjectFile, content: string, expected: string): Promise<void> {
-  if (writesHeld(path)) throw new Error('changed on disk: reload or keep your edits first');
+export async function refreshTree(asked?: ProjectFile): Promise<void> {
+  const { project, tree } = workspace.get();
+  if (!project) return;
+  const { rootId } = project;
+  const listing = ++listings;
+  const root = fileIn(rootId, '');
+  const list = async (dir: ProjectFile) => {
+    const entries = await request('fileList', partsOf(dir)).catch((e: unknown) => {
+      if (dir === root || dir === asked)
+        tell(`Could not list ${relOf(dir) || project.root}: ${errorText(e)}`);
+      return [];
+    });
+    return [dir, entries] as const;
+  };
+  const [deleted, ...listed] = await Promise.all([
+    request('trashList', { rootId }).catch(() => []),
+    ...[root, ...tree.open].map(list),
+  ]);
+  // Another one began since, or another project is open.
+  if (listing === listings && inOpenProject(root))
+    workspace.setTree({ listed: new Map(listed), deleted });
+}
+
+/** Open or close a folder of the tree. */
+export function toggleFolder(dir: ProjectFile): void {
+  const open = new Set(workspace.get().tree.open);
+  if (!open.delete(dir)) open.add(dir);
+  workspace.setTree({ open });
+  void refreshTree(dir);
+}
+
+/** The session says that others changed files; with no `changes`, any may have changed. */
+export function filesChanged(rootId: string | undefined, changes: WatchEvent[]): void {
+  if (rootId !== workspace.get().project?.rootId) return;
+  void refreshTree();
+  // An open file is touched by a change to a folder it is in, and in any letter
+  // case: another program may have changed only that.
+  const folded = (rel: string) => `${rel.normalize().toLowerCase()}/`;
+  const changed = changes.map((c) => folded(c.rel));
+  const isTouched = (file: ProjectFile) =>
+    changes.length === 0 || changed.some((c) => folded(relOf(file)).startsWith(c));
+  void checkDisk(openPaths(workspace.get()).filter(isTouched));
+}
+
+let clicks = 0;
+
+/** Show `file`, once the one that is left is saved. The latest call wins. */
+export async function openFile(file: ProjectFile): Promise<void> {
+  if (!inOpenProject(file)) return;
+  const click = ++clicks;
+  const isStale = () => click !== clicks || !inOpenProject(file);
+  const { active, buffers } = workspace.get();
+  // One that cannot be saved stays unsaved, and the log says why.
+  if (active && active.path !== file && buffers.get(active.path)?.dirty)
+    await saveOpen(active.path).catch(() => {});
+  if (isStale()) return;
+  if (kindOf(file) !== 'text') return workspace.activate(file, 'preview');
+  if (workspace.get().buffers.has(file)) return workspace.activate(file);
   try {
-    await request('fileSave', { ...partsOf(path), text: content, base: expected });
+    const read = await request('fileRead', { ...partsOf(file), max: LARGE_FILE_BYTES });
+    if (isStale()) return;
+    if (!read) throw new Error('it is not there any more');
+    if (read.text === null) workspace.activate(file, 'large');
+    else workspace.openBuffer(file, read.text);
   } catch (e) {
-    saveRefused(path);
-    throw e;
+    if (!isStale()) tell(`Could not open ${relOf(file)}: ${errorText(e)}`);
   }
 }
 
-/** Why a file still has unsaved text, for the question whether to close. */
-export function saveFailure(path: ProjectFile, e: unknown): string {
-  return `save failed: ${relOf(path)} (${errorText(e, 120)})`;
+/** Make an empty file in the folder `dir`, and show it. */
+export async function createFile(dir: ProjectFile, name: string): Promise<void> {
+  const file = inFolder(dir, safeName(name));
+  try {
+    await request('fileSave', { ...partsOf(file), text: '', base: null });
+  } catch {
+    return;
+  }
+  if (relOf(dir)) workspace.setTree({ open: new Set(workspace.get().tree.open).add(dir) });
+  await refreshTree();
+  await openFile(file);
+}
+
+/** Give `file` another name in its folder. */
+export async function renameFile(file: ProjectFile, name: string): Promise<void> {
+  const { rootId, rel } = partsOf(file);
+  const newRel = rel.replace(/[^/]*$/, () => safeName(name));
+  const to = fileIn(rootId, newRel);
+  const rename = async () => {
+    // One document would take the other's place, whose text may be nowhere else.
+    const { buffers } = workspace.get();
+    if (to !== file && buffers.has(file) && buffers.has(to))
+      return tell(`${newRel} is open in another tab: choose another name`);
+    await request('fileRename', { rootId, oldRel: rel, newRel });
+    workspace.rename(file, to);
+  };
+  // A save that landed after it would write the old file afresh.
+  await changeFiles(() => inTurn(file, rename)).catch(() => {});
+  await refreshTree();
+}
+
+/** Move `file` to the trash, with the text it has now. */
+export async function deleteFile(file: ProjectFile): Promise<void> {
+  const { rootId, rel } = partsOf(file);
+  const remove = async () => {
+    await request('fileTrash', { rootId, rel, confirm: rel });
+    // What was typed meanwhile is in no other place.
+    if (!workspace.get().buffers.get(file)?.dirty) workspace.drop(file);
+  };
+  await changeFiles(() => onceSaved(file, remove)).catch(() => {});
+  await refreshTree();
+}
+
+/** Bring back the deleted file that `token` names, else the one deleted last. */
+export async function undoDelete(token?: string): Promise<void> {
+  const { rootId } = workspace.get().project ?? {};
+  if (!rootId) return;
+  const root = fileIn(rootId, '');
+  // One at a time: a second undo takes the file deleted before the first one's.
+  await inTurn(root, async () => {
+    const last = token ?? workspace.get().tree.deleted[0]?.token;
+    if (!last || !inOpenProject(root)) return;
+    const back = await request('fileUndoTrash', { rootId, token: last }).catch(() => null);
+    // It may still be open, with another text.
+    if (back !== null) await checkDisk([fileIn(rootId, back)]);
+    await refreshTree();
+  });
 }

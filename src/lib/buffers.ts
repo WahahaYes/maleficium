@@ -12,6 +12,8 @@ export interface BufferState {
   disk: string;
   /** Monotonic version for memo identity per buffer. */
   version: number;
+  /** The disk holds another text than `disk`, which the user must decide on: no save until then. */
+  conflict?: boolean;
 }
 
 /**
@@ -26,7 +28,7 @@ export function updateBuffer(
   const prev = buffers.get(path);
   if (prev && prev.value === value) return buffers;
   const next = new Map(buffers);
-  next.set(path, { value, dirty: true, disk: prev?.disk ?? '', version: (prev?.version ?? 0) + 1 });
+  next.set(path, { disk: '', ...prev, value, dirty: true, version: (prev?.version ?? 0) + 1 });
   return next;
 }
 
@@ -107,15 +109,31 @@ export function reloadBuffer(
   return next;
 }
 
-/** Record `content` as what the disk holds, keeping the buffer's text. */
+/** Record `content` as what the disk holds, keeping the buffer's text: any conflict is decided. */
 export function acknowledgeDisk(
   buffers: Map<ProjectFile, BufferState>,
   path: ProjectFile,
   content: string,
 ): Map<ProjectFile, BufferState> {
   const prev = buffers.get(path);
-  if (!prev || prev.disk === content) return buffers;
+  if (!prev || (prev.disk === content && !prev.conflict)) return buffers;
   const next = new Map(buffers);
-  next.set(path, { ...prev, dirty: prev.value !== content, disk: content });
+  next.set(path, { ...prev, dirty: prev.value !== content, disk: content, conflict: false });
   return next;
+}
+
+/**
+ * Take what the disk holds now: a buffer without unsaved text shows it, and one
+ * with unsaved text that differs has a conflict.
+ */
+export function sawDisk(
+  buffers: Map<ProjectFile, BufferState>,
+  path: ProjectFile,
+  content: string,
+): Map<ProjectFile, BufferState> {
+  const prev = buffers.get(path);
+  if (!prev || content === prev.disk || content === prev.value)
+    return acknowledgeDisk(buffers, path, content);
+  if (!prev.dirty) return reloadBuffer(buffers, path, content);
+  return new Map(buffers).set(path, { ...prev, conflict: true });
 }

@@ -11,10 +11,12 @@ import {
   enforceBufferCap,
   markSaved,
   reloadBuffer,
+  sawDisk,
   renameBuffer,
   updateBuffer,
   type BufferState,
 } from './buffers';
+import type { FileEntry, TrashEntry } from './generated/api';
 import { partsOf, type ProjectFile } from './projectFile';
 
 export interface Project {
@@ -23,11 +25,24 @@ export interface Project {
   rootId: string;
 }
 
+/** The file tree as it was last listed. */
+export interface Tree {
+  /** The folders that are open, but for the project's own. */
+  open: ReadonlySet<ProjectFile>;
+  /** What the project's folder and each open one hold. */
+  listed: ReadonlyMap<ProjectFile, FileEntry[]>;
+  /** The deleted files that can be brought back, the last deleted first. */
+  deleted: TrashEntry[];
+}
+
+const NO_TREE: Tree = { open: new Set(), listed: new Map(), deleted: [] };
+
 /** What the editor column shows for the active path. */
 type ViewKind = 'text' | 'preview' | 'large';
 
 export interface WorkspaceState {
   project: Project | null;
+  tree: Tree;
   /** Every open document. */
   buffers: Map<ProjectFile, BufferState>;
   /**
@@ -56,6 +71,7 @@ export function openPaths(s: WorkspaceState): ProjectFile[] {
 
 let state: WorkspaceState = {
   project: null,
+  tree: NO_TREE,
   buffers: new Map(),
   active: null,
 };
@@ -80,12 +96,9 @@ export const workspace = {
   },
 
   /** Open a project; nothing of another one stays on show. */
-  setProject: (project: Project | null) =>
-    apply({
-      ...state,
-      project,
-      active: project?.rootId === state.project?.rootId ? state.active : null,
-    }),
+  setProject: (project: Project) => apply({ ...state, project, tree: NO_TREE, active: null }),
+
+  setTree: (tree: Partial<Tree>) => apply({ ...state, tree: { ...state.tree, ...tree } }),
 
   /** Add the buffer if the path has none, apply the buffer cap, and show it. */
   openBuffer: (path: ProjectFile, content: string) => {
@@ -115,6 +128,10 @@ export const workspace = {
   /** Replace a document with what is on disk: saved. */
   reload: (path: ProjectFile, content: string) =>
     applyBuffers(reloadBuffer(state.buffers, path, content)),
+
+  /** Take what the disk holds into a document, or note their conflict. */
+  sawDisk: (path: ProjectFile, content: string) =>
+    applyBuffers(sawDisk(state.buffers, path, content)),
 
   /** Record what the disk holds, keeping the document's text. */
   acknowledgeDisk: (path: ProjectFile, content: string) =>

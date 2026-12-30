@@ -6,10 +6,11 @@
 // derive from the rows (commands.ts, keymap.ts). The table is static: nothing
 // in it depends on render state.
 
+import { closeBuffer } from '../hooks/useBufferManager';
 import type { ActionGroups } from './actionGroups';
 import type { MenuContext } from './commands';
+import { deleteFile, undoDelete } from './files';
 import { baseName } from './paths';
-import { pruneRecentProjects } from './recentProjects';
 
 /** The menus, in menu-bar order: id and title. */
 export const SECTIONS = [
@@ -97,10 +98,7 @@ const COMMANDS = [
         section: 'file',
         group: 'open',
         label: 'Clear Recents',
-        run: (g) => {
-          pruneRecentProjects(() => false);
-          g.project.setRecentProjects([]);
-        },
+        run: (g) => g.project.clearRecents(),
       },
     ],
   },
@@ -120,7 +118,7 @@ const COMMANDS = [
     label: 'New File…',
     enabled: hasProject,
     run: (g) => {
-      if (g.active.root) return g.files.handleCreate(g.active.root, 'untitled.tex');
+      if (g.active.root) g.dialogs.name('create', g.active.root);
     },
   },
   {
@@ -147,7 +145,7 @@ const COMMANDS = [
     chord: { key: 'w', mod: true },
     enabled: (ctx) => ctx.hasDocument,
     run: (g) => {
-      if (g.active.path) return g.files.closeBuffer(g.active.path);
+      if (g.active.path) return closeBuffer(g.active.path);
     },
   },
   {
@@ -198,7 +196,7 @@ const COMMANDS = [
     group: 'build',
     label: 'Clean Build Output',
     enabled: (ctx) => ctx.hasMain,
-    run: (g) => g.files.handleClean(),
+    run: (g) => g.files.clean(),
   },
   {
     id: 'file.quit',
@@ -213,7 +211,7 @@ const COMMANDS = [
     group: 'undo',
     label: (ctx) => (ctx.undoDelete ? `Undo Delete of ${ctx.undoDelete}` : 'Undo Delete'),
     enabled: (ctx) => ctx.undoDelete !== null,
-    run: (g) => g.files.handleUndo(),
+    run: () => undoDelete(),
   },
   {
     id: 'edit.find',
@@ -256,7 +254,9 @@ const COMMANDS = [
     group: 'file',
     label: 'Rename…',
     enabled: (ctx) => ctx.hasDocument,
-    run: (g) => g.dialogs.show('rename'),
+    run: (g) => {
+      if (g.active.path) g.dialogs.name('rename', g.active.path);
+    },
   },
   {
     id: 'edit.delete',
@@ -265,7 +265,7 @@ const COMMANDS = [
     label: 'Delete',
     enabled: (ctx) => ctx.hasDocument,
     run: (g) => {
-      if (g.active.path) return g.files.handleDelete(g.active.path);
+      if (g.active.path) return deleteFile(g.active.path);
     },
   },
   {

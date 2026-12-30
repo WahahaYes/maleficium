@@ -8,10 +8,6 @@ export interface SessionProject {
   main: MainResolution | null;
   /** The pdf of each main file, as its last compile or clean left it; null without one. */
   outputs: ReadonlyMap<string, string | null>;
-  /** Files changed on disk that the window has not looked at. */
-  changed: ReadonlySet<string>;
-  /** Changes were missed: any file may have changed since the window last looked. */
-  missed: boolean;
   /** The compiles asked for in it that run or wait, in the order they were asked for. */
   compiles: readonly JobInfo[];
 }
@@ -19,20 +15,15 @@ export interface SessionProject {
 /** The session's projects by root id. */
 export type SessionState = ReadonlyMap<string, SessionProject>;
 
-/** The window looked at a project's changed files. */
-type OwnEvent = { event: 'changesSeen'; rootId: string };
-
 const HEARD_NOTHING: SessionProject = {
   main: null,
   outputs: new Map(),
-  changed: new Set(),
-  missed: false,
   compiles: [],
 };
 
 /** `s` after `e`. */
-export function reduceSession(s: SessionState, e: SessionEvent | OwnEvent): SessionState {
-  if (e.event === 'log') return s;
+export function reduceSession(s: SessionState, e: SessionEvent): SessionState {
+  if (e.event === 'log' || e.event === 'filesChanged') return s;
   const project = s.get(e.rootId) ?? HEARD_NOTHING;
   const becomes = (now: Partial<SessionProject>) =>
     new Map(s).set(e.rootId, { ...project, ...now });
@@ -41,11 +32,6 @@ export function reduceSession(s: SessionState, e: SessionEvent | OwnEvent): Sess
       return becomes({ main: e.main });
     case 'outputChanged':
       return becomes({ outputs: new Map(project.outputs).set(e.main, e.pdfPath) });
-    case 'filesChanged': {
-      const changed = new Set(project.changed);
-      for (const c of e.changes) changed.add(c.rel);
-      return becomes({ changed, missed: project.missed || e.changes.length === 0 });
-    }
     case 'job': {
       if (e.job.kind !== 'compile') return s;
       const others = project.compiles.filter((c) => c.id !== e.job.id);
@@ -57,7 +43,5 @@ export function reduceSession(s: SessionState, e: SessionEvent | OwnEvent): Sess
           : [...others, e.job],
       });
     }
-    case 'changesSeen':
-      return becomes({ changed: HEARD_NOTHING.changed, missed: false });
   }
 }

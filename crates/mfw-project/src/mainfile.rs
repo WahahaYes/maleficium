@@ -93,7 +93,7 @@ fn parse_magic_comment(content: &str) -> Option<String> {
 
 /// Whether the disk says that no file is at `path`. One that cannot be looked
 /// at is not missing.
-fn is_missing(path: &Path) -> bool {
+pub(crate) fn is_missing(path: &Path) -> bool {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     match std::fs::metadata(path) {
         Ok(found) => !found.is_file(),

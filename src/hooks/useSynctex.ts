@@ -16,6 +16,7 @@ import {
   shouldTurnPage,
   syncAvailable,
 } from '../lib/synctex';
+import { openFile } from '../lib/files';
 import { fileIn, partsOf, type ProjectFile } from '../lib/projectFile';
 import { tell } from '../lib/tell';
 import { inOpenProject, workspace } from '../lib/workspace';
@@ -25,13 +26,11 @@ interface UseSynctexDeps {
   source: ProjectFile | null;
   /** A compile of `source` runs. */
   compiling: boolean;
-  /** Switch the editor to a file. */
-  select: (path: ProjectFile) => Promise<void>;
   viewportRef: RefObject<EditorViewportHandle | null>;
 }
 
 export function useSynctex(deps: UseSynctexDeps) {
-  const { source, compiling, select, viewportRef } = deps;
+  const { source, compiling, viewportRef } = deps;
 
   const [currentLine, setCurrentLine] = useState(1);
   const currentLineRef = useLatest(currentLine);
@@ -87,7 +86,7 @@ export function useSynctex(deps: UseSynctexDeps) {
       // Jump the owning file when SyncTeX names one (multi-file projects);
       // otherwise reveal the line in the current buffer.
       if (isCrossFileHit(hitFile, fileName)) {
-        await select(hitFile);
+        await openFile(hitFile);
         // It has said why it could not open, or another file was chosen since.
         if (workspace.get().active?.path !== hitFile) return;
       }

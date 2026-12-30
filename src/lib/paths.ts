@@ -62,11 +62,6 @@ export function withExtension(path: string, ext: string): string {
   return named.toLowerCase().endsWith('.' + ext) ? named : `${named}.${ext}`;
 }
 
-/** `name` as two spellings of it compare: a disk may use another letter case or accent form. */
-export function folded(name: string): string {
-  return name.normalize().toLowerCase();
-}
-
 /**
  * A native dialog's starting path, anchored at `home` unless already absolute:
  * the pickers never start in the process working directory.

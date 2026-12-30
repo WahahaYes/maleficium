@@ -1,14 +1,11 @@
-// useProjectTree.ts — the open project: its file tree, watcher, and recents.
+// useProjectTree.ts — opening a project, and the recent ones.
 //
 // Opening is grant-first: the backend validates and registers the root
-// before the tree is touched, so an unreachable root fails first. The service
-// watches the files while the project is open, and its session events say
-// what others changed.
+// before the tree is touched, so an unreachable root fails first.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { pickDirectory } from '../lib/dialogs.tauri';
-import { errorText } from '../lib/errorText';
-import { listDir1Level, type TreeEntry } from '../lib/files';
+import { openFile, refreshTree } from '../lib/files';
 import { closeProjectRoot, openProjectRoot } from '../lib/projectAccess';
 import {
   getRecentProjects,
@@ -16,84 +13,21 @@ import {
   pruneRecentProjects,
   touchRecentProject,
 } from '../lib/recentProjects';
-import { fileIn, type ProjectFile } from '../lib/projectFile';
-import { touched } from '../lib/externalChange';
-import type { TrashEntry } from '../lib/generated/api';
+import { fileIn } from '../lib/projectFile';
 import { request } from '../lib/service.tauri';
 import { tell } from '../lib/tell';
-import { openPaths, workspace } from '../lib/workspace';
-import { changesSeen, useSession } from './useSession';
-import { useWorkspace } from './useWorkspace';
+import { workspace } from '../lib/workspace';
+import { closeAll } from './useBufferManager';
 
-interface UseProjectTreeDeps {
-  setTree: (v: TreeEntry[]) => void;
-  /** Check open files that changed on disk. */
-  checkExternal: (paths: readonly ProjectFile[]) => Promise<void>;
-  /** The deleted files that Undo Delete can restore, the last deleted first. */
-  setDeleted: (v: TrashEntry[]) => void;
-  handleSelect: (path: ProjectFile) => Promise<void>;
+export function useProjectTree({
+  compileOpened,
+  syncOverlays,
+}: {
   /** Compile the main file of the project that was just opened. */
   compileOpened: () => Promise<void>;
-  /** Close every open file, saving its unsaved text; why one could not be saved and stays open, or null. */
-  closeAll: () => Promise<string | null>;
   /** Give the index the unsaved text; `afresh` when it has none of this window's. */
   syncOverlays: (afresh?: boolean) => Promise<void>;
-}
-
-export function useProjectTree(deps: UseProjectTreeDeps) {
-  const {
-    setTree,
-    setDeleted,
-    checkExternal,
-    handleSelect,
-    compileOpened,
-    closeAll,
-    syncOverlays,
-  } = deps;
-  const projectId = useWorkspace((s) => s.project?.rootId ?? null);
-
-  /** Show the open project's files, and what was deleted from it; false when they cannot be listed, or it is no longer open. */
-  const reloadTree = useCallback(async (): Promise<boolean> => {
-    const { project } = workspace.get();
-    if (!project) return false;
-    const { root, rootId } = project;
-    const left = () => rootId !== workspace.get().project?.rootId;
-    void request('trashList', { rootId }).then(
-      (deleted) => {
-        if (!left()) setDeleted(deleted);
-      },
-      (e: unknown) => {
-        if (!left()) tell(`Could not list the deleted files: ${errorText(e)}`);
-      },
-    );
-    let t: TreeEntry[];
-    try {
-      t = await listDir1Level(fileIn(rootId, ''));
-    } catch (e) {
-      if (left()) return false;
-      setTree([]);
-      tell(`Could not list ${root}: ${errorText(e)}`);
-      return false;
-    }
-    if (left()) return false;
-    setTree(t);
-    return true;
-  }, [setTree, setDeleted]);
-
-  // What others changed on disk (the window's own writes are left out): the
-  // tree refreshes and the open files it touches are checked again. When
-  // changes were missed, all of them do.
-  const changed = useSession((s) => (projectId ? s.get(projectId)?.changed : undefined));
-  const missed = useSession((s) => (projectId ? s.get(projectId)?.missed : undefined));
-  useEffect(() => {
-    if (!projectId || !(changed?.size || missed)) return;
-    changesSeen(projectId);
-    const paths = [...(changed ?? [])].map((rel) => fileIn(projectId, rel));
-    const open = openPaths(workspace.get());
-    void reloadTree();
-    void checkExternal(missed ? open : touched(open, paths));
-  }, [projectId, changed, missed, reloadTree, checkExternal]);
-
+}) {
   // Recents for File > Open Recent as state. Restored entries re-validate
   // via stat.
   const [recentProjects, setRecentProjects] = useState<string[]>(() => getRecentProjects());
@@ -137,16 +71,12 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // one that landed later would open it again.
     if (previous) void syncOverlays().then(() => closeProjectRoot(previous.rootId));
     setRecentProjects(touchRecentProject(canon));
-    // The files of the project that was left are not there to act on.
-    setTree([]);
-    setDeleted([]);
-    // A folder that cannot be listed has said so, and has no file to open.
-    if (!(await reloadTree())) return;
+    await refreshTree();
     const mainRel = grant.main?.rel;
     const m = mainRel ? fileIn(grant.rootId, mainRel) : null;
     // Open the main file on project select. No main → no document open:
     // the editor shows its empty pane.
-    if (m) await handleSelect(m);
+    if (m) await openFile(m);
     if (late(turn)) return;
     // Compile on open, once the editor is populated, so the preview and
     // the article are current. Open never fails because the compile did.
@@ -202,5 +132,11 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects };
+  return {
+    recents: recentProjects,
+    clearRecents: () => setRecentProjects(pruneRecentProjects(() => false)),
+    openRoot,
+    open,
+    openWelcome,
+  };
 }
