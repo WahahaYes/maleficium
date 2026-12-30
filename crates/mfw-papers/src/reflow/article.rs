@@ -19,6 +19,7 @@ use super::figures::{self, FigureWarning};
 use super::join::{self, JoinError};
 use crate::bundle::fold;
 use crate::widgets::Contents;
+use mfw_structure::patterns;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -58,54 +59,6 @@ pub enum Issue {
     /// The widget placeholders and the sidecar disagree: the widgets are
     /// listed at the end of the article instead of in place.
     Join(JoinError),
-    /// Elements latexml marked `ltx_ERROR` (an undefined macro shows as its
-    /// raw TeX), grouped by macro name with the spots each one owns.
-    Undefined(Vec<UndefinedMacro>),
-}
-
-/// One undefined macro and how many article spots show its raw TeX.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UndefinedMacro {
-    pub name: String,
-    pub spots: usize,
-}
-
-/// The macro an `ltx_ERROR` span shows: its first `\name`, or the trimmed
-/// raw TeX when the span holds none (an environment error shows `{name}`).
-fn macro_name(text: &str) -> String {
-    let mut rest = text;
-    while let Some(at) = rest.find('\\') {
-        let tail = &rest[at + 1..];
-        let len = tail
-            .char_indices()
-            .take_while(|(_, c)| c.is_ascii_alphabetic() || *c == '@')
-            .map(|(i, c)| i + c.len_utf8())
-            .last()
-            .unwrap_or(0);
-        if len > 0 {
-            return format!("\\{}", &tail[..len]);
-        }
-        rest = tail;
-    }
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.is_empty() {
-        return String::from("(unreadable TeX)");
-    }
-    flat.chars().take(32).collect()
-}
-
-/// Group span texts into per-macro counts, most spots first, ties by name.
-fn group_undefined(texts: Vec<String>) -> Vec<UndefinedMacro> {
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for t in texts {
-        *counts.entry(macro_name(&t)).or_default() += 1;
-    }
-    let mut groups: Vec<UndefinedMacro> = counts
-        .into_iter()
-        .map(|(name, spots)| UndefinedMacro { name, spots })
-        .collect();
-    groups.sort_by(|a, b| b.spots.cmp(&a.spots).then(a.name.cmp(&b.name)));
-    groups
 }
 
 pub struct Input<'a> {
@@ -130,6 +83,8 @@ pub struct Article {
     /// The `<article>` element.
     pub html: String,
     pub issues: Vec<Issue>,
+    /// How often it shows the raw LaTeX of each undefined command.
+    pub undefined: BTreeMap<String, usize>,
     /// The figures and posters it shows as files, by address in the export.
     pub figures: BTreeMap<String, Vec<u8>>,
     /// The figure and poster files read, by canonical path.
@@ -222,25 +177,23 @@ pub fn build(input: Input) -> Result<Article, String> {
     }
 
     let (post, undefined) = post_process(&html, &unplaced, input.contents, input.pdf_link);
-    if !undefined.is_empty() {
-        issues.push(Issue::Undefined(undefined));
-    }
     Ok(Article {
         html: post,
         issues,
+        undefined,
         figures: embedded.figures.files,
         files: embedded.figures.read.into_keys().collect(),
     })
 }
 
-/// Step 5. Returns the article element's html and the `ltx_ERROR` spans
-/// grouped by macro name.
+/// Step 5. Returns the article element's html and how often it shows each
+/// undefined command.
 fn post_process(
     html: &str,
     unplaced: &[String],
     contents_at: Contents,
     pdf_link: bool,
-) -> (String, Vec<UndefinedMacro>) {
+) -> (String, BTreeMap<String, usize>) {
     let doc = dom_query::Document::from(html);
     let found = doc.select("article.ltx_document").first();
     let article = match found.nodes().first() {
@@ -297,13 +250,14 @@ fn post_process(
         qed_box(proof);
     }
 
-    let undefined = group_undefined(
-        doc.select("article.ltx_document .ltx_ERROR")
-            .nodes()
-            .iter()
-            .map(|n| n.text().to_string())
-            .collect(),
-    );
+    let mut undefined = BTreeMap::new();
+    for command in doc.select(".ltx_ERROR, .undefined").iter() {
+        let text = command.text();
+        let name = patterns::MACRO_NAME
+            .find(&text)
+            .map_or(text.trim(), |m| m.as_str());
+        *undefined.entry(name.to_string()).or_default() += 1;
+    }
 
     // The title block: the title, then the authors and the date.
     let title_block = doc

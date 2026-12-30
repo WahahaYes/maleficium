@@ -23,7 +23,7 @@ pub struct CheckEnv<'a> {
 }
 
 /// Packages that only work with shell escape.
-pub const SHELL_ESCAPE_PACKAGES: &[&str] = &[
+const SHELL_ESCAPE_PACKAGES: &[&str] = &[
     "minted",
     "pythontex",
     "svg",
