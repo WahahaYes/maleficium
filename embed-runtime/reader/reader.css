@@ -232,10 +232,11 @@
       margin-bottom: var(--m-space-1);
       &:is(li) > .ltx_tag_item {
         float: left;
-        width: 1.4em;
-        margin-left: -1.6em;
+        min-width: 1.4em;
+        margin: 0 0.2em 0 -1.6em;
         color: var(--m-color-muted);
         text-align: right;
+        white-space: nowrap;
       }
     }
     .ltx_description {
