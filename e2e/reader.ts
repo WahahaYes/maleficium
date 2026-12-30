@@ -56,6 +56,8 @@ export async function comeTo(page: Page, alt: string) {
   }).toPass();
   await expect(frame).toBeInViewport();
   await expect(poster).toBeHidden();
+  // An opacity of 0 counts as visible to Playwright, not to a reader.
+  await expect(frame).toHaveCSS('opacity', '1');
   return frame;
 }
 

@@ -679,7 +679,7 @@
         background: #000;
       }
     }
-    :where(figure:not(.live)) .frame > iframe:where(:first-child) {
+    :where(:not(.live)) > .frame > iframe:where(:first-child) {
       opacity: 0;
     }
     @media screen {
