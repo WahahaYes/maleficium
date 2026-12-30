@@ -3,6 +3,7 @@
 //! `make test` runs it.
 
 mod files;
+mod history;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -46,7 +47,8 @@ struct World {
     project: PathBuf,
     /// Holds the project, and whatever a test puts beside it.
     folder: TempDir,
-    _data: TempDir,
+    /// Holds the history, the deleted files and the settings.
+    data: TempDir,
 }
 
 impl World {
@@ -61,19 +63,24 @@ impl World {
         for (rel, text) in files {
             write(&project.join(rel), text);
         }
-        let service = Service::new(ServiceConfig {
-            dirs: Dirs::new(data.path(), &CACHE),
-            engine: EngineCfg::from_env(None),
-            private: Some("a test runs it".to_owned()),
-        });
+        let service = service(&data);
         Self {
             window: Client::new(&service, ClientKind::Window, &project),
             agent: Client::new(&service, ClientKind::Agent, &project),
             service,
             project,
             folder,
-            _data: data,
+            data,
         }
+    }
+
+    /// Ends the app and starts it again.
+    #[track_caller]
+    fn restart(&mut self) {
+        self.service.shutdown();
+        self.service = service(&self.data);
+        self.window = Client::new(&self.service, ClientKind::Window, &self.project);
+        self.agent = Client::new(&self.service, ClientKind::Agent, &self.project);
     }
 
     /// Writes a file of the project as another program does.
@@ -119,6 +126,15 @@ impl Drop for World {
     fn drop(&mut self) {
         self.service.shutdown();
     }
+}
+
+/// A service that keeps what it knows in the folder `data`.
+fn service(data: &TempDir) -> Service {
+    Service::new(ServiceConfig {
+        dirs: Dirs::new(data.path(), &CACHE),
+        engine: EngineCfg::from_env(None),
+        private: Some("a test runs it".to_owned()),
+    })
 }
 
 /// A client with the project open.

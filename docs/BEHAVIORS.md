@@ -100,11 +100,15 @@ An entry that tests prove names their files. The costliest entries of each area 
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/history.rs`
+
 ### `saves-are-kept-as-revisions`
 
 **Scenario:** Given a text file up to 2 MB, when it is saved or replaced by the author or an agent, then its history holds the text from before and after. Only the oldest revisions are dropped once the file or the project reaches its limit.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/history.rs`
 
 ### `restore-writes-only-the-listed-file`
 
@@ -133,6 +137,8 @@ An entry that tests prove names their files. The costliest entries of each area 
 **Scenario:** Given a previewed replacement across the project, when it is applied, then exactly the previewed matches change, and no file changes when one of them differs from the preview or cannot be written. Undoing it puts every file back at once and names any it left alone.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/history.rs`
 
 ### `search-finds-every-match`
 
