@@ -131,7 +131,7 @@ const GROUPS: &[Group] = &[
                 "start",
                 RequestKind::CompileStart,
                 concat!(
-                    "starts a compile of `mainRel`, or of the project's main file as it is now, the one the user's window shows. It returns the file as `mainRel`, the `job` id. ",
+                    "starts a compile of `mainRel`, or of the project's main file as it is now, the one the user's window shows. It returns the file as `mainRel` and the `job` id. ",
                     tex_install!(),
                     " While the document compiles, a new job waits its turn; `joined` is true when one of this project was already waiting, and `job` is that one. `unsaved` lists the files whose text in the user's editor is not saved, so the compile does not read it."
                 ),
@@ -149,7 +149,7 @@ const GROUPS: &[Group] = &[
             action(
                 "output",
                 RequestKind::OutputInfo,
-                "reads the last compile without running one: its `diagnostics` (100 at most) and the pdf's `stamp`, which holds its `path`, and with `logTail` the end of the log.",
+                "reads the last compile without running one: its `diagnostics` (100 at most) and the pdf's `stamp`, which holds its `path`, and with `logTail` the end of the log. What the document lacks is read from its text as it is now, unsaved text included.",
             ),
         ],
         annotations: Annotations {

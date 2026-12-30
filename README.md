@@ -16,7 +16,7 @@ A fully local LaTeX editor, built in Rust and Tauri. It has an MCP server so AI 
 
 ## Features
 
-- **One-key compile** (Ctrl+R), that names every missing package, font, and tool at once.
+- **One-key compile** (Ctrl+R) that names every missing package, font, and tool at once.
 - **SyncTeX both ways:** double-click source to find it in the PDF, click the PDF to jump back.
 - **Navigation:** file tree, outline, go to definition, quick file finder (Ctrl+P).
 - **Project-wide search and replace**, previewed first and undone in one step.
