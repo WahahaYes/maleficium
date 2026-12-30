@@ -1,1123 +1,804 @@
 * {
   box-sizing: border-box;
 }
-body.m-reader {
-  margin: 0;
-  background: var(--m-color-bg);
-  color: var(--m-color-text);
-  font: var(--m-size-base)/var(--m-leading) var(--m-font-body);
-  color-scheme: light dark;
-}
-.m-reader[data-theme='light'] {
-  color-scheme: light;
-}
-.m-reader[data-theme='dark'] {
-  color-scheme: dark;
-}
-/* The main element's box is the host's to set (host contract): these rules
-   carry no weight past the element, so any host rule on main wins. The paper lays
-   itself out inside main's width, through the m-main container. */
-:where(.m-reader) main {
-  max-width: var(--m-figure-max);
-  margin: 0 auto;
-  padding: var(--m-space-5) var(--m-space-3);
-  container: m-main / inline-size;
-}
-.m-reader :where(main) header,
-.m-reader :where(main) figcaption,
-.m-reader :where(main) .note {
-  max-width: var(--m-measure);
-}
-.m-reader :where(main) h1,
-.m-reader :where(main) h2 {
-  font-family: var(--m-font-heading);
-  line-height: 1.2;
-}
-.m-reader :where(main) h1 {
-  font-size: calc(var(--m-size-base) * var(--m-scale) * var(--m-scale) * var(--m-scale));
-  margin: 0 0 var(--m-space-2);
-}
-.m-reader :where(main) h2 {
-  font-size: calc(var(--m-size-base) * var(--m-scale));
-  margin: var(--m-space-5) 0 var(--m-space-3);
-  border-top: 1px solid var(--m-color-rule);
-  padding-top: var(--m-space-3);
-}
-.m-reader :where(main) .authors,
-.m-reader :where(main) .note {
-  color: var(--m-color-muted);
-}
-.m-reader :where(main) a {
-  color: var(--m-color-link);
-}
-.m-reader :where(main) a:focus-visible {
-  outline: 2px solid var(--m-color-accent);
-  outline-offset: 2px;
-}
-.m-reader :where(main) figure {
-  margin: 0 0 var(--m-space-5);
-}
-.m-reader :where(main) .frame {
-  position: relative;
-  /* The host owns the width: the column, or the author's width= as a
-     fraction of it (--fw), never narrower than 20rem while the column
-     allows, so a half-width figure widens to the column on a phone. The
-     widget owns the height: the frame keeps the poster's aspect until the
-     live widget reports its content's height (.sized, set by the page). */
-  width: max(calc(var(--fw, 1) * 100%), min(100%, 20rem));
-  margin-inline: auto;
-  aspect-ratio: var(--ar, 4/3);
-  background: var(--m-color-bg);
-  border: 1px solid var(--m-color-rule);
-  border-radius: var(--m-radius);
-  /* clip: nothing in the frame, a framed page's focus included, scrolls it. */
-  overflow: hidden;
-  overflow: clip;
-}
-.m-reader :where(main) .frame iframe,
-.m-reader :where(main) .frame .poster {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-}
-.m-reader :where(main) .frame.sized {
-  aspect-ratio: auto;
-}
-/* A poster is a picture made for the paper, like a graphic: it sits on the
-  paper's own colour in both modes. */
-.m-reader :where(main) .frame .poster {
-  object-fit: contain;
-  background: var(--m-paper);
-}
-/* The box of a widget with no poster to show follows the mode. */
-.m-reader :where(main) .frame .m-no-poster {
-  display: grid;
-  place-items: center;
-  font-size: var(--m-size-small);
-  color: var(--m-color-muted);
-  background: var(--m-color-surface);
-}
-.m-reader :where(main) .frame iframe {
-  opacity: 0;
-  pointer-events: none;
-}
-.m-reader :where(main) figure.live iframe {
-  opacity: 1;
-  pointer-events: auto;
-}
-/* On screen the live widget takes its poster's place; print keeps the poster. */
-@media screen {
-  .m-reader :where(main) figure.live .poster {
-    display: none;
-  }
-}
-/* A page the reader frames over a widget, at the rect the widget asked for
-  (reader.js, embed-open). */
-.m-reader :where(main) .frame iframe.m-over {
-  inset: auto;
-  opacity: 1;
-  pointer-events: auto;
-  z-index: 1;
-  background: #000;
-}
-.m-reader :where(main) figcaption {
-  margin-top: var(--m-space-2);
-  font-size: var(--m-size-small);
-}
-
-/* ---- The article: latexml's ltx_* classes are the hooks (reader contract). ---- */
-.m-reader {
-  scroll-padding-top: var(--m-space-3);
-}
 @media (prefers-reduced-motion: no-preference) {
   html {
     scroll-behavior: smooth;
   }
 }
-.m-reader :where(main) article,
-.m-reader :where(main) .ltx_page_main,
-.m-reader :where(main) .ltx_page_content {
-  max-width: var(--m-measure);
+/* No weight, so any rule of a host's on main wins. The paper lays itself out in
+   the width main has, through the m-main container. */
+:where(.m-reader main) {
+  max-width: var(--m-figure-max);
   margin: 0 auto;
-  hyphens: auto;
-  overflow-wrap: break-word;
+  padding: var(--m-space-5) var(--m-space-3);
+  container: m-main / inline-size;
 }
-/* Full width: the text and the figures take the whole window, less the gutters. */
+:where(.m-reader[data-width='full'] main) {
+  padding-inline: var(--m-space-5);
+}
+@media (max-width: 600px) {
+  .m-reader {
+    --m-size-base: 1rem;
+  }
+  :where(.m-reader main) {
+    padding: var(--m-space-3) var(--m-space-3) var(--m-space-5);
+  }
+}
 .m-reader[data-width='full'] {
   --m-measure: 100%;
   --m-figure-max: 100%;
 }
-:where(.m-reader[data-width='full']) main {
-  padding-inline: var(--m-space-5);
-}
-.m-reader :where(main) .ltx_page_footer,
-.m-reader :where(main) .ltx_page_logo {
-  display: none;
-}
-.m-reader :where(main) [id] {
-  scroll-margin-top: var(--m-space-3);
-}
-.m-reader :where(main) :target,
-.m-reader .m-flash {
-  background: var(--m-color-target);
-  box-shadow: 0 0 0 var(--m-space-1) var(--m-color-target);
-  border-radius: 2px;
+.m-reader[data-theme='dark'] {
+  color-scheme: dark;
 }
 
-/* Headings and numbered tags */
-/* The house mark of the templates: two slanted bars, accent and light. */
 .m-reader {
+  /* The mark of the templates: two slanted bars. */
   --m-slash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10.6 8'%3E%3Cpath d='M0 8H3.4L6.4 0H3Z M4.6 8H7.6L10.6 0H7.6Z'/%3E%3C/svg%3E");
-}
-.m-reader :where(main) .ltx_title_document::after,
-.m-reader :where(main) .ltx_title_section::before,
-.m-reader :where(main) .ltx_title_bibliography::before,
-.m-reader :where(main) .ltx_title_appendix::before {
-  content: '';
-  display: inline-block;
-  height: 0.47em;
-  /* The split runs up the gap between the bars, at their slant, so each
-     bar takes one colour; the box keeps the mark's 10.6 : 8 aspect. */
-  aspect-ratio: 10.6 / 8;
-  background: linear-gradient(
-    110.56deg,
-    var(--m-color-accent) 0 51.5%,
-    color-mix(in srgb, var(--m-color-accent) 55%, var(--m-color-bg)) 51.5%
-  );
-  -webkit-mask: var(--m-slash) center / contain no-repeat;
-  mask: var(--m-slash) center / contain no-repeat;
-}
-.m-reader :where(main) .ltx_title_section::before,
-.m-reader :where(main) .ltx_title_bibliography::before,
-.m-reader :where(main) .ltx_title_appendix::before {
-  margin-right: 0.45em;
-  vertical-align: 0.05em;
-}
-.m-reader :where(main) .ltx_title_document::after {
-  display: block;
-  height: 0.6em;
-  margin-top: var(--m-space-3);
-}
-.m-reader :where(main) .ltx_title {
-  font-family: var(--m-font-heading);
-  line-height: 1.25;
-  font-weight: 600;
-  margin: var(--m-space-4) 0 var(--m-space-2);
-  border: 0;
-  padding: 0;
-}
-.m-reader :where(main) .ltx_title_document {
-  font-family: var(--m-font-body);
-  font-size: calc(var(--m-size-base) * var(--m-scale) * var(--m-scale) * var(--m-scale) * 1.15);
-  font-weight: 600;
-  line-height: 1.15;
-  text-align: left;
-  margin: var(--m-space-4) 0 var(--m-space-3);
-}
-.m-reader :where(main) .ltx_title_section,
-.m-reader :where(main) .ltx_title_bibliography,
-.m-reader :where(main) .ltx_title_appendix {
-  font-size: calc(var(--m-size-base) * var(--m-scale) * var(--m-scale));
-  margin-top: var(--m-space-5);
-}
-.m-reader :where(main) .ltx_title_subsection {
-  font-size: calc(var(--m-size-base) * var(--m-scale));
-  margin-top: var(--m-space-4);
-}
-.m-reader :where(main) .ltx_title_subsubsection,
-.m-reader :where(main) .ltx_title_paragraph {
-  font-size: var(--m-size-base);
-  margin-top: var(--m-space-3);
-}
-.m-reader :where(main) .ltx_title_paragraph {
-  display: inline;
-  margin-right: 0.5em;
-}
-.m-reader :where(main) .ltx_title_paragraph + .ltx_para {
-  display: inline;
-}
-.m-reader :where(main) .ltx_tag_section,
-.m-reader :where(main) .ltx_tag_subsection,
-.m-reader :where(main) .ltx_tag_subsubsection,
-.m-reader :where(main) .ltx_tag_appendix {
-  display: inline-block;
-  min-width: 1.4em;
-  margin-right: 0.5em;
-  color: var(--m-color-accent);
-  font-variant-numeric: tabular-nums;
-}
-.m-reader :where(main) .ltx_title_subsubsection {
-  color: var(--m-color-accent);
-}
-.m-reader :where(main) .ltx_subtitle {
-  text-align: center;
-  font-family: var(--m-font-heading);
-  color: var(--m-color-muted);
-  margin-bottom: var(--m-space-3);
-}
-
-/* Authors and front matter */
-.m-reader :where(main) .ltx_authors {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
-  gap: var(--m-space-3) var(--m-space-4);
-  margin: 0 0 var(--m-space-3);
-  color: var(--m-color-text);
-  font-family: var(--m-font-heading);
-}
-.m-reader :where(main) .ltx_author_before {
-  display: none;
-}
-.m-reader :where(main) .ltx_creator {
-  display: block;
-  flex: 0 1 auto;
-}
-.m-reader :where(main) .ltx_pubnotes {
-  font-size: 0.8em;
-  line-height: 1.45;
-  margin-bottom: var(--m-space-3);
-}
-.m-reader :where(main) .ltx_personname {
-  font-family: var(--m-font-heading);
-  font-weight: 600;
-}
-.m-reader :where(main) .ltx_author_notes,
-.m-reader :where(main) .ltx_contact,
-.m-reader :where(main) .ltx_pubnotes,
-.m-reader :where(main) .ltx_dates,
-.m-reader :where(main) .ltx_keywords {
-  display: block;
-  font-size: var(--m-size-small);
-  color: var(--m-color-muted);
-}
-/* The date ends the title block: space it from the text that follows (an
-   abstract's top margin is the same and collapses with it). */
-.m-reader :where(main) .ltx_dates {
-  margin-bottom: var(--m-space-4);
-}
-.m-reader :where(main) .ltx_author_notes_content {
-  display: block;
-}
-.m-reader :where(main) .ltx_contact {
-  display: block;
-}
-.m-reader :where(main) .ltx_pubnotes {
-  text-align: left;
-  font-family: var(--m-font-heading);
-}
-.m-reader :where(main) .ltx_contact_name,
-.m-reader :where(main) .ltx_pubnote .ltx_note_name {
-  display: none;
-}
-.m-reader :where(main) .ltx_pubnote.ltx_role_conference {
-  color: var(--m-color-text);
-  font-weight: 600;
-}
-.m-reader :where(main) .ltx_pubnote.ltx_role_doi::before,
-.m-reader :where(main) .ltx_pubnote.ltx_role_isbn::before {
-  content: 'DOI ';
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-.m-reader :where(main) .ltx_pubnote.ltx_role_isbn::before {
-  content: 'ISBN ';
-}
-.m-reader :where(main) .ltx_pubnote.ltx_role_ccs {
-  display: inline-block;
-  margin: var(--m-space-1) var(--m-space-1) 0 0;
-  padding: 0 var(--m-space-2);
-  border: 1px solid var(--m-color-rule);
-  border-radius: 999px;
-}
-.m-reader :where(main) .ltx_pubnote {
-  display: block;
-}
-.m-reader :where(main) .ltx_pubnote.ltx_role_booktitle {
-  display: none;
-}
-/* A note of the title's stands in the title: it reads as a note. */
-.m-reader :where(main) .ltx_title_document .ltx_pubnotes {
-  margin-top: var(--m-space-2);
-  font-size: calc(var(--m-size-base) * 0.875);
-  font-weight: 400;
-}
-.m-reader :where(main) .ltx_orcidlogo {
-  height: 1em;
-  width: 1em;
-  vertical-align: -0.1em;
-}
-.m-reader :where(main) .ltx_keywords {
-  font-family: var(--m-font-heading);
-  margin: var(--m-space-2) 0 var(--m-space-4);
-}
-.m-reader :where(main) .ltx_keywords .ltx_title {
-  display: inline;
-  font-size: inherit;
   margin: 0;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--m-color-accent);
-}
-.m-reader :where(main) .ltx_abstract {
-  margin: var(--m-space-4) 0;
-  padding: var(--m-space-2) var(--m-space-3);
-  background: var(--m-color-surface);
-  border-left: 3px solid var(--m-color-accent);
-  border-radius: var(--m-radius);
-  font-size: var(--m-size-small);
-  line-height: 1.55;
-  hyphens: manual;
-}
-.m-reader :where(main) .ltx_abstract > :last-child,
-.m-reader :where(main) .ltx_abstract > :last-child > .ltx_p:last-child {
-  margin-bottom: 0;
-}
-.m-reader :where(main) .ltx_abstract .ltx_title {
-  font-size: var(--m-size-small);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  margin: var(--m-space-1) 0;
-  color: var(--m-color-accent);
-}
-
-/* Text, paragraphs, lists */
-.m-reader :where(main) .ltx_p {
-  margin: 0 0 var(--m-space-3);
-}
-.m-reader :where(main) .ltx_para > .ltx_p:last-child {
-  margin-bottom: var(--m-space-3);
-}
-.m-reader :where(main) .ltx_font_bold {
-  font-weight: 700;
-}
-.m-reader :where(main) .ltx_font_italic,
-.m-reader :where(main) .ltx_font_slanted,
-.m-reader :where(main) .ltx_font_oblique {
-  font-style: italic;
-}
-.m-reader :where(main) .ltx_font_smallcaps {
-  font-variant: small-caps;
-}
-.m-reader :where(main) .ltx_font_typewriter,
-.m-reader :where(main) .ltx_verbatim,
-.m-reader :where(main) code {
-  font-family: var(--m-font-mono);
-  font-size: 0.9em;
-}
-.m-reader :where(main) .ltx_font_sansserif {
-  font-family: var(--m-font-heading);
-}
-.m-reader :where(main) code.ltx_verbatim {
-  background: var(--m-color-surface);
-  padding: 0.05em 0.3em;
-  border-radius: 3px;
-}
-.m-reader :where(main) pre,
-.m-reader :where(main) .ltx_listing,
-.m-reader :where(main) .ltx_verbatim.ltx_block {
-  display: block;
-  font-family: var(--m-font-mono);
-  font-size: 0.85em;
-  line-height: 1.45;
-  background: var(--m-color-surface);
-  border: 1px solid var(--m-color-rule);
-  border-radius: var(--m-radius);
-  padding: var(--m-space-2) var(--m-space-3);
-  overflow-x: auto;
-  white-space: pre;
-  margin: 0 0 var(--m-space-3);
-}
-.m-reader :where(main) .ltx_itemize,
-.m-reader :where(main) .ltx_enumerate,
-.m-reader :where(main) .ltx_description {
-  margin: 0 0 var(--m-space-3);
-  padding-left: 1.6em;
-}
-.m-reader :where(main) .ltx_itemize,
-.m-reader :where(main) .ltx_enumerate {
-  list-style: none;
-}
-.m-reader :where(main) .ltx_item {
-  margin: 0 0 var(--m-space-1);
-  position: relative;
-}
-.m-reader :where(main) .ltx_itemize > .ltx_item > .ltx_tag_item,
-.m-reader :where(main) .ltx_enumerate > .ltx_item > .ltx_tag_item {
-  position: absolute;
-  left: -1.6em;
-  width: 1.4em;
-  text-align: right;
-  color: var(--m-color-muted);
-}
-.m-reader :where(main) .ltx_item > .ltx_para:first-of-type > .ltx_p:first-child {
-  margin-top: 0;
-}
-.m-reader :where(main) .ltx_description {
-  padding-left: 0;
-}
-.m-reader :where(main) .ltx_description dt {
-  font-weight: 700;
-  margin-top: var(--m-space-2);
-}
-.m-reader :where(main) .ltx_description dd {
-  margin-left: 1.6em;
-}
-.m-reader :where(main) .ltx_centering,
-.m-reader :where(main) .ltx_align_center {
-  text-align: center;
-}
-.m-reader :where(main) .ltx_align_left {
-  text-align: left;
-}
-.m-reader :where(main) .ltx_align_right {
-  text-align: right;
-}
-.m-reader :where(main) .ltx_sup {
-  vertical-align: super;
-  font-size: 0.75em;
-}
-/* A \rule stands on the baseline in the text's colour, in print too. */
-.m-reader :where(main) .ltx_rule {
-  max-width: 100%;
-  overflow: hidden;
-  background: currentColor;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-}
-/* A \vrule has TeX's own width. */
-.m-reader :where(main) .ltx_rule:not([style*='width:']) {
-  width: 0.4pt;
-}
-/* A hairline is a pixel thick; one with no width or no height is a strut. */
-.m-reader :where(main) .ltx_rule:not([style*='width:0.0pt']):not([style*='height:0.0pt']) {
-  min-width: 1px;
-  min-height: 1px;
-}
-.m-reader :where(main) .ltx_rule.ltx_align_center {
-  display: block !important;
-  margin-inline: auto;
-}
-
-/* Figures, captions, tables */
-.m-reader :where(main) figure.ltx_figure,
-.m-reader :where(main) figure.ltx_table {
-  display: flex;
-  flex-direction: column;
-  margin: var(--m-space-4) 0;
-}
-.m-reader :where(main) figure.ltx_figure > figcaption {
-  order: 2;
-}
-/* A widget inside a captioned float: the float's caption is its caption, and
-   latexml's empty paragraphs around it take no room. */
-.m-reader :where(main) figure.ltx_figure p:empty,
-.m-reader :where(main) figure.ltx_table p:empty {
-  display: none;
-}
-.m-reader :where(main) figure.ltx_figure > figure[data-widget],
-.m-reader :where(main) figure.ltx_table > figure[data-widget],
-.m-reader :where(main) figure.ltx_figure_panel > figure[data-widget] {
-  margin: 0;
-  width: 100%;
-}
-.m-reader :where(main) figcaption.ltx_caption {
-  max-width: none;
-  margin: var(--m-space-2) 0 0;
-  font-size: var(--m-size-small);
-  line-height: 1.45;
-  text-align: left;
-}
-.m-reader :where(main) .ltx_caption .ltx_tag {
-  font-weight: 700;
-  font-family: var(--m-font-heading);
-  color: var(--m-color-accent);
-}
-.m-reader :where(main) figure.ltx_table > figcaption {
-  margin: 0 0 var(--m-space-2);
-}
-.m-reader :where(main) img {
-  max-width: 100%;
-  height: auto;
-}
-.m-reader :where(main) img.ltx_graphics {
-  display: block;
-  margin: 0 auto;
-}
-/* A picture sits on the paper's own colour in both modes. */
-.m-reader :where(main) img.ltx_graphics,
-.m-reader :where(main) .m-drawing {
-  background: var(--m-paper);
-}
-.m-reader :where(main) .ltx_picture {
-  max-width: 100%;
-  height: auto;
-  line-height: 1.2;
-}
-.m-reader :where(main) img.ltx_graphics {
-  border-radius: 2px;
-}
-/* A drawing's labels may stand outside its box. No round corners: WebKit cuts
-   the drawing's edges to them. */
-.m-reader :where(main) .m-drawing {
-  box-sizing: content-box;
-  max-width: calc(100% - 1.2em);
-  padding: 0.6em;
-  vertical-align: top;
-}
-.m-reader :where(main) figure > .ltx_inline-block,
-.m-reader :where(main) .ltx_flex_cell > .ltx_inline-block,
-.m-reader :where(main) .ltx_minipage:has(> .ltx_inline-block > .ltx_centering),
-.m-reader :where(main) .ltx_para:has(> .ltx_inline-block > .ltx_centering) {
-  text-align: center;
-}
-/* A drawing at the right takes its block there, but for what has no alignment. */
-.m-reader :where(main) .ltx_para:has(> .ltx_inline-block > .ltx_picture.ltx_align_right),
-.m-reader :where(main) .ltx_minipage:has(> .ltx_inline-block > .ltx_picture.ltx_align_right) {
-  text-align: right;
-}
-.m-reader
-  :where(main)
-  :where(
-    .ltx_para:has(> .ltx_inline-block > .ltx_picture.ltx_align_right) > :not(.ltx_inline-block)
-  ),
-.m-reader
-  :where(main)
-  :where(
-    .ltx_minipage:has(> .ltx_inline-block > .ltx_picture.ltx_align_right) > :not(.ltx_inline-block)
-  ) {
-  text-align: start;
-}
-.m-reader
-  :where(main)
-  .ltx_minipage:has(> .ltx_inline-block > .ltx_picture.ltx_centering)
-  > .ltx_p:not(.ltx_align_center):not(.ltx_align_right),
-.m-reader
-  :where(main)
-  .ltx_para:has(> .ltx_inline-block > .ltx_centering)
-  > .ltx_p:not(.ltx_align_center):not(.ltx_align_right) {
-  text-align: start;
-}
-/* Its text is centred on the height TeX gave it, with room for a wider font. */
-.m-reader :where(main) .ltx_foreignobject_container {
-  display: flex;
-  align-items: center;
-  width: calc(1.2 * var(--ltx-fo-width));
-  height: 100%;
-}
-.m-reader :where(main) .ltx_title .ltx_picture {
-  display: none;
-}
-/* Headings and captions keep the reader's size over the author's. */
-.m-reader :where(main) .ltx_title .ltx_text[style*='font-size'],
-.m-reader :where(main) .ltx_caption .ltx_text[style*='font-size'] {
-  font-size: inherit !important;
-}
-/* The TeX and LaTeX logos space their letters alike. */
-.m-reader :where(main) .ltx_TeX_logo,
-.m-reader :where(main) .ltx_LaTeX_logo {
-  letter-spacing: -0.1em !important;
-}
-/* A box's own width, as the paper sets it. One in a line is a block there, and
-   so is each paragraph in it. A box of a line's text grows with the text. */
-.m-reader :where(main) .ltx_p > .ltx_text.ltx_inline-block[style*='--ltx-box-width:'],
-.m-reader :where(main) .ltx_p > .ltx_minipage,
-.m-reader :where(main) .ltx_p > .ltx_parbox {
-  display: inline-block;
-}
-.m-reader :where(main) span.ltx_p {
-  display: block;
-}
-.m-reader :where(main) .ltx_p > .ltx_align_middle {
-  vertical-align: middle;
-}
-.m-reader :where(main) .ltx_p > .ltx_align_top {
-  vertical-align: top;
-}
-.m-reader :where(main) .ltx_text.ltx_inline-block[style*='--ltx-box-width:'] {
-  min-width: min(var(--ltx-box-width), 100%);
-  max-width: 100%;
-}
-.m-reader :where(main) .ltx_minipage[style*='--ltx-box-width:'],
-.m-reader :where(main) .ltx_parbox[style*='--ltx-box-width:'] {
-  width: var(--ltx-box-width);
-  max-width: 100%;
-}
-/* A box latexml could not measure takes its text's width. */
-.m-reader :where(main) .ltx_parbox[style*='width:0.0pt'] {
-  width: auto !important;
-}
-/* A figure's image fills its float: latexml drops the author's
-   \includegraphics size (no image tools run), so raw pixels would show a
-   tiny source as a dot and a huge one overflowing. The float, not the
-   pixel count, decides the size; small sources upscale, large ones keep
-   their clamp from the generic img rule above. */
-.m-reader :where(main) figure img.ltx_graphics {
-  width: 100%;
-  height: auto;
-}
-.m-reader :where(main) .ltx_flex_figure,
-.m-reader :where(main) .ltx_flex_cell {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--m-space-3);
-  justify-content: center;
-}
-.m-reader :where(main) .ltx_flex_cell {
-  flex: 1 1 14rem;
-  flex-flow: column nowrap;
-}
-.m-reader :where(main) .ltx_missing_figure {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 8rem;
-  padding: var(--m-space-3);
-  border: 2px dashed var(--m-color-error);
-  border-radius: var(--m-radius);
-  background: repeating-linear-gradient(
-    135deg,
-    var(--m-color-surface) 0 10px,
-    var(--m-color-error-bg) 10px 20px
-  );
-  color: var(--m-color-error);
-  font: var(--m-size-small) var(--m-font-mono);
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-.m-reader :where(main) .ltx_tabular,
-.m-reader :where(main) table.ltx_tabular {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  margin: 0 auto;
-  border-collapse: collapse;
-  font-size: var(--m-size-small);
-  font-variant-numeric: tabular-nums;
-}
-.m-reader :where(main) .ltx_tabular td,
-.m-reader :where(main) .ltx_tabular th {
-  padding: 0.25em 0.7em;
-  vertical-align: baseline;
-}
-.m-reader :where(main) .ltx_border_t,
-.m-reader :where(main) .ltx_border_tt {
-  border-top: 1px solid var(--m-color-text);
-}
-.m-reader :where(main) .ltx_border_b,
-.m-reader :where(main) .ltx_border_bb {
-  border-bottom: 1px solid var(--m-color-text);
-}
-.m-reader :where(main) .ltx_border_l {
-  border-left: 1px solid var(--m-color-text);
-}
-.m-reader :where(main) .ltx_border_r {
-  border-right: 1px solid var(--m-color-text);
-}
-.m-reader :where(main) .ltx_border_tt {
-  border-top-width: 2px;
-}
-.m-reader :where(main) .ltx_border_bb {
-  border-bottom-width: 2px;
-}
-
-/* Theorems and proofs */
-.m-reader :where(main) .ltx_theorem,
-.m-reader :where(main) .ltx_proof,
-.m-reader :where(main) .ltx_remark {
-  margin: var(--m-space-3) 0;
-  padding: var(--m-space-1) 0 var(--m-space-1) var(--m-space-3);
-  border-left: 3px solid var(--m-color-rule);
-}
-.m-reader :where(main) .ltx_theorem {
-  border-left-color: var(--m-color-accent);
-}
-.m-reader :where(main) .ltx_runin {
-  display: inline;
-  margin: 0 0.4em 0 0;
-  font-family: inherit;
-  font-size: inherit;
-}
-.m-reader :where(main) .ltx_runin + .ltx_para,
-.m-reader :where(main) .ltx_runin + .ltx_para > .ltx_p:first-child {
-  display: inline;
-}
-/* A proof's closing mark, drawn instead of the qed glyph (U+220E renders
-   as a solid box in fonts without it). */
-.m-reader .m-qed {
-  display: inline-block;
-  margin-inline-start: 0.4em;
-  width: 0.7em;
-  height: 0.7em;
-  border: 0.09em solid currentColor;
-  vertical-align: baseline;
-}
-
-/* Math */
-.m-reader :where(main) math {
-  font-family: var(--m-font-math);
-}
-.m-reader :where(main) math[display='block'] {
-  display: block;
-  display: block math;
-  text-align: center;
-  margin-inline: auto;
-  overflow-x: auto;
-  overflow-y: hidden;
-  max-width: 100%;
-  padding: var(--m-space-1) 0;
-}
-.m-reader :where(main) table.ltx_equation,
-.m-reader :where(main) table.ltx_eqn_table {
-  width: 100%;
-  margin: var(--m-space-3) 0;
-  border-collapse: collapse;
-  table-layout: fixed;
-}
-.m-reader :where(main) .ltx_eqn_cell {
-  padding: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  text-align: center;
-}
-.m-reader :where(main) .ltx_eqn_center_padleft,
-.m-reader :where(main) .ltx_eqn_center_padright {
-  width: 0;
-}
-.m-reader :where(main) .ltx_eqno {
-  width: 3.5em;
-  text-align: right;
-  color: var(--m-color-muted);
-  white-space: nowrap;
-}
-
-/* Citations, references, bibliography, footnotes */
-.m-reader :where(main) .ltx_cite {
-  font-style: normal;
-}
-.m-reader :where(main) a.ltx_ref {
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.15em;
-}
-.m-reader :where(main) a.ltx_url,
-.m-reader :where(main) a.ltx_href {
-  overflow-wrap: anywhere;
-}
-.m-reader :where(main) .ltx_biblist {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  font-size: var(--m-size-small);
-  line-height: 1.5;
-}
-.m-reader :where(main) .ltx_bibitem {
-  margin: 0 0 var(--m-space-2);
-  padding-left: 2.6em;
-  text-indent: -2.6em;
-}
-.m-reader :where(main) .ltx_bibitem .ltx_tag_bibitem {
-  display: inline-block;
-  min-width: 2.2em;
-  margin-right: 0.4em;
-  color: var(--m-color-muted);
-  text-indent: 0;
-}
-.m-reader :where(main) .ltx_bibblock {
-  text-indent: 0;
-}
-.m-reader :where(main) .ltx_bib_title {
-  font-style: italic;
-}
-/* A citation's preview card: its bibliography entry, beside the link. */
-.m-reader .m-cite-card {
-  position: fixed;
-  z-index: 20;
-  max-width: min(28rem, calc(100vw - 16px));
-  padding: var(--m-space-2) var(--m-space-3);
-  background: var(--m-tooltip-bg);
-  color: var(--m-tooltip-fg);
-  border: 1px solid var(--m-tooltip-border);
-  border-radius: var(--m-radius);
-  box-shadow: var(--m-shadow);
-  font-size: var(--m-size-small);
-  line-height: 1.45;
-}
-.m-reader .m-cite-card[hidden] {
-  display: none;
-}
-.m-reader .m-cite-card .ltx_tag_bibitem {
-  margin-right: 0.4em;
-  color: var(--m-color-muted);
-}
-.m-reader :where(main) .ltx_note_outer {
-  display: contents;
-}
-.m-reader :where(main) .ltx_note_content {
-  font-size: var(--m-size-small);
-  color: var(--m-color-muted);
-}
-.m-reader :where(main) .ltx_note_content::before {
-  content: ' [';
-}
-.m-reader :where(main) .ltx_note_content::after {
-  content: ']';
-}
-.m-reader :where(main) .ltx_note_content > .ltx_note_mark,
-.m-reader :where(main) .ltx_note_content > .ltx_tag_note {
-  display: none;
-}
-.m-reader :where(main) .ltx_note > .ltx_note_mark,
-.m-reader :where(main) a.m-note-ref {
-  font-size: 0.75em;
-  font-family: var(--m-font-heading);
-  vertical-align: super;
-  line-height: 0;
-  margin-left: 1px;
-}
-.m-reader.m-notes-on :where(main) .ltx_note_outer {
-  display: none;
-}
-.m-reader .m-notes ol {
-  padding-left: 1.6em;
-  font-size: var(--m-size-small);
-  color: var(--m-color-muted);
-}
-.m-reader .m-notes li {
-  margin-bottom: var(--m-space-1);
-}
-.m-reader .m-notes li > a {
-  margin-left: 0.4em;
-  text-decoration: none;
-}
-
-.m-reader .m-license {
-  display: inline-block;
-  padding: 0 var(--m-space-2);
-  border: 1px solid var(--m-color-rule);
-  border-radius: 999px;
-  font-family: var(--m-font-heading);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--m-color-muted);
-  text-decoration: none;
-}
-
-/* acmart's license note is a mark and a bare word, not a footnote */
-.m-reader :where(main) .ltx_note.ltx_role_cc-license {
-  display: none;
-}
-
-/* Visible markers for what went wrong */
-.m-reader :where(main) .ltx_ERROR {
-  font-family: var(--m-font-mono);
-  font-size: 0.9em;
-  color: var(--m-color-error);
-  text-decoration: underline wavy var(--m-color-error);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.2em;
-  cursor: help;
-}
-.m-reader .m-warn {
-  padding: var(--m-space-2) var(--m-space-3);
-  background: var(--m-color-error-bg);
-  border-left: 3px solid var(--m-color-error);
-  border-radius: var(--m-radius);
-  font-size: var(--m-size-small);
-}
-
-/* A widget still waiting for its mount (or left unmounted) */
-.m-reader .m-widget {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 6rem;
-  border: 1px dashed var(--m-color-rule);
-  border-radius: var(--m-radius);
-  background: var(--m-color-surface);
-  color: var(--m-color-muted);
-  font: var(--m-size-small) var(--m-font-heading);
-}
-.m-reader .m-widget:empty::before {
-  content: 'Interactive figure';
-}
-
-/* The PDF download link, under the title. */
-.m-reader .m-pdf-link {
-  margin: var(--m-space-3) 0;
-  text-align: start;
-  font-family: var(--m-font-heading);
-  font-size: var(--m-size-small);
-}
-.m-reader .m-colophon {
-  margin: var(--m-space-5) auto 0;
-  text-align: center;
-}
-.m-reader .m-made-with {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4em;
-  font-family: var(--m-font-heading);
-  font-size: var(--m-size-small);
-  color: var(--m-color-muted);
-  text-decoration: none;
-}
-.m-reader .m-made-with:hover .m-made-with-text {
-  text-decoration: underline;
-}
-.m-reader .m-mark {
-  height: 1.4em;
-  width: auto;
-}
-/* Contents: the article's own nav; reader.js adds the marker */
-.m-reader .m-contents {
-  margin: 0 0 var(--m-space-4);
-  padding: 0 0 0 var(--m-space-3);
-  border-left: 2px solid var(--m-color-rule);
-  font-family: var(--m-font-heading);
-  font-size: var(--m-size-small);
-}
-.m-reader .m-contents-title {
-  margin: 0 0 var(--m-space-1);
-  padding: 0;
-  border: 0;
-  font-size: 0.85em;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--m-color-muted);
-}
-.m-reader .m-contents ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-/* In the text, a long list runs in up to two columns, kept close together
-   however wide the measure. */
-.m-reader .m-contents > ol {
-  columns: 2 14rem;
-  column-gap: var(--m-space-4);
-  max-width: 52rem;
-}
-.m-reader .m-contents > ol > li {
-  break-inside: avoid;
-}
-.m-reader .m-contents ol ol {
-  padding-left: var(--m-space-3);
-}
-.m-reader .m-contents a {
-  display: block;
-  padding: 2px 0 2px var(--m-space-2);
-  border-left: 2px solid transparent;
-  color: var(--m-color-muted);
-  text-decoration: none;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-.m-reader .m-contents > ol > li > a {
-  color: var(--m-color-text);
-}
-.m-reader .m-contents a:hover {
-  color: var(--m-color-link);
-}
-.m-reader .m-contents a.m-active {
-  color: var(--m-color-link);
-  border-left-color: var(--m-color-accent);
-  font-weight: 600;
-}
-/* From 62rem of main (a 1024px window, standalone) the contents list fits
-   beside a full measure of text. */
-@container m-main (width >= 62rem) {
-  .m-reader :where(main) article.m-has-contents {
-    display: grid;
-    grid-template-columns: 15rem minmax(0, var(--m-measure));
-    column-gap: var(--m-space-5);
-    justify-content: center;
-    max-width: none;
-  }
-  .m-reader :where(main) article.m-has-contents > * {
-    grid-column: 2;
-    min-width: 0;
-  }
-  .m-reader :where(main) article.m-has-contents > .m-contents {
-    grid-column: 1;
-    grid-row: 1 / span 200;
-    align-self: start;
-    position: sticky;
-    top: var(--m-space-3);
-    max-height: calc(100vh - 2 * var(--m-space-3));
-    overflow-y: auto;
-    margin: 0;
-    border: 0;
-    padding: 0;
-  }
-  .m-reader :where(main) article.m-has-contents > .m-contents > ol {
-    columns: auto;
-    max-width: none;
-  }
-}
-/* Widgets listed at the end because the join failed */
-.m-reader .m-unplaced {
-  margin-top: var(--m-space-5);
-  padding-top: var(--m-space-3);
-  border-top: 1px solid var(--m-color-rule);
-}
-.m-reader .m-unplaced > h2 {
-  font-size: 1.15em;
-}
-
-@media (max-width: 600px) {
-  :where(.m-reader) main {
-    padding: var(--m-space-3) var(--m-space-3) var(--m-space-5);
-  }
-  .m-reader {
-    --m-size-base: 1rem;
-  }
-  .m-reader :where(main) .ltx_abstract {
-    margin-left: calc(-1 * var(--m-space-2));
-    margin-right: calc(-1 * var(--m-space-2));
-  }
-}
-
-/* The mode toggle takes the house control look the widgets share: a sans
-   pill with a light outline that turns accent on hover and focus. */
-.m-reader .m-mode {
-  position: fixed;
-  top: var(--m-space-2);
-  right: var(--m-space-2);
-  z-index: 10;
-  font: 600 12px/1.25 var(--m-font-heading);
-  letter-spacing: 0.01em;
-  color: var(--m-color-text);
   background: var(--m-color-bg);
-  border: 1px solid color-mix(in srgb, var(--m-color-text) 28%, transparent);
-  border-radius: 999px;
-  padding: 4px 11px;
-  cursor: pointer;
-  transition:
-    background-color 0.12s,
-    border-color 0.12s;
-}
-.m-reader .m-mode:hover {
-  border-color: var(--m-color-accent);
-  background: color-mix(in srgb, var(--m-color-accent) 10%, var(--m-color-bg));
-}
-.m-reader .m-mode:focus-visible {
-  outline: 2px solid var(--m-color-accent);
-  outline-offset: 2px;
-}
-.m-reader .m-mode[hidden] {
-  display: none;
+  color: var(--m-color-text);
+  color-scheme: light;
+  font: var(--m-size-base) / var(--m-leading) var(--m-font-body);
+
+  /* The article. The ltx_ classes are latexml's. A selector that begins with an
+     element's name has its `&` for Safari 17.0, which drops it otherwise. */
+  :where(main) {
+    & article {
+      max-width: var(--m-measure);
+      margin: 0 auto;
+      hyphens: auto;
+      overflow-wrap: break-word;
+    }
+    [id] {
+      scroll-margin-top: var(--m-space-3);
+    }
+    :target {
+      background: var(--m-color-target);
+      box-shadow: 0 0 0 var(--m-space-1) var(--m-color-target);
+    }
+    & a {
+      color: var(--m-color-link);
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.15em;
+    }
+
+    /* Titles */
+    .ltx_title {
+      margin: var(--m-space-4) 0 var(--m-space-2);
+      font: 600 var(--m-size-base) / 1.25 var(--m-font-heading);
+    }
+    .ltx_title_document {
+      margin-bottom: var(--m-space-3);
+      font-family: var(--m-font-body);
+      font-size: calc(var(--m-size-base) * pow(var(--m-scale), 3) * 1.15);
+      line-height: 1.15;
+    }
+    :is(.ltx_title_part, .ltx_title_chapter) {
+      font-size: calc(var(--m-size-base) * pow(var(--m-scale), 3));
+    }
+    :is(.ltx_title_section, .ltx_title_bibliography, .ltx_title_appendix) {
+      margin-top: var(--m-space-5);
+      font-size: calc(var(--m-size-base) * pow(var(--m-scale), 2));
+    }
+    .ltx_title_subsection {
+      font-size: calc(var(--m-size-base) * var(--m-scale));
+    }
+    .ltx_title_subsubsection {
+      margin-top: var(--m-space-3);
+      color: var(--m-color-accent);
+    }
+    .ltx_title_document::after,
+    :is(.ltx_title_section, .ltx_title_bibliography, .ltx_title_appendix)::before {
+      content: '';
+      display: inline-block;
+      height: 0.47em;
+      margin-right: 0.45em;
+      vertical-align: 0.05em;
+      aspect-ratio: 10.6 / 8;
+      /* The colours meet in the gap between the bars, at their slant. */
+      background: linear-gradient(
+        110.56deg,
+        var(--m-color-accent) 51.5%,
+        color-mix(in srgb, var(--m-color-accent) 55%, var(--m-color-bg)) 51.5%
+      );
+      mask: var(--m-slash) center / contain no-repeat;
+    }
+    .ltx_title_document::after {
+      display: block;
+      height: 0.6em;
+      margin-top: var(--m-space-3);
+    }
+    :is(.ltx_tag_section, .ltx_tag_subsection, .ltx_tag_subsubsection, .ltx_tag_appendix) {
+      display: inline-block;
+      min-width: 1.4em;
+      margin-right: 0.5em;
+      color: var(--m-color-accent);
+      font-variant-numeric: tabular-nums;
+    }
+    /* A title that begins its paragraph: \paragraph, a theorem's, a proof's. */
+    :is(.ltx_title_paragraph, .ltx_runin) {
+      margin-right: 0.5em;
+      &,
+      & + .ltx_para,
+      & + .ltx_para > .ltx_p:first-child {
+        display: inline;
+      }
+    }
+    .ltx_runin {
+      font-family: inherit;
+    }
+    .ltx_paragraph {
+      margin-bottom: var(--m-space-3);
+    }
+    :is(.ltx_TeX_logo, .ltx_LaTeX_logo) {
+      letter-spacing: -0.1em !important;
+    }
+    .ltx_subtitle {
+      margin-bottom: var(--m-space-3);
+      color: var(--m-color-muted);
+      font-family: var(--m-font-heading);
+      text-align: center;
+    }
+
+    /* Authors and front matter */
+    .ltx_authors {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
+      gap: var(--m-space-3) var(--m-space-4);
+      margin-bottom: var(--m-space-3);
+      font-family: var(--m-font-heading);
+    }
+    :is(.ltx_author_notes, .ltx_contact, .ltx_pubnotes, .ltx_dates, .ltx_keywords) {
+      display: block;
+      color: var(--m-color-muted);
+      font-size: var(--m-size-small);
+    }
+    :is(.ltx_author_notes_content, .ltx_pubnote) {
+      display: block;
+    }
+    .ltx_personname {
+      font-weight: 600;
+    }
+    .ltx_orcidlogo {
+      height: 1em;
+      vertical-align: -0.1em;
+    }
+    .ltx_dates {
+      margin-bottom: var(--m-space-4);
+    }
+    :is(.ltx_pubnotes, .ltx_keywords) {
+      margin: var(--m-space-2) 0 var(--m-space-3);
+      font-family: var(--m-font-heading);
+      font-weight: 400;
+      line-height: 1.45;
+    }
+    .ltx_title .ltx_pubnotes {
+      font-size: calc(var(--m-size-base) * 0.875);
+    }
+    .ltx_role_doi::before {
+      content: 'DOI ';
+    }
+    .ltx_role_isbn::before {
+      content: 'ISBN ';
+    }
+    .ltx_pubnote.ltx_role_ccs {
+      display: inline-block;
+      margin: var(--m-space-1) var(--m-space-1) 0 0;
+      padding: 0 var(--m-space-2);
+      border: 1px solid var(--m-color-rule);
+      border-radius: 1em;
+    }
+    .ltx_abstract {
+      margin: var(--m-space-4) 0;
+      padding: var(--m-space-2) var(--m-space-3);
+      background: var(--m-color-surface);
+      border-left: 3px solid var(--m-color-accent);
+      border-radius: var(--m-radius);
+      font-size: var(--m-size-small);
+      line-height: 1.55;
+      hyphens: manual;
+      > :last-child {
+        margin-bottom: 0;
+      }
+    }
+    :is(.ltx_title_abstract, .ltx_title_keywords, .m-contents-title) {
+      margin: var(--m-space-1) 0;
+      color: var(--m-color-accent);
+      font-size: var(--m-size-small);
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+    .m-contents-title {
+      color: var(--m-color-muted);
+    }
+    .ltx_title_keywords {
+      display: inline;
+      font-size: inherit;
+    }
+
+    /* Text, lists and code */
+    :is(.ltx_p, .ltx_itemize, .ltx_enumerate, .ltx_description) {
+      margin: 0 0 var(--m-space-3);
+    }
+    :is(.ltx_itemize, .ltx_enumerate) {
+      padding-left: 1.6em;
+      list-style: none;
+    }
+    .ltx_item {
+      margin-bottom: var(--m-space-1);
+      &:is(li) > .ltx_tag_item {
+        float: left;
+        min-width: 1.4em;
+        margin: 0 0.2em 0 -1.6em;
+        color: var(--m-color-muted);
+        text-align: right;
+        white-space: nowrap;
+      }
+    }
+    .ltx_description {
+      & dt {
+        margin-top: var(--m-space-2);
+        font-weight: 700;
+      }
+      & dd {
+        margin-left: 1.6em;
+      }
+    }
+    .ltx_font_bold {
+      font-weight: 700;
+    }
+    :is(.ltx_font_italic, .ltx_font_slanted, .ltx_font_oblique, .ltx_bib_title) {
+      font-style: italic;
+    }
+    .ltx_font_smallcaps {
+      font-variant: small-caps;
+    }
+    .ltx_font_sansserif {
+      font-family: var(--m-font-heading);
+    }
+    :is(.ltx_font_typewriter, .ltx_verbatim) {
+      font-family: var(--m-font-mono);
+      font-size: 0.9em;
+    }
+    & code.ltx_verbatim {
+      padding: 0.05em 0.3em;
+      background: var(--m-color-surface);
+      border-radius: 3px;
+    }
+    & pre,
+    .ltx_listing {
+      margin: 0 0 var(--m-space-3);
+      padding: var(--m-space-2) var(--m-space-3);
+      overflow-x: auto;
+      background: var(--m-color-surface);
+      border: 1px solid var(--m-color-rule);
+      border-radius: var(--m-radius);
+      font: 0.85em / 1.45 var(--m-font-mono);
+    }
+    .ltx_listing {
+      white-space: nowrap;
+    }
+    /* An empty line has nothing in it to be high. */
+    .ltx_listingline {
+      min-height: 1lh;
+    }
+    .ltx_lst_space {
+      white-space: pre;
+    }
+    :is(.ltx_centering, .ltx_align_center) {
+      text-align: center;
+    }
+    .ltx_align_left {
+      text-align: left;
+    }
+    .ltx_align_right {
+      text-align: right;
+    }
+    .ltx_sup {
+      font-size: 0.75em;
+    }
+    :is(.ltx_url, .ltx_href) {
+      overflow-wrap: anywhere;
+    }
+    /* A \rule is ink, in print too; a hairline is a pixel thick, and one with no
+       width or no height is a strut. */
+    .ltx_rule {
+      max-width: 100%;
+      overflow: hidden;
+      background: currentColor;
+      print-color-adjust: exact;
+      &:not([style*='width:0.0pt'], [style*='height:0.0pt']) {
+        min-width: 1px;
+        min-height: 1px;
+      }
+      /* A \vrule has TeX's own width. */
+      &:not([style*='width:']) {
+        width: 0.4pt;
+      }
+      &.ltx_align_center {
+        display: block !important;
+        margin-inline: auto;
+      }
+    }
+
+    /* Boxes: a box in a line stays in it, as wide as the paper sets it. */
+    .ltx_p > .ltx_text.ltx_inline-block[style*='-width:'],
+    .ltx_p > .ltx_minipage,
+    .ltx_p > .ltx_parbox {
+      display: inline-block;
+    }
+    & span.ltx_p {
+      display: block;
+    }
+    .ltx_p > .ltx_align_middle {
+      vertical-align: middle;
+    }
+    .ltx_p > .ltx_align_top {
+      vertical-align: top;
+    }
+    .ltx_text.ltx_inline-block {
+      min-width: min(var(--ltx-box-width, 0px), 100%);
+      max-width: 100%;
+    }
+    :is(.ltx_minipage, .ltx_parbox) {
+      width: var(--ltx-box-width, auto);
+      max-width: 100%;
+      /* One latexml could not measure is as wide as its text. */
+      &[style*='width:0.0pt'] {
+        width: auto !important;
+      }
+    }
+
+    /* Figures and tables */
+    & figure {
+      margin: var(--m-space-4) 0;
+    }
+    :is(.ltx_figure, .ltx_table) {
+      display: flex;
+      flex-direction: column;
+      > figure {
+        margin: 0;
+      }
+      & p:empty {
+        display: none;
+      }
+    }
+    :is(.ltx_caption, figcaption) {
+      margin-top: var(--m-space-2);
+      font-size: var(--m-size-small);
+      line-height: 1.45;
+      text-align: left;
+      .ltx_tag {
+        color: var(--m-color-accent);
+        font-family: var(--m-font-heading);
+        font-weight: 700;
+      }
+    }
+    .ltx_figure > figcaption {
+      order: 1;
+    }
+    .ltx_table > figcaption {
+      margin: 0 0 var(--m-space-2);
+    }
+    .ltx_flex_figure {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--m-space-3);
+      justify-content: center;
+    }
+    .ltx_flex_cell {
+      display: flex;
+      flex: 1 1 14rem;
+      flex-direction: column;
+      justify-content: center;
+    }
+    /* A picture lies on the paper's own colour in both modes. latexml drops its
+       size, so it fills the figure. */
+    & img {
+      max-width: 100%;
+      height: auto;
+    }
+    .ltx_graphics {
+      display: block;
+      margin: 0 auto;
+      background: var(--m-paper);
+    }
+    & figure .ltx_graphics {
+      width: 100%;
+    }
+    .ltx_picture {
+      max-width: 100%;
+      height: auto;
+      line-height: 1.2;
+    }
+    /* A drawing's labels may stand outside its box. */
+    .m-drawing {
+      box-sizing: content-box;
+      max-width: calc(100% - 1.2em);
+      padding: 0.6em;
+      background: var(--m-paper);
+      vertical-align: top;
+    }
+    /* A drawing alone in its block goes where the paper aligns it. */
+    & figure > .ltx_inline-block,
+    .ltx_flex_cell > .ltx_inline-block,
+    :is(.ltx_minipage, .ltx_para):has(> .ltx_inline-block > .ltx_centering) {
+      text-align: center;
+    }
+    :is(.ltx_minipage, .ltx_para):has(> .ltx_inline-block > .ltx_align_right) {
+      text-align: right;
+    }
+    :where(.ltx_minipage, .ltx_para):where(:has(> .ltx_inline-block > .ltx_picture))
+      > :where(.ltx_p:not(.ltx_align_center, .ltx_align_right)) {
+      text-align: start;
+    }
+    /* A drawing's text is centred on TeX's height, with room for a wider font. */
+    .ltx_foreignobject_container {
+      display: flex;
+      align-items: center;
+      width: calc(1.2 * var(--ltx-fo-width));
+      height: 100%;
+    }
+    /* Titles and captions keep their size over the author's, and hold no drawing. */
+    :is(.ltx_title, .ltx_caption) .ltx_text[style*='font-size'] {
+      font-size: inherit !important;
+    }
+    .ltx_title .ltx_picture {
+      display: none;
+    }
+    .ltx_tabular {
+      display: block;
+      max-width: 100%;
+      margin: 0 auto;
+      overflow-x: auto;
+      border-collapse: collapse;
+      font-size: var(--m-size-small);
+      font-variant-numeric: tabular-nums;
+      :is(td, th) {
+        padding: 0.25em 0.7em;
+        vertical-align: baseline;
+      }
+    }
+    .ltx_border_t {
+      border-top: 1px solid;
+    }
+    .ltx_border_tt {
+      border-top: 2px solid;
+    }
+    .ltx_border_b {
+      border-bottom: 1px solid;
+    }
+    .ltx_border_bb {
+      border-bottom: 2px solid;
+    }
+    .ltx_border_l {
+      border-left: 1px solid;
+    }
+    .ltx_border_r {
+      border-right: 1px solid;
+    }
+
+    /* Theorems, proofs and math */
+    :is(.ltx_theorem, .ltx_proof) {
+      margin: var(--m-space-3) 0;
+      padding: var(--m-space-1) 0 var(--m-space-1) var(--m-space-3);
+      border-left: 3px solid var(--m-color-rule);
+    }
+    .ltx_theorem {
+      border-left-color: var(--m-color-accent);
+    }
+    /* Drawn, as fonts without the glyph show a solid box. */
+    .m-qed {
+      display: inline-block;
+      width: 0.7em;
+      height: 0.7em;
+      margin-inline-start: 0.4em;
+      border: 0.09em solid;
+    }
+    & math {
+      font-family: var(--m-font-math);
+    }
+    & math[display='block'],
+    .ltx_eqn_cell {
+      max-width: 100%;
+      padding: 0;
+      overflow: auto hidden;
+    }
+    & math[display='block'] {
+      padding: var(--m-space-1) 0;
+    }
+    .ltx_eqn_table {
+      width: 100%;
+      margin: var(--m-space-3) 0;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    /* A long tag goes on past its cell, in one line. */
+    .ltx_eqn_eqno {
+      width: 3.5em;
+      overflow: visible;
+    }
+    .ltx_tag_equation {
+      white-space: nowrap;
+    }
+    .ltx_align_right > .ltx_tag_equation {
+      float: right;
+    }
+    :is(.ltx_eqn_center_padleft, .ltx_eqn_center_padright) {
+      width: 0;
+    }
+
+    /* Citations, references and notes */
+    .ltx_cite {
+      font-style: normal;
+    }
+    .ltx_biblist {
+      margin: 0;
+      padding: 0;
+      font-size: var(--m-size-small);
+      line-height: 1.5;
+      list-style: none;
+    }
+    .ltx_bibitem {
+      margin-bottom: var(--m-space-2);
+      padding-left: 2.6em;
+      text-indent: -2.6em;
+    }
+    .ltx_tag_bibitem {
+      display: inline-block;
+      min-width: 2.2em;
+      margin-right: 0.4em;
+      color: var(--m-color-muted);
+      text-indent: 0;
+    }
+    .m-cite-card {
+      position: absolute;
+      z-index: 1;
+      display: block;
+      width: max-content;
+      max-width: min(28rem, 100vw - 16px);
+      inset-inline: 8px;
+      margin-block: 6px;
+      padding: var(--m-space-2) var(--m-space-3);
+      background: var(--m-tooltip-bg);
+      color: var(--m-tooltip-fg);
+      border: 1px solid var(--m-tooltip-border);
+      border-radius: var(--m-radius);
+      box-shadow: var(--m-shadow);
+      font-size: var(--m-size-small);
+      line-height: 1.45;
+      /* The pointer has time to reach it. */
+      visibility: hidden;
+      transition: visibility 0s 0.2s;
+    }
+    /* Without anchors it stands under the citation's line. */
+    @supports (position-area: bottom) {
+      .m-cite-card {
+        position: fixed;
+        inset-inline: auto;
+        position-anchor: --m-cite;
+        position-area: bottom;
+        position-try: flip-block;
+      }
+    }
+    .ltx_ref[aria-describedby] {
+      anchor-name: --m-cite;
+    }
+    .ltx_ref:is(:hover, :focus-visible) + .m-cite-card,
+    .m-cite-card:is(:hover, :focus-within) {
+      visibility: visible;
+      transition-delay: 0s;
+    }
+    /* Without the script a note stands in the text, in brackets. */
+    .ltx_note_content,
+    .m-notes ol {
+      color: var(--m-color-muted);
+      font-size: var(--m-size-small);
+    }
+    .ltx_note_content::before {
+      content: ' [';
+    }
+    .ltx_note_content::after {
+      content: ']';
+    }
+    :is(.ltx_note_mark, .m-note-ref) {
+      margin-left: 1px;
+      font: 0.75em / 0 var(--m-font-heading);
+      vertical-align: super;
+    }
+    .m-notes ol {
+      padding-left: 1.6em;
+    }
+    .m-notes li > a:where(:last-child) {
+      margin-left: 0.4em;
+      text-decoration: none;
+    }
+    /* What latexml says beside the paper's own text. */
+    .ltx_author_before,
+    .ltx_contact_name,
+    .ltx_note_name,
+    .ltx_note_content > .ltx_note_mark,
+    .ltx_tag_note,
+    .ltx_role_booktitle {
+      display: none;
+    }
+
+    /* What went wrong */
+    :is(.ltx_ERROR, .ltx_missing_figure) {
+      color: var(--m-color-error);
+      font-family: var(--m-font-mono);
+      font-size: 0.9em;
+    }
+    .ltx_ERROR {
+      text-decoration: underline wavy 1px;
+      cursor: help;
+    }
+    .ltx_missing_figure {
+      width: 100%;
+      padding: var(--m-space-5) var(--m-space-3);
+      background: var(--m-color-error-bg);
+      border: 2px dashed;
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+
+    /* A widget's box. The page owns its width: the column's, or the author's
+       part of it (--fw), at least 20rem where the column has that. The widget
+       owns its height: the box has the poster's shape until the widget reports
+       one (.sized). The poster lies over the widget until it is live, and the
+       widget is unseen till then, as a poster may be see-through. */
+    .frame {
+      position: relative;
+      width: max(calc(var(--fw, 1) * 100%), min(100%, 20rem));
+      margin-inline: auto;
+      aspect-ratio: var(--ar, 4/3);
+      overflow: clip;
+      background: var(--m-color-bg);
+      border: 1px solid var(--m-color-rule);
+      border-radius: var(--m-radius);
+      > * {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+      .poster {
+        object-fit: contain;
+        background: var(--m-paper);
+      }
+      .m-no-poster {
+        display: grid;
+        place-items: center;
+        background: var(--m-color-surface);
+        color: var(--m-color-muted);
+        font-size: var(--m-size-small);
+      }
+      .m-over {
+        background: #000;
+      }
+    }
+    :where(:not(.live)) > .frame > iframe:where(:first-child) {
+      opacity: 0;
+    }
+    @media screen {
+      .sized {
+        aspect-ratio: auto;
+      }
+      .live .poster {
+        display: none;
+      }
+    }
+
+    /* The page's own parts */
+    :is(.m-pdf-link, .m-colophon, .m-contents) {
+      font-family: var(--m-font-heading);
+      font-size: var(--m-size-small);
+    }
+    .m-colophon {
+      margin-top: var(--m-space-5);
+      text-align: center;
+    }
+    .m-made-with {
+      color: var(--m-color-muted);
+      text-decoration: none;
+    }
+    .m-mark {
+      height: 1.4em;
+      margin-right: 0.4em;
+      vertical-align: middle;
+    }
+    .m-contents {
+      margin-bottom: var(--m-space-4);
+      padding-left: var(--m-space-3);
+      border-left: 2px solid var(--m-color-rule);
+      & ol {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      > ol {
+        columns: 2 14rem;
+        max-width: 52rem;
+      }
+      & ol ol {
+        padding-left: var(--m-space-3);
+      }
+      & li {
+        break-inside: avoid;
+      }
+      & a {
+        display: block;
+        padding: 2px 0 2px var(--m-space-2);
+        border-left: 2px solid transparent;
+        color: var(--m-color-muted);
+        text-decoration: none;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+      }
+      > ol > li > a {
+        color: var(--m-color-text);
+      }
+      & a:is(:hover, [aria-current]) {
+        color: var(--m-color-link);
+      }
+      [aria-current] {
+        border-color: var(--m-color-accent);
+        font-weight: 600;
+      }
+    }
+    /* From a 1024px window the contents stand beside a full measure of text. */
+    @container m-main (width >= 62rem) {
+      .m-has-contents {
+        display: grid;
+        grid-template-columns: 15rem minmax(0, var(--m-measure));
+        column-gap: var(--m-space-5);
+        justify-content: center;
+        max-width: none;
+        > * {
+          grid-column: 2;
+          min-width: 0;
+        }
+        > .m-contents {
+          position: sticky;
+          top: var(--m-space-3);
+          grid-area: 1 / 1 / span 200;
+          align-self: start;
+          max-height: calc(100vh - 2 * var(--m-space-3));
+          margin: 0;
+          padding: 0;
+          overflow-y: auto;
+          border: 0;
+          > ol {
+            columns: auto;
+          }
+        }
+      }
+    }
+  }
+
+  .m-mode {
+    position: fixed;
+    top: var(--m-space-2);
+    right: var(--m-space-2);
+    padding: 4px 11px;
+    background: var(--m-color-bg);
+    color: var(--m-color-text);
+    border: 1px solid color-mix(in srgb, var(--m-color-text) 28%, transparent);
+    border-radius: 1em;
+    font: 600 12px/1.25 var(--m-font-heading);
+    cursor: pointer;
+    &:hover {
+      border-color: var(--m-color-accent);
+    }
+  }
 }
 
 @media print {
-  .m-reader .m-mode {
-    display: none;
-  }
   .m-reader,
   .m-reader[data-theme='dark'] {
     --m-color-bg: #fff;
@@ -1128,50 +809,39 @@ body.m-reader {
     --m-color-link: #000;
     --m-color-accent: #000;
     --m-color-target: transparent;
-    --m-paper: #fff;
     --m-color-error: #b3261e;
+    --m-paper: #fff;
   }
-  .m-reader .m-contents,
-  .m-reader :where(main) noscript {
-    display: none;
+  .m-reader {
+    :where(main) a {
+      text-decoration: none;
+    }
+    .m-mode,
+    .m-contents,
+    .m-cite-card,
+    .frame iframe,
+    & noscript {
+      display: none;
+    }
+    :where(main) article,
+    :where(main) .m-has-contents {
+      display: block;
+      max-width: none;
+    }
+    .frame {
+      height: auto !important;
+    }
+    & figure,
+    .ltx_theorem,
+    .ltx_bibitem {
+      break-inside: avoid;
+    }
+    .ltx_title {
+      break-after: avoid;
+    }
   }
-  .m-reader main,
-  .m-reader :where(main) article.m-has-contents {
-    display: block;
+  :where(.m-reader main) {
     max-width: none;
     padding: 0;
-  }
-  .m-reader :where(main) article,
-  .m-reader :where(main) .ltx_page_main,
-  .m-reader :where(main) .ltx_page_content {
-    max-width: none;
-  }
-  .m-reader :where(main) .frame iframe {
-    display: none;
-  }
-  /* Print shows the poster: back to its own aspect. */
-  .m-reader :where(main) .frame.sized {
-    height: auto !important;
-    aspect-ratio: var(--ar, 4/3);
-  }
-  .m-reader :where(main) a {
-    color: inherit;
-    text-decoration: none;
-  }
-  .m-reader :where(main) figure,
-  .m-reader :where(main) .ltx_theorem,
-  .m-reader :where(main) .ltx_bibitem {
-    break-inside: avoid;
-  }
-  .m-reader :where(main) .ltx_title {
-    break-after: avoid;
-  }
-  .m-reader :where(main) :target,
-  .m-reader .m-flash {
-    background: none;
-    box-shadow: none;
-  }
-  .m-reader .m-cite-card {
-    display: none;
   }
 }
