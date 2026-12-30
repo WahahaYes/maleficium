@@ -6,7 +6,7 @@ What Maleficium promises to the people and agents who write with it. Each entry 
 - **wrong output**: a PDF, a page, an export or an answer differs from what the source says.
 - **an annoyance**: the author sees it and can go on.
 
-The costliest entries of each area come first. An entry holds for the window, agents and the command line alike, unless it names one of them.
+An entry that tests prove names their files. The costliest entries of each area come first. An entry holds for the window, agents and the command line alike, unless it names one of them.
 
 ## Text and files
 
@@ -15,6 +15,8 @@ The costliest entries of each area come first. An entry holds for the window, ag
 **Scenario:** Given a file that changed on disk after it was last read, when someone saves over it, then the save is refused and the file on disk stays as it is.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
 
 ### `outside-change-asks-over-unsaved-text`
 
@@ -34,11 +36,15 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
+
 ### `file-operations-keep-unsaved-text`
 
 **Scenario:** Given unsaved text in any open file, when a file is created, renamed, deleted, restored or replaced, then no open file loses its unsaved text. An operation that would drop it is refused or saves it first.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
 
 ### `names-are-never-overwritten`
 
@@ -46,11 +52,15 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
+
 ### `files-keep-links-and-permissions`
 
 **Scenario:** Given a source file that is a link or has its own permissions, when it is saved, then the link still points to the same file, that file has the new text, and its permissions are unchanged.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
 
 ### `save-changes-only-the-edits`
 
@@ -64,17 +74,23 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 **Cost:** an annoyance
 
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
+
 ### `rename-carries-open-file`
 
 **Scenario:** Given an open file, when it is renamed, then its tab and the choice of main file follow the new name. A rename that changes only letter case also works.
 
 **Cost:** an annoyance
 
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
+
 ### `tree-follows-disk`
 
 **Scenario:** Given an open project, when files are added, renamed or removed by the author, an agent or another program, then the file tree shows the sources that are there, without build output.
 
 **Cost:** an annoyance
+
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
 
 ## History and undo
 
@@ -107,6 +123,8 @@ The costliest entries of each area come first. An entry holds for the window, ag
 **Scenario:** Given an agent that deletes, when its call does not confirm the delete or names a folder, then nothing is deleted and the answer says why.
 
 **Cost:** lost work
+
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
 
 ## Search, replace and navigation
 
@@ -376,11 +394,15 @@ The costliest entries of each area come first. An entry holds for the window, ag
 
 **Cost:** lost work
 
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
+
 ### `agents-share-the-open-project`
 
 **Scenario:** Given a project open in the window, when an agent edits or compiles it, then the window shows the result and the log says an agent did it. The agent sees the author's unsaved text in searches.
 
 **Cost:** wrong output
+
+**Proved by:** `crates/mfw-service/tests/service/files.rs`
 
 ### `agent-calls-answer-truthfully`
 
